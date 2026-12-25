@@ -15,3 +15,5 @@ mod state;
 mod status_write;
 mod types;
 mod wakes_count;
+
+pub(crate) use hold_apply::{installed, run_scripts};

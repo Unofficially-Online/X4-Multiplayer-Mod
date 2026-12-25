@@ -4,7 +4,7 @@ use super::c_api::{
     clients, completed_tick, copy_input, own_proposal_empty, pilot_drop_note, set_source, set_source_set,
     set_window_k,
 };
-use super::copies_resolve::{confirm, ready_on_copies};
+use super::copies_resolve::{confirm, in_ring, ready_on_copies};
 use super::entries_set::refuse;
 use super::schedule_resolve::{is_quiet, lag_of, next_source};
 use super::state::STATE;
@@ -18,6 +18,9 @@ fn permit_held(slot: usize, tick: u64) -> bool {
 /// Takes the inputs of `tick` (C's adapt_take): 1 taken, 0 not held, else the stop reason + 1.
 pub fn take(tick: u64) -> u32 {
     let slot = (tick % RING as u64) as usize;
+    if !in_ring(tick) {
+        return 0;
+    }
     if !permit_held(slot, tick) && ready_on_copies(tick, None) != 0 {
         return take_copies(slot, tick); // no permit yet: the forwarded copies
     }
@@ -82,7 +85,6 @@ fn take_copies(slot: usize, tick: u64) -> u32 {
         copy_input(i, &blob);
     }
     if gap {
-        STATE.runs.with_mut(|runs| runs[slot].source = 0);
         set_source_set(0);
         STATE.gaps.bump();
         STATE.copy_runs.bump();
@@ -103,9 +105,10 @@ fn advance_cursor(cursor: u64) {
     STATE.cursor.set(next_source(cursor));
 }
 
-/// Whether the inputs of `tick` are held: its permit, or forwarded copies it can run on (C's adapt_held).
+/// Whether `tick` can be taken now: its permit, or forwarded copies it can run on (C's adapt_held).
 pub fn held(tick: u64) -> bool {
-    permit_held((tick % RING as u64) as usize, tick) || ready_on_copies(tick, None) != 0
+    let inputs = permit_held((tick % RING as u64) as usize, tick) || ready_on_copies(tick, None) != 0;
+    inputs && in_ring(tick)
 }
 
 /// A proposal at a quiet tick stops the session before it is sealed (C's adapt_quiet_check): STOP_QUIET or 0.

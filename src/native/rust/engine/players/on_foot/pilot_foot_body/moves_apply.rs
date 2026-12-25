@@ -6,6 +6,9 @@ use super::c_api;
 use super::state::STATE;
 use super::types::{LAST_SLOT, slot_bit};
 
+/// Sector loading's mode that is on.
+const SECTOR_LOADING: u32 = 2;
+
 /// Before X4's Move of `object`: slot k's scope opened when it is P_k (answers k), else 0 (pfbody_move_enter).
 pub fn enter(object: Address) -> u32 {
     let mut k = 2;
@@ -33,11 +36,15 @@ pub fn leave(k: u32) {
     }
 }
 
-/// After X4's own player's Move: the seated slots whose body is not in the tree, each handed to `put` to run in
-/// its scope, at most `capacity`; answers how many (pfbody_move_parked).
+/// The seated slots whose body is not in the tree, each handed to `put` to run in its scope, at most `capacity`;
+/// answers how many: behind X4's own player's Move. With sector loading on X4 reaches that one only where player 1 is,
+/// so there they run at the slots' updates (no `object`), and only on the PCs whose world the slot is in, as a body in
+/// the tree (pfbody_move_parked).
 pub fn parked(object: Address, capacity: u32, mut put: impl FnMut(u32, Address)) -> u32 {
     let mut n = 0;
-    if object.is_null() || object != c_api::slot_p1() || c_api::scope_slot() != 0 {
+    let apart = x4::perf_hooks::satt_mode() == SECTOR_LOADING;
+    let due = if apart { object.is_null() } else { !object.is_null() && object == c_api::slot_p1() };
+    if !due || c_api::scope_slot() != 0 {
         return 0;
     }
     let mut k = 2;
@@ -46,7 +53,8 @@ pub fn parked(object: Address, capacity: u32, mut put: impl FnMut(u32, Address))
             || c_api::slot_seated(k) == 0
             || c_api::slot_player(k).is_null()
             || STATE.mask.get() & slot_bit(k) != 0
-            || c_api::slot_ship_dying(k) != 0;
+            || c_api::slot_ship_dying(k) != 0
+            || (apart && c_api::view_index(k) < 0);
         if !skip {
             if c_api::slot_can_enter(k) == 0 {
                 STATE.moves_plain.fetch_add(1, Ordering::SeqCst);

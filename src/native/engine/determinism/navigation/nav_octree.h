@@ -3,6 +3,8 @@
  * The gate hides a new octree until every playing client reports it built (the input wire), then shows it.
  * A build reads its object's parts from a snapshot taken at the next join: every PC builds the same octree.
  * On in every session: native_gate_nav_octree 'agreed' and _snapshot (other modes: observe, sync, deadline).
+ * With sector loading on this ends when the players are in different sectors for the first time: the PCs then ask for
+ * different octrees, and each shows its own as soon as it is built.
  * Limits: objects without a portable key show natively. Stop reason 137.
  * History: docs/native/history/nav_octree.md */
 
@@ -50,15 +52,18 @@
  * Stop reason 137 (NOCT_STOP_REASON): a site, a pinned block or the slot 1 entry changed, a join timed
  * out, or a table filled up; stage= names it.
  * Status: noct_status, NAV_OCTREE each tick and NAV_OCTREE_STOP at the stop: builds, joins, records, hidden
- * octrees, agreement, lookups, snapshots, join_native=, view_ask= and replay_inline= on replay. Rows
+ * octrees, agreement, lookups, snapshots, join_native=, view_ask=, models= and trees= (models.h), apart=1 once the players were in different
+ * sectors, and replay_inline= on replay. Rows
  * NAV_OCTREE_ROW per shown octree (noct_row_text) and NAV_OCTREE_LOOKUP (noct_look_text); receipt
- * OCT_1|tick|shown|agreed|assigned|keys. The keys hash includes each assignment tick. */
+ * OCT_1|tick|shown|agreed|assigned|keys, OCT_1|apart from the first split on. The keys hash includes each
+ * assignment tick. */
 
 /* Parts, in include order (each needs only the ones above it):
  *   determinism/navigation/nav_octree/facts.h      X4's functions, call sites and pinned blocks
  *   determinism/navigation/nav_octree/state.h      limits, modes, states and the module's state
  *   determinism/navigation/nav_octree/records.h    records and hidden octrees
  *   determinism/navigation/nav_octree/lookups.h    lookup and invalidation rows
+ *   determinism/navigation/nav_octree/models.h     one object's parts for all objects of a model
  *   determinism/navigation/nav_octree/snapshot.h   the input snapshot
  *   determinism/navigation/nav_octree/hooks.h      X4's build, request, invalidation and lookup
  *   determinism/navigation/nav_octree/agreed.h     agreement through the input wire
@@ -70,6 +75,7 @@
 #include "determinism/navigation/nav_octree/types.h"
 #include "determinism/navigation/nav_octree/records.h"
 #include "determinism/navigation/nav_octree/lookups.h"
+#include "determinism/navigation/nav_octree/models.h"
 #include "determinism/navigation/nav_octree/snapshot.h"
 #include "determinism/navigation/nav_octree/hooks.h"
 #include "determinism/navigation/nav_octree/agreed.h"

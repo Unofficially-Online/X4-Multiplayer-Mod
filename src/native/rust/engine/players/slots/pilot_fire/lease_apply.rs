@@ -92,7 +92,8 @@ pub fn follow(f: &FireSlot, ship: Address) -> bool {
     let mut g = 0;
     while g < f.count.get() as usize {
         let gun = &f.guns[g];
-        if found.guns[..found.count].iter().any(|x| x.runtime == gun.runtime.get()) {
+        if let Some(now) = found.guns[..found.count].iter().find(|x| x.runtime == gun.runtime.get()) {
+            gun.groups.set(now.groups);
             g += 1;
             continue;
         }

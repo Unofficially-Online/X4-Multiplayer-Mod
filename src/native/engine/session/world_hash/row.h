@@ -1,10 +1,18 @@
 /* World census part: what reads as absent, and one object's row. Included by session/world_hash.h only. */
 
 static uint64_t world_hash_dead_zones;
-/* Only a zone made at runtime (a created key, bit 63): a saved zone without a parent is the census fixtures'
- * top level, not a dead one. */
+/* In a game (created identities on) a zone of the save too: one that stood at the save is detached and deleted like
+ * any other. Without them only a zone made at runtime (a created key, bit 63): a saved zone without a parent is
+ * the census fixtures' top level. */
 static int world_dead_zone(unsigned type, const void *parent, uint64_t saved) {
-    return type == WORLD_DEAD_ZONE_TYPE && !parent && (saved >> 63);
+    return type == WORLD_DEAD_ZONE_TYPE && !parent && ((saved >> 63) || created_enabled());
+}
+/* The object is such a zone. */
+static int world_detached(const unsigned char *object, uint64_t saved) {
+    uintptr_t vt = 0;
+    unsigned char *up = NULL;
+    return world_hash_reader(object, &vt, 8) && vt >= (uintptr_t)image && vt < (uintptr_t)(X4P(0x6fa9000)) &&
+           world_hash_reader(object + 0x70, &up, 8) && world_dead_zone((unsigned)(X4R(vt)), up, saved);
 }
 /* A runtime-made object (a created key, bit 63) without a parent is in no space: its motion is not hashed
  * (its presence, class and parent still are). A story call's speaker is one: posed for the call's picture,
@@ -47,15 +55,9 @@ static int world_hash_record(world_hash_item *item, world_hash_data data[WORLD_H
     item->nav_raw_length = 0;
     item->raw = 0;
     item->raw_hull = item->raw_shield = item->raw_shield_changed = 0;
-    if (object) {
-        uintptr_t vt = 0;
-        unsigned char *up = NULL;
-        if (world_hash_reader(object, &vt, 8) && vt >= (uintptr_t)image && vt < (uintptr_t)(X4P(0x6fa9000)) &&
-            world_hash_reader(object + 0x70, &up, 8) &&
-            world_dead_zone((unsigned)(X4R(vt)), up, item->saved)) {
-            ++world_hash_dead_zones;
-            object = NULL;
-        }
+    if (object && world_detached(object, item->saved)) {
+        ++world_hash_dead_zones;
+        object = NULL;
     }
     if (object) {
         uint64_t id;

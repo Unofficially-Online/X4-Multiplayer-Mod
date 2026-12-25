@@ -5,6 +5,12 @@ use x4::{Address, Cell};
 pub const PICTURES: usize = 16;
 /// Nodes walked in the manager's list at most (C: MDV_LIST_MAX).
 pub const LIST_STEPS: u32 = 256;
+/// Characters of a cutscene's key compared; X4's keys are shorter (C: MDV_KEY_MAX).
+pub const KEY_BYTES: usize = 96;
+/// Running cutscenes of one key a start passes at most (C: MDV_SAME_KEY_MAX).
+pub const SAME_KEY_MAX: usize = 32;
+/// An std::string up to this capacity keeps its characters inside.
+pub const INLINE_CAPACITY: u64 = 15;
 /// The UI's Lua entries answered here: priority, start, stop, release (C: MDV_UI).
 pub const UI_ENTRIES: usize = 4;
 /// The manager's start's kind argument for a notification's picture (C passes 2).

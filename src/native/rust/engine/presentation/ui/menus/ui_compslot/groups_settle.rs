@@ -155,16 +155,22 @@ fn door_rest(entry: Address) {
 /// `count == 0`, `locked == 0`).
 #[derive(Clone, Copy)]
 struct RestTruth {
+    /// Its component.
     component: Address,
+    /// Its record.
     record: Address,
+    /// Its group.
     group: i32,
+    /// Its state.
     state: i32,
 }
 
 /// One `(component, group)` on player 1 that still has a moving, queued, counted or locked entry.
 #[derive(Clone, Copy)]
 struct BusyGroup {
+    /// Its component.
     component: Address,
+    /// Its group.
     group: i32,
 }
 
@@ -172,13 +178,17 @@ struct BusyGroup {
 static P1_REST: [Cell<RestTruth>; BOUND] = [const {
     Cell::new(RestTruth { component: Address::NULL, record: Address::NULL, group: 0, state: 0 })
 }; BOUND];
+/// The groups that are not at rest.
 static P1_BUSY: [Cell<BusyGroup>; BOUND] =
     [const { Cell::new(BusyGroup { component: Address::NULL, group: 0 }) }; BOUND];
 
 /// Snapshot of player 1's canonical resting state for one `update` pass.
 struct TruthTable<'a> {
+    /// The entries at rest.
     rest: &'a [Cell<RestTruth>],
+    /// The groups that are not.
     busy: &'a [Cell<BusyGroup>],
+    /// The group number that means none.
     group_none: Option<i32>,
 }
 
@@ -192,16 +202,11 @@ fn p1_rest_state(table: &TruthTable<'_>, component: Address, record: Address) ->
         .iter()
         .map(Cell::get)
         .find(|entry| entry.component == component && entry.record == record)?;
-    if let Some(none) = table.group_none {
-        if found.group != none
-            && table
-                .busy
-                .iter()
-                .map(Cell::get)
-                .any(|b| b.component == component && b.group == found.group)
-        {
-            return None;
-        }
+    if let Some(none) = table.group_none
+        && found.group != none
+        && table.busy.iter().map(Cell::get).any(|b| b.component == component && b.group == found.group)
+    {
+        return None;
     }
     Some(found.state)
 }
@@ -272,11 +277,12 @@ pub fn update(player: Address) -> u32 {
                         P1_REST[p1_count].set(RestTruth { component, record, group, state });
                         p1_count += 1;
                     }
-                } else if let Some(none_id) = group_none {
-                    if group != none_id && busy_count < BOUND {
-                        P1_BUSY[busy_count].set(BusyGroup { component, group });
-                        busy_count += 1;
-                    }
+                } else if let Some(none_id) = group_none
+                    && group != none_id
+                    && busy_count < BOUND
+                {
+                    P1_BUSY[busy_count].set(BusyGroup { component, group });
+                    busy_count += 1;
                 }
             }) {
                 c_api::group_cut();

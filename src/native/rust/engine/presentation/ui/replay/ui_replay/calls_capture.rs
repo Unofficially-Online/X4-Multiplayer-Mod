@@ -272,6 +272,14 @@ pub fn ui_move(object: Address) {
     }
 }
 
+/// The probe's step by itself inside the entry's depth, as `move_body` would run it after X4's UI move
+/// (`perf::pipe_hud`); false: it did not run, `move_body` keeps X4's order.
+pub(super) fn step_first() -> bool {
+    c_api::frame_top();
+    let scope = super::ui_scope::enter(false);
+    guard::finally(super::step_driver::step_first, || super::ui_scope::leave(scope))
+}
+
 /// Complete the depth acquired by the entry on whichever thread owns this Move.
 pub(super) fn move_body(object: Address, outer: bool) {
     if outer {
@@ -284,7 +292,7 @@ pub(super) fn move_body(object: Address, outer: bool) {
         || {
             let skipped = driver && super::step_driver::skip_move();
             if !skipped {
-                c_api::x4_ui_move(object);
+                crate::perf::pipe_copy::around(outer, object, || c_api::x4_ui_move(object));
             }
             if driver {
                 super::step_driver::finish(skipped);

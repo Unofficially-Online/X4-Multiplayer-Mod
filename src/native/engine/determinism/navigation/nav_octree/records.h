@@ -141,7 +141,10 @@ static void noct_note_request(uint64_t id, uint32_t flag) {
     ++noct_requested;
     ++noct_live;
     if (noct_mode == NOCT_AGREED) {
-        r->due = NOCT_NEVER; /* shown when agreed */
+        r->due = NOCT_NEVER; /* shown when agreed, or when built (players apart) */
+        if (noct_apart) {
+            return;
+        }
         if (noct_fresh_count >= NOCT_FRESH) {
             noct_fail("fresh_full");
             return;
@@ -153,6 +156,28 @@ static void noct_note_request(uint64_t id, uint32_t flag) {
             noct_next_due = r->due;
         }
     }
+}
+/* X4 has put the build of key into its cache: with the players apart the next join shows it. Under the lock. */
+static void noct_note_ready(uint64_t key) {
+    if (!noct_apart || noct_ready_count > NOCT_READY) {
+        return;
+    }
+    if (noct_ready_count < NOCT_READY) {
+        noct_ready[noct_ready_count] = key;
+    }
+    ++noct_ready_count;
+}
+/* The players are in different sectors for the first time: nothing is agreed on from here on. Under the lock. */
+static void noct_go_apart(void) {
+    if (noct_apart) {
+        return;
+    }
+    noct_apart = 1;
+    noct_ready_count = NOCT_READY + 1; /* once: whatever is finished already */
+    noct_fresh_count = 0;
+    noct_shown_index = noct_local_w = noct_next_index;
+    noct_enumerated = 1;
+    noct_join_nmarked = 0;
 }
 /* Hot join: a key the session held hidden; noct_octree_with hides a later build of it. Under the lock. */
 static void noct_join_mark(uint64_t key) {

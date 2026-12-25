@@ -22,6 +22,13 @@ SAVED_1 = ROW + 'PLAYER_SAVE saved name=desync-t549 tick=549 file=save_desync.xm
 PRESS_2 = ROW + 'RESYNC_PRESSED slot=1 insync=false at=1370'
 ASKED_2 = ROW + 'DESYNC_SAVE asked slot=1 ok=true first=1 at=1371'
 SAVED_2 = ROW + 'PLAYER_SAVE saved name=desync-t1483 tick=1483 file=save_desync.xml.gz bytes=50380880 sha256=94 ms=2'
+# the rows of a save put off while player 1 is in the spacesuit, as the probe writes them (test_native_gate_milestones_probe
+# feeds the probe's own ones to the launcher)
+PUT_OFF = ROW + 'PLAYER_SAVE postponed name=desync-t564 tick=564 why=player1_in_suit retry=584 at=539'
+PUT_OFF_STILL = ROW + 'WARN PLAYER_SAVE postponed name=desync-t3564 why=player1_in_suit retry=3584 waits=150 at=3539'
+DROPPED_2 = ROW + 'PLAYER_SAVE dropped name=desync slot=1 why=one_on_its_way at=1372'
+ARMED = ROW + 'PLAYER_SAVE armed name=desync-t12001 tick=12001 at=11976'
+SAVED = ROW + 'PLAYER_SAVE saved name=desync-t12001 tick=12001 file=save_desync.xml.gz bytes=50380880 sha256=94 ms=2134'
 
 
 class PressSaveTests(unittest.TestCase):
@@ -147,6 +154,124 @@ class PressSaveTests(unittest.TestCase):
         w.poll()
         self.assertEqual(self.words[-1][:1], '2')
         self.assertEqual(w.saved['tick'], 1483)
+
+    def put_off_press(self):
+        """A press whose save the game puts off: player 1 is out in the spacesuit."""
+        w = self.watch()
+        for line in (PRESS_1, ASKED_1, PUT_OFF):
+            w.client_line(1, line)
+        w.request(True)
+        w.poll()
+        self.assertEqual((w.phase, self.words), ('saving', ['1']))
+        return w
+
+    def wait(self, w, seconds):
+        for _ in range(seconds // 2):
+            self.clock.now += 2
+            w.poll()
+
+    def test_a_press_in_the_spacesuit_holds_until_player_1_is_back_in_a_ship(self):
+        """24 Dec, a player's report: the host pressed Resync in their spacesuit; the game said 'the resync starts when you
+        are back in a ship', the launcher let the press go 30 s later (unfixed: 'failed' here, and 180 s at the latest).
+        It waits as long as the game puts the save off, says why, and goes on with the save made at last."""
+        w = self.put_off_press()
+        text = self.shown[-1]['text']
+        self.assertIn('player 1 is out in the spacesuit', text)
+        self.assertIn('back in a ship', text)
+        self.assertIn('Cancel', text)
+        self.wait(w, 400)                                                   # past every bound of a save under way
+        self.assertGreater(400, max(rejoin.SAVE_WORD_S, rejoin.SAVE_FALLBACK_S, rejoin.SAVE_WAIT_S))
+        w.client_line(1, PUT_OFF_STILL)
+        self.wait(w, 20)
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        self.assertEqual(sum('puts the resync' in line for line in self.lines), 1)   # said once
+        w.client_line(1, ARMED)                                             # back in a ship: the save is made now
+        self.wait(w, rejoin.SAVE_WORD_S - 4)                                # ...and has its own time from here
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+        w.client_line(1, SAVED)
+        desync_save(self.run, tick=12001)
+        w.poll()
+        self.assertEqual(self.words[-1][:1], '2', self.lines)
+        self.assertEqual(w.saved['tick'], 12001)
+
+    def test_the_earlier_save_offered_in_the_spacesuit_does_not_hide_that_the_resync_goes_on_by_itself(self):
+        """The report's host took the offered save after a minute in the suit and lost the play since: the offer says what
+        to do instead (it said 'wait, it is tried again every second')."""
+        desync_save(self.run, tick=189)                                     # the split's save, before the press
+        w = self.put_off_press()
+        self.wait(w, rejoin.SAVE_FALLBACK_S + 10)
+        shown = self.shown[-1]
+        self.assertEqual((w.phase, shown['offer']['tick']), ('saving', 189))
+        for words in (shown['text'], shown['news']):
+            self.assertIn('goes on by itself once player 1 is back in a ship', words)
+            self.assertIn('no play is lost', words)
+            self.assertNotIn('every second', words)
+        w.client_line(1, SAVED)                                             # home after all: this save, not the offered one
+        desync_save(self.run, tick=12001)
+        w.poll()
+        self.assertEqual(w.saved['tick'], 12001)
+
+    def test_a_put_off_save_that_never_comes_after_all_lets_the_press_go(self):
+        """Back in a ship, the save armed and then no word of it: let go as any press, SAVE_WORD_S from there."""
+        w = self.put_off_press()
+        self.wait(w, 100)
+        w.client_line(1, ARMED)
+        self.wait(w, rejoin.SAVE_WORD_S + 4)
+        self.assertEqual((w.phase, self.words), ('failed', ['1', '0']))
+
+    def test_a_host_who_leaves_the_game_while_the_save_is_put_off_can_restart_at_once(self):
+        """24 Dec, the test game ssg1: the save waited for player 1 in the spacesuit, the host left by X4's own exit, and the
+        page's Restart was refused ('running') until the launcher was closed: a save put off runs out by nothing."""
+        host, game = 'the host left the game before it was saved', 'the game ended before it was saved'
+        for row, why in ((ROW + 'MP_MENU_AT_START the game was left: the page offers Back to the Multiplayer page', host),
+                         (ROW + 'SESSION_ENDED slot=p1 cause=leave reason=0 tick=700 text=You left the game.', host),
+                         (ROW + 'SESSION_ENDED slot=p1 cause=stop reason=145 tick=700 text=The game stopped.', game)):
+            with self.subTest(row=row):
+                del self.words[:], self.shown[:], self.lines[:]
+                desync_save(self.run, tick=189)                             # the game's last save, before the press
+                w = self.put_off_press()
+                self.wait(w, 30)
+                self.assertEqual((w.phase, w.restart()), ('saving', False)) # still in the game: the resync goes on
+                w.client_line(1, row)
+                w.poll()
+                self.assertEqual((w.phase, self.words), ('failed', ['1', '0']), self.lines)
+                self.assertIn(why, self.shown[-1]['text'])
+                self.assertIn('Restart brings everyone back in the last save', self.shown[-1]['text'])
+                self.assertTrue(w.restart(), self.lines)
+
+    def test_a_row_of_the_start_menu_from_before_the_press_ends_nothing(self):
+        """X4 stood at its start menu before this round's game: its row there is not of this press."""
+        w = self.watch()
+        w.client_line(1, ROW + 'MP_MENU_AT_START the game was left: the page offers Back to the Multiplayer page')
+        for line in (PRESS_1, ASKED_1, PUT_OFF):
+            w.client_line(1, line)
+        w.request(True)
+        w.poll()
+        self.wait(w, 60)
+        self.assertEqual((w.phase, self.words), ('saving', ['1']), self.lines)
+
+    def test_the_hosts_cancel_ends_the_wait_in_the_spacesuit_and_a_new_press_waits_again(self):
+        """Cancel works while the save is put off. The save stays in the game's queue, so the game answers a new press
+        'one_on_its_way' and does not say again for 100 s that it waits: the launcher still knows it."""
+        w = self.put_off_press()
+        self.wait(w, 50)
+        w.request(False)
+        w.poll()
+        self.assertEqual((w.phase, self.words), ('cancelled', ['1', '0']))
+        for line in (PRESS_2, ASKED_2, DROPPED_2):
+            w.client_line(1, line)
+        w.request(True)
+        w.poll()
+        self.assertEqual((w.phase, self.words[-1]), ('saving', '1'))
+        self.assertIn('player 1 is out in the spacesuit', self.shown[-1]['text'])
+        self.wait(w, 80)
+        self.assertEqual((w.phase, self.words[-1]), ('saving', '1'), self.lines)
+        for line in (ARMED, SAVED):
+            w.client_line(1, line)
+        desync_save(self.run, tick=12001)
+        w.poll()
+        self.assertEqual(self.words[-1][:1], '2', self.lines)
+        self.assertEqual(w.saved['tick'], 12001)
 
     def test_a_press_let_go_closes_the_resync_for_the_report_work(self):
         """A press let go (its save never came) or cancelled: the game goes on, so the report work that waits while a

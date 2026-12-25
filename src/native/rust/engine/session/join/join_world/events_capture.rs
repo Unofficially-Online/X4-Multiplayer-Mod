@@ -37,12 +37,17 @@ pub const EVQT_MAX: u32 = 400_000;
 /// U::KillCheckEvent (C's JOIN_EVQT_KILLCHECK).
 pub const EVQT_KILLCHECK: u32 = 0x2a3_6518;
 /// The classes the joiner rebuilds (C's join_evqt_rebuilt): UpdateEngineParametersEvent, UpdateBuildEvent,
-/// UpdateTradeOffersEvent, KillCheckEvent.
-const EVQT_REBUILT: [u32; 4] = [0x2ba_f650, 0x2ac_1710, 0x2ac_17b8, EVQT_KILLCHECK];
+/// UpdateTradeOffersEvent, KillCheckEvent (a load schedules its own of these), TurretDeactivatedEvent (in no save).
+const EVQT_REBUILT: [u32; 5] = [0x2ba_f650, 0x2ac_1710, 0x2ac_17b8, EVQT_KILLCHECK, TURRET_OFF_EVENT];
 /// U::NPCCreatedEvent (C's JOIN_NPC_CREATED_EVENT) ...
 pub const NPC_CREATED_EVENT: u32 = 0x2ba_a930;
 /// ... and its NPC's runtime ID (C's JOIN_NPC_CREATED_NPC).
 pub const NPC_CREATED_NPC: usize = 0x18;
+/// U::TurretDeactivatedEvent (C's JOIN_TURRET_OFF_EVENT), posted to a ship for the moment one of its turrets
+/// will have folded in ...
+pub const TURRET_OFF_EVENT: u32 = 0x2ba_69f8;
+/// ... and the turret's runtime ID (C's JOIN_TURRET_OFF_TURRET).
+pub const TURRET_OFF_TURRET: usize = 0x18;
 /// U::AnimationTickedEvent (C's JOIN_ANIT_EVENT).
 pub const ANIT_EVENT: u32 = 0x2c8_0470;
 /// The listener type of an animation tick (C's JOIN_ANIT_TYPE).
@@ -369,6 +374,15 @@ pub fn evqt_is_rebuilt(cls: u32) -> bool {
     EVQT_REBUILT.contains(&cls)
 }
 
+/// Where an event of a class holds the runtime ID that goes along as a PAYLOAD record (C's join_evqt_inner).
+pub fn evqt_inner(cls: u32) -> Option<usize> {
+    match cls {
+        NPC_CREATED_EVENT => Some(NPC_CREATED_NPC),
+        TURRET_OFF_EVENT => Some(TURRET_OFF_TURRET),
+        _ => None,
+    }
+}
+
 /// Whether a listener's class is a fence or cockpit state listener (C's join_anit_class).
 pub fn anit_class(rva: u32) -> bool {
     rva == ANIT_FENCE_VT || rva == ANIT_COCKPIT_VT
@@ -670,14 +684,14 @@ pub fn capture_evqt(t: Tables) {
                 if !push_evqt(t, &mut cap, &r) {
                     return;
                 }
-                if r.cls == NPC_CREATED_EVENT
-                    && let Some(npc) = reader.read::<u64>(event.offset(NPC_CREATED_NPC))
-                    && npc != 0
+                if let Some(inner) = evqt_inner(r.cls)
+                    && let Some(named) = reader.read::<u64>(event.offset(inner))
+                    && named != 0
                 {
-                    let npc_key = c_api::portable_key(npc);
+                    let named_key = c_api::portable_key(named);
                     let p = EvqtRecord {
-                        portable: if npc_key != 0 { npc_key } else { npc },
-                        flags: EVQT_PAYLOAD | if npc_key != 0 { 0 } else { EVQT_RUNTIME },
+                        portable: if named_key != 0 { named_key } else { named },
+                        flags: EVQT_PAYLOAD | if named_key != 0 { 0 } else { EVQT_RUNTIME },
                         ..r
                     };
                     if !push_evqt(t, &mut cap, &p) {

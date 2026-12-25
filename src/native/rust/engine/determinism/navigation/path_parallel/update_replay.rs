@@ -67,7 +67,7 @@ fn pointer(at: Address) -> Address {
 }
 
 /// The list at `list` (all its nodes) moved to the end of the command queue `queue`; the list empty again.
-fn move_list(list: Address, queue: Address) {
+pub(super) fn move_list(list: Address, queue: Address) {
     let size = list.offset(offset_of!(List, size)).load_plain::<u64>();
     let mine = pointer(list.offset(offset_of!(List, head)));
     let first = pointer(mine.offset(offset_of!(Node, next)));
@@ -86,7 +86,7 @@ fn move_list(list: Address, queue: Address) {
 }
 
 /// X4's command queue and its lock; `body` runs with the lock held and the queue marked dirty.
-fn with_queue(body: impl FnOnce(Address)) {
+pub(super) fn with_queue(body: impl FnOnce(Address)) {
     let queue = image::address(event_system::global::COMMAND_QUEUE.rva);
     X4Lock::at(image::address(event_system::global::COMMAND_QUEUE_LOCK.rva)).plain(|| {
         c_api::queue_dirty();
@@ -141,7 +141,7 @@ pub fn splice_all() {
         }
     }
     STATE.timings.spliced.set(n);
-    with_queue(|queue| {
+    super::late_commands::splice(|queue| {
         for r in 0..n {
             let t = rank_at(r).offset(offset_of!(Rank, task)).load_plain::<u32>();
             move_list(tasks_base.offset(t as usize * size_of::<Task>() + offset_of!(Task, list)), queue);
@@ -254,6 +254,14 @@ pub fn walk_check() -> bool {
         }
     }
     true
+}
+
+/// The check of a quick pass (X4MP_V3_REGISTER): every batch still has the ships it had when the pass began.
+pub fn counts_check() -> bool {
+    (0..STATE.pass_batches.get() as usize).all(|b| {
+        let j = job(b);
+        Address::new(j.batch).offset(BATCH_MEMBERS).load_plain::<u64>() == j.members
+    })
 }
 
 /// UpdateBatch's view cache reader registration (0xeaecec..0xeaed35): a reader more while there are readers,

@@ -288,6 +288,9 @@ static int pslot_fail(const char *why) {
 static int pslot_enter(unsigned k) {
     pslot_slot *s = k >= 2 && k <= PILOT_SLOTS ? &pslots[k] : NULL;
     unsigned char *universe = NULL, *now = NULL;
+    if (!pres_open) {
+        hud_join(); /* a UI move on the helper holds the presentation scope over the same bytes */
+    }
     if (!s || !s->player || !s->length || pstk_scope_slot || pres_open || !pslot_frame_thread() ||
         !vpl_reentry_clear(pnat_base) || !read_local(X4B(pnat_base, VPL_UNIVERSE), &universe, 8) ||
         !universe || !read_local(universe + VPS_SINGLETON, &now, 8) || !now || now != pslot_p1) {
@@ -296,6 +299,7 @@ static int pslot_enter(unsigned k) {
         }
         return 0;
     }
+    x4ppath_scope_begins(); /* a pathing pass beside the scripts reads what is swapped next */
     /* The canonical controller only while it is X4's live one (X4 deletes it at an eject, a stand-up). */
     {
         unsigned char *canonical = pnat_controller;
@@ -345,7 +349,11 @@ static int pslot_leave(unsigned k) {
     }
     memcpy(&parent, s->player + 0x70, 8);
     memcpy(vector, s->player + 0x308, sizeof(vector));
-    if (parent != pslot_at(s)) {
+    /* No seat, no parent and its own vector (pslot_unseat_player: dead, or between two seats): as it should be. */
+    const int seatless = !s->seated && !parent && vector[0] != (void *)&s->vector[0];
+    if (seatless) {
+        InterlockedIncrement64(&pslot_leave_seatless);
+    } else if (parent != pslot_at(s)) {
         ok = 0;
         if (!bad) {
             bad = "parent";
@@ -359,7 +367,7 @@ static int pslot_leave(unsigned k) {
         }
     }
     const unsigned held = s->ship ? s->post + 1 : 0;
-    if (vector[0] != (void *)&s->vector[0] || vector[1] != (void *)&s->vector[held]) {
+    if (!seatless && (vector[0] != (void *)&s->vector[0] || vector[1] != (void *)&s->vector[held])) {
         ok = 0;
         if (!bad) {
             bad = "vector";

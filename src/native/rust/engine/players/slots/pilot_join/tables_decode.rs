@@ -197,6 +197,7 @@ pub(super) fn parse_ofd_slot(name: &[u8]) -> Option<usize> {
     if (2..=SLOTS).contains(&k) { Some(k) } else { None }
 }
 
+/// One slot's received entries, from its name and value; false when they are not of the expected form.
 fn received_ofd_parse(name: &[u8], value: &[u8]) -> bool {
     let Some(k) = parse_ofd_slot(name) else {
         return false;

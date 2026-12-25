@@ -29,6 +29,7 @@ fn take_md(i: usize) {
         STATE.owner_tick.set(c_api::issued());
         STATE.owner_left_idle.set(0);
         STATE.owner_grace.set(GRACE);
+        STATE.alone.set(0);
         STATE.pending.set(0);
         bump(&STATE.md_taken);
     }

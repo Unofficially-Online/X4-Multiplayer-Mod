@@ -104,6 +104,41 @@ the conversation for that slot first, as a start does, so the conversation the s
 player's. A conversation already running refuses it, the same on every client. Without conversation owners only slot
 1 answers.
 
+## The number with dynamic sector loading (24 Dec)
+
+A script near one player alone starts notifications the other PCs do not have, so the count of starts differs (one more
+on player 2's PC from step 7,700 of p1gate-3-01), and an answer would hit another question or none. With `satt_mode` 2
+an answer names its question by `questions_name.rs`: the start's time, scope and caller. Two alike in one step are told
+apart by their order. The table, the order of pictures and `seq` itself stay as they are.
+
+## Two calls with one key (24 Dec)
+
+A game of three parted while a call of player 3 was on the line and a ship of player 1 called. X4's start looks for a
+running cutscene with the same key first (0x10f1500, the key at the cutscene's `+0x480`) and refuses: "Cutscene
+'ShowCharacter' is already playing!", in all three logs. Nearly every call has that key. Since 26 Nov another player's
+picture no longer ended for the new one, so the start failed (failed=1) and the call was left to each PC's own monitor.
+The two PCs whose monitor was free started it one step later, and X4's StartCutscene ended player 3's picture there;
+player 3's own PC was busy with it and did not. The lines were spoken 20 steps apart. The shared numbers of the
+person the scene's camera makes (0x10d5f90) were only the first thing to differ.
+
+- X4 has one monitor, so for it a second call of a key is a mistake. Here is one per player. A cutscene is a copy of the
+  key's template with its own shots and strings (READING of its constructor 0x10e71b0), so two of a key share nothing. The
+  start now goes past the check: the running ones' keys are empty while X4 looks, and whole again right after. Both calls
+  run, each on its own player's monitor, on every PC. A player's next call still ends that player's own.
+- The first form ended the older call everywhere. It cost that player the face, and with sector loading on a call that
+  only one PC has would have ended a shared one on that PC alone.
+- A picture that is no call of ours can hold the key on one PC alone. X4's personnel page would be one, but the menus of
+  a session start no scene (the row UI_PREVIEWS_OFF). The start goes past such a picture too and counts it apart.
+  Should the menus' pictures come back: that page's scene also makes a person (the event createCharacter, 0x94b4f0) with
+  a number of the shared list, on that PC alone. It needs a number of the PC's own list first.
+- A start X4 still refuses (a key it does not know) keeps its place in the table without a cutscene: the UI's
+  StartCutscene answers nothing for it, so no monitor starts it later. It has no picture on any PC.
+- X4 finds a cutscene by its key in two more places: the start menu's intro and the MD action that registers an object
+  with a running cutscene (0x10d3c00), which takes the first of the key.
+
+Status `same_key=<starts beside a call of ours with that key>` (the same on every PC) and `menu_key=<beside one that is
+not ours>`.
+
 ## Not covered
 
 The owner's monitor that takes the notification up after its ready event (it shows the caption over noise), a joiner

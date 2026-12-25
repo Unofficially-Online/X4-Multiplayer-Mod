@@ -7,14 +7,34 @@ static const struct {
 } luaopen_methods[] = {
 #include "luaopen_methods.inc" /* build_native_gate.py recounts gate.c's METHOD rows */
 };
+/* What luaopen_x4lan_gate binds itself after the shared list, in its order; the last row only ends the table. */
+#ifdef X4MP_RUST_GATE
+extern int x4gate_lua_steam_rich_presence(lua_State *L);
+extern int x4gate_lua_steam_rich_presence_clear(lua_State *L);
+#endif
+#ifdef X4_RUST_BRIDGE
+extern int x4gate_lua_split_attention_state(lua_State *L);
+extern int x4step_lua_step_driver(lua_State *L);
+extern int x4station_lua_host_switch(lua_State *L);
+#endif
+static const struct {
+    const char *name;
+    lua_CFunction callback;
+} luaopen_own[] = {
+#ifdef X4MP_RUST_GATE
+        {"steam_rich_presence", x4gate_lua_steam_rich_presence},
+        {"steam_rich_presence_clear", x4gate_lua_steam_rich_presence_clear},
+#endif
+#ifdef X4_RUST_BRIDGE
+        {"split_attention_state", x4gate_lua_split_attention_state},
+        {"step_driver", x4step_lua_step_driver},
+        {"host_switch", x4station_lua_host_switch},
+#endif
+        {NULL, NULL}};
 enum {
     LUAOPEN_METHODS = sizeof(luaopen_methods) / sizeof(luaopen_methods[0]),
-    LUAOPEN_SHARED_CALLS = 1 + 2 * LUAOPEN_METHODS,
-#ifdef X4MP_RUST_UI_REPLAY
-    LUAOPEN_CALLS = LUAOPEN_SHARED_CALLS + 2
-#else
-    LUAOPEN_CALLS = LUAOPEN_SHARED_CALLS
-#endif
+    LUAOPEN_OWN = sizeof(luaopen_own) / sizeof(luaopen_own[0]) - 1,
+    LUAOPEN_CALLS = 1 + 2 * (LUAOPEN_METHODS + LUAOPEN_OWN)
 };
 
 static void test_luaopen_method(const lua_State *L, size_t i, const char *name, lua_CFunction callback) {
@@ -36,11 +56,9 @@ static void test_luaopen_trace(const lua_State *L) {
     for (size_t i = 0; i < LUAOPEN_METHODS; ++i) {
         test_luaopen_method(L, i, luaopen_methods[i].name, luaopen_methods[i].callback);
     }
-#ifdef X4MP_RUST_UI_REPLAY
-    /* UI replay appends its private driver after the last shared METHOD in either gate build. */
-    extern int x4step_lua_step_driver(lua_State * L);
-    test_luaopen_method(L, LUAOPEN_METHODS, "step_driver", x4step_lua_step_driver);
-#endif
+    for (size_t i = 0; i < LUAOPEN_OWN; ++i) {
+        test_luaopen_method(L, LUAOPEN_METHODS + i, luaopen_own[i].name, luaopen_own[i].callback);
+    }
 }
 
 /* The gate binds ten exports in this order; the first eight are required: the first missing one ends the
@@ -111,6 +129,61 @@ static void test_gate_dll_main(void) {
     HINSTANCE instance = GetModuleHandleW(NULL);
     assert(DllMain(instance, DLL_PROCESS_ATTACH, NULL) == TRUE);
     assert(DllMain(instance, DLL_PROCESS_ATTACH, &length) == TRUE);
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PIPE_EVENTS", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_PIPE_EVENTS", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PIPE_CHECKS", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_PIPE_CHECKS", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_FIGHT_GUNS", value, sizeof(value)) && !strcmp(value, "6"));
+        SetEnvironmentVariableA("X4MP_FIGHT_GUNS", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PIPE_FAR", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_PIPE_FAR", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PIPE_FAR_PARTS", value, sizeof(value)) && !strcmp(value, "6"));
+        SetEnvironmentVariableA("X4MP_PIPE_FAR_PARTS", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_FIGHT_MOVE", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_FIGHT_MOVE", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PIPE_HUD", value, sizeof(value)) && !strcmp(value, "4"));
+        SetEnvironmentVariableA("X4MP_PIPE_HUD", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PIPE_ANIM", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_PIPE_ANIM", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_WAKE_SPOT", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_WAKE_SPOT", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_UNDOCK_LAST", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_UNDOCK_LAST", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_PICTURE_STILL", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_PICTURE_STILL", NULL);
+    }
     assert(DllMain(instance, DLL_THREAD_ATTACH, NULL) == TRUE);
     assert(DllMain(instance, DLL_THREAD_DETACH, NULL) == TRUE);
     assert(DllMain(instance, DLL_PROCESS_DETACH, NULL) == TRUE);

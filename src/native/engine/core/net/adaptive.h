@@ -35,6 +35,8 @@
 /* Wire: NGSTATE|5|<token>|<slot>|<tick>|<game>|<real>|<digest>|<clients>|<epoch>|<blob>
  *   NGGO|5|<token>|<slot>|<T>|<source or ->|<epoch>|<start>:<lag>:<pilot>|<mask>[~E.N.H]|<blob 1>|...
  *   NGPING|5|<token>|<slot>|<nonce>  ->  NGPONG|5|<token>|<slot>|<nonce>|<held_us>
+ *   NGPART|5|<token>|<slot>|<T>|<part>|<parts>|<bytes>|<crc32>|<text>: a permit too large for one packet,
+ *   cut every ADAPT_PART_TEXT bytes, to a client that sent NGPARTON|5|<token>|<slot>|1
  *   NGSTOP|5, NGDROP|5, NGFWDON|5, NGFWDW|5, NGFWD|5|<token>|<to>|<from>|<tick>|<blob> */
 
 /* ---- State ---- */
@@ -69,6 +71,10 @@ static uint64_t adapt_conf[LOOKAHEAD_RING]; /* tick+1 of a confirmed tick (its p
 static uint64_t adapt_final; /* F */
 static uint64_t adapt_fwd_runs, adapt_fwd_checked, adapt_fwd_received, adapt_fwd_dupes, adapt_fwd_stale,
         adapt_fwd_hellos;
+static adapt_parts_row adapt_parts[ADAPT_PARTS_RING];
+static uint64_t adapt_parts_hellos, adapt_parts_received, adapt_parts_joined;
+/* A lost permit: reports sent again while this client ran on, and how often a tick waited for the report ring. */
+static uint64_t adapt_lost_asked, adapt_ring_waits;
 static uint64_t adapt_pings, adapt_gaps, adapt_idle, adapt_resends, adapt_stale, adapt_duplicates,
         adapt_ahead_max;
 static const char *adapt_why = "none";
@@ -95,6 +101,9 @@ static void adapt_reset(void) {
     adapt_fwd_top = GATE_LOOKAHEAD_MAX;
     adapt_fwd_runs = adapt_fwd_checked = adapt_fwd_received = adapt_fwd_dupes = adapt_fwd_stale =
             adapt_fwd_hellos = 0;
+    memset(adapt_parts, 0, sizeof(adapt_parts));
+    adapt_parts_hellos = adapt_parts_received = adapt_parts_joined = 0;
+    adapt_lost_asked = adapt_ring_waits = 0;
 }
 
 /* ---- Forwarding ---- */
@@ -108,17 +117,52 @@ static void adapt_confirm(uint64_t tick) {
         ++adapt_final;
     }
 }
+/* The window k of the newest change: the longer lag of the last two entries, less one (0 before the plan). */
+static unsigned adapt_newest_k(void) {
+    if (!adapt_epoch) {
+        return 0;
+    }
+    unsigned lag = adapt_e(adapt_epoch - 1)->lag;
+    if (adapt_epoch > 1 && adapt_e(adapt_epoch - 2)->lag > lag) {
+        lag = adapt_e(adapt_epoch - 2)->lag;
+    }
+    return lag - 1;
+}
 /* m: how far past F a tick may run on copies (the relay takes reports that far past its newest permit). */
 static uint64_t adapt_fwd_window(void) {
     if (!adapt_forward || !adapt_epoch || (adapt_epoch != 1 && !adapt_follows)) {
         return 0;
     }
-    unsigned k =
-            adapt_e(adapt_epoch - 1)->lag - 1; /* the rings hold k+1+m reports: the longer lag of a change */
-    if (adapt_epoch > 1 && adapt_e(adapt_epoch - 2)->lag - 1 > k) {
-        k = adapt_e(adapt_epoch - 2)->lag - 1;
-    }
+    const unsigned k = adapt_newest_k(); /* the rings hold k+1+m reports */
     return k < adapt_fwd_top ? adapt_fwd_top - k : 0;
+}
+/* The proposal tick whose report brings the permit of a tick run on copies (a gap's: the one before its cursor). */
+static uint64_t adapt_brought_by(const adapt_run *ran) {
+    return ran->gap ? ran->source - 1 : ran->source;
+}
+static int adapt_quiet(uint64_t c);
+/* Forwarding: the oldest report still needed. It brings the permit of F+1 (again, when that one was lost), and this
+ * client checks it against that report. The quiet ticks before it free no permit, so none tells that the relay has
+ * their reports, and it takes no later one without them. An F+1 that has not run: any delay reaches back kmax at most
+ * (the newest two entries say less: a third may be known while steps of the first delay still wait). */
+static uint64_t adapt_oldest_needed(void) {
+    const adapt_run *ran = &adapt_runs[(adapt_final + 1) % LOOKAHEAD_RING];
+    if (!ran->used || ran->tick != adapt_final + 1) {
+        return adapt_final > adapt_kmax ? adapt_final - adapt_kmax : 0;
+    }
+    uint64_t t = adapt_brought_by(ran);
+    while (t && adapt_quiet(t - 1)) {
+        --t;
+    }
+    return t;
+}
+/* Whether tick, once run, leaves that report in the ring: a tick further on waits, its own permit held or not. */
+static int adapt_in_ring(uint64_t tick) {
+    if (!adapt_forward || !adapt_epoch || tick < adapt_oldest_needed() + LOOKAHEAD_RING) {
+        return 1;
+    }
+    ++adapt_ring_waits;
+    return 0;
 }
 static unsigned adapt_lag(uint64_t c);
 /* Whether tick want can run on copies now (1; 2: a gap of the schedule, no inputs); out (when given): its
@@ -243,6 +287,18 @@ static void adapt_fwd_hello(void) {
                  GATE_FORWARD_MAX); /* the widest window this client can run */
     if (n > 0 && (size_t)n < sizeof(hello)) {
         gate_wire_send(hello, (size_t)n);
+    }
+}
+
+/* NGPARTON|5|<token>|<slot>|1: the relay may send this client a large permit in parts. With the first report
+ * and with every resend: a path that loses a large permit makes this client send its report again, and this
+ * comes along. */
+static void adapt_parts_hello(void) {
+    char hello[96];
+    int n = snprintf(hello, sizeof(hello), "NGPARTON|5|%s|%u|1", secret, stats.slot);
+    if (n > 0 && (size_t)n < sizeof(hello)) {
+        gate_wire_send(hello, (size_t)n);
+        ++adapt_parts_hellos;
     }
 }
 
@@ -622,6 +678,9 @@ static unsigned adapt_permit_receive(const char *reply, size_t length, uint64_t 
  * reason + 1. */
 static unsigned adapt_take(uint64_t tick) {
     adapt_permit *p = &adapt_permits[tick % LOOKAHEAD_RING];
+    if (!adapt_in_ring(tick)) {
+        return 0;
+    }
     if ((!p->used || p->tick != tick) &&
         adapt_fwd_ready(tick, NULL)) { /* no permit yet: the forwarded copies */
         adapt_run *r = &adapt_runs[tick % LOOKAHEAD_RING];
@@ -635,7 +694,6 @@ static unsigned adapt_take(uint64_t tick) {
             memcpy(blob_inputs[i], r->blobs[i], strlen(r->blobs[i]) + 1);
         }
         if (r->gap) {
-            r->source = 0;
             adapt_source_set = 0;
             ++adapt_gaps;
             ++adapt_fwd_runs;
@@ -701,6 +759,81 @@ static int adapt_matches(const char *reply, size_t length, const char *kind, uin
     digits = lookahead_decimal(reply + n, length - (size_t)n, value);
     return digits && (size_t)n + digits == length;
 }
+/* The CRC-32 of zlib. */
+static unsigned adapt_crc32(const char *text, size_t n) {
+    unsigned crc = 0xFFFFFFFFu;
+    for (size_t i = 0; i < n; i++) {
+        crc ^= (unsigned char)text[i];
+        for (unsigned bit = 0; bit < 8; bit++) {
+            crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+        }
+    }
+    return ~crc;
+}
+/* One NGPART datagram: kept by tick; with the last missing one the joined text is read like a permit that came
+ * whole, so parts never decide which inputs a tick gets. Malformed: ignored. A lost one comes again with the
+ * report's resend. */
+static unsigned adapt_parts_receive(const char *reply, size_t length) {
+    char head[64], whole[ADAPT_PARTS_MAX * ADAPT_PART_TEXT + 1];
+    uint64_t v[4]; /* tick, part, parts, bytes */
+    unsigned check = 0;
+    int h = snprintf(head, sizeof(head), "NGPART|5|%s|%u|", secret, stats.slot);
+    if (h <= 0 || (size_t)h >= sizeof(head) || length <= (size_t)h || memcmp(reply, head, (size_t)h)) {
+        return 0;
+    }
+    size_t at = (size_t)h;
+    for (unsigned i = 0; i < 4; i++) {
+        size_t n = lookahead_decimal(reply + at, length - at, &v[i]);
+        if (!n || at + n >= length || reply[at + n] != '|') {
+            return 0;
+        }
+        at += n + 1;
+    }
+    if (length - at < 9 || reply[at + 8] != '|') {
+        return 0;
+    }
+    for (unsigned i = 0; i < 8; i++) {
+        const char c = reply[at + i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) {
+            return 0;
+        }
+        check = check << 4 | (unsigned)(c <= '9' ? c - '0' : c - 'a' + 10);
+    }
+    at += 9;
+    if (!v[0] || !v[3] || v[3] > ADAPT_PARTS_MAX * ADAPT_PART_TEXT ||
+        v[2] != (v[3] + ADAPT_PART_TEXT - 1) / ADAPT_PART_TEXT || v[1] >= v[2]) {
+        return 0;
+    }
+    const size_t total = (size_t)v[3], from = (size_t)v[1] * ADAPT_PART_TEXT;
+    const size_t size = total - from < ADAPT_PART_TEXT ? total - from : ADAPT_PART_TEXT;
+    if (length - at != size) {
+        return 0;
+    }
+    ++adapt_parts_received;
+    adapt_parts_row *row = &adapt_parts[v[0] % ADAPT_PARTS_RING];
+    if (v[0] < row->tick) {
+        return 0;
+    }
+    if (row->tick != v[0] || row->total != total || row->check != check) {
+        row->tick = v[0];
+        row->total = (unsigned)total;
+        row->check = check;
+        row->have = 0;
+    }
+    memcpy(row->text + from, reply + at, size);
+    row->have |= 1u << v[1];
+    if (row->have != (1u << v[2]) - 1) {
+        return 0;
+    }
+    memcpy(whole, row->text, total);
+    whole[total] = 0;
+    memset(row, 0, sizeof(*row));
+    if (adapt_crc32(whole, total) != check) {
+        return 0;
+    }
+    ++adapt_parts_joined;
+    return adapt_permit_receive(whole, total, stats.completed);
+}
 /* One datagram read held_us after it may have arrived: 0 to go on, otherwise the stop reason. */
 static unsigned adapt_datagram(char *reply, int count, uint64_t held_us) {
     uint64_t value = 0;
@@ -719,6 +852,9 @@ static unsigned adapt_datagram(char *reply, int count, uint64_t held_us) {
     }
     if (!strncmp(reply, "NGFWD|5|", 8)) {
         return adapt_fwd_receive(reply, (size_t)count);
+    }
+    if (!strncmp(reply, "NGPART|5|", 9)) {
+        return adapt_parts_receive(reply, (size_t)count); /* a permit too large for one packet */
     }
     if (adapt_matches(reply, (size_t)count, "NGFWDW",
                       &value)) { /* the relay's grant: wider only, within this client's rings */
@@ -748,26 +884,41 @@ static unsigned adapt_datagram(char *reply, int count, uint64_t held_us) {
  * errors before stopping with 8; fatal errors stop immediately and record the diagnostic label and code. */
 static const char *adapt_recv_error_label(int error) {
     switch (error) {
-    case WSAEMSGSIZE: return "socket_msgsize";
-    case WSAENETDOWN: return "socket_netdown";
-    case WSAENETUNREACH: return "socket_netunreach";
-    case WSAENETRESET: return "socket_netreset";
-    case WSAECONNABORTED: return "socket_connaborted";
-    case WSAECONNRESET: return "socket_connreset";
-    case WSAENOBUFS: return "socket_nobufs";
-    case WSAECONNREFUSED: return "socket_connrefused";
-    case WSAEHOSTUNREACH: return "socket_hostunreach";
-    case WSAENOTSOCK: return "socket_notsock";
-    case 0: return "socket_zero";
-    default: return "socket";
+        case WSA_IO_PENDING:
+            return "socket_iopending";
+        case WSAEMSGSIZE:
+            return "socket_msgsize";
+        case WSAENETDOWN:
+            return "socket_netdown";
+        case WSAENETUNREACH:
+            return "socket_netunreach";
+        case WSAENETRESET:
+            return "socket_netreset";
+        case WSAECONNABORTED:
+            return "socket_connaborted";
+        case WSAECONNRESET:
+            return "socket_connreset";
+        case WSAENOBUFS:
+            return "socket_nobufs";
+        case WSAECONNREFUSED:
+            return "socket_connrefused";
+        case WSAEHOSTUNREACH:
+            return "socket_hostunreach";
+        case WSAENOTSOCK:
+            return "socket_notsock";
+        case 0:
+            return "socket_zero";
+        default:
+            return "socket";
     }
 }
 static unsigned adapt_recv_error_stop(int error) {
     if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR) {
         return 0u;
     }
-    if (error == WSAEMSGSIZE || error == WSAENETDOWN || error == WSAENETUNREACH || error == WSAENETRESET ||
-        error == WSAECONNABORTED || error == WSAECONNRESET || error == WSAENOBUFS ||
+    /* WSA_IO_PENDING: a recv whose time limit ran out in the moment something arrived (x4/src/net.rs). */
+    if (error == WSA_IO_PENDING || error == WSAEMSGSIZE || error == WSAENETDOWN || error == WSAENETUNREACH ||
+        error == WSAENETRESET || error == WSAECONNABORTED || error == WSAECONNRESET || error == WSAENOBUFS ||
         error == WSAECONNREFUSED || error == WSAEHOSTUNREACH) {
         if (++adapt_recv_err_streak < 64u) {
             return 0u;
@@ -776,6 +927,35 @@ static unsigned adapt_recv_error_stop(int error) {
     adapt_recv_err = error;
     adapt_why = adapt_recv_error_label(error);
     return 8u;
+}
+/* Forwarding: a tick run on copies whose permit is missing while a later tick's came: that datagram was lost (or
+ * overtaken). The one report that brings it again goes out at once, not first when this client has to wait. */
+static void adapt_ask_lost(ULONGLONG now) {
+    uint64_t newest = 0; /* the newest confirmed tick, plus 1 */
+    int sent = 0;
+    for (unsigned i = 0; i < LOOKAHEAD_RING; i++) {
+        if (adapt_conf[i] > newest) {
+            newest = adapt_conf[i];
+        }
+    }
+    if (newest <= adapt_final + 1) {
+        return;
+    }
+    for (unsigned i = 0; i < LOOKAHEAD_RING; i++) {
+        const adapt_run *ran = &adapt_runs[i];
+        const uint64_t source = adapt_brought_by(ran);
+        lookahead_report *r = &lookahead_reports[source % LOOKAHEAD_RING];
+        if (!ran->used || ran->tick + 1 >= newest || !r->used || r->tick != source ||
+            now - r->sent < LOOKAHEAD_RESEND_MS) {
+            continue;
+        }
+        lookahead_send(r, now);
+        ++adapt_lost_asked;
+        sent = 1;
+    }
+    if (sent) {
+        adapt_parts_hello();
+    }
 }
 /* Every datagram already queued, without blocking; a ping's hold is the time since the queue was empty. */
 static unsigned adapt_drain(char *reply, size_t capacity) {
@@ -788,6 +968,7 @@ static unsigned adapt_drain(char *reply, size_t capacity) {
         QueryPerformanceCounter(&now);
         if (!queued) {
             adapt_empty = now;
+            adapt_ask_lost(GetTickCount64());
             return 0;
         }
         int count = recv(connection, reply, (int)capacity - 1, 0);
@@ -803,38 +984,44 @@ static unsigned adapt_drain(char *reply, size_t capacity) {
     return 0;
 }
 static void adapt_resend(uint64_t completed, ULONGLONG now) {
-    /* Every report whose permit has not come. Forwarding: from F-k on (the permit of F+1 waits for that
-     * report), up to the whole window back; without it the window's kmax. */
-    const unsigned span = adapt_fwd_window() ? adapt_fwd_top : adapt_kmax,
-                   k = adapt_epoch ? (adapt_epoch > 1 && adapt_e(adapt_epoch - 2)->lag >
-                                                                 adapt_e(adapt_epoch - 1)->lag
-                                              ? adapt_e(adapt_epoch - 2)->lag
-                                              : adapt_e(adapt_epoch - 1)->lag) -
-                                             1
-                                   : 0;
-    uint64_t t = completed > span ? completed - span : 0;
-    if (adapt_fwd_window() && adapt_final > k && t < adapt_final - k) {
-        t = adapt_final - k;
+    /* Every report whose permit has not come. Forwarding: from the one the permit of F+1 waits for, however far
+     * back that is; without it the window's kmax. */
+    uint64_t t = completed > adapt_kmax ? completed - adapt_kmax : 0;
+    if (adapt_forward && adapt_epoch) {
+        t = adapt_oldest_needed();
     }
+    int sent = 0;
     for (; t <= completed; t++) {
         lookahead_report *r = &lookahead_reports[t % LOOKAHEAD_RING];
         if (r->used && r->tick == t && now - r->sent >= LOOKAHEAD_RESEND_MS) {
             lookahead_send(r, now);
             ++adapt_resends;
+            sent = 1;
             if (!t) {
                 adapt_fwd_hello();
             }
         }
+    }
+    if (sent) {
+        adapt_parts_hello();
     }
 }
 /* Only the first permit waits for the slowest loader. */
 static uint64_t adapt_wait_limit(uint64_t want) {
     return want <= 1 && first_wait_ms > timeout_ms ? first_wait_ms : timeout_ms;
 }
+/* Longest the first permit's wait goes on without a ping of the relay (the probe's MP_RELAY_SILENT_S): a relay that
+ * lives pings every waiting player, so a silent one is gone (its host left while the others loaded). */
+#define ADAPT_FIRST_SILENT_MS 60000u
+static int adapt_relay_gone(uint64_t want, uint64_t silent_ms) {
+    return want <= 1 && silent_ms > (timeout_ms < ADAPT_FIRST_SILENT_MS ? timeout_ms : ADAPT_FIRST_SILENT_MS);
+}
 /* 0: the permit for completed+1 is taken; otherwise the stop reason. */
 static unsigned adapt_wait(char *reply, size_t capacity) {
     uint64_t want = stats.completed + 1;
     ULONGLONG start = GetTickCount64();
+    ULONGLONG heard = start; /* when the newest ping was answered */
+    uint64_t pings = adapt_pings;
     int blocked = 0;
     for (;;) {
         ULONGLONG now = GetTickCount64();
@@ -865,6 +1052,14 @@ static unsigned adapt_wait(char *reply, size_t capacity) {
         if (now - start > adapt_wait_limit(want)) {
             return 7;
         }
+        if (adapt_pings != pings) {
+            pings = adapt_pings;
+            heard = now;
+        }
+        if (adapt_relay_gone(want, now - heard)) {
+            adapt_why = "relay_silent";
+            return 7;
+        }
         adapt_resend(stats.completed, now);
         blocked = 1;
         /* The queue was just found empty: what this receive returns arrived while it blocked (held 0). */
@@ -891,10 +1086,10 @@ static unsigned adapt_wait(char *reply, size_t capacity) {
 
 /* ---- Frame ---- */
 
-/* Whether the permit for tick is held (the render-only frames' plan, presentation/render/render_frames.h). */
+/* Whether tick can be taken now (the render-only frames' plan, presentation/render/render_frames.h). */
 static int adapt_held(uint64_t tick) {
     const adapt_permit *p = &adapt_permits[tick % LOOKAHEAD_RING];
-    return (p->used && p->tick == tick) || adapt_fwd_ready(tick, NULL);
+    return ((p->used && p->tick == tick) || adapt_fwd_ready(tick, NULL)) && adapt_in_ring(tick);
 }
 /* A proposal at a quiet tick stops the session before it is sealed (192); 0 otherwise. */
 static unsigned adapt_quiet_check(void) {
@@ -918,6 +1113,9 @@ static unsigned adapt_frame(const char *packet, size_t length, char *reply, size
     lookahead_send_new(stats.completed, GetTickCount64());
     if (!stats.completed) {
         adapt_fwd_hello();
+    }
+    if (!adapt_parts_hellos) {
+        adapt_parts_hello(); /* with this client's first report, a joiner's too */
     }
     return adapt_wait(reply, capacity);
 }
@@ -977,9 +1175,9 @@ static __attribute__((unused)) int adapt_join_snapshot(uint64_t *entry_start, ui
 }
 /* Hot-join admission (X4MJ JOIN_SEC_ADAPT): restore the session's live protocol-5 schedule at tick base_tick
  * so the joiner replays ticks T+1..L under the exact same adaptive transitions. 1 accepted, 0 refused. */
-static __attribute__((unused)) int adapt_join_adopt(uint64_t base_tick, uint64_t entry_start,
-                                                    uint64_t cursor, unsigned epoch, unsigned lag,
-                                                    unsigned pilot, unsigned mask, unsigned follows) {
+static __attribute__((unused)) int adapt_join_adopt(uint64_t base_tick, uint64_t entry_start, uint64_t cursor,
+                                                    unsigned epoch, unsigned lag, unsigned pilot,
+                                                    unsigned mask, unsigned follows) {
     if (!wire_adaptive || !epoch || epoch > ADAPT_EPOCH_MAX || lag < 1 || lag > adapt_kmax + 1 ||
         pilot < adapt_pilot_min(lag) || pilot > ADAPT_PILOT_MAX || follows > 1u) {
         adapt_why = "join_adapt";
@@ -995,7 +1193,8 @@ static __attribute__((unused)) int adapt_join_adopt(uint64_t base_tick, uint64_t
     *adapt_e(epoch - 1) = e;
     adapt_epoch = epoch;
     adapt_cursor = cursor;
-    adapt_mask = stats.slot >= 1 && stats.slot <= GATE_CLIENTS_MAX ? (mask & ~(1u << (stats.slot - 1))) : mask;
+    adapt_mask =
+            stats.slot >= 1 && stats.slot <= GATE_CLIENTS_MAX ? (mask & ~(1u << (stats.slot - 1))) : mask;
     adapt_follows = follows ? 1 : 0;
     if (adapt_follows) {
 #ifdef ADAPT_WITH_PILOT
@@ -1013,7 +1212,7 @@ static int adapt_status(char *out, size_t capacity) {
             out, capacity,
             "adaptive kmax=%u epoch=%u k=%d lag=%u pilot=%u start=%llu cursor=%llu mask=%02x gaps=%llu pings=%llu ready=%llu "
             "ahead_max=%llu idle=%llu resends=%llu stale=%llu duplicates=%llu forward=%d window=%u final=%llu fwd_runs=%llu fwd_checked=%llu "
-            "fwd_received=%llu fwd_dupes=%llu fwd_stale=%llu why=%s replay=%d/%llu",
+            "fwd_received=%llu fwd_dupes=%llu fwd_stale=%llu why=%s replay=%d/%llu parts=%llu/%llu lost=%llu/%llu",
             adapt_kmax, adapt_epoch, e ? (int)e->lag - 1 : -1, e ? e->lag : 0u, e ? e->pilot : 0u,
             (unsigned long long)(e ? e->start : 0), (unsigned long long)adapt_cursor, adapt_mask,
             (unsigned long long)adapt_gaps, (unsigned long long)adapt_pings, (unsigned long long)adapt_ready,
@@ -1023,7 +1222,9 @@ static int adapt_status(char *out, size_t capacity) {
             (unsigned long long)adapt_final, (unsigned long long)adapt_fwd_runs,
             (unsigned long long)adapt_fwd_checked, (unsigned long long)adapt_fwd_received,
             (unsigned long long)adapt_fwd_dupes, (unsigned long long)adapt_fwd_stale, adapt_why, adapt_replay,
-            (unsigned long long)adapt_replay_own);
+            (unsigned long long)adapt_replay_own, (unsigned long long)adapt_parts_received,
+            (unsigned long long)adapt_parts_joined, (unsigned long long)adapt_lost_asked,
+            (unsigned long long)adapt_ring_waits);
     if (n > 0 && (size_t)n < capacity && adapt_recv_err >= 0) {
         n += snprintf(out + n, capacity - (size_t)n, " recv_err=%d", adapt_recv_err);
     }

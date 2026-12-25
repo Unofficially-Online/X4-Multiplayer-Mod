@@ -31,6 +31,7 @@ use x4::data::{camera, camera_movement_controller as link_class, universe};
 use x4::facts::Function;
 use x4::hook::Code;
 use x4::patch::{self, CodePage};
+use x4::thread::{self, CONTROL};
 use x4::{Address, Cell, Row, image, mem, os, pin_ok};
 
 /// `camera.has_animation_controller` (`0x70eaa0`): `(player) -> bool`.
@@ -59,27 +60,39 @@ const ALL_MASK: u32 = (1u32 << SITES) - 1;
 const STRIDE: u32 = 64;
 /// Offset from wrapper jump to trampoline inside each slot.
 const BACK: u32 = 16;
+/// Tries to stop the other threads with none of them inside a head we replace, 1 ms apart.
+const SWITCH_ATTEMPTS: u32 = 50;
 /// Loop guard matching `head_own` / `pilot_walk_camera` (`64` links).
 const MAX_LINKS: usize = 64;
 
 /// Site indices.
+/// `HasAnimationController`.
 const IDX_HAS_ANIM: usize = 0;
+/// `GetOffset`.
 const IDX_GET_OFFSET: usize = 1;
+/// `UnlinkController`.
 const IDX_UNLINK: usize = 2;
+/// `Render`.
 const IDX_RENDER: usize = 3;
 
 /// Expected non-RIP-relative prologue bytes (identical on X4 9.00 `611726` and `634655`).
 const HEAD_HAS_ANIM: &[u8] = &[0x40, 0x53, 0x48, 0x83, 0xec, 0x20]; // push rbx; sub rsp, 0x20
+/// The same of `GetOffset`.
 const HEAD_GET_OFFSET: &[u8] = &[0x48, 0x8b, 0xc4, 0x48, 0x89, 0x68, 0x18]; // mov rax, rsp; mov [rax+0x18], rbp
+/// The same of `UnlinkController`.
 const HEAD_UNLINK: &[u8] = &[0x40, 0x53, 0x48, 0x83, 0xec, 0x20]; // push rbx; sub rsp, 0x20
+/// The same of `Render`.
 const HEAD_RENDER: &[u8] = &[0x48, 0x89, 0x5c, 0x24, 0x20]; // mov [rsp+0x20], rbx
 
 /// Static descriptor for one hooked X4 function entry.
 struct Spec {
+    /// The function.
     func: &'static Function,
+    /// The bytes it must begin with.
     expected_head: &'static [u8],
 }
 
+/// The hooked functions, in the order of the site indices.
 const SPECS: [Spec; SITES] = [
     Spec {
         func: &camera::proposed::function::HAS_ANIMATION_CONTROLLER,
@@ -110,27 +123,46 @@ pub(crate) enum User {
 /// Live and saved bytes of one hooked site.
 #[derive(Clone, Copy)]
 struct Site {
+    /// Where it is, from the start of the image.
     rva: u32,
+    /// Where it is in this process.
     at: Address,
+    /// Bytes replaced.
     len: usize,
+    /// X4's bytes.
     original: Head,
+    /// Ours.
     jump: Head,
 }
 
 /// Prepared immutable near page, site table, and verified `detach_free` entry.
 #[derive(Clone, Copy)]
 struct Hooks {
+    /// The page with the wrappers.
     page: Page,
+    /// The sites, checked.
     sites: [Site; SITES],
+    /// X4's function that takes a controller off.
     detach: DetachFn,
 }
 
 /// Prepared once; the page is never rewritten once any call can reach it.
 static HOOKS: Cell<Option<Hooks>> = Cell::new(None);
+/// Published with `Release` immediately after `HOOKS.set(Some(_))` and BEFORE any `swap_block`, so
+/// `restore_in_copy` / `unmask_bytes` / `unpatch_copy` never see an unmasked jump mid-install.
+static PREPARED: AtomicBool = AtomicBool::new(false);
 /// Bitmask of currently installed sites (`0` or `ALL_MASK`).
 static INSTALLED: AtomicU32 = AtomicU32::new(0);
 /// Install attempted once per session (frame thread).
 static TRIED: AtomicBool = AtomicBool::new(false);
+/// Why the one attempt was refused (`cg_why`): 0 it was not, else one of the `REFUSED_*`.
+static REFUSED: AtomicU32 = AtomicU32::new(0);
+/// A pin, a prologue or the near page.
+const REFUSED_PREPARE: u32 = 1;
+/// The other threads could not be stopped, or one stood inside a head at every try.
+const REFUSED_FREEZE: u32 = 2;
+/// A jump did not go in, or was not there afterwards.
+const REFUSED_JUMPS: u32 = 3;
 /// Open user bitmask; non-zero while a concurrent presentation helper may run.
 static OPEN: AtomicU32 = AtomicU32::new(0);
 /// Every user bit ever opened.
@@ -184,7 +216,7 @@ fn prepare() -> Option<Hooks> {
         }
         let bytes = at.read::<[u8; 8]>()?;
         let len = spec.expected_head.len();
-        if len < 5 || len > 8 || &bytes[..len] != spec.expected_head {
+        if !(5..=8).contains(&len) || &bytes[..len] != spec.expected_head {
             return None;
         }
         originals[i][..len].copy_from_slice(&bytes[..len]);
@@ -234,9 +266,39 @@ fn exchange(site: Site, bit: u32, install: bool) -> bool {
     true
 }
 
+/// Whether `site` holds our jump NOW, by the raw bytes. Never by `Address::read`: that is the gate's `read_local`,
+/// whose view (`fp_patch_view`, which asks `unpatch_copy` below) answers X4's own bytes where our jump is, so the
+/// guard took its own jumps for missing. The site lies in X4's code, readable for the whole process.
+fn holds_jump(site: &Site) -> bool {
+    site.at.load_plain::<Head>()[..site.len] == site.jump[..site.len]
+}
+
 /// Restore every installed site in reverse order.
 fn remove_all(hooks: Hooks) -> bool {
     hooks.sites.iter().enumerate().rev().fold(true, |ok, (i, site)| exchange(*site, 1 << i, false) && ok)
+}
+
+/// `rip` stands behind the first instruction of a head we replace: resumed there after the swap, it would run the
+/// middle of our jump. At the head's first byte it runs the jump, behind the head X4's own code.
+fn inside_head(site: &Site, rip: u64) -> bool {
+    let at = site.at.value() as u64;
+    rip > at && rip < at + site.len as u64
+}
+
+/// Every other thread stopped and none of them inside a head; None after `SWITCH_ATTEMPTS` tries (all resumed).
+fn freeze_clear(hooks: &Hooks) -> Option<patch::Frozen> {
+    for _ in 0..SWITCH_ATTEMPTS {
+        let frozen = patch::freeze()?;
+        let clear = frozen.threads().all(|(t, _)| {
+            t.context(CONTROL).is_some_and(|c| !hooks.sites.iter().any(|site| inside_head(site, c.rip())))
+        });
+        if clear {
+            return Some(frozen);
+        }
+        frozen.thaw();
+        thread::sleep(1);
+    }
+    None
 }
 
 /// Frame thread, before a concurrent presentation job launches: install once, failing closed on any mismatch.
@@ -248,22 +310,68 @@ pub(crate) fn ensure() -> bool {
         return false;
     }
     let Some(hooks) = prepare() else {
+        REFUSED.store(REFUSED_PREPARE, Relaxed);
         return false;
     };
     HOOKS.set(Some(hooks));
-    let Some(frozen) = patch::freeze() else {
+    PREPARED.store(true, Release);
+    let Some(frozen) = freeze_clear(&hooks) else {
+        REFUSED.store(REFUSED_FREEZE, Relaxed);
         return false;
     };
     let ok = hooks.sites.iter().enumerate().all(|(i, site)| exchange(*site, 1 << i, true))
-        && hooks
-            .sites
-            .iter()
-            .all(|site| site.at.read::<[u8; 8]>().is_some_and(|b| b[..site.len] == site.jump[..site.len]));
+        && hooks.sites.iter().all(holds_jump);
     if !ok {
+        REFUSED.store(REFUSED_JUMPS, Relaxed);
         remove_all(hooks);
     }
     frozen.thaw();
     ok
+}
+
+/// The image test (`test_shared_image.h`, a private copy of X4's image): the guard goes in, every pin of the four
+/// functions and of `detach` still reads as X4's while the jumps stand, and X4's bytes come back. 0 when all holds,
+/// else the number of the first thing that did not. Everything is as before the call afterwards.
+pub fn image_test() -> u32 {
+    let ends = || {
+        HOOKS.set(None);
+        PREPARED.store(false, Release);
+        TRIED.store(false, Relaxed);
+        REFUSED.store(0, Relaxed);
+    };
+    if INSTALLED.load(Acquire) != 0 || PREPARED.load(Acquire) || TRIED.load(Relaxed) {
+        return 1;
+    }
+    if !ensure() {
+        let why = 10 + REFUSED.load(Relaxed);
+        ends();
+        return why;
+    }
+    let hooks = HOOKS.get().expect("camera_guard hooks");
+    let mut failed = 0;
+    if !hooks.sites.iter().all(holds_jump) {
+        failed = 2;
+    }
+    for (i, site) in hooks.sites.iter().enumerate() {
+        if !overlaps(site.at, site.len) {
+            failed = 20 + i as u32;
+        }
+        if !pin_ok(SPECS[i].func) {
+            failed = 30 + i as u32;
+        }
+    }
+    if !pin_ok(&link_class::proposed::pin::DETACH) {
+        failed = 3;
+    }
+    if !restore() || installed() {
+        failed = 4;
+    }
+    let back = |site: &Site| site.at.load_plain::<Head>()[..site.len] == site.original[..site.len];
+    if !hooks.sites.iter().all(back) || hooks.sites.iter().any(|site| overlaps(site.at, site.len)) {
+        failed = 5;
+    }
+    ends();
+    failed
 }
 
 /// True when all 4 camera-chain hooks are installed.
@@ -386,15 +494,11 @@ pub(crate) fn unlink_controller_with(camera_at: Address, target: Address, detach
     let unlinked_next = locked(|| {
         let mut slot_ptr = camera_at.offset(camera::MOVEMENT_CONTROLLER);
         for _ in 0..MAX_LINKS {
-            let Some(link) = read_guarded::<Address>(slot_ptr) else {
-                return None;
-            };
+            let link = read_guarded::<Address>(slot_ptr)?;
             if link.is_null() {
                 return None;
             }
-            let Some(next) = read_guarded::<Address>(link.offset(link_class::proposed::NEXT)) else {
-                return None;
-            };
+            let next = read_guarded::<Address>(link.offset(link_class::proposed::NEXT))?;
             if link == target {
                 slot_ptr.store_plain(next);
                 return Some(next);
@@ -487,25 +591,105 @@ extern "C" fn render_hook(camera_at: usize) {
     original(camera_at);
 }
 
+/// Restore any installed `camera_guard` entry jump that falls within `[rva, rva + bytes.len())`
+/// into `bytes` so another module's periodic pin hash (e.g. `region_camera::sites::pins_check`)
+/// sees X4's original prologue bytes rather than our jump. Checks exact `site.jump` bytes against
+/// `PREPARED` so both mid-install/mid-restore windows are handled without masking foreign writes.
+pub(crate) fn restore_in_copy(rva: u32, bytes: &mut [u8]) {
+    if !PREPARED.load(Acquire) {
+        return;
+    }
+    let Some(hooks) = HOOKS.get() else {
+        return;
+    };
+    let len = bytes.len();
+    for site in hooks.sites.iter() {
+        if site.rva < rva {
+            continue;
+        }
+        let off = (site.rva - rva) as usize;
+        if off.saturating_add(site.len) <= len
+            && bytes[off..off + site.len] == site.jump[..site.len]
+        {
+            bytes[off..off + site.len].copy_from_slice(&site.original[..site.len]);
+        }
+    }
+}
+
+/// True when any prepared `camera_guard` entry jump currently in X4's image overlaps `[source, source + bytes)`.
+/// Used by `core::gate::originals_restore` so every `read_local` / `hash_ok` sees X4's original bytes.
+pub fn overlaps(source: Address, bytes: usize) -> bool {
+    if bytes == 0 || !PREPARED.load(Acquire) {
+        return false;
+    }
+    let Some(hooks) = HOOKS.get() else {
+        return false;
+    };
+    let s = source.value();
+    let s_end = s.saturating_add(bytes);
+    for site in hooks.sites.iter() {
+        let p = site.at.value();
+        let p_end = p.saturating_add(site.len);
+        if p < s_end && p_end > s && holds_jump(site) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Undo any live `camera_guard` entry jump inside `copy` (which holds bytes read from `source`).
+/// Only replaces exact matches of our jump bytes so foreign patches remain visible.
+pub fn unpatch_copy(source: Address, copy: &mut [u8]) {
+    if copy.is_empty() || !PREPARED.load(Acquire) {
+        return;
+    }
+    let Some(hooks) = HOOKS.get() else {
+        return;
+    };
+    let s = source.value();
+    let s_end = s.saturating_add(copy.len());
+    for site in hooks.sites.iter() {
+        let p = site.at.value();
+        let p_end = p.saturating_add(site.len);
+        if p >= s_end || p_end <= s {
+            continue;
+        }
+        let lo = p.max(s);
+        let hi = p_end.min(s_end);
+        let copy_off = lo - s;
+        let site_off = lo - p;
+        let n = hi - lo;
+        if copy[copy_off..copy_off + n] == site.jump[site_off..site_off + n] {
+            copy[copy_off..copy_off + n].copy_from_slice(&site.original[site_off..site_off + n]);
+        }
+    }
+}
+
 /// Copy `size` bytes from `rva` in `base` into `out` with any installed `camera_guard` jump restored to X4's
-/// original prologue bytes. Returns `Some(size)` when `rva` is one of our currently-installed sites, else `None`.
+/// original prologue bytes. Returns `Some(size)` when `rva` is one of our prepared sites and holds our jump
+/// (or is currently marked installed), else `None`.
 pub(crate) fn unmask_bytes(base: Address, rva: u32, size: u32, out: &mut [u8]) -> Option<usize> {
-    let mask = INSTALLED.load(Acquire);
-    if mask == 0 || base.value() != image::base() as usize {
+    if !PREPARED.load(Acquire) || base.value() != image::base() as usize {
         return None;
     }
     let hooks = HOOKS.get()?;
     let (idx, site) = hooks.sites.iter().enumerate().find(|(_, s)| s.rva == rva)?;
     let len = size as usize;
-    if mask & (1u32 << idx) == 0 || len < site.len || len > out.len() {
+    if len < site.len || len > out.len() {
         return None;
     }
     let src = image::address(rva);
     if !mem::read_bytes(src.as_c(), &mut out[..len]) {
         return None;
     }
-    out[..site.len].copy_from_slice(&site.original[..site.len]);
-    Some(len)
+    if out[..site.len] == site.jump[..site.len] {
+        out[..site.len].copy_from_slice(&site.original[..site.len]);
+        return Some(len);
+    }
+    if INSTALLED.load(Acquire) & (1u32 << idx) != 0 {
+        return Some(len);
+    }
+    None
 }
 
 /// Unmask our entry jumps for a `Function` pin check (e.g. `render_rng::pins_verify`).
@@ -538,6 +722,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
         return;
     }
     row.u64("cg_hooked", u64::from(installed()));
+    row.u64("cg_why", u64::from(REFUSED.load(Relaxed)));
     row.u64("cg_asks", ASKS.load(Relaxed));
     row.u64("cg_aged", AGED.load(Relaxed));
     row.u64("cg_wait_ns", WAIT_NS.load(Relaxed));
@@ -742,6 +927,10 @@ mod tests {
         STRESS_WALKS.store(0, Release);
 
         let reader = x4::thread::start(0, stress_reader, Address::NULL, 0).expect("spawn reader thread");
+        // A busy PC may give the reader no turn before the rounds are over: they start with its first walk.
+        while STRESS_WALKS.load(Acquire) == 0 {
+            x4::thread::yield_now();
+        }
         let mut node_buf = [0u8; 0xa0];
         for _ in 0..2000 {
             let node_addr = init_controller(&mut node_buf, vt_ptr, Address::NULL, true);
@@ -757,5 +946,69 @@ mod tests {
         reader.close();
         assert_eq!(STRESS_BAD.load(Acquire), 0, "reader saw zeroed vtable (Issue #43 race)");
         assert!(STRESS_WALKS.load(Acquire) > 0);
+    }
+
+    /// `restore_in_copy` and `unpatch_copy` unmask exact jump bytes even while `INSTALLED == 0`
+    /// (mid-install window), leave untouched originals alone, and never mask foreign writes.
+    #[test]
+    fn restore_in_copy_and_unpatch_copy_match_exact_jump_bytes() {
+        TEST_SERIAL.with_exclusive(|| {
+            let saved_hooks = HOOKS.get();
+            let saved_prepared = PREPARED.load(Acquire);
+            let saved_installed = INSTALLED.load(Acquire);
+
+            let orig: Head = [0x48, 0x8b, 0xc4, 0x48, 0x89, 0x68, 0x18, 0x00];
+            let jump: Head = [0xe9, 0x11, 0x22, 0x33, 0x44, 0xcc, 0xcc, 0x00];
+            let mut fake_page_mem = [0u8; 4096];
+            let fake_page = Page::from_c(fake_page_mem.as_mut_ptr()).expect("fake page");
+            let site_at = Address::new(0x14097_a300);
+            let empty_site = Site { rva: 0, at: Address::NULL, len: 0, original: [0; 8], jump: [0; 8] };
+            let mut sites = [empty_site; SITES];
+            sites[IDX_GET_OFFSET] = Site { rva: 0x97_a300, at: site_at, len: 7, original: orig, jump };
+            HOOKS.set(Some(Hooks { page: fake_page, sites, detach: stress_detach }));
+            INSTALLED.store(0, Release);
+            PREPARED.store(true, Release);
+
+            // 1. Mid-install (INSTALLED == 0, PREPARED == true): exact jump bytes are unmasked.
+            let mut buf = [0x90u8; 32];
+            buf[0..7].copy_from_slice(&jump[..7]);
+            restore_in_copy(0x97_a300, &mut buf);
+            assert_eq!(&buf[0..7], &orig[..7]);
+
+            // 2. Foreign bytes at the same RVA are NOT masked.
+            let foreign = [0xe9, 0xaa, 0xbb, 0xcc, 0xdd, 0x90, 0x90];
+            buf[0..7].copy_from_slice(&foreign);
+            restore_in_copy(0x97_a300, &mut buf);
+            assert_eq!(&buf[0..7], &foreign);
+
+            // 3. Partial overlap via `unpatch_copy` restores the overlapping slice of our jump.
+            let mut partial = [0x90u8; 16];
+            partial[4..11].copy_from_slice(&jump[..7]);
+            unpatch_copy(Address::new(site_at.value() - 4), &mut partial);
+            assert_eq!(&partial[4..11], &orig[..7]);
+
+            // 4. Our jump in place is found by the raw bytes (the gate's read shows X4's there); X4's own are not.
+            let mut code = [0x90u8; 32];
+            code[8..16].copy_from_slice(&jump);
+            sites[IDX_GET_OFFSET].at = addr_of_slice(&mut code).offset(8);
+            let at = sites[IDX_GET_OFFSET].at;
+            HOOKS.set(Some(Hooks { page: fake_page, sites, detach: stress_detach }));
+            assert!(holds_jump(&sites[IDX_GET_OFFSET]));
+            assert!(overlaps(at, 1) && overlaps(at.offset(6), 4));
+            assert!(!overlaps(at.offset(7), 4));
+            at.store_plain::<Head>(orig);
+            assert!(!holds_jump(&sites[IDX_GET_OFFSET]) && !overlaps(at, 7));
+
+            // 5. A stopped thread may stand at a head's first byte or behind the head, never in between.
+            let site = sites[IDX_GET_OFFSET];
+            let head = site.at.value() as u64;
+            assert!(!inside_head(&site, head) && !inside_head(&site, head + 7));
+            assert!((1..7).all(|n| inside_head(&site, head + n)));
+
+            // Restore test globals.
+            PREPARED.store(saved_prepared, Release);
+            INSTALLED.store(saved_installed, Release);
+            HOOKS.set(saved_hooks);
+        });
     }
 }

@@ -341,6 +341,7 @@ D.ON={
  {'native_gate_pilot_suppress_local',true,'native_gate_pilot_inputs','local controls parked: input only through the records'},
  {'native_gate_pilot_stock',true,'native_gate_pilot_inputs native_gate_pilot_suppress_local native_gate_pilot_source=wire','every slot flies through X4s own player control path'},
  {'native_gate_pilot_stock_slots','all','native_gate_pilot_stock','every slot is a stock slot'},
+ {'native_gate_pilot_keys_closed','none','native_gate_pilot_stock','keys that stay refused, by X4s action ids in hex with commas (a key without a proof game: 0x133 flares, 0x149 drones, 0x159 satellite, 0x15a beacon, 0x15b probe, 0x15c mine, 0x15d laser tower, 0x15e 0x15f 0x160 the last item again, 0x81 comm, 0x157 0x158 wing, 0x13f guidance)'},
  {'native_gate_pilot_capture_source','@plan_stock','native_gate_pilot_stock','every client captures its own slot (stock)'},
  {'native_gate_pilot_device','@plan_nodevice','native_gate_pilot_stock','stock capture: no device sampler'},
  {'native_gate_pilot_present',true,'native_gate_pilot_stock native_gate_pilot_stock_slots native_gate_render_rng_split','client k presents slot k (camera, HUD, UI)'},
@@ -365,6 +366,7 @@ D.ON={
 {'native_gate_pilot_death_stay',true,'native_gate_pilot_death_suit','a player whose ship is destroyed lives on in its spacesuit where it died, in that sector, as player 1 after X4 ejects it: no new ship at the start of the session (the teleport across the map)'},
  {'native_gate_pilot_scan_own_view',true,'native_gate_pilot_death','every player scans a signal leak through deterministic fixed optics and a fixed 1024x1024 scan viewport instead of this PC camera and local viewport dimensions'},
  {'native_gate_ui_replay','@families','native_gate_pilot_stock_slots=all native_gate_pilot_present native_gate_runtime_ids native_gate_world_identities','stock UI actions as events of the slot: every family'},
+ {'native_gate_pilot_fire_both',true,'native_gate_pilot_fire=record native_gate_ui_replay','both triggers fire as in X4: guns in the active secondary group by the secondary trigger, launchers in either group by theirs, a missile that is not guided without a target'},
  {'native_gate_ui_guard','all','native_gate_ui_replay','every other world-changing stock UI entry refused, with an info line'},
  -- The 0.26.3 playtest (7 Dec): the menus were slow to answer, a ware chosen in a popup showed late. Display only, own clicks.
  {'native_gate_ui_menu_catchup',true,'native_gate_ui_replay','a player sees a menu click at once: the chosen ware of an order shows at the click, and the open map, its ship pages and the dock menu are drawn again the moment that player own call has run (the input delay), not at the next click'},
@@ -605,7 +607,7 @@ D.ON={
  {'native_gate_sync_view',true,'@wire3','the sync view: the session page shows the relay verdict (in sync, out of sync since step N), the digests, the speed, the network and the players, and Ctrl+Shift+S a small box at the top right of the HUD with the same; presentation only (native_gate_syncview.lua)'},
  {'native_gate_save_level',1,'','periodic, milestone and player saves compressed by X4 at deflate level 1 for that save (X4 compresses on one thread the step waits for: 45% of a 13.4 s hold on a 136 MB save); the file stays a standard .xml.gz. The hot-join save keeps X4s own level'},
  {'native_gate_save_adapt',true,'','the periodic saves keep their holds under 2% of the play time: after each save the next is the first multiple of the interval from T + hold/0.02 on, at most 6 intervals (each client sends its X4 save time in the save input section; PERIODIC_SAVE_NEXT rows); the players own X4 autosave settings are untouched'},
- {'native_gate_save_notice',true,'native_gate_chat','a timed save said in the chat box 5 s before it (Autosaving in 5 s) and after it with its stop (Autosaved in 2.8 s), on every client'},
+ {'native_gate_save_notice',true,'native_gate_chat','a timed save said in the log and the open chat box 5 s before it (Autosaving in 5 s) and after it with its stop (Autosaved in 2.8 s), on every client; nothing on the HUD'},
  {'native_gate_company_vision',true,'native_gate_faction_discover','own companies: each company sees by its own assets: a scout reveals the sector for its own company (ON for 0.27.2.2 by main 19 Dec 10:59: mv5c + mv5d fix the owner reports; known issue: a sector explored by one company can also appear on the map of the other)'},
 }
 -- Why a '!' conflict won (added to the skip reason).
@@ -979,7 +981,7 @@ D.EXCLUDED={
  {'native_gate_cutscene_keep','load speed-up (cutscene video lengths kept for the process, ~1.4 s per load): off until the combined batch run proves it'},
  {'native_gate_probe_strings','probe row and pilot receipt assembly experiment (verify or fast), off by default'},
  {'native_gate_again','a second session in the same X4 from the gate DLL copy n (x4lan_gate_64_<n>.dll; test only, experiment E1a/E1b of norestart-1): off'},
- {'native_gate_again_foreign','with native_gate_again: this X4 made the universe of the host capture (X4MP_HOST_SAME_X4_KEEP=1): the runtime-ID arm restarts after the highest slot used below the base (host-norestart-3): off, a launcher line only on that path'},
+ {'native_gate_again_foreign','with native_gate_again: this X4 made the universe of the host capture (X4MP_HOST_SAME_X4_KEEP=1): the runtime-ID arm restarts at the base when nothing up there is used (host-norestart-3): off, a launcher line only on that path'},
  {'native_gate_again_evict','with native_gate_again: objects of the first session still alive in the ID table taken out of it instead of refusing (test only, experiment E1a of norestart-3; not a fix): off'},
  {'native_gate_again_release','with native_gate_again: false keeps the session buffers of a finished copy at the start menu (gate.release frees them unless false; norestart-14): an opt-out, not a session line'},
  {'native_gate_again_release_players','with native_gate_again: the extra players of the first session released to X4 at the start menu after its teardown (test only, norestart-3): off'},
@@ -1110,7 +1112,7 @@ D.TUNING={
  {'native_gate_pilot_predict_horizon','record prediction horizon (pilot_predict)'},
  {'native_gate_pilot_predict_tau','record prediction smoothing (pilot_predict)'},
  {'native_gate_pilot_predict_raw','record prediction raw rows (pilot_predict)'},
- {'native_gate_nav_octree_delay','nav octree deadline mode delay (probe: 30)'},
+ {'native_gate_nav_octree_delay','nav octree deadline mode delay (probe: 30); with sector loading on it chooses that mode'},
  {'native_gate_nav_mesh_model','nav mesh async release model base:geom:tile:safety:kmin:kmax:sync:coalesce[:pair] (gate: built in)'},
  {'native_gate_player_orders_delay','player orders delay (probe: 3)'},
  {'native_gate_virtual_players_construct_tick','virtual players construct tick (probe: 20)'},
@@ -1118,6 +1120,7 @@ D.TUNING={
  {'native_gate_chat_name','this client name in the chat (probe: Player K, or the name /name kept in this profile)'},
  {'native_gate_chat_keys','this client chat keys: a list of X4 keycode names, characters or virtual keys (launcher chatkeys.py: the player choice, else / and \\, keys the player own controls bind swapped; probe: / and \\, or the keys /chatkey kept in this profile)'},
  {'native_gate_chat_switched','the chat keys the launcher swapped for this player (a list of {key=<X4 keycode name>, action=<X4 action id>}: one start line says so)'},
+ {'native_gate_nametags','floating Minecraft-style player nametags above remote ships, walking avatars and MapMenu (default on; false disables, /nametags toggles live; presentation only)'},
  {'native_gate_join_capture_threads','a join saver: worker threads of the world side table capture (gate: half the processors, at most 8; 0: all on the main thread)'},
  {'native_gate_join_save_level','a join saver: X4 compresses the join save at this deflate level (1..9); unset/0, the default: X4 writes it raw and the writer thread gzips it (run d8, 5 Dec: 2.07 s against 2.81 s at level 1, a third smaller)'},
 }
@@ -1452,7 +1455,9 @@ D.WATCH_SUFFIX={'_failures','_unmapped','_refused','_unknown'}
 -- the radar's zone lists (the region thread's cell zones around a player in a field), added again at every step. In the user's
 -- 60 Hz game it made an ERROR row a second (+6,600) from the moment the player flew into a field. Newer gates call it 'unnamed'
 -- (the sum) and 'unnamed_now' (the level); the status row keeps both for a comparison between the clients.
-D.WATCH_NOT={['GRAVIDAR_WIDE unmapped']=true}
+-- PERF_ENGINE's octs_refused: shapes our octree store did not take (2 of 291 in a 28-minute game, on both PCs alike); X4 builds
+-- those itself at the agreed step, as it always did. octs_apart, a wrong one, is no such count.
+D.WATCH_NOT={['GRAVIDAR_WIDE unmapped']=true,['PERF_ENGINE octs_refused']=true}
 -- 'lua=a/b/c/d' composites of the UI families (native_gate_ui_replay_core.lua): the names of their parts.
 D.WATCH_LUA={UI_TRADE_STATUS={'captured','applied','skipped','refused'},UI_FACTION_STATUS={'applied','skipped','parts','dropped','refused'}}
 D.WATCH_LUA_ON={skipped=true,dropped=true,refused=true}

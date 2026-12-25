@@ -434,6 +434,17 @@ X4_API uint32_t *x4c_gate_ui_thread_at(void) {
     return (uint32_t *)&ui_thread;
 }
 
+X4_API void *x4c_fight_guns(void);
+X4_API void *x4c_fight_guns(void) {
+    static void *none[8]; /* no such station on Linux */
+    return none;
+}
+X4_API uint32_t *x4c_gate_hud_thread_at(void);
+X4_API uint32_t *x4c_gate_hud_thread_at(void) {
+    static uint32_t none; /* no HUD helper on Linux */
+    return &none;
+}
+
 X4_API int x4c_accept_ui(void);
 X4_API int x4c_accept_ui(void) {
     return accept_ui();

@@ -40,6 +40,7 @@ import socket
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import urllib.parse
 import zipfile
@@ -65,7 +66,8 @@ FIRST = ('summary.json', 'perf-timings.jsonl', 'launcher.log', 'desync-status.js
          'relay.log', 'native-barrier.json')
 # The gate's desync rings (log-1, 12 Dec): written beside a running X4's log only at a desync (diagnostics/damage_ring.h), each
 # under DESYNC_FILE_MAX; a desync report and the game's report take them with the log.
-RING_FILES = ('x4lan-damage-ring.txt', 'x4lan-event-ring.txt', 'x4lan-view-ring.txt', 'x4lan-script-ring.txt')
+RING_FILES = ('x4lan-damage-ring.txt', 'x4lan-event-ring.txt', 'x4lan-view-ring.txt', 'x4lan-script-ring.txt',
+              'x4lan-timer-ring.txt')
 
 
 # ---- what is taken out ----
@@ -1085,6 +1087,8 @@ QUEUE_KEEP_S = 7 * 86400          # an auto report the master never took is drop
 RETRY_S = (300, 900, 3600, 4 * 3600)   # waits after a failed send (the last one repeats)
 AUTO_KINDS = ('ended', 'desync', 'stop', 'crash', 'error')
 
+SETTINGS_LOCK = threading.Lock()   # the page's clicks and the senders' threads save the same file
+
 
 def load_settings(folder):
     """{'auto': the player's "Send logs automatically" (on unless they turned it off), 'notice_release': the release
@@ -1122,21 +1126,22 @@ def save_settings(folder, settings):
     in memory only) is the player's value to write instead, so a rig never turns a profile's sending off."""
     if folder is None:
         return
-    send = settings['saved_auto'] if 'saved_auto' in settings else settings.get('auto')
-    data = {'version': SETTINGS_VERSION, 'send': send is True,
-            'notice_release': str(settings.get('notice_release') or ''),
-            'last': settings.get('last') if isinstance(settings.get('last'), dict) else None,
-            'host': settings.get('host') is not False,
-            'report_name': settings.get('report_name') is not False,
-            'save': settings.get('save') is not False}
-    try:
-        Path(folder).mkdir(parents=True, exist_ok=True)
-        path = Path(folder) / SETTINGS
-        part = path.with_name(path.name + '.part')
-        part.write_text(json.dumps(data, indent=1) + '\n', encoding='utf-8')
-        os.replace(part, path)
-    except OSError:
-        pass
+    with SETTINGS_LOCK:   # the values are read inside it: the last save holds every click made before it
+        send = settings['saved_auto'] if 'saved_auto' in settings else settings.get('auto')
+        data = {'version': SETTINGS_VERSION, 'send': send is True,
+                'notice_release': str(settings.get('notice_release') or ''),
+                'last': settings.get('last') if isinstance(settings.get('last'), dict) else None,
+                'host': settings.get('host') is not False,
+                'report_name': settings.get('report_name') is not False,
+                'save': settings.get('save') is not False}
+        try:
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            path = Path(folder) / SETTINGS
+            part = path.with_name(path.name + '.part')
+            part.write_text(json.dumps(data, indent=1) + '\n', encoding='utf-8')
+            os.replace(part, path)
+        except OSError:
+            pass
 
 
 def queue_folder(folder):
@@ -2023,38 +2028,16 @@ def low_priority():
         pass
 
 
-FIRST_CHANCE = 'NATIVE_GATE CRASH_FIRST_CHANCE'
-# The step watch's lines (diagnostics/watches/step_watch.h): X4 held a frame 2 s or longer; slow, not a crash.
-STEP_HANG = 'NATIVE_GATE STEP_HANG'
-# What the gate did while X4 tore its world down or quit (determinism/physics/mass_traffic.h what=pass_given: a held pass given back
-# at the quit; players/player_gone.h what=player_gone: a player's flush skipped once X4's player was gone): not a crash.
-EXIT_NOTE = 'NATIVE_GATE EXIT_NOTE'
-# The gate's last-chance filter put back at a UI reload (diagnostics/crash_note.h crash_note_arm: X4's own had taken its place,
-# every session's start menu reloads the UI): a note of its own, not a crash (7 Dec, hl9c/hl10cc: every continued game's
-# normal end was reported as a crash by this line alone).
-CRASH_FILTER = 'NATIVE_GATE CRASH_FILTER'
-# The step watch's teardown samples (diagnostics/watches/step_watch.h TEARDOWN_SAMPLE: the main and UI threads' stacks a poll while
-# X4 tears its world down or quits, for a slow end): diagnostics, not a crash (8 Dec, hlm1: the host quit with 0 after a
-# host-left save, its note held 17 such lines beside its EXIT_NOTE lines, and the game's end was reported as a crash).
-TEARDOWN_SAMPLE = 'NATIVE_GATE TEARDOWN_SAMPLE'
-# Streamline guard lifecycle note (presentation/render/streamline.h SL_GUARD what=kept|adopted): written on normal stop/restart, not a crash.
-SL_GUARD = 'NATIVE_GATE SL_GUARD'
-# Off-thread event-queue guard diagnostic (determinism/physics/zone_pending/event_guard.rs): guarded and non-fatal (20 Dec, R-78VR/R-24U7/R-FWA6).
-EVENT_QUEUE_OFFTHREAD = 'NATIVE_GATE EVENT_QUEUE_OFFTHREAD'
-NOTE_ONLY = (FIRST_CHANCE, STEP_HANG, EXIT_NOTE, CRASH_FILTER, TEARDOWN_SAMPLE, SL_GUARD, EVENT_QUEUE_OFFTHREAD)
-
-
 def crash_noted(result, run_dir):
     """A client's crash note that tells of a crash: its X4 did not end with 0 (an exception code such as 0xC0000005, or
-    no exit known), or the note has a line other than the first-chance ones, the step watch's (STEP_HANG*: a frame X4
-    held 2 s or longer, the gate's own thread wrote it, the game went on) and the exit notes (EXIT_NOTE: what the gate
-    did at the world's teardown or the quit). CRASH_FIRST_CHANCE* lines are access
-    violations seen before any handler: one that X4 or a guarded read of the gate handled is a line as well, so a
-    note of those alone beside an exit of 0 is no crash (3 Dec: a player who left the game for the main menu had two
-    handled CRASH_FIRST_CHANCE_GATE lines, went on and quit X4 with 0, and the game's end was reported as a crash).
+    no exit known), or the note has the last-chance filter's own row (exitwhy.CRASH: a fault nobody handled). Every other
+    row is a diagnostic of a game that went on, whatever its name: first-chance faults that X4 or a guarded read handled,
+    the step watch, the exit notes, a late join's JOIN_*, the leak scan's. This was a list of the harmless names until 24
+    Dec, and each new diagnostic turned normal ends into crash reports (five times; the leak scan's rows in 45 of 54).
     A client whose session ended on its page (session_ended: the host left, the player left, a gate stop, the restart
     after a desync) and whose X4 has no exit known was paused there and closed by its launcher or its player after the
     session's end: no crash by its exit (8 Dec, hlm1: the joiner after the host left); its note still counts."""
+    from . import exitwhy
     exited = result.get('exited') if isinstance(result.get('exited'), dict) else {}
     ended = result.get('session_ended') if isinstance(result.get('session_ended'), dict) else {}
     for note in sorted(Path(run_dir).glob('client*/x4lan-crash.txt')):
@@ -2068,7 +2051,7 @@ def crash_noted(result, run_dir):
             pass   # paused on its ended page, then closed after the session's end: its note decides
         elif code != 0 and not ended_outside(code, lines):
             return True
-        if any(line.strip() and not any(kind in line for kind in NOTE_ONLY) for line in lines):
+        if any(exitwhy.CRASH.search(line) for line in lines):
             return True
     return False
 
@@ -2077,11 +2060,14 @@ def ended_outside(code, lines):
     """X4 was ended from outside without a fault: exit code 1 (Task Manager's or the taskbar's End task, taskkill /F),
     no exit row (it never reached its own end) and no crash row. Not a crash: no fault happened in X4 (18 Dec, reports I,
     N, Q, W, AI, D: one host's seven 'crashes' were all this, each after a save he asked). Code 9 is this launcher's
-    own end (exitwhy.OURS) and stays a crash (a stall it ended)."""
+    own end (exitwhy.OURS) and stays a crash (a stall it ended). A fault whose crash reporter hung until somebody ended
+    X4 is a crash too (exitwhy.hung_reporter, 24 Dec)."""
     from . import exitwhy
     if exitwhy.unsigned(code) != 1:
         return False
-    return not any(exitwhy.PROCESS_EXIT.search(line) or exitwhy.CRASH.search(line) for line in lines)
+    if any(exitwhy.PROCESS_EXIT.search(line) or exitwhy.CRASH.search(line) for line in lines):
+        return False
+    return exitwhy.hung_reporter('\n'.join(lines)) is None
 
 
 def outside_end_why(result, run_dir):

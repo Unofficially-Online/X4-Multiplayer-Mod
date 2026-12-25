@@ -27,6 +27,14 @@ uint64_t *x4cvo_state_cvo_owner_tick(void);
 #define cvo_owner_tick (*x4cvo_state_cvo_owner_tick())
 unsigned *x4cvo_state_cvo_owner_grace(void);
 #define cvo_owner_grace (*x4cvo_state_cvo_owner_grace())
+unsigned *x4cvo_state_cvo_click_slot(void);
+#define cvo_click_slot (*x4cvo_state_cvo_click_slot())
+uint64_t *x4cvo_state_cvo_click_tick(void);
+#define cvo_click_tick (*x4cvo_state_cvo_click_tick())
+unsigned *x4cvo_state_cvo_alone_slot(void);
+#define cvo_alone_slot (*x4cvo_state_cvo_alone_slot())
+int *x4cvo_state_cvo_talk_alone(void);
+#define cvo_talk_alone (*x4cvo_state_cvo_talk_alone())
 volatile int64_t *x4cvo_state_cvo_again(void);
 #define cvo_again (*x4cvo_state_cvo_again())
 volatile int64_t *x4cvo_state_cvo_md_taken(void);
@@ -111,6 +119,30 @@ static inline int cvo_take_for(unsigned slot, uint64_t tick, unsigned grace) {
 int x4cvo_cvo_take(unsigned slot, uint64_t tick);
 static inline int cvo_take(unsigned slot, uint64_t tick) {
     return x4cvo_cvo_take(slot, tick);
+}
+int x4cvo_cvo_free(void);
+static inline int cvo_free(void) {
+    return x4cvo_cvo_free();
+}
+unsigned x4cvo_cvo_clicked_since(uint64_t tick);
+static inline unsigned cvo_clicked_since(uint64_t tick) {
+    return x4cvo_cvo_clicked_since(tick);
+}
+int x4cvo_cvo_click(unsigned slot, uint64_t tick);
+static inline int cvo_click(unsigned slot, uint64_t tick) {
+    return x4cvo_cvo_click(slot, tick);
+}
+void x4cvo_cvo_next_alone(unsigned slot);
+static inline void cvo_next_alone(unsigned slot) {
+    x4cvo_cvo_next_alone(slot);
+}
+int x4cvo_cvo_alone(unsigned slot);
+static inline int cvo_alone(unsigned slot) {
+    return x4cvo_cvo_alone(slot);
+}
+void x4cvo_cvo_clicks_reset(void);
+static inline void cvo_clicks_reset(void) {
+    x4cvo_cvo_clicks_reset();
 }
 unsigned x4cvo_cvo_owner_now(void);
 static inline unsigned cvo_owner_now(void) {

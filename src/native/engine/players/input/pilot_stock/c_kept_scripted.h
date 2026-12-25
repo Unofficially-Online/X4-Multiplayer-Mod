@@ -27,7 +27,7 @@ static int pstk_inject(unsigned kind, unsigned id, uint32_t value) {
         InterlockedIncrement64(&pstk_injected);
         return 1;
     }
-    if (!pstk_capturing || !pnat_is_live() || kind > PSTK_RANGE ||
+    if (!pstk_capturing || !pnat_is_live() || kind > PSTK_RANGE || pstk_key_closed(kind, (int)id) ||
         pstk_verdict_slot(kind, (int)id, pstk_capture_slot) != PSTK_REPLAY) {
         return 0;
     }
@@ -47,6 +47,12 @@ static int pstk_inject(unsigned kind, unsigned id, uint32_t value) {
     if (kind == PSTK_RANGE && id == PSTK_THROTTLE_AXIS) {
         value = pstk_throttle_record(value);
     }
+    if (kind == PSTK_ACTION && cvo_key_kept(pstk_capture_slot, id)) {
+        return 1; /* pressed, and kept as a person's key */
+    }
+    if (kind == PSTK_ACTION && id == PSTK_ACTION_SETA && seta_start_kept()) {
+        return 1; /* the same */
+    }
     if (!pstk_record_event(kind, id, value)) {
         return 0;
     }
@@ -64,7 +70,7 @@ static pstk_local_queued_key pstk_local_queue[PSTK_LOCAL_QUEUE];
 static unsigned pstk_local_queued;
 static int pstk_local_press(unsigned kind, unsigned id, uint32_t value) {
     if (!pnat_is_live() || GetCurrentThreadId() != ui_thread || kind > PSTK_RANGE || id >= 512 ||
-        pstk_local_queued >= PSTK_LOCAL_QUEUE) {
+        pstk_local_queued >= PSTK_LOCAL_QUEUE || pstk_key_closed(kind, (int)id)) {
         return 0;
     }
     if (pstk_verdict_slot(kind, (int)id, pstk_capturing ? pstk_capture_slot : 1) != PSTK_LOCAL &&

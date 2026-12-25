@@ -49,6 +49,8 @@ pub fn arm() -> bool {
         &STATE.actions,
         &STATE.started,
         &STATE.replaced,
+        &STATE.same_key,
+        &STATE.same_key_menu,
         &STATE.failed,
         &STATE.interactive,
         &STATE.full,

@@ -26,6 +26,143 @@ static double test_bclk_x4(unsigned which, void *self, uint64_t character, uint6
     (void)motion;
     return which == 1 ? test_bclk_x4_remaining : test_bclk_x4_elapsed;
 }
+/* A note as the join's admission leaves it. */
+static bclk_entry_t *test_bclk_brought(uint64_t id, uint32_t motion, double start, double whole,
+                                       uint64_t over_tick) {
+    bclk_entry_t *e = bclk_entry(id, motion, 1);
+    e->start = start;
+    e->whole = whole;
+    e->over_tick = over_tick;
+    e->carried = 1;
+    return e;
+}
+/* The notes a join brought: X4 gives a clip another number at every load, so the joiner's first ask takes the
+ * person's running note of the same length to its own number (numbers and lengths of a real late join). */
+static void test_bclk_carry(void) {
+    const LONG observe = bclk_observe_on, load = bclk_load_mode;
+    double elapsed = 0, whole = 0;
+    memset(bclk_entries, 0, sizeof(bclk_entries));
+    bclk_now_override = test_bclk_now;
+    bclk_x4_override = test_bclk_x4;
+    bclk_clock_on = bclk_observe_on = 1;
+    bclk_load_mode = 0;
+    bclk_inside = 1;
+    bclk_alt = 0;
+    bclk_carried_taken = 0;
+    ui_thread = GetCurrentThreadId();
+    stats.issued = 2824;
+    test_bclk_time = 100.0;
+    /* The session: person 1 is 0.4 s into clip 5 and once ended clip 4; person 2 is 1.5778 s into clip 0. */
+    test_bclk_brought(0x92dd4u, 5u, 99.6, 4.0, 0);
+    test_bclk_brought(0x92dd4u, 4u, 90.0, 3.0, 2700);
+    test_bclk_brought(0x800051c0u, 0u, 98.4222, 4.433333397, 0);
+    bclk_carried_left = 1;
+    /* This PC: person 1's clip is number 4, where the session's ended note stands. */
+    bclk_npc = 0x92dd4u;
+    test_bclk_x4_elapsed = 0.0;
+    test_bclk_x4_remaining = 4.0;
+    bclk_observe(NULL, 9u, 4u);
+    assert(bclk_clock(4u, &elapsed, &whole) && fabs(elapsed - 0.4) < 1e-9 && whole == 4.0 &&
+           bclk_carried_taken == 1 && !bclk_entry(0x92dd4u, 5u, 0) && !bclk_entry(0x92dd4u, 4u, 0)->carried);
+    /* Asked again: this PC's own note now, nothing taken twice. */
+    bclk_observe(NULL, 9u, 4u);
+    assert(bclk_carried_taken == 1 && bclk_carried_left == 1);
+    /* Person 2, whose length X4 answers a little off: the session's note and its length. */
+    bclk_npc = 0x800051c0u;
+    test_bclk_x4_remaining = 4.433349609;
+    bclk_observe(NULL, 9u, 0x000000aa00000007ull);
+    assert(bclk_carried_taken == 2 && bclk_clock(0x000000aa00000007ull, &elapsed, &whole) &&
+           fabs(elapsed - 1.5778) < 1e-9 && whole == 4.433333397);
+    /* A person with an interrupted clip's note under the very number this PC asks by: the length decides, and the
+     * old note is gone. */
+    test_bclk_brought(0x92dceu, 0u, 95.7556, 4.433333397, 0);
+    test_bclk_brought(0x92dceu, 0x18u, 99.7, 1.1, 0);
+    bclk_npc = 0x92dceu;
+    test_bclk_x4_elapsed = 0.0;
+    test_bclk_x4_remaining = 1.1;
+    bclk_observe(NULL, 9u, 0u);
+    assert(bclk_carried_taken == 3 && bclk_clock(0u, &elapsed, &whole) && fabs(elapsed - 0.3) < 1e-9 &&
+           whole == 1.1 && !bclk_entry(0x92dceu, 0x18u, 0));
+    /* A person whose clip here has no note of its length: the session's last clip, not the interrupted one. */
+    test_bclk_brought(0x92dd7u, 0x31u, 99.0, 1.5, 0);
+    test_bclk_brought(0x92dd7u, 0x32u, 99.2, 1.7, 0);
+    bclk_npc = 0x92dd7u;
+    bclk_observe(NULL, 9u, 3u);
+    assert(bclk_carried_taken == 4 && bclk_clock(3u, &elapsed, &whole) && fabs(elapsed - 0.8) < 1e-9 &&
+           whole == 1.7 && bclk_entry(0x92dd7u, 0x31u, 0)->carried);
+    /* The same where X4 calls its clip over already. */
+    test_bclk_brought(0x92dd1u, 2u, 99.5, 1.2, 0);
+    bclk_npc = 0x92dd1u;
+    test_bclk_x4_elapsed = 4.0;
+    test_bclk_x4_remaining = 0.0;
+    bclk_observe(NULL, 9u, 1u);
+    assert(bclk_carried_taken == 5 && bclk_clock(1u, &elapsed, &whole) && fabs(elapsed - 0.5) < 1e-9);
+    /* The session's last clip is over, only an interrupted one would still run: X4's own answers, noted as before.
+     * So for a person without a brought note. */
+    test_bclk_brought(0x92ddau, 0x41u, 98.0, 2.5, 0);
+    test_bclk_brought(0x92ddau, 0x42u, 99.0, 0.5, 2810);
+    bclk_npc = 0x92ddau;
+    test_bclk_x4_elapsed = 0.0;
+    test_bclk_x4_remaining = 1.1;
+    bclk_observe(NULL, 9u, 3u);
+    assert(bclk_carried_taken == 5 && bclk_entry(0x92ddau, 3u, 0)->observed &&
+           bclk_entry(0x92ddau, 0x41u, 0)->carried);
+    bclk_npc = 0x92e34u;
+    bclk_observe(NULL, 9u, 3u);
+    assert(bclk_carried_taken == 5 && bclk_entry(0x92e34u, 3u, 0)->observed);
+    /* A new play of the person: its brought notes are gone. */
+    test_bclk_brought(0x92dddu, 2u, 99.6, 4.0, 0);
+    bclk_npc = 0x92dddu;
+    test_bclk_x4_remaining = 4.0;
+    bclk_played(NULL, 9u, 7u, 1, 1);
+    assert(!bclk_entry(0x92dddu, 2u, 0) && bclk_entry(0x92dddu, 7u, 0)->whole == 4.0);
+    bclk_observe(NULL, 9u, 8u);
+    assert(bclk_carried_taken == 5 && bclk_entry(0x92dddu, 8u, 0)->observed);
+    /* A clip that ran at T and ends before T+1: over in the joiner's first step, as in the session. */
+    const double step = gate_step_dt();
+    test_bclk_brought(0x92de0u, 2u, 100.0 - step / 2 - 1.1, 1.1, 0);
+    bclk_npc = 0x92de0u;
+    test_bclk_x4_remaining = 1.1;
+    bclk_observe(NULL, 9u, 5u);
+    assert(bclk_carried_taken == 6 && bclk_clock(5u, &elapsed, &whole) && elapsed >= whole && whole == 1.1 &&
+           bclk_entry(0x92de0u, 5u, 0)->over_tick == 2824);
+    /* One that was over at T already: nobody's. */
+    test_bclk_brought(0x92de3u, 2u, 100.0 - step * 1.5 - 1.1, 1.1, 0);
+    bclk_npc = 0x92de3u;
+    bclk_observe(NULL, 9u, 5u);
+    assert(bclk_carried_taken == 6 && bclk_entry(0x92de3u, 5u, 0)->observed &&
+           bclk_entry(0x92de3u, 2u, 0)->carried);
+    /* The last brought note has run out: no ask looks for one again. */
+    test_bclk_time = 101.0;
+    bclk_npc = 0x92e31u;
+    bclk_observe(NULL, 9u, 6u);
+    assert(bclk_carried_taken == 6 && bclk_carried_left == 0);
+    /* A PC that joined nobody: a running note of the same length is left alone. */
+    memset(bclk_entries, 0, sizeof(bclk_entries));
+    bclk_entry_t *own = bclk_entry(0x92dd4u, 5u, 1);
+    own->start = 100.6;
+    own->whole = 4.0;
+    bclk_npc = 0x92dd4u;
+    test_bclk_x4_remaining = 4.0;
+    bclk_observe(NULL, 9u, 4u);
+    assert(bclk_carried_taken == 6 && bclk_entry(0x92dd4u, 5u, 0) == own && own->used &&
+           bclk_entry(0x92dd4u, 4u, 0)->observed);
+    {
+        char status[512];
+        assert(mrng_status(status, sizeof(status)) > 0 && strstr(status, " carried=0/6"));
+    }
+    memset(bclk_entries, 0, sizeof(bclk_entries));
+    bclk_carried_taken = bclk_observed = bclk_answers = bclk_plays = bclk_noted = 0;
+    bclk_carried_left = bclk_inside = 0;
+    bclk_npc = 0;
+    bclk_clock_on = 0;
+    bclk_observe_on = observe;
+    bclk_load_mode = load;
+    bclk_now_override = NULL;
+    bclk_x4_override = NULL;
+    puts("body clock: a joiner's clip takes the session's note of the same person, by length or as its last clip PASS");
+}
+
 static void test_move_rng(void) {
     const uint64_t saved_issued = stats.issued;
     const DWORD saved_ui = ui_thread;
@@ -506,6 +643,7 @@ static void test_move_rng(void) {
         memset(bclk_chars, 0, sizeof(bclk_chars));
         bclk_answers = bclk_runtime_plays = bclk_rekeyed = bclk_ambiguous = bclk_plays = 0;
     }
+    test_bclk_carry();
     /* Arming: a zero image (no pins) refuses and installs nothing. */
     stats.issued = 0;
     boot_phase = 0;

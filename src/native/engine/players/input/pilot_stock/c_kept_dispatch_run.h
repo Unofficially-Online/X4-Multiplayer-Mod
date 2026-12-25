@@ -166,6 +166,12 @@ static void pstk_dispatch_record(unsigned kind, int id, uint32_t value) {
         InterlockedIncrement64(&pstk_unfocused);
         return;
     }
+    if (pstk_capturing && kind == PSTK_ACTION && cvo_key_kept(pstk_capture_slot, (unsigned)id)) {
+        return; /* sector loading on: this PC's conversation keeps the player seated */
+    }
+    if (pstk_capturing && kind == PSTK_ACTION && id == (int)PSTK_ACTION_SETA && seta_start_kept()) {
+        return; /* sector loading on: X4 refuses the start for something in this PC's world */
+    }
     if (pstk_capturing) {
         itime_mark(ITIME_KEYS, stats.issued);
         pstk_record_event(kind, (unsigned)id, value);
@@ -195,6 +201,10 @@ static int pstk_wgroup_only(unsigned char *map, unsigned kind, int id) {
  * ids are recorded (the capturing client) or dropped, refused ids are logged. map: the dispatcher's
  * argument. */
 static void pstk_dispatch(unsigned kind, unsigned char *map, int id, uint32_t value) {
+    if (pstk_key_closed(kind, id) && pnat_is_live()) { /* a key this session closes */
+        pnat_refuse(kind, id, 1);
+        return;
+    }
     if (pfoot_armed && pnat_is_live() && pfoot_id(kind, id) == PFOOT_SPLIT_ID) {
         pstk_dispatch_split(map, id, value);
         return;

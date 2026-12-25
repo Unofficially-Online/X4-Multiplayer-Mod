@@ -264,6 +264,11 @@ pub fn mpp_armed() -> bool {
     is(mpp_armed_c())
 }
 
+/// Whether a stop held out of sync dropped the pilot pass of `tick` (core/gate/split_hold_pilot.h).
+pub fn split_dropped(tick: u64) -> bool {
+    is(split_dropped_c(tick))
+}
+
 /// Whether players/input/pilot_early stages at the step's start (pilot_early).
 pub fn pilot_early() -> bool {
     is(pilot_early_c())
@@ -468,6 +473,11 @@ pub fn scan_long_may_start(player_k: Address) -> bool {
 /// Whether a player may start SETA (seta's seta_may_start).
 pub fn seta_may_start(player_k: Address) -> bool {
     is(seta_may_start_c(player_k))
+}
+
+/// This client's own SETA start that is not sent (seta's seta_start_kept: sector loading on).
+pub fn seta_start_kept() -> bool {
+    is(seta_start_kept_c())
 }
 
 /// X4's soft target set of a component's UI association with the element's offset and flag.
@@ -918,6 +928,7 @@ x4::c_api! {
         fn stats_issued() -> u64 = "(uint64_t)stats.issued";
         fn own_slot_present_c(tick: u64) -> c_int = "pilot_slot_present(stats.slot, tick)";
         fn slot_present_c(slot: c_uint, tick: u64) -> c_int = "pilot_slot_present(slot, tick)";
+        fn split_dropped_c(tick: u64) -> c_int = "pilot_split_dropped(tick)";
         fn ui_thread() -> c_ulong = "ui_thread";
         fn ui_scope_open_c() -> c_int =
             "(uirep_ui_depth > 0 || uirep_dispatch_depth > 0 || pres_open || render_rng_in_slot)";
@@ -996,6 +1007,7 @@ x4::c_api! {
         fn x4_target_clear(association: Address) = "uirep_fn.target_clear(association)";
         fn scan_long_may_start_c(player: Address) -> c_int = "scl_may_start(player)";
         fn seta_may_start_c(player: Address) -> c_int = "seta_may_start(player)";
+        fn seta_start_kept_c() -> c_int = "seta_start_kept()";
         fn scan_mode_unavailable_bump() = "(void)++scm_unavailable";
         fn scan_mode_starts_bump() = "(void)++scm_starts";
         fn scan_mode_stops_bump() = "(void)++scm_stops";
@@ -1032,6 +1044,12 @@ x4::c_api! {
         fn frame_top() = "scf_frame_top()";
         fn ui_depth_enter() -> c_long = "InterlockedIncrement(&uirep_ui_depth)";
         fn ui_depth_leave() -> c_long = "InterlockedDecrement(&uirep_ui_depth)";
+        fn pres_ui_lend() -> c_int = "pres_ui_lend()";
+        fn pres_ui_lent(sent: c_int) = "pres_ui_lent(sent)";
+        fn pres_ui_mine() = "pres_ui_mine()";
+        fn pres_ui_back() = "pres_ui_back()";
+        fn pres_ui_share() -> c_int = "pres_ui_share()";
+        fn pres_ui_unshare(shared: c_int) = "pres_ui_unshare(shared)";
         fn slot_resolved_c(i: c_uint) -> c_int = "pilot_slots[i].resolved != 0";
         fn store_read_c(k: c_uint, rva: c_uint, out: *mut u8, size: c_uint) -> c_int =
             "uirep_store_read(&pslots[k], rva, out, size)";

@@ -552,9 +552,11 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         region[PNAT_FLIGHT] = flight;
         memset(pstk_slot_frames, 0, sizeof(pstk_slot_frames));
     }
-    /* GET_UP refused by the conversation manager, then by 716d80: kept seated, nothing changed. */
+    /* GET_UP refused by the conversation manager (sector loading off), then by 716d80: kept seated, nothing changed. */
     {
+        const int talk_was = cvo_talk_local_test;
         uint64_t tick = 12;
+        cvo_talk_local_test = 0;
         stats.issued = tick;
         memset(pstk_slot_frames, 0, sizeof(pstk_slot_frames));
         pstk_slot_frames[1].tick = tick;
@@ -576,6 +578,20 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
             assert(pslot_replay(tick) && f->kept == 2 && !f->walking && s->controller == test_pslot_c2);
             cvo_owner = 1;
             assert(!cvo_blocks_stand(2) && cvo_blocks_stand(1));
+            /* Sector loading on: around X4's own key handler the manager reads idle; a state the call sets stays. */
+            LONG volatile *talk = NULL;
+            cvo_talk_local_test = 1;
+            LONG state = cvo_talk_aside(&talk);
+            assert(state == 6 && talk && *(int *)(test_pfslot_conversation + 0x1a0) == CVO_IDLE);
+            cvo_talk_back(talk, state);
+            assert(*(int *)(test_pfslot_conversation + 0x1a0) == 6);
+            state = cvo_talk_aside(&talk);
+            *(int *)(test_pfslot_conversation + 0x1a0) = 2;
+            cvo_talk_back(talk, state);
+            assert(state == 6 && *(int *)(test_pfslot_conversation + 0x1a0) == 2);
+            cvo_talk_local_test = 0;
+            assert(cvo_talk_aside(&talk) == CVO_IDLE && !talk &&
+                   *(int *)(test_pfslot_conversation + 0x1a0) == 2);
             cvo_armed = armed_was;
             cvo_owner = owner_was;
             cvo_state = state_was;
@@ -584,6 +600,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         test_pfslot_may = 0;
         assert(pslot_replay(tick) && f->kept == 3 && !f->walking && s->controller == test_pslot_c2);
         test_pfslot_may = 1;
+        cvo_talk_local_test = talk_was;
     }
     /* The bodies' guard sees slot 2's GET_UP of this tick (players/on_foot/pilot_foot_body.h parks before the replay). */
     assert(pfslot_getup_due(12) && !pfslot_getup_due(13));
@@ -1443,6 +1460,10 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         n = pstk_encode(&r, b);
         assert(pstk_decode(b, n, &d) && d.events[0].value == (PFOOT_SEAT_CLICK | (250u << 8)) &&
                pstk_slot_record_ok(&d, 3) && !pstk_slot_record_ok(&d, 1));
+        /* ...or with the pilot's seat as the clicking PC had it (sector loading on) */
+        r.events[0].value = PFOOT_SEAT_CLICK | (PFOOT_SEAT_TOLD + 3u) << 8;
+        n = pstk_encode(&r, b);
+        assert(pstk_decode(b, n, &d) && d.events[0].value == 0xfffff301u && pstk_slot_record_ok(&d, 3));
         r.events[0].value = 250u << 8;
         n = pstk_encode(&r, b);
         assert(!pstk_decode(b, n, &d));

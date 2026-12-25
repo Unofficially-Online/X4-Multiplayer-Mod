@@ -1012,6 +1012,9 @@ static void test_pilot_scan_tables(void) {
 /* The pinned image: PostEvent's immediate path ends in the call that is answered (one block, the immediate flag just
  * before it), the four kinds' and the condition's vtables are theirs, the condition's slot 3 is its check, and a cue's
  * signal handler stores event.object as the check reads it; installed and taken back on a copy of the image. */
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+uint32_t x4perf_pipe_events_image_test(int on);
+#endif
 static void test_shared_kinds_native_image(const char *path) {
     unsigned char *const prior = image, *const base = pnat_base, *const page = pslot_page;
     const int on = pvehk_forward_on;
@@ -1031,6 +1034,29 @@ static void test_shared_kinds_native_image(const char *path) {
         pvehk_events_pins();
         post_now[0] ^= 1;
         assert(pvehk_events_on && !pvehk_events_more);
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+        /* Our own event queues stand in both functions' entries from the first step on (perf/pipe_events). The poster
+         * is armed after them: it must know those jumps as ours. The pins of the shared kinds as well. */
+        {
+            const unsigned in = x4perf_pipe_events_image_test(1);
+            if (in) {
+                printf("pipe events on the image: check %u FAILED\n", in);
+            }
+            assert(!in);
+            pvehk_events_on = pvehk_events_more = 0;
+            pvehk_events_pins();
+            const int posts = pvehk_events_on, at_once = pvehk_events_more;
+            const int kinds = hash_ok(X4P(PVEHK_NOW_PIN), PVEHK_NOW_PIN_SIZE, PVEHK_NOW_PIN_SHA);
+            /* A foreign write beside our jump stays a refusal. */
+            post_now[0] ^= 1;
+            pvehk_events_pins();
+            post_now[0] ^= 1;
+            const int foreign = pvehk_events_more;
+            const unsigned out = x4perf_pipe_events_image_test(0);
+            assert(posts && at_once && kinds && !foreign && !out);
+            puts("MD's events of players 2..N beside our event queues: poster armed, 16 jumps in and out PASS");
+        }
+#endif
         pvehk_events_on = deferred;
         pvehk_events_more = immediate;
     }

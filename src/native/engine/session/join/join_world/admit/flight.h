@@ -66,19 +66,17 @@ static int join_admit_flight(const join_tables *s, const join_tables *mine) {
         }
         const join_spline_rec *g = s->spline + j;
         uint64_t runtime = join_runtime_of(mine, r->portable);
-        unsigned char *object = join_object(runtime), *controller = NULL, *agent = NULL, *model = NULL,
-                      *owner = NULL;
-        uintptr_t vtable = 0, nav = 0, spline = 0;
+        unsigned char *object = join_object(runtime), *agent = object ? join_nav_agent(object) : NULL,
+                      *model = NULL, *owner = NULL;
+        uintptr_t vtable = 0, spline = 0;
         if (!object) {
             ++join_rx.flight_missing;
             join_world_row(&rows, "flight side=session id=%016llx why=missing runtime=%llx",
                            (unsigned long long)r->portable, (unsigned long long)runtime);
             continue;
         }
-        if (!join_read(object + JOIN_CONTROLLER, &controller, 8) || !controller ||
-            !join_read(controller, &nav, 8) || nav != (uintptr_t)X4P(JOIN_NAV_VTABLE) ||
-            !join_read(controller + 0x40, &agent, 8) || !agent ||
-            !join_read(agent + JOIN_AGENT_MODEL, &model, 8)) {
+        /* a player's ship too: on the autopilot its Agent flies a flight model as any other ship's */
+        if (!agent || !join_read(agent + JOIN_AGENT_MODEL, &model, 8)) {
             ++join_rx.flight_shape;
             join_world_row(&rows, "flight side=joiner id=%016llx why=shape check=agent",
                            (unsigned long long)r->portable);

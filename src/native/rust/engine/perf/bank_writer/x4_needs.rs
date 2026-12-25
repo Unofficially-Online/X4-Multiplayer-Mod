@@ -36,6 +36,18 @@ pub(super) const PARENT: usize = 0x70;
 pub(super) const ATTACHMENTS: usize = 0xa0;
 /// Component: own specification list (+0xd8).
 pub(super) const SPEC_LIST: usize = 0xd8;
+/// Component: view cache of bank 0 (its cached parent first); bank b at + b * 0x80.
+pub(super) const VIEW_CACHE: usize = 0xe0;
+/// View cache: its dirty flags (u32), the parts PropagateCacheFlags may write.
+pub(super) const VIEW_DIRTY: usize = 0x3c;
+/// Dirty: the cached parent.
+pub(super) const DIRTY_PARENT: u32 = 1;
+/// Dirty: the cached children.
+pub(super) const DIRTY_CHILDREN: u32 = 2;
+/// The flag that asks slot 622 for the attached parts.
+pub(super) const DIRTY_ATTACHED: u32 = 0x20;
+/// Dirty: either bit on which slot 622 is called.
+pub(super) const DIRTY_ANIMATED: u32 = 0x40_0020;
 /// Component: view cache children vector of bank 0 (+0xf0 begin, +0xf8 end); bank b at + b * 0x80.
 pub(super) const VIEW_CHILDREN: usize = 0xf0;
 /// Bytes between the two banks' view caches.

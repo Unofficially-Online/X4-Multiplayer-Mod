@@ -126,6 +126,10 @@ pub struct State {
     pub load_candidates: Cell<u64>,
     /// The load's candidates of other threads.
     pub load_foreign: Cell<u64>,
+    /// Objects of the join save left without an ID: the session has them without one.
+    pub load_unkeyed: Cell<u64>,
+    /// The first four classes of those: class, objects.
+    pub load_unkeyed_by: Cell<[(u32, u32); 4]>,
     /// IDs the seal gave.
     pub load_assigned: Cell<u64>,
     /// Threads the load's candidates came from.
@@ -201,6 +205,8 @@ pub static STATE: State = State {
     load_overflow: AtomicI64::new(0),
     load_candidates: Cell::new(0),
     load_foreign: Cell::new(0),
+    load_unkeyed: Cell::new(0),
+    load_unkeyed_by: Cell::new([(0, 0); 4]),
     load_assigned: Cell::new(0),
     load_threads: Cell::new(0),
     load_done: Cell::new(0),

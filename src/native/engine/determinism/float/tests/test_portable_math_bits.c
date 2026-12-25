@@ -15,55 +15,104 @@
 #endif
 #include "../portable_math/preload/exact_reciprocal_linux_sites.h"
 
-/* Keep the selected rs_* declarations. Compile the original C under its own names here only. */
+/* Keep the selected rs_* declarations. Compile the original C under names of its own here only (tc_*): the build links
+ * the C library itself too, under the plain names. */
 #undef X4MP_RUST_PORTABLE_MATH
 #undef x4pm_sin
+#define x4pm_sin tc_x4pm_sin
 #undef x4pm_cos
+#define x4pm_cos tc_x4pm_cos
 #undef x4pm_tan
+#define x4pm_tan tc_x4pm_tan
 #undef x4pm_sincos
+#define x4pm_sincos tc_x4pm_sincos
 #undef x4pm_asin
+#define x4pm_asin tc_x4pm_asin
 #undef x4pm_acos
+#define x4pm_acos tc_x4pm_acos
 #undef x4pm_atan
+#define x4pm_atan tc_x4pm_atan
 #undef x4pm_atan2
+#define x4pm_atan2 tc_x4pm_atan2
 #undef x4pm_exp
+#define x4pm_exp tc_x4pm_exp
 #undef x4pm_exp2
+#define x4pm_exp2 tc_x4pm_exp2
 #undef x4pm_expm1
+#define x4pm_expm1 tc_x4pm_expm1
 #undef x4pm_log
+#define x4pm_log tc_x4pm_log
 #undef x4pm_log2
+#define x4pm_log2 tc_x4pm_log2
 #undef x4pm_log10
+#define x4pm_log10 tc_x4pm_log10
 #undef x4pm_log1p
+#define x4pm_log1p tc_x4pm_log1p
 #undef x4pm_pow
+#define x4pm_pow tc_x4pm_pow
 #undef x4pm_fmod
+#define x4pm_fmod tc_x4pm_fmod
 #undef x4pm_hypot
+#define x4pm_hypot tc_x4pm_hypot
 #undef x4pm_cbrt
+#define x4pm_cbrt tc_x4pm_cbrt
 #undef x4pm_sinh
+#define x4pm_sinh tc_x4pm_sinh
 #undef x4pm_cosh
+#define x4pm_cosh tc_x4pm_cosh
 #undef x4pm_tanh
+#define x4pm_tanh tc_x4pm_tanh
 #undef x4pm_sinf
+#define x4pm_sinf tc_x4pm_sinf
 #undef x4pm_cosf
+#define x4pm_cosf tc_x4pm_cosf
 #undef x4pm_tanf
+#define x4pm_tanf tc_x4pm_tanf
 #undef x4pm_sincosf
+#define x4pm_sincosf tc_x4pm_sincosf
 #undef x4pm_asinf
+#define x4pm_asinf tc_x4pm_asinf
 #undef x4pm_acosf
+#define x4pm_acosf tc_x4pm_acosf
 #undef x4pm_atanf
+#define x4pm_atanf tc_x4pm_atanf
 #undef x4pm_atan2f
+#define x4pm_atan2f tc_x4pm_atan2f
 #undef x4pm_expf
+#define x4pm_expf tc_x4pm_expf
 #undef x4pm_exp2f
+#define x4pm_exp2f tc_x4pm_exp2f
 #undef x4pm_expm1f
+#define x4pm_expm1f tc_x4pm_expm1f
 #undef x4pm_logf
+#define x4pm_logf tc_x4pm_logf
 #undef x4pm_log2f
+#define x4pm_log2f tc_x4pm_log2f
 #undef x4pm_log10f
+#define x4pm_log10f tc_x4pm_log10f
 #undef x4pm_log1pf
+#define x4pm_log1pf tc_x4pm_log1pf
 #undef x4pm_powf
+#define x4pm_powf tc_x4pm_powf
 #undef x4pm_fmodf
+#define x4pm_fmodf tc_x4pm_fmodf
 #undef x4pm_hypotf
+#define x4pm_hypotf tc_x4pm_hypotf
 #undef x4pm_cbrtf
+#define x4pm_cbrtf tc_x4pm_cbrtf
 #undef x4pm_sinhf
+#define x4pm_sinhf tc_x4pm_sinhf
 #undef x4pm_coshf
+#define x4pm_coshf tc_x4pm_coshf
 #undef x4pm_tanhf
+#define x4pm_tanhf tc_x4pm_tanhf
 #undef x4pm_kat
+#define x4pm_kat tc_x4pm_kat
 #undef x4pd_parse64
+#define x4pd_parse64 tc_x4pd_parse64
 #undef x4pd_parse32
+#define x4pd_parse32 tc_x4pd_parse32
+#define x4pd_fast tc_x4pd_fast
 #undef xrcp_fnv
 #undef xrcp_decode
 #undef xrcp_rsp_op
@@ -545,6 +594,55 @@ static void test_portable_math_bits(void) {
 }
 #undef PM_CASES
 #undef PM_COUNT
+
+#undef x4pm_sin
+#undef x4pm_cos
+#undef x4pm_tan
+#undef x4pm_sincos
+#undef x4pm_asin
+#undef x4pm_acos
+#undef x4pm_atan
+#undef x4pm_atan2
+#undef x4pm_exp
+#undef x4pm_exp2
+#undef x4pm_expm1
+#undef x4pm_log
+#undef x4pm_log2
+#undef x4pm_log10
+#undef x4pm_log1p
+#undef x4pm_pow
+#undef x4pm_fmod
+#undef x4pm_hypot
+#undef x4pm_cbrt
+#undef x4pm_sinh
+#undef x4pm_cosh
+#undef x4pm_tanh
+#undef x4pm_sinf
+#undef x4pm_cosf
+#undef x4pm_tanf
+#undef x4pm_sincosf
+#undef x4pm_asinf
+#undef x4pm_acosf
+#undef x4pm_atanf
+#undef x4pm_atan2f
+#undef x4pm_expf
+#undef x4pm_exp2f
+#undef x4pm_expm1f
+#undef x4pm_logf
+#undef x4pm_log2f
+#undef x4pm_log10f
+#undef x4pm_log1pf
+#undef x4pm_powf
+#undef x4pm_fmodf
+#undef x4pm_hypotf
+#undef x4pm_cbrtf
+#undef x4pm_sinhf
+#undef x4pm_coshf
+#undef x4pm_tanhf
+#undef x4pm_kat
+#undef x4pd_parse64
+#undef x4pd_parse32
+#undef x4pd_fast
 
 /* Restore the library selector for the rest of the gate tests. */
 #define X4MP_RUST_PORTABLE_MATH 1

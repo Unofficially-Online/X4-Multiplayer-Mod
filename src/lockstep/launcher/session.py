@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-from . import chatlog, exitwhy, extension, game, hangstacks, instance, ownsettings, perflog, priority, profile, savetext, steam, timelines
+from . import background, chatlog, exitwhy, extension, game, hangstacks, hostswitches, instance, ownsettings, perflog, priority, profile, savetext, steam, timelines, wineplat
 from . import saves as periodic
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -73,6 +73,7 @@ CRASH_ROW = re.compile(rb'NATIVE_GATE CRASH ')   # the crash note's last-chance 
 RELAY_FAILED = re.compile(r'^NATIVE_GATE tick=\d+ failure=(?!none\b)\S+')
 # The probe's session end (native_gate_probe.lua, mp_menu: docs/MULTIPLAYER-PAGE.md, "When the session ends"): that X4 is
 # paused on the ended page until its player chooses Quit X4 or Back to the Multiplayer page (SESSION_LEAVE to=page).
+IDS_REFUSED = 'runtime ids refused'   # PROBE_REFUSED's text when X4's ID map cannot start at the session's number
 SESSION_ENDED = re.compile(r'NATIVE_GATE SESSION_ENDED slot=\S+ cause=(\w+) reason=(\d+)')
 SESSION_LEAVE = re.compile(r'NATIVE_GATE SESSION_LEAVE slot=\S+ to=(page|quit)')
 # The relay's RELAY_TIMING rows with slow=1 (its loop or emulated link late): copied into the launcher's log.
@@ -112,6 +113,7 @@ class Options:
     keep_saves: int = 3  # x4ls play: how many periodic saves (ticks) stay in RUN/saves while the session is in sync (saves.py)
     saved_game: dict | None = None   # the hosted or joined game's {name} for its saves' sidecars (savedgames.py lists them)
     never_focus: bool = False  # with focus False: for the whole session, not only while the clients start (scripted clients)
+    background: bool = False  # the windows stay behind the person's other windows, muted, below normal priority (background.py)
     display: int | None = None  # tile the client windows on this monitor only (Windows' number, \.\DISPLAY<n>)
     startup: int = 70  # seconds budgeted per client to reach the start menu; snapshot clients then arm together
     own_window: bool = False  # a player's own X4 (his own settings: display, size, mode): the launcher never moves its window
@@ -133,6 +135,7 @@ class Options:
     # play with close_when_over: a client whose session ended on its page (SESSION_ENDED) closes when its player chooses
     # (Quit X4, or Back to the Multiplayer page: result 'to_page'), not at once (x4ls lobby --player-closes, the release's)
     ended_waits: bool = False
+    refused_ends: bool = False   # but not a round whose runtime IDs were refused: X4 starts again for it (netlobby.start_over)
     # Two or more PCs (x4ls play --remote-slots): these slots run on other PCs (x4ls join); the relay binds `bind` on
     # `port` and takes reports from `allow_from` only; the arm time leaves the joiners `join_wait` seconds more.
     remote_slots: tuple = ()
@@ -262,24 +265,29 @@ def free_udp_port(tcp_bind=None):
 
 
 def x4_running():
-    out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq X4.exe', '/FO', 'CSV', '/NH'],
-                         capture_output=True, text=True, errors='replace',
-                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout or ''
-    return '"X4.exe"' in out
+    """Whether any X4 runs on this PC; False too when nobody can say (it stops no start)."""
+    known = wineplat.listed({'x4.exe'})
+    if known is not None:
+        return bool(known)
+    return '"X4.exe"' in (wineplat.asked(['tasklist', '/FI', 'IMAGENAME eq X4.exe', '/FO', 'CSV', '/NH']) or '')
 
 
 def other_clients(timeout=None):
     """Running X4 processes as (pid, is a launcher client): one whose command line names a launcher profile, any id of
     ownsettings.ours (45800..45899), not only this checkout's ALL_PROFILES: on a test PC another checkout's slots may use
     ids added after this one (3 Dec: X4 on 45863/45864 stopped every older checkout's play with "X4 is running").
-    timeout: seconds for PowerShell's answer (subprocess.TimeoutExpired after them); None waits as long as it takes."""
-    out = subprocess.run(['powershell', '-NoProfile', '-Command',
-                          "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.CommandLine }"],
-                         capture_output=True, text=True, errors='replace', timeout=timeout,
-                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout or ''
+    timeout: seconds for PowerShell's answer, asked only when Windows itself gave no list (subprocess.TimeoutExpired
+    after them); None: [] when it does not answer."""
+    known = wineplat.listed({'x4.exe'})
+    if known is not None:
+        rows = [(str(pid), command) for pid, _name, _path, command in known]
+    else:
+        out = wineplat.asked(['powershell', '-NoProfile', '-Command',
+                              "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.CommandLine }"],
+                             timeout or wineplat.ASK_S, late=timeout is not None) or ''
+        rows = [line.partition('|')[::2] for line in out.splitlines()]
     found = []
-    for line in out.splitlines():
-        pid, _, command = line.partition('|')
+    for pid, command in rows:
         if pid.strip().isdigit():
             match = re.search(r'-personalfolderid\s+(\d+)', command)
             found.append((int(pid), bool(match) and ownsettings.ours(match.group(1))))
@@ -892,6 +900,19 @@ def log_rows_line(overlay):
     return '' if own else "X4LAN_CONFIG.native_gate_log_rows = 'hosted'\n"
 
 
+def phase_rows_line(overlay):
+    """The config line of a client in a release's hosted game: the PHASES rows (native_gate_phase_summary, docs/OVERHEAD.md),
+    one row a minute that says where this PC's step time went; the launcher keeps them in the report's summary. '' when the
+    session's own settings name the key or this PC's X4LS_PHASE_ROWS is 0. Only the log differs."""
+    if os.environ.get('X4LS_PHASE_ROWS', '').strip() == '0':
+        return ''
+    try:
+        own = 'native_gate_phase_summary' in (Path(overlay) / 'ui/config.lua.append').read_text(encoding='utf-8')
+    except OSError:
+        own = True
+    return '' if own else 'X4LAN_CONFIG.native_gate_phase_summary = true\n'
+
+
 TEST_DESYNC = re.compile(r'([1-8]):(\d{1,7})(:world|:once)?')
 PARKED = re.compile(r'([1-8])(?::(\d{1,4}))?')
 
@@ -954,7 +975,7 @@ def remote_config(host, port, token, slot, clients, arm_at, adaptive=False, wind
     '''The session a client on another PC joins, for a launcher without x4ls join (the native Linux runner):
     {"config": the lines to append to the same play overlay's config, plus the same values as fields}.'''
     lines = (f'X4LAN_CONFIG.port = {port}\nX4LAN_CONFIG.token = "{token}"\nX4LAN_CONFIG.slot = "p{slot}"\n'
-             f'X4LAN_CONFIG.native_gate_clients = {clients}\n' + client_tail(arm_at, relay_host=host, adaptive=adaptive, window=window))
+             f'X4LAN_CONFIG.native_gate_clients = {clients}\n' + client_tail(arm_at, relay_host=host, adaptive=adaptive, window=window) + hostswitches.config_lines())
     return {'relay_host': host, 'port': port, 'token': token, 'slot': f'p{slot}', 'clients': clients, 'arm_at': arm_at,
             'adaptive': adaptive, 'window': window,
             'config': lines}
@@ -1348,7 +1369,7 @@ def start_placer(o, clients, stop):
             try:
                 if pids and o.display and not o.borderless and not stop.is_set():
                     tile(pids, o.width, o.height, 2, o.display, o.tile_skip)
-                if not o.focus:
+                if not o.focus and not o.background:
                     yield_focus(set(pids))
             except Exception:   # a window that went away between two calls
                 pass
@@ -1508,7 +1529,7 @@ def run(o: Options, log=print):
         if not (profile.FIRST_PROFILE or os.environ.get('X4LS_BESIDE')) or not others or not all(client for _, client in others):
             raise SystemExit('X4 is running; close it first')
         for pid, _ in others:
-            log(f'beside X4 pid {pid}: released {instance.release_instance_mutex(pid)} instance mutex handle(s)')
+            log(f'beside X4 pid {pid}: released {instance.freed(pid)} instance mutex handle(s)')
     ok, message = steam.status()
     if not ok and not o.steam_fix:
         raise SystemExit(message)
@@ -1517,10 +1538,13 @@ def run(o: Options, log=print):
     game.verify_exe(install)
     leave = game.leave_out_for(o.snapshot, install, log)   # every client runs the DLCs the session's save was made with
     lanes = Path(o.lanes) if o.lanes else game.lanes_root(install)
+    if o.background and not o.lanes:
+        lanes = background.lanes(lanes)   # their mute stays with their own path
     run_dir = o.runs / time.strftime('%Y%m%d-%H%M%S')
     run_dir.mkdir(parents=True)
     perflog.set_run_dir(run_dir)
     perflog.set_local_dir(Path(o.runs).parent)
+    hostswitches.look(log)
     absent = replay_absent(o.relay_args) | set(o.gone_at_start)   # (a join game's slots nobody plays at the start)
     if replay_inputs_env(o.relay_args):
         log('journal replay: X4LAN_REPLAY_INPUTS=1 for every client'
@@ -1534,6 +1558,7 @@ def run(o: Options, log=print):
     save_state(o, state)
     clients, relay, relay_log, files, save_dirs = [], None, None, None, {}
     config_tails = {}   # each client's ui/config.lua tail (a resync in place composes the continued game's with it)
+    behind = background.Keeper(lambda: [proc.pid for _, _, proc in list(clients)], log) if o.background else None
     # Every client arms and loads at the same UTC second (native_gate_arm_at in the probe): after the load the
     # gate adopts X4's new UI thread only once the first tick is issued, which needs all clients.
     arm_at = int(time.time()) + o.startup * len(local) + 20 + (o.join_wait if remote else 0) if o.snapshot else None
@@ -1598,7 +1623,8 @@ def run(o: Options, log=print):
             files = joinfiles.FileService(token, o.bind, port, allow=o.allow_from, slots=served).start()
             files.offer(joinfiles.SESSION_NAME, joinfiles.write_session(run_dir / 'join-session.json', o.window, o.clients,
                                                                         o.tick_hz or overlay_tick_hz(o.overlay),
-                                                                        adaptive=bool(o.adaptive)))   # a joiner's window/protocol
+                                                                        adaptive=bool(o.adaptive),   # a joiner's window/protocol
+                                                                        switches=hostswitches.values()))
             save_dirs = {k: profile.profile_dir(profile.PROFILES[k - 1]) / 'save' for k in local}
             hosting = hotjoin.HostJoins(files, save_dirs, log)
             o.relay_hook = hosting.line
@@ -1611,6 +1637,8 @@ def run(o: Options, log=print):
                     + join_command(o, o.public_host or o.bind, port, token, k, None))
         import threading
         placed = threading.Event()
+        if behind:
+            behind.start()
         if o.display or not o.focus:
             start_placer(o, clients, placed)
         together = (parallel_start() or o.parallel_boot) and len(local) > 1   # one local client: as before
@@ -1655,7 +1683,7 @@ def run(o: Options, log=print):
             own = profile.test_own_profile(os.environ.get('X4LS_TEST_OWN_PROFILE'), k)
             profile.prepare(profile_id, [*game.dlc_ids(view), extension.EXTENSION_ID], o.width, o.height, o.snapshot, fast=o.fast,
                             borderless=o.borderless, settings=settings, own=own, game=view,
-                            language=savetext.own_language(view, k))
+                            language=savetext.own_language(view, k), disabled=leave)
             if o.snapshot:
                 log(f'client {k}: save texts {profile.save_text}')
             if own:
@@ -1671,7 +1699,7 @@ def run(o: Options, log=print):
             if arm_at and time.time() > arm_at - 5:
                 raise SystemExit(f'client {k} reached the start menu after the common arm time; raise --startup')
             if frees:
-                log(f'client {k}: released {instance.release_instance_mutex(proc.pid)} instance mutex handle(s)')
+                log(f'client {k}: released {instance.freed(proc.pid)} instance mutex handle(s)')
         for k, view, profile_id, frees in ready:   # together: one X4 start after the other, each as soon as the one before made its mutex
             with start_lock(log):
                 proc = launch(k, view, profile_id)
@@ -1738,6 +1766,7 @@ def run(o: Options, log=print):
                 kill(proc.pid)
         if relay and relay.poll() is None:
             kill(relay.pid)
+        behind = behind.stop() if behind else None
         if o.rejoin is not None and o.rejoin.over():   # the continued game starts next: these X4s gone first
             for _, _, proc in clients:
                 try:
@@ -1766,6 +1795,8 @@ def run(o: Options, log=print):
                   run_dir=str(run_dir))  # for x4ls triage
     if o.solo is not None:
         result.update(solo=o.solo, stand_in=solo_stand_ins(o))
+    if behind:
+        result['background'] = behind   # what background.Keeper did
     saves = result.get('checkpoints') or {}
     for client, ticks in saves.items():
         for tick, outcome in (ticks or {}).items():
@@ -1815,6 +1846,8 @@ def join(o: JoinOptions, log=print):
     if o.arm_at is not None and time.time() > o.arm_at - o.startup:
         raise SystemExit(f'the arm time is {round(o.arm_at - time.time())} s away, less than --startup {o.startup} s: '
                          'the host has to start again')
+    if o.arm_at is not None and not hostswitches.listed():
+        log(hostswitches.BY_HAND)
     lanes = Path(o.lanes) if o.lanes else game.lanes_root(install)
     run_dir = o.run_dir or o.runs / (time.strftime('%Y%m%d-%H%M%S') + f'-join{o.slot}')
     run_dir.mkdir(parents=True, exist_ok=bool(o.run_dir))
@@ -1855,7 +1888,7 @@ def join(o: JoinOptions, log=print):
         own = o.own_settings
         if own is None:
             own = profile.test_own_profile(os.environ.get('X4LS_TEST_OWN_PROFILE'), o.slot)
-        profile.prepare(profile_id, [*game.dlc_ids(view), extension.EXTENSION_ID], o.width, o.height, o.snapshot, own=own, game=view)
+        profile.prepare(profile_id, [*game.dlc_ids(view), extension.EXTENSION_ID], o.width, o.height, o.snapshot, own=own, game=view, disabled=leave)
         if own:
             log(f'client {o.slot}: {profile.last_note}' + ('' if o.own_settings is not None else ' (X4LS_TEST_OWN_PROFILE, test)'))
         if o.steam_fix:
@@ -2648,7 +2681,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                     line = progress(run_dir, tick_hz, armed_at)
                     if line:
                         log(line + (f", {counts['error']} error row(s) in errors.log" if counts.get('error') else ''))
-                if not o.focus and (o.never_focus or (armed_at is None and time.time() - started < 120)):
+                if not o.focus and not o.background and (o.never_focus or (armed_at is None and time.time() - started < 120)):
                     yield_focus({proc.pid for _, _, proc in clients})
                 move = window_move(o, time.time() - started, tiled)
                 if move == 'display':
@@ -2694,12 +2727,15 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                         if 'NATIVE_GATE ARMED' in line:
                             armed.add(k)
                         refused = PROBE_REFUSED.search(line)
-                        if refused and k not in armed and k not in stopped:
+                        # the runtime IDs are asked after the gate's ARMED row, right before the load (24 Dec): no game either
+                        if refused and k not in stopped and (k not in armed or IDS_REFUSED in refused.group(1)):
                             stopped[k] = 'refused'
                             refused_why[k] = refused.group(1).strip()[:240]
-                            log(f'client {k}: the probe refused the overlay before its gate armed, so it cannot play: '
+                            log(f'client {k}: the probe refused the overlay before its game loaded, so it cannot play: '
                                 f'{refused.group(1).strip()[:240]}')
-                            if alive is not None and alive.gone(k):
+                            if o.refused_ends and IDS_REFUSED in refused_why[k]:
+                                log(f'client {k}: the other players wait for it at the load')   # (netlobby.start_over)
+                            elif alive is not None and alive.gone(k):
                                 # gate never armed so no NGLEAVE will be sent: tell the relay immediately so peers do not wait 200 s on load
                                 log(f'client {k}: told the relay it refused before arming: the other players will not wait for the load timeout')
                         stop = STOP_ANY.search(line)
@@ -2721,7 +2757,8 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                         errors.flush()
                         log(f'client {k}: X4 exited ({proc.returncode})' + ('' if over else '; the others play on'))
                         log(f'client {k}: why: {exit_why[k]}')
-                        if alive is not None and k not in stopped and k not in ended and alive.gone(k):
+                        waited_for = o.refused_ends and stopped.get(k) == 'refused'   # closed by its player: nobody comes back
+                        if alive is not None and (waited_for or (k not in stopped and k not in ended)) and alive.gone(k):
                             # no stop row, no session end: its gate sent no NGLEAVE; the relay drops it at once
                             log(f'client {k}: told the relay its X4 is gone (no stop row): the others hear it at once')
                 if keeper.pending or keeper.milestone_pending or keeper.zipping() or (counts.get('desync') and keeper.frozen_before is None and keeper.kept):
@@ -2748,6 +2785,10 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                         return done
                 # a client paused on its ended page stays open for its player's choice (o.ended_waits)
                 waiting = [k for k, _, _ in clients if k in ended and k not in exited] if o.ended_waits and o.close_when_over else []
+                # o.refused_ends: every X4 here refused its runtime IDs; no page is waited for, X4 starts again
+                goes_on = o.refused_ends and all(IDS_REFUSED in refused_why.get(k, '') for k, _, _ in clients)
+                if goes_on:
+                    waiting = []
                 # a restart under way holds the session until the Watch is over (10 Dec live a2: the host's restart after a
                 # stop was taken, the Watch waited RESTART_TELL_S in 'ending', and the over session returned 'session
                 # over' in between: no 'rejoin' in the result, so no continued round)
@@ -2761,9 +2802,9 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                     if waiting:
                         log('the session is over: each X4 waits on its ended page for its player (Quit X4, or Back to the '
                             'Multiplayer page)')
-                    elif not o.close_when_over:
+                    elif not o.close_when_over and not goes_on:
                         log('the session is over: close the X4 windows (or Ctrl+C) to collect the logs')
-                if over and o.close_when_over and not waiting and not restarting and not (after_stop is not None and after_stop.held()):
+                if over and (o.close_when_over or goes_on) and not waiting and not restarting and not (after_stop is not None and after_stop.held()):
                     return result('session over')
                 if o.timeout and time.time() - started > o.timeout:
                     return result(f'timeout {o.timeout} s')

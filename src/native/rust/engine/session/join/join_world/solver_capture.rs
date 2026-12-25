@@ -33,6 +33,14 @@ pub const BULLET_SHOOTER: usize = 0x2a0;
 /// A bullet's linear movement controller's vtable: its 0xb0 bytes are read, of another kind the first 0x60 (C's
 /// JOIN_BULLET_LINEAR).
 pub const BULLET_LINEAR: u32 = x4::data::linear_velocity_controller::global::VTABLE.rva;
+/// The controller of a shot that stands still (C's JOIN_BULLET_STATIC).
+pub const BULLET_STATIC: u32 = x4::data::static_movement_controller::global::VTABLE.rva;
+/// A beam's: the length that grows, around the beam's own controller (C's JOIN_BULLET_SCALE).
+pub const BULLET_SCALE: u32 = 0x2c3_f258;
+/// The beam's own: it turns the beam over its life (C's JOIN_BULLET_SWEEP).
+pub const BULLET_SWEEP: u32 = 0x2ab_0ea0;
+/// The controller another stands around (C's JOIN_BULLET_INNER).
+pub const BULLET_INNER: usize = 0x80;
 /// The bytes read of a static or beam movement controller.
 const MOTION_SHORT: usize = 0x60;
 /// U::Macro's vtable; its name an MSVC string (C's JOIN_MACRO_VTABLE).
@@ -272,6 +280,29 @@ pub fn bullet_macro(bullet: Address, out: &mut [u8]) -> bool {
     true
 }
 
+/// A beam's motion behind its first 0x60 bytes: the beam's own controller at its own offsets (+0x60 the sweep's start,
+/// +0x80 the wobble, the sweep's angle and its life), then the length's start, value, growth and end. The flag when
+/// there is such a controller.
+fn beam(motion: Address, out: &mut [u8; BULLET_MOTION]) -> u32 {
+    let reader = c_api::reader();
+    for (from, to) in [(0x60, 0x90), (0x98, 0x98), (0xa8, 0xa0), (0xb8, 0xa8)] {
+        if !reader.read_into(motion.offset(from), &mut out[to..to + 8]) {
+            return 0;
+        }
+    }
+    let inner = reader.read::<usize>(motion.offset(BULLET_INNER)).unwrap_or(0);
+    if inner == 0 || reader.read::<usize>(Address::new(inner)) != Some(image::address(BULLET_SWEEP).value()) {
+        return 0;
+    }
+    let inner = Address::new(inner);
+    if !reader.read_into(inner.offset(0x60), &mut out[0x60..0x68])
+        || !reader.read_into(inner.offset(0x80), &mut out[0x80..0x8c])
+    {
+        return 0;
+    }
+    BULLET_BEAM
+}
+
 /// One bullet into BULLET (C's join_capture_bullet); the unreadable counted in bullet_fault, not failing the save.
 /// zone: its parent's key; position: its registry slot (ID order, as on every client); index: set after the sort.
 fn capture_bullet(t: Tables, child: Address, slot: u32, cap: &mut u32) {
@@ -315,6 +346,9 @@ fn capture_bullet(t: Tables, child: Address, slot: u32, cap: &mut u32) {
             r.motion_kind = image::rva900_of(Address::new(v)) as u32;
             if reader.read_into(Address::new(motion), &mut r.motion[..bytes]) {
                 relative(&mut r.motion[..bytes], motion as u64, None, 0);
+                if r.motion_kind == BULLET_SCALE {
+                    r.flags |= beam(Address::new(motion), &mut r.motion);
+                }
             } else {
                 r.motion.fill(0);
             }

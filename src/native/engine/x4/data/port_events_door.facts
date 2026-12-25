@@ -1,0 +1,16 @@
+# What the ships and stations of an owned sector hold and who has booked there (perf/sector_owner/trade/holds.rs), and a
+# player's ship (players/slots/ship_hold).
+
+class ware_tree_node
+field ware  0x28  status=proposed  -- the ware's address in a node of the ware table's tree (links and key as in the faction table's)
+
+class container
+function cargo_amounts  0x3fa290  status=proposed  -- (container, list of wares with amounts, 1: empty it first): adds what all its holds hold
+function fill_cargo  0x3fb890  status=proposed  -- (container, ware, amount, 1: only ask, 1: only whether it takes the ware, 1: its planned cargo): into its holds, without a row in the log; what went in
+function take_cargo  0x3fc3c0  status=proposed  -- (container, ware, amount, 1: only ask, 1: its planned cargo): out of its holds, without a row in the log; what came out
+
+class ware_amounts
+field room  0x20  status=proposed  -- how many wares it has room for; 2: they lie in the list itself, otherwise its first word is their address
+field count  0x28  status=proposed  -- how many it holds
+const size  0x30  status=proposed  -- bytes of the list
+const entry_size  0x10  status=proposed  -- bytes of one: the ware hidden by the entry's own address, the amount hidden by the low 31 bits of that

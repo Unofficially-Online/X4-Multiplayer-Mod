@@ -11,6 +11,16 @@ pub const DOMAIN: u64 = 0x5046_4952_4531_5631;
 pub const MISSILE_DOMAIN_MIX: u64 = 0x4d;
 /// A ship's group index before any read (C's -2: no group read).
 pub const NO_GROUP: i32 = -2;
+/// The ship's active primary group holds the weapon; as a trigger: the primary one (PFIRE_PRIMARY).
+pub const PRIMARY: u8 = 1;
+/// The ship's active secondary group holds it; as a trigger: the secondary one (PFIRE_SECONDARY).
+pub const SECONDARY: u8 = 2;
+/// The slot is in the long-range scan mode: its secondary trigger charges the scan (PFIRE_SCANNING).
+pub const SCANNING: u8 = 4;
+/// A shooting launcher's flag: at the target, stopped when the target changes (PFIRE_AT_TARGET).
+pub const AT_TARGET: u8 = 1;
+/// A shooting launcher's flag: straight ahead, Mindless with its trigger set (PFIRE_AHEAD).
+pub const AHEAD: u8 = 2;
 /// Ticks of one firing cycle of the script mode.
 pub const SCRIPT_CYCLE_TICKS: u64 = 120;
 /// Ticks the script mode fires at the start of a cycle.
@@ -43,12 +53,14 @@ pub struct GunValue {
     pub flag: u8,
     /// The simulation replaced our controller.
     pub foreign: u8,
+    /// The active groups that hold it (PRIMARY, SECONDARY).
+    pub groups: u8,
 }
 
 impl GunValue {
     /// No gun.
     pub const ZERO: Self =
-        Self { object: Address::NULL, controller: Address::NULL, runtime: 0, flag: 0, foreign: 0 };
+        Self { object: Address::NULL, controller: Address::NULL, runtime: 0, flag: 0, foreign: 0, groups: 0 };
 }
 
 /// One leased gun (C's pfire_gun), field by field.
@@ -64,8 +76,10 @@ pub struct Gun {
     pub flag: Cell<u8>,
     /// The simulation replaced our controller (the gun is let go or taken back).
     pub foreign: Cell<u8>,
+    /// The active groups that hold it: made anew at every step (follow), never sent to a joiner.
+    pub groups: Cell<u8>,
 }
-x4::cell_struct!(Gun { object, controller, runtime, flag, foreign });
+x4::cell_struct!(Gun { object, controller, runtime, flag, foreign, groups });
 
 impl Gun {
     /// No gun.
@@ -76,6 +90,7 @@ impl Gun {
             runtime: Cell::new(0),
             flag: Cell::new(0),
             foreign: Cell::new(0),
+            groups: Cell::new(0),
         }
     }
 
@@ -87,6 +102,7 @@ impl Gun {
             runtime: self.runtime.get(),
             flag: self.flag.get(),
             foreign: self.foreign.get(),
+            groups: self.groups.get(),
         }
     }
 
@@ -97,6 +113,7 @@ impl Gun {
         self.runtime.set(value.runtime);
         self.flag.set(value.flag);
         self.foreign.set(value.foreign);
+        self.groups.set(value.groups);
     }
 }
 
@@ -186,6 +203,63 @@ impl MissileSlot {
         for launcher in &self.launchers {
             launcher.store(GunValue::ZERO);
         }
+    }
+}
+
+impl MissileSlot {
+    /// Launcher `l` dropped: the ones after it move down one (C's memmove).
+    pub fn remove(&self, l: usize) {
+        let count = self.count.get() as usize;
+        for j in l..count - 1 {
+            self.launchers[j].store(self.launchers[j + 1].load());
+        }
+        self.count.set(self.count.get() - 1);
+    }
+}
+
+/// What one player's secondary trigger did (C's pfire_second_counts; status 2nd<k>=).
+#[repr(C)]
+pub struct SecondCounts {
+    /// Steps it was held.
+    pub held: Cell<u64>,
+    /// Steps it was held with nothing in the active secondary group.
+    pub none: Cell<u64>,
+    /// Gun steps held by it.
+    pub guns: Cell<u64>,
+    /// Gun steps held by it with the gun in a shot.
+    pub fired: Cell<u64>,
+    /// Launchers started, by either trigger.
+    pub started: Cell<u64>,
+    /// Launcher steps with the launcher in a shot.
+    pub launching: Cell<u64>,
+    /// Steps a guided missile had no target.
+    pub no_target: Cell<u64>,
+}
+x4::cell_struct!(SecondCounts { held, none, guns, fired, started, launching, no_target });
+
+impl SecondCounts {
+    /// Nothing yet.
+    pub const fn zero() -> Self {
+        Self {
+            held: Cell::new(0),
+            none: Cell::new(0),
+            guns: Cell::new(0),
+            fired: Cell::new(0),
+            started: Cell::new(0),
+            launching: Cell::new(0),
+            no_target: Cell::new(0),
+        }
+    }
+
+    /// Every count zero (C's memset at arming).
+    pub fn clear(&self) {
+        self.held.set(0);
+        self.none.set(0);
+        self.guns.set(0);
+        self.fired.set(0);
+        self.started.set(0);
+        self.launching.set(0);
+        self.no_target.set(0);
     }
 }
 

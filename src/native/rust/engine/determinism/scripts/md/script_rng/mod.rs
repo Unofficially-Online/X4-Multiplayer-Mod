@@ -16,3 +16,12 @@ mod self_time_count;
 mod state;
 mod tallies_count;
 mod types;
+
+use x4::Address;
+
+/// The cue whose actions run on this thread and the step they began in, None outside one.
+pub(crate) fn open_cue() -> Option<(Address, u64)> {
+    let frame = c_api::frame(c_api::current_frame())?;
+    let cue = Address::new(frame.id.local.get());
+    (frame.id.kind.get() == types::KIND_MD && !cue.is_null()).then(|| (cue, frame.tick.get()))
+}

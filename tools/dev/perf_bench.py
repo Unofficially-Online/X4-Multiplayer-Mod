@@ -7,6 +7,10 @@ relay, tags host-load cleanliness so noisy runs are never mistaken for clean bas
 Baseline vs. Candidate Markdown comparison tables with all figures explicitly labeled MEASURED.
 
 Subcommands:
+    # Two released versions on one save, their games in turn, in the background (docs/BENCHMARK.md, for testers):
+    python tools/dev/perf_bench.py versus --a X4-Online-<one>.msi --b X4-Online-<other>.msi --save newest \
+        --solo 1 --minutes 3 --repeats 3 --background
+
     # Run repeatable 2-client benchmark against a user-supplied save (windowed, disposable profiles):
     python tools/dev/perf_bench.py run --scenario heavy-battle --label baseline \\
         --save /path/to/battle.xml.gz --gate-dll /path/to/x4lan_gate_64.dll \\
@@ -31,6 +35,9 @@ Safety & honesty:
   - Stores only safe labels/basenames (never raw local save paths or process command lines)
     in benchmark JSON and Markdown outputs.
   - Never fabricates metrics; missing signals are recorded as null / n/a.
+  - --background: the game stays behind your other windows, muted, below normal priority, and never takes the keyboard
+    or the mouse (src/lockstep/launcher/background.py). The result says so, and a comparison of a background run with
+    a visible one is marked as not comparable.
 """
 from __future__ import annotations
 
@@ -54,6 +61,8 @@ from typing import Any
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+if str(ROOT / 'src') not in sys.path:
+    sys.path.insert(0, str(ROOT / 'src'))
 
 SCHEMA_VERSION = 1
 DEFAULT_WARMUP_TICKS = 600
@@ -63,6 +72,17 @@ DEFAULT_WINDOW_SIZE = '960x540'
 DEFAULT_CLIENTS = 2
 DEFAULT_HOST_POLL_S = 5.0
 DEFAULT_PREFLIGHT_SAMPLE_S = 1.0
+# With extra frames on (native_gate_render_fps) the gate draws at most 60 pictures a second while its window is not in
+# front. A benchmark in the background is meant to measure the game as it is played: the limits of a window in front (the
+# display's rate) count. Without extra frames (the default of the overlay builder) there is no such limit, and the
+# option rules refuse the setting.
+BACKGROUND_SETS = ('native_gate_render_background_fps=240',)
+# The X4 profile (its index in the launcher's list: 45863) of a benchmark. A play start empties its profile, and the first
+# ones are X4 Online's own: the loadouts, station plans and custom starts a person saved in multiplayer are there. No game
+# of this tool plays in one of those, also when it is told to.
+OWN_PROFILE, PLAYERS_PROFILES = 12, 4
+EXTRA_FRAMES, OFF_WORDS = 'native_gate_render_fps', ('false', '0', 'off', 'nil')
+VISIBLE, BACKGROUND = 'visible', 'background'
 
 FRAME_TIMING_FIELDS = (
     'sim_us',
@@ -983,6 +1003,56 @@ def _is_known_heavy(name: str) -> bool:
     return name.lower() in HEAVY_PROCESS_NAMES
 
 
+def windows_process_rows() -> tuple[list[dict[str, Any]], float, float] | None:
+    """The PC's programs by Windows' own calls, for a Python without psutil (a release's own): rows with pid, name, start
+    time and processor seconds, and the memory (free, all; GB). None where that cannot be read."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [('size', wintypes.DWORD), ('usage', wintypes.DWORD), ('pid', wintypes.DWORD),
+                    ('heap', ctypes.c_size_t), ('module', wintypes.DWORD), ('threads', wintypes.DWORD),
+                    ('parent', wintypes.DWORD), ('priority', wintypes.LONG), ('flags', wintypes.DWORD),
+                    ('name', wintypes.WCHAR * 260)]
+
+    class Memory(ctypes.Structure):
+        _fields_ = [('length', wintypes.DWORD), ('load', wintypes.DWORD), ('total', ctypes.c_uint64),
+                    ('free', ctypes.c_uint64), ('rest', ctypes.c_uint64 * 5)]
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    for name in ('Process32FirstW', 'Process32NextW'):
+        getattr(kernel, name).argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+    times = [wintypes.FILETIME() for _ in range(4)]
+    kernel.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    memory = Memory()
+    memory.length = ctypes.sizeof(Memory)
+    if not kernel.GlobalMemoryStatusEx(ctypes.byref(memory)):
+        return None
+    listed = kernel.CreateToolhelp32Snapshot(0x2, 0)   # TH32CS_SNAPPROCESS
+    if not listed or listed == ctypes.c_void_p(-1).value:
+        return None
+    rows: list[dict[str, Any]] = []
+    entry = Entry()
+    entry.size = ctypes.sizeof(Entry)
+    try:
+        more = kernel.Process32FirstW(listed, ctypes.byref(entry))
+        while more:
+            handle = kernel.OpenProcess(0x1000, False, entry.pid) if entry.pid else None   # QUERY_LIMITED_INFORMATION
+            if handle:   # a program of the system itself does not say its time
+                if kernel.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+                    made, _, inside, outside = ((t.dwHighDateTime << 32 | t.dwLowDateTime) / 1e7 for t in times)
+                    rows.append({'pid': int(entry.pid), 'name': entry.name, 'create_time': made, 'cpu_s': inside + outside})
+                kernel.CloseHandle(handle)
+            more = kernel.Process32NextW(listed, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(listed)
+    return rows, memory.free / (1 << 30), memory.total / (1 << 30)
+
+
 def sample_host_snapshot(
     own_pids: set[int] | list[int] | tuple[int, ...] = (),
     prev_cpu_times: dict[tuple[int, float], float] | None = None,
@@ -1017,6 +1087,9 @@ def sample_host_snapshot(
         try:
             import psutil
         except ImportError:
+            psutil = None
+        listed = windows_process_rows() if psutil is None else None
+        if psutil is None and listed is None:
             snap = {
                 't': round(time.time(), 3),
                 'phase': phase,
@@ -1033,15 +1106,24 @@ def sample_host_snapshot(
             }
             return snap, next_times
 
-        n_cpus = max(1, int(logical_cpus or psutil.cpu_count(logical=True) or os.cpu_count() or 1))
-        if total_cpu_pct is None:
+        n_cpus = max(1, int(logical_cpus or (psutil and psutil.cpu_count(logical=True)) or os.cpu_count() or 1))
+        if listed is not None:
+            for row in listed[0]:
+                key = (row['pid'], row['create_time'])
+                next_times[key] = row['cpu_s']
+                known = prev_cpu_times is not None and elapsed_s and elapsed_s > 0 and key in prev_cpu_times
+                rows.append({'pid': row['pid'], 'name': row['name'],
+                             'core_pct': 100.0 * max(0.0, row['cpu_s'] - prev_cpu_times[key]) / elapsed_s if known else 0.0})
+            available_ram_gb = listed[1] if available_ram_gb is None else available_ram_gb
+            total_ram_gb = listed[2] if total_ram_gb is None else total_ram_gb
+        if listed is None and total_cpu_pct is None:
             total_cpu_pct = float(psutil.cpu_percent(interval=None))
-        if available_ram_gb is None or total_ram_gb is None:
+        if listed is None and (available_ram_gb is None or total_ram_gb is None):
             vm = psutil.virtual_memory()
             available_ram_gb = round(vm.available / (1 << 30), 3)
             total_ram_gb = round(vm.total / (1 << 30), 3)
 
-        for proc in psutil.process_iter(['pid', 'name', 'create_time', 'cpu_times']):
+        for proc in psutil.process_iter(['pid', 'name', 'create_time', 'cpu_times']) if listed is None else ():
             try:
                 info = proc.info
                 pid = int(info['pid'])
@@ -1103,7 +1185,7 @@ def sample_host_snapshot(
         't': round(time.time(), 3),
         'phase': phase,
         'tick': tick,
-        'psutil_available': True,
+        'psutil_available': True,   # measured (without psutil: by Windows' own calls)
         'logical_cpus': n_cpus,
         'total_cpu_pct': round(float(total_cpu_pct), 2) if total_cpu_pct is not None else None,
         'available_ram_gb': round(float(available_ram_gb), 3) if available_ram_gb is not None else None,
@@ -1486,6 +1568,8 @@ def aggregate_run(
             'clients_count': len(clients) or parse_int(barrier_data.get('clients')),
             'net_delay_ms': net_delay_ms,
             'extra_sets': list(meta.get('extra_sets') or ()),
+            'window_mode': meta.get('window_mode') or (BACKGROUND if summary_data.get('background') else VISIBLE),
+            'background': meta.get('background') or summary_data.get('background'),
             'collected_utc': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
         },
         'window': {
@@ -1606,6 +1690,8 @@ def aggregate_repeats(
             'clients_count': first_meta.get('clients_count'),
             'net_delay_ms': first_meta.get('net_delay_ms'),
             'extra_sets': first_meta.get('extra_sets'),
+            'window_mode': '+'.join(sorted({window_mode(r) for r in runs})),
+            'background': [r['metadata'].get('background') for r in runs],
             'collected_utc': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
         },
         'window': runs[0]['window'],
@@ -1757,6 +1843,7 @@ def build_prepare_command(
     keep_flight: bool = False,
     game_dir: Path | None = None,
     python_exe: str | None = None,
+    root: Path = ROOT,
 ) -> tuple[list[str], Path, Path]:
     """Build the overlay/session preparation command and return (cmd, overlay_dir, snapshot_path)."""
     py = python_exe or sys.executable
@@ -1766,7 +1853,7 @@ def build_prepare_command(
         if save_path is None:
             raise ValueError('continue mode requires save_path')
         cmd = [
-            py, str(ROOT / 'tools' / 'x4ls.py'), 'continue',
+            py, str(root / 'tools' / 'x4ls.py'), 'continue',
             '--save', str(save_path),
             '--gate-dll', str(gate_dll),
             '--out', str(out_dir),
@@ -1795,7 +1882,7 @@ def build_prepare_command(
         resolved_players = int(sess_data.get('players') or players)
         overlay_out = out_dir / 'overlay'
         cmd = [
-            py, str(ROOT / 'tools' / 'build_play_overlay.py'),
+            py, str(root / 'tools' / 'build_play_overlay.py'),
             '--snapshot', str(snap),
             '--session', str(sess),
             '--gate-dll', str(gate_dll),
@@ -1814,7 +1901,7 @@ def build_prepare_command(
             raise ValueError('raw_save mode requires save_path')
         overlay_out = out_dir / 'overlay'
         cmd = [
-            py, str(ROOT / 'tools' / 'build_play_overlay.py'),
+            py, str(root / 'tools' / 'build_play_overlay.py'),
             '--snapshot', str(save_path),
             '--gate-dll', str(gate_dll),
             '--out', str(overlay_out),
@@ -1845,16 +1932,22 @@ def build_play_command(
     net_delay_ms: float | None = None,
     timeout_s: int | None = None,
     python_exe: str | None = None,
+    solo: int | None = None,
+    background: bool = False,
+    root: Path = ROOT,
 ) -> list[str]:
-    """Build a safe, windowed, disposable-profile `x4ls play` command."""
+    """Build a safe, windowed, disposable-profile `x4ls play` command.
+
+    background: this tool itself keeps the windows behind the others (execute_play_run), so that every version is
+    measured the same way, one from before `x4ls play --background` too; x4ls only opens them without activating them."""
     py = python_exe or sys.executable
     cmd = [
-        py, str(ROOT / 'tools' / 'x4ls.py'), 'play',
-        '--clients', str(clients),
+        py, str(root / 'tools' / 'x4ls.py'), 'play',
+        *(['--solo', str(solo)] if solo is not None else ['--clients', str(clients)]),
         '--overlay', str(overlay_dir),
         '--snapshot', str(snapshot_path),
         '--close-when-over',
-        '--never-focus',
+        '--no-focus' if background else '--never-focus',
         '--size', str(size),
     ]
     if ticks is not None:
@@ -1906,20 +1999,38 @@ def _relay_has_tick0(run_dir: Path) -> bool:
     return False
 
 
+def safe_profile(first: int, clients: int = 1) -> int:
+    """The index of client 1's profile, refused where a client would empty one of X4 Online's own (the list wraps round)."""
+    from lockstep.launcher.profile import ALL_PROFILES
+    if not PLAYERS_PROFILES <= first <= len(ALL_PROFILES) - clients:
+        raise SystemExit(f'--first-profile {first}: a benchmark empties its X4 profiles, and the first {PLAYERS_PROFILES} are '
+                         f'the ones X4 Online plays in; {PLAYERS_PROFILES} to {len(ALL_PROFILES) - clients} are free for it')
+    return first
+
+
+def stay_awake() -> None:
+    """Windows keeps the PC and its screen on until this tool ends (nobody may touch it for half an hour)."""
+    if os.name == 'nt':
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000003)   # ES_CONTINUOUS, ES_SYSTEM_REQUIRED, ES_DISPLAY_REQUIRED
+
+
 def execute_play_run(
     play_cmd: list[str],
     meta_seed: dict[str, Any],
     *,
     runs_root: Path | None = None,
-    first_profile: int | None = None,
+    first_profile: int = OWN_PROFILE,
     host_poll_s: float = DEFAULT_HOST_POLL_S,
     preflight_sample_s: float = DEFAULT_PREFLIGHT_SAMPLE_S,
     strict_host_load: bool = False,
     host_thresholds: dict[str, float] | None = None,
     log=print,
+    background: bool = False,
+    root: Path = ROOT,
 ) -> Path:
     """Execute one x4ls play run, recording exact launch->Tick 0 timing and host-load telemetry."""
-    runs_root = Path(runs_root or (ROOT / '.local' / 'runs'))
+    runs_root = Path(runs_root or (root / '.local' / 'runs'))
     preflight_snap, preflight_verdict = preflight_host_check(
         sample_s=preflight_sample_s,
         thresholds=host_thresholds,
@@ -1935,9 +2046,8 @@ def execute_play_run(
             raise RuntimeError(f'refused (--strict-host-load): {msg}')
 
     before = set(runs_root.glob('2*')) if runs_root.is_dir() else set()
-    env = dict(os.environ)
-    if first_profile is not None:
-        env['X4LS_FIRST_PROFILE'] = str(first_profile)
+    env = {**os.environ, 'X4LS_FIRST_PROFILE': str(safe_profile(first_profile)), **kit_environment(root)}
+    stay_awake()
 
     launch_mono = time.monotonic()
     launch_utc = datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%S.%fZ')
@@ -1945,7 +2055,7 @@ def execute_play_run(
 
     proc = subprocess.Popen(
         play_cmd,
-        cwd=ROOT,
+        cwd=root,
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
@@ -1985,6 +2095,16 @@ def execute_play_run(
 
     reader_thread = threading.Thread(target=reader, daemon=True)
     reader_thread.start()
+
+    def client_pids() -> list[int]:
+        with lock:
+            return list(state['client_pids'].values())
+
+    keeper = None
+    if background:
+        from lockstep.launcher.background import Keeper
+        keeper = Keeper(client_pids, log)
+        keeper.start()
 
     def get_own_pids() -> set[int]:
         with lock:
@@ -2030,6 +2150,7 @@ def execute_play_run(
         reader_thread.join(timeout=10.0)
         if monitor is not None:
             monitor.stop()
+        behind = keeper.stop() if keeper is not None else None
 
     fresh = sorted(set(runs_root.glob('2*')) - before) if runs_root.is_dir() else []
     run_dir = state['run_dir'] or (fresh[-1] if fresh else None)
@@ -2071,6 +2192,8 @@ def execute_play_run(
         'load_time_source': 'harness_monotonic' if load_time_s is not None else None,
         'client_launch_to_tick0_s': client_load_s,
         'x4ls_returncode': proc.returncode,
+        'window_mode': BACKGROUND if background else VISIBLE,
+        'background': behind,
     })
     (run_dir / 'bench-meta.json').write_text(json.dumps(meta, indent=2) + '\n', encoding='utf-8')
     return run_dir
@@ -2111,6 +2234,22 @@ def _fmt_delta(base: float | int | None, cand: float | int | None, decimals: int
 
 def _md_row(metric: str, b_str: str, c_str: str, delta: str, pct: str) -> str:
     return f'| {metric} | {b_str} | {c_str} | {delta} | {pct} |'
+
+
+def window_mode(report: dict[str, Any]) -> str:
+    """How the game was shown: 'visible' (also every report from before the option) or 'background'."""
+    return (report.get('metadata') or {}).get('window_mode') or VISIBLE
+
+
+def window_text(report: dict[str, Any]) -> str:
+    """The window mode with what the background run did."""
+    mode, done = window_mode(report), (report.get('metadata') or {}).get('background')
+    runs = [d for d in (done if isinstance(done, list) else [done]) if d]
+    if mode != BACKGROUND or not runs:
+        return mode
+    hidden = [d['hidden_share'] for d in runs if d.get('hidden_share') is not None]
+    return (f"{mode}, {round(100 * sum(hidden) / len(hidden))} % hidden behind other windows" if hidden else mode) + (
+        ', in front by a click' if any(d.get('chosen_by_the_person') for d in runs) else '')
 
 
 def _host_load_badge(hl: dict[str, Any]) -> str:
@@ -2162,6 +2301,9 @@ def format_comparison_markdown(
 
     # Loudly warn if either side had noisy host load or integrity faults.
     warnings: list[str] = []
+    if window_mode(baseline) != window_mode(candidate):
+        warnings.append(f'**The two sides were not shown the same way** (baseline {window_mode(baseline)}, candidate {window_mode(candidate)}): '
+                        'NOT comparable. Run both the same way.')
     if b_hl.get('status') == 'NOISY':
         warnings.append(f'**Baseline (`{b_lbl}`) host load was NOISY:** {", ".join(b_hl.get("flags") or ())}. Do NOT treat as a clean baseline.')
     elif b_hl.get('status') == 'UNKNOWN':
@@ -2196,12 +2338,12 @@ def format_comparison_markdown(
         f'clients={b_meta.get("clients_count") or "n/a"}, '
         f'window ticks `{baseline.get("window", {}).get("measured_first_tick")}..{baseline.get("window", {}).get("measured_last_tick")}` '
         f'(warmup={baseline.get("window", {}).get("warmup_ticks")}), '
-        f'repeats={baseline.get("repeats", 1)}, host_load=`{_host_load_badge(b_hl)}`',
+        f'repeats={baseline.get("repeats", 1)}, window=`{window_text(baseline)}`, host_load=`{_host_load_badge(b_hl)}`',
         f'- **Candidate (`{c_lbl}`):** save `{c_meta.get("save_name") or "n/a"}`, '
         f'clients={c_meta.get("clients_count") or "n/a"}, '
         f'window ticks `{candidate.get("window", {}).get("measured_first_tick")}..{candidate.get("window", {}).get("measured_last_tick")}` '
         f'(warmup={candidate.get("window", {}).get("warmup_ticks")}), '
-        f'repeats={candidate.get("repeats", 1)}, host_load=`{_host_load_badge(c_hl)}`',
+        f'repeats={candidate.get("repeats", 1)}, window=`{window_text(candidate)}`, host_load=`{_host_load_badge(c_hl)}`',
         '',
         '### Session, Relay & Integrity Metrics (MEASURED)',
         '',
@@ -2373,11 +2515,235 @@ def format_multi_scenario_markdown(
 # ---------------------------------------------------------------------------------------------------------------------
 # CLI handlers
 
+# ---------------------------------------------------------------------------------------------------------------------
+# A released version: an installed X4 Online, an unpacked installer, or this checkout
+
+
+def kit_file(root: Path, *parts: str) -> Path | None:
+    """A file of the release this repo folder belongs to (<release>/repo, python, native), or None in a checkout."""
+    path = Path(root).parent.joinpath(*parts)
+    return path if (Path(root).parent / 'release.json').is_file() and path.is_file() else None
+
+
+def installed_repo(python: str | None = None) -> Path | None:
+    """The repo folder of the X4 Online whose Python runs this, or None. This tool may lie in a folder of its own: the
+    saves and the chosen X4 folder are the installed one's. Only read."""
+    try:
+        home = Path(python or sys.executable).resolve().parents[1]
+    except IndexError:
+        return None
+    return home / 'repo' if (home / 'release.json').is_file() and (home / 'repo').is_dir() else None
+
+
+def kit_environment(root: Path) -> dict[str, str]:
+    """Another version reads the game data this one unpacked (it is X4's, the same for both)."""
+    if Path(root) == ROOT or os.environ.get('X4LS_GAMEDATA'):
+        return {}
+    return {'X4LS_GAMEDATA': str(ROOT / '.local' / 'x4ls' / 'gamedata')}
+
+
+def unpack_msi(msi: Path, folder: Path, run=subprocess.run) -> Path:
+    """The installer's files into a folder of this tool's: nothing is installed or registered, the installed X4 Online
+    stays as it is. Once per installer."""
+    if not (folder / 'unpacked').is_file():
+        if folder.exists():
+            shutil.rmtree(folder)
+        folder.mkdir(parents=True)
+        print(f'perf_bench: unpacking {Path(msi).name} (it is not installed)...', flush=True)
+        done = run(['msiexec', '/a', str(Path(msi).resolve()), '/qn', f'TARGETDIR={folder}'])
+        if done.returncode != 0:
+            raise SystemExit(f'{Path(msi).name} could not be unpacked (msiexec {done.returncode})')
+        (folder / 'unpacked').write_text(Path(msi).name + '\n', encoding='utf-8')
+    found = next((p.parent for p in folder.rglob('release.json') if (p.parent / 'repo' / 'tools' / 'x4ls.py').is_file()), None)
+    if found is None:
+        raise SystemExit(f'{Path(msi).name} is no X4 Online installer')
+    return found
+
+
+def version_of(source: Path, work_root: Path) -> dict[str, Any]:
+    """What `versus` runs for one side: {label, root, python, dll} of an .msi, an install folder or a repo folder."""
+    source = Path(source)
+    if source.suffix.lower() == '.msi':
+        if not source.is_file():
+            raise SystemExit(f'no such file: {source}')
+        source = unpack_msi(source, work_root / 'versions' / _slug(source.stem))
+    root = next((r for r in (source / 'repo', source) if (r / 'tools' / 'x4ls.py').is_file()), None)
+    if root is None:
+        raise SystemExit(f'{source} is no X4 Online installer (.msi), install folder or repository folder')
+    dll = kit_file(root, 'native', 'x4lan_gate_64.dll')
+    if dll is None:
+        raise SystemExit(f'{source} has no native\\x4lan_gate_64.dll beside its repo folder')
+    release = _read_json_optional(root.parent / 'release.json')
+    return {'label': str(release.get('version') or release.get('release') or source.name), 'root': root,
+            'python': str(kit_file(root, 'python', 'python.exe') or sys.executable), 'dll': dll}
+
+
+def newest_save(runs: Path | None = None) -> Path:
+    """The newest multiplayer save this X4 Online has (--save newest)."""
+    from lockstep.launcher import game, savedgames
+    repo = installed_repo() or ROOT
+    found = savedgames.scan(runs or game.default_runs(repo, local=repo / '.local'))
+    if not found:
+        raise SystemExit('no saved multiplayer game here: host one from your save, save in it, or name the file (--save FILE)')
+    return Path(found[0]['save'])
+
+
+def background_lanes(game_dir: Path | None) -> Path | None:
+    """The game views of games in the background (their mute stays with their path); None where no X4 is found."""
+    from lockstep.launcher import background, game
+    try:
+        return background.lanes(game.lanes_root(game_dir or game.find_install()))
+    except SystemExit:
+        return None
+
+
 def _slug(text: str) -> str:
     return re.sub(r'[^A-Za-z0-9._-]+', '-', text).strip('-') or 'bench'
 
 
+def extra_frames_on(settings: list[str]) -> bool:
+    """Extra frames are asked for in KEY=VALUE settings (the last word on them wins)."""
+    words = [value.strip() for key, _, value in (item.partition('=') for item in settings) if key.strip() == EXTRA_FRAMES]
+    return bool(words) and words[-1] not in OFF_WORDS
+
+
+def background_limit(overlay_dir: Path) -> str | None:
+    """A finished overlay with extra frames and no word on the background: what that does to the result."""
+    try:
+        text = (Path(overlay_dir) / 'ui' / 'config.lua.append').read_text(encoding='utf-8')
+    except OSError:
+        return None
+    settings = [line.strip().removeprefix('X4LAN_CONFIG.') for line in text.splitlines()]
+    if not extra_frames_on(settings) or any(item.startswith('native_gate_render_background_fps') for item in settings):
+        return None
+    return (f'perf_bench: NOTE: {overlay_dir} has extra frames on and no {BACKGROUND_SETS[0]}: '
+            'it draws at most 60 pictures a second in the background')
+
+
+def chosen_game() -> Path | None:
+    """The X4 folder the person chose in X4 Online: an unpacked version does not know it, so it is told."""
+    from lockstep.launcher import game
+    return game.chosen_folder(local=(installed_repo() or ROOT) / '.local')
+
+
+def _complete(args: argparse.Namespace) -> None:
+    """What run and versus fill in by themselves."""
+    args.game = args.game or chosen_game()
+    if args.first_profile is None:
+        args.first_profile = int(os.environ.get('X4LS_FIRST_PROFILE') or OWN_PROFILE)
+    safe_profile(args.first_profile, args.clients)
+    if args.save is not None and str(args.save) == 'newest':
+        args.save = newest_save()
+        print(f'perf_bench: the newest save is {args.save.name}', flush=True)
+    if args.background:
+        if extra_frames_on(args.set):
+            args.set = [*BACKGROUND_SETS, *args.set]
+        args.lanes = args.lanes or background_lanes(args.game)
+
+
+def cmd_versus(args: argparse.Namespace) -> int:
+    """Two versions on one save, their games in turn (A B, B A, A B, ...): what changes on the PC meanwhile (heat, your
+    own work) meets both alike. Every version's own code and files make and play its games."""
+    if args.repeats < 1:
+        raise SystemExit('--repeats must be 1 or more')
+    work_root = ROOT / '.local' / 'perf-bench'
+    sides = {'a': version_of(args.a, work_root), 'b': version_of(args.b, work_root)}
+    if sides['a']['label'] == sides['b']['label']:
+        for name, side in sides.items():
+            side['label'] = f"{side['label']} ({name})"
+    _complete(args)
+    if args.save is None:
+        raise SystemExit('--save FILE or --save newest')
+    mode = detect_save_mode(save_path=args.save, session_json=args.session)
+    sets = build_benchmark_sets(extra_sets=args.set)
+    out_dir = Path(args.out) if args.out else work_root / 'results' / f"{time.strftime('%Y%m%d-%H%M%S')}-versus"
+    for name, side in sides.items():
+        side['prepare'], side['overlay'], snapshot = build_prepare_command(
+            mode, work_root / 'overlays' / f'{out_dir.name}-{name}', side['dll'], args.minutes, sets, save_path=args.save,
+            session_json=args.session, recipe_overlay=args.recipe, players=args.clients, game_dir=args.game, python_exe=side['python'], root=side['root'])
+        side['play'] = build_play_command(
+            side['overlay'], snapshot, clients=args.clients, solo=args.solo, size=args.size, display=args.display, lanes=args.lanes,
+            game_dir=args.game, net_delay_ms=args.net_delay, timeout_s=int(args.minutes * 60 * 3 + 900),
+            python_exe=side['python'], root=side['root'], background=args.background)
+    order = [name for i in range(args.repeats) for name in (('a', 'b') if i % 2 == 0 else ('b', 'a'))]
+    if args.dry_run:
+        for name, side in sides.items():
+            print(f"PREPARE {name} ({side['label']}):", ' '.join(side['prepare']))
+            print(f"PLAY {name} ({side['label']}):   ", ' '.join(side['play']))
+        print('ORDER:', ' '.join(order))
+        return 0
+    for name, side in sides.items():
+        print(f"perf_bench: preparing {side['label']}...", flush=True)
+        (work_root / 'overlays').mkdir(parents=True, exist_ok=True)
+        done = subprocess.run(side['prepare'], cwd=side['root'], env={**os.environ, **kit_environment(side['root'])})
+        if done.returncode != 0:
+            raise SystemExit(f"{side['label']} could not prepare this save (exit code {done.returncode})")
+        if args.background and (note := background_limit(side['overlay'])):
+            print(note, flush=True)
+    reports: dict[str, list[dict[str, Any]]] = {'a': [], 'b': []}
+    for i, name in enumerate(order, 1):
+        side = sides[name]
+        print(f"perf_bench: game {i} of {len(order)}: {side['label']}", flush=True)
+        run_dir = execute_play_run(
+            side['play'],
+            {'label': side['label'], 'scenario': args.scenario, 'save_name': args.save.name,
+             'save_sha256': file_sha256_prefix(args.save), 'gate_dll_sha256': file_sha256_prefix(side['dll']),
+             'extra_sets': sets, 'net_delay_ms': args.net_delay, 'minutes': args.minutes, 'warmup_ticks': args.warmup_ticks},
+            first_profile=args.first_profile, background=args.background, root=side['root'])
+        reports[name].append(aggregate_run(run_dir, warmup_ticks=args.warmup_ticks, label=side['label'], scenario=args.scenario))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    whole = {name: aggregate_repeats(rows, label=sides[name]['label'], scenario=args.scenario) for name, rows in reports.items()}
+    for name, report in whole.items():
+        (out_dir / f'{name}.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
+    text = format_turns(whole['a'], whole['b'], reports, order) + '\n' + format_comparison_markdown(whole['a'], whole['b'], scenario=args.scenario)
+    (out_dir / 'comparison.md').write_text(text, encoding='utf-8')
+    print(format_turns(whole['a'], whole['b'], reports, order))
+    print(f'perf_bench: wrote {out_dir}', flush=True)
+    return 0
+
+
+def _turn_values(report: dict[str, Any]) -> dict[str, float | None]:
+    """One game's three numbers: steps a second, the slowest client's step time (ms) and its pictures a second."""
+    clients = (report.get('clients') or {}).values()
+
+    def of(part: str, field: str, pick) -> float | None:
+        values = [v for v in (((c.get(part) or {}).get(field) or {}).get('p50') for c in clients) if v is not None]
+        return pick(values) if values else None
+    step = of('frame_timing', 'sim_us', max)
+    return {'steps a second': (report.get('relay') or {}).get('achieved_tps'),
+            'ms a step': step / 1000.0 if step is not None else None,
+            'pictures a second': of('render_midstep', 'rate_hz', min)}
+
+
+def format_turns(a: dict[str, Any], b: dict[str, Any], reports: dict[str, list[dict[str, Any]]], order: list[str]) -> str:
+    """Every game's numbers side by side, and whether the two versions differ by more than one version's games do."""
+    labels = {'a': a['metadata']['label'], 'b': b['metadata']['label']}
+    values = {name: [_turn_values(r) for r in rows] for name, rows in reports.items()}
+    lines = [f"## {labels['a']} against {labels['b']} (MEASURED)", '',
+             f"Games in turn: {', '.join(labels[name] for name in order)}. Window: a {window_text(a)}; b {window_text(b)}. "
+             f"PC: a {_host_load_badge(a['host_load'])}; b {_host_load_badge(b['host_load'])}.", '',
+             f"| | {labels['a']} | {labels['b']} | difference |", '| --- | --- | --- | --- |']
+    for key in ('steps a second', 'ms a step', 'pictures a second'):
+        got = {name: [v[key] for v in rows if v[key] is not None] for name, rows in values.items()}
+        if not got['a'] or not got['b']:
+            lines.append(f'| {key} | n/a | n/a | n/a |')
+            continue
+        middle = {name: statistics.median(rows) for name, rows in got.items()}
+        apart = max(got['a']) < min(got['b']) or max(got['b']) < min(got['a'])
+        text = f"{middle['b'] - middle['a']:+.2f}"
+        if len(got['a']) < 2 or len(got['b']) < 2:
+            text += ' (one game each: says little)'
+        elif not apart:
+            text += ' (no clear difference: the games of one version overlap the other\'s)'
+        cells = [f"{middle[name]:.2f} ({', '.join(f'{v:.2f}' for v in got[name])})" for name in ('a', 'b')]
+        lines.append(f'| {key} | {cells[0]} | {cells[1]} | {text} |')
+    return '\n'.join(lines) + '\n'
+
+
 def cmd_run(args: argparse.Namespace) -> int:
+    _complete(args)
+    if args.gate_dll is None and args.overlay is None:
+        args.gate_dll = kit_file(ROOT, 'native', 'x4lan_gate_64.dll')   # an installed X4 Online: its own
     mode = detect_save_mode(
         save_path=args.save,
         session_json=args.session,
@@ -2436,6 +2802,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         game_dir=args.game,
         net_delay_ms=args.net_delay,
         timeout_s=args.timeout or int(args.minutes * 60 * 3 + 900),
+        solo=args.solo,
+        background=args.background,
     )
 
     if args.dry_run:
@@ -2452,6 +2820,8 @@ def cmd_run(args: argparse.Namespace) -> int:
         res = subprocess.run(prepare_cmd, cwd=ROOT)
         if res.returncode != 0:
             raise SystemExit(f'overlay preparation failed with exit code {res.returncode}')
+    if args.background and (note := background_limit(overlay_dir)):
+        print(note, flush=True)
 
     save_src = args.save or args.snapshot or (Path(args.session_dir) / 'session-save.xml.gz' if args.session_dir else None)
     meta_seed = {
@@ -2476,6 +2846,7 @@ def cmd_run(args: argparse.Namespace) -> int:
             host_poll_s=args.host_poll_s,
             preflight_sample_s=args.preflight_sample_s,
             strict_host_load=args.strict_host_load,
+            background=args.background,
         )
         rep = aggregate_run(
             run_dir,
@@ -2511,7 +2882,7 @@ def _print_compact_summary(report: dict[str, Any]) -> None:
         f"rate_changes={rel.get('rate_transition_count', 0)} | hitches={rel['hitches'].get('in_window_count', 0)} | "
         f"errors_log={rel.get('errors_log_bytes', 0)}B | cuts={rel.get('status_row_cuts', 0)} | "
         f"desyncs={rel.get('desync_count', 0)} | clock_splits={rel.get('clock_splits_count', 0)} | "
-        f"host_load={_host_load_badge(hl)}",
+        f"window={window_text(report)} | host_load={_host_load_badge(hl)}",
         flush=True,
     )
 
@@ -2600,13 +2971,13 @@ def build_parser() -> argparse.ArgumentParser:
     r = sub.add_parser('run', help='run repeatable 2-client lockstep benchmarks against a user-supplied save')
     r.add_argument('--scenario', required=True, help='scenario label (e.g. heavy-battle, busy-station)')
     r.add_argument('--label', required=True, help='build/run label (e.g. baseline, candidate)')
-    r.add_argument('--save', type=Path, help='user-supplied .xml.gz save (never committed)')
+    r.add_argument('--save', type=Path, help="user-supplied .xml.gz save (never committed), or 'newest': the newest multiplayer save here")
     r.add_argument('--session', type=Path, help='session.json for a save without a sidecar')
     r.add_argument('--recipe', type=Path, help='first session play overlay directory for a save without a sidecar')
     r.add_argument('--session-dir', type=Path, help='folder with session-save.xml.gz and session.json')
     r.add_argument('--overlay', type=Path, help='pre-built play overlay directory (skips overlay build)')
     r.add_argument('--snapshot', type=Path, help='snapshot .xml.gz to pair with --overlay')
-    r.add_argument('--gate-dll', type=Path, help='x4lan_gate_64.dll to benchmark')
+    r.add_argument('--gate-dll', type=Path, help="x4lan_gate_64.dll to benchmark (default: an installed X4 Online's own)")
     r.add_argument('--clients', type=int, default=DEFAULT_CLIENTS, help='number of lockstep clients (default 2)')
     r.add_argument('--mode', choices=('coop', 'factions'), default='coop', help='play mode for raw saves')
     r.add_argument('--ships', help='comma-separated saved ship IDs for raw saves (slot 1 first)')
@@ -2624,11 +2995,16 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--tick-dynamic', help='override native_gate_tick_dynamic=MIN:MAX')
     r.add_argument('--set', action='append', default=[], metavar='native_gate_KEY=VALUE', help='extra gate settings')
     r.add_argument('--net-delay', type=float, default=None, metavar='MS', help='emulated relay round trip in ms (0 for none)')
+    r.add_argument('--background', action='store_true',
+                   help='a game that runs while you work: behind your other windows, muted, below normal priority, never with '
+                        'the keyboard or the mouse; the result says so')
+    r.add_argument('--solo', type=int, metavar='K', help='one X4 only, for player K (the other players sit idle in their ships)')
     r.add_argument('--size', default=DEFAULT_WINDOW_SIZE, help='window size WIDTHxHEIGHT (default 960x540)')
     r.add_argument('--display', type=int, help='monitor index for windowed clients')
     r.add_argument('--lanes', type=Path, help='lanes root directory for isolated game views')
     r.add_argument('--game', type=Path, help='X4 installation directory')
-    r.add_argument('--first-profile', type=int, help='X4LS_FIRST_PROFILE index')
+    r.add_argument('--first-profile', type=int, metavar='N',
+                   help=f'the X4 profile of client 1 (default {OWN_PROFILE}; {PLAYERS_PROFILES} or more: a play start empties it)')
     r.add_argument('--timeout', type=int, help='hard timeout in seconds per run')
     r.add_argument('--host-poll-s', type=float, default=DEFAULT_HOST_POLL_S, help='host-load poll interval in seconds')
     r.add_argument('--preflight-sample-s', type=float, default=DEFAULT_PREFLIGHT_SAMPLE_S, help='preflight CPU check window in seconds')
@@ -2636,6 +3012,32 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument('--fail-on-issues', action='store_true', help='exit 1 on desyncs, clock_splits, errors.log > 0, cuts > 0, or NOISY host')
     r.add_argument('--dry-run', action='store_true', help='print prepare/play commands without launching X4')
     r.add_argument('--out', type=Path, help='output JSON path (default .local/perf-bench/results/<stamp>-<scenario>-<label>.json)')
+
+    v = sub.add_parser('versus', help='two versions on one save, their games in turn, and what differs (docs/BENCHMARK.md)')
+    v.add_argument('--a', type=Path, required=True, metavar='VERSION', help='an X4 Online installer (.msi: unpacked, not installed) or folder')
+    v.add_argument('--b', type=Path, required=True, metavar='VERSION', help='the other one')
+    v.add_argument('--save', type=Path, required=True, help="a multiplayer save (.xml.gz) with its .json beside it, or 'newest'")
+    v.add_argument('--session', type=Path, help='session.json for a save without a sidecar')
+    v.add_argument('--recipe', type=Path, help='first session play overlay directory for a save without a sidecar')
+    v.add_argument('--scenario', default='my-save', help='a word for the result')
+    v.add_argument('--clients', type=int, default=DEFAULT_CLIENTS, help='number of lockstep clients (default 2)')
+    v.add_argument('--minutes', type=float, default=DEFAULT_MINUTES, help='length of one game in game minutes (default 3.0)')
+    v.add_argument('--repeats', type=int, default=3, help='games of each version (default 3)')
+    v.add_argument('--warmup-ticks', type=int, default=DEFAULT_WARMUP_TICKS, help='first steps that do not count (default 600)')
+    v.add_argument('--set', action='append', default=[], metavar='native_gate_KEY=VALUE', help='extra gate settings, for both')
+    v.add_argument('--net-delay', type=float, default=None, metavar='MS', help='emulated relay round trip in ms (0 for none)')
+    v.add_argument('--size', default=DEFAULT_WINDOW_SIZE, help='window size WIDTHxHEIGHT (default 960x540)')
+    v.add_argument('--display', type=int, help='monitor index for windowed clients')
+    v.add_argument('--lanes', type=Path, help='lanes root directory for isolated game views')
+    v.add_argument('--game', type=Path, help='X4 installation directory')
+    v.add_argument('--first-profile', type=int, metavar='N',
+                   help=f'the X4 profile of client 1 (default {OWN_PROFILE}; {PLAYERS_PROFILES} or more: a play start empties it)')
+    v.add_argument('--dry-run', action='store_true', help='print the commands without launching X4')
+    v.add_argument('--out', type=Path, help='folder for a.json, b.json and comparison.md (default .local/perf-bench/results/<time>-versus)')
+    v.add_argument('--background', action='store_true',
+                   help='a game that runs while you work: behind your other windows, muted, below normal priority, never with '
+                        'the keyboard or the mouse; the result says so')
+    v.add_argument('--solo', type=int, metavar='K', help='one X4 only, for player K (the other players sit idle in their ships)')
 
     a = sub.add_parser('aggregate', help='aggregate existing x4ls run folder(s) into structured benchmark JSON (offline)')
     a.add_argument('runs', nargs='+', type=Path, help='one or more x4ls run directories')
@@ -2665,6 +3067,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == 'run':
         return cmd_run(args)
+    if args.command == 'versus':
+        return cmd_versus(args)
     if args.command == 'aggregate':
         return cmd_aggregate(args)
     if args.command == 'compare':

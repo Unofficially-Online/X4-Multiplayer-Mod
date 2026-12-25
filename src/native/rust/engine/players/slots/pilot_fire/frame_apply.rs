@@ -7,8 +7,9 @@ use super::c_api;
 use super::lease_apply::{follow, lease};
 use super::missiles_apply;
 use super::state::STATE;
-use super::trigger_compute::wanted;
+use super::trigger_compute::{both, triggers};
 use super::triggers_write::{end, hold};
+use super::types::PRIMARY;
 
 /// Fails the step at `stage`: false.
 fn fail(stage: &'static core::ffi::CStr) -> bool {
@@ -22,12 +23,18 @@ fn slot_step(i: usize, tick: u64) -> bool {
     let f = &STATE.slots[i];
     let slot = i as u32 + 1;
     if tick < c_api::pilot_start() || !c_api::slot_resolved(s) || !c_api::slot_enrolled(slot, tick) {
+        if both() && STATE.missiles[i].count.get() != 0 {
+            missiles_apply::launchers_tick(s, slot, 0); // its launchers stop once
+        }
         return true; // absent: its guns stay its AI's
     }
     if (STATE.stock_mask.get() >> i) & 1 != 0 {
         return true; // test: a stock reference, X4's own controllers
     }
-    if c_api::replay_missiles() {
+    let held = if tick > c_api::pilot_stop() { 0 } else { triggers(s, slot, tick) };
+    if both() {
+        missiles_apply::launchers_tick(s, slot, held);
+    } else if c_api::replay_missiles() {
         missiles_apply::tick(s, slot, tick, tick > c_api::pilot_stop());
     }
     if tick > c_api::pilot_stop() {
@@ -62,11 +69,10 @@ fn slot_step(i: usize, tick: u64) -> bool {
     } else if c_api::replay_weapons() && !follow(f, c_api::slot_object(s)) {
         return fail(c"follow");
     }
-    let want = wanted(s, slot, tick);
-    if !hold(s, f, slot, want) {
+    if !hold(s, f, slot, held) {
         return false;
     }
-    if want != 0 {
+    if held & PRIMARY != 0 {
         STATE.counts.triggered.bump();
     }
     true

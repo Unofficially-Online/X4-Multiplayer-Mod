@@ -30,7 +30,9 @@ pub const LOOK: u32 = 8;
 pub const KIND1_KEPT: u32 = 0x64;
 /// The travel module's seed domain, "X4LTRAVE" (TRAVEL_DOMAIN): each batch's chain.
 pub const TRAVEL_DOMAIN: u64 = 0x5834_4c54_5241_5645;
-/// The largest keyed period P (PPAR_KEYED_MAX).
+/// The longest keyed period P (PPAR_PERIOD_MAX).
+pub const PERIOD_MAX: usize = 48;
+/// The turns that are timed and shown in the row (PPAR_KEYED_MAX).
 pub const KEYED_MAX: usize = 16;
 /// The most alternative periods of the keyed test (PPAR_ALTS).
 pub const ALTS: usize = 4;

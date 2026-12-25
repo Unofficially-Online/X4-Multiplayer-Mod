@@ -124,6 +124,23 @@ class ProcessList(unittest.TestCase):
             child.kill()
             child.wait()
 
+    def test_a_program_started_through_a_junction_keeps_that_path(self):
+        """As WMI tells it: a game view is looked for by the path it was started from (game.view_holders)."""
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(os.path.realpath(folder))
+            (folder / 'real').mkdir()
+            (folder / 'real' / 'X4.exe').write_bytes(b'')
+            subprocess.run(['cmd', '/c', 'mklink', '/J', str(folder / 'link'), str(folder / 'real')], check=True, capture_output=True)
+            real, link = str(folder / 'real' / 'X4.exe'), str(folder / 'link' / 'X4.exe')
+            try:
+                self.assertEqual(wineplat.as_started(real, f'"{link}" -skipintro'), link)
+                self.assertEqual(wineplat.as_started(real, f'"{real}" -skipintro'), real)
+                self.assertEqual(wineplat.as_started(real, r'"C:\elsewhere\X4.exe" -skipintro'), real)   # not that program
+                self.assertEqual(wineplat.as_started(real, 'X4.exe'), real)
+                self.assertEqual(wineplat.as_started('', ''), '')
+            finally:
+                os.rmdir(folder / 'link')
+
     def test_peb_reading_gives_the_same_command_line(self):
         """The fallback for a Wine without ProcessCommandLineInformation reads the PEB: the same text."""
         k32, nt = wineplat._api()

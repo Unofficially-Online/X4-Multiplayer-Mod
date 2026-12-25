@@ -18,9 +18,17 @@ static uint64_t uirep_call(unsigned hook, uint64_t a[UIREP_ARGS]);
         uint64_t args[UIREP_ARGS] = {a, b, c, d, e, f, g, h};                                              \
         return uirep_call(hook, args);                                                                     \
     }
-/* The autopilot family: where ToggleAutoPilot, its key and Lua StartAutoPilot / StopAutoPilot end. */
-UIREP_CALL(ap_start, UIREP_H_AP_START)
-UIREP_CALL(ap_stop, UIREP_H_AP_STOP)
+/* The autopilot family: where ToggleAutoPilot, its key and Lua StartAutoPilot / StopAutoPilot end, and the scripts'
+ * own start and stop: the autopilot's word is read by a pathing pass that runs beside the scripts. */
+#define UIREP_CALL_WORDS(n, hook)                                                                          \
+    static uint64_t uirep_call_##n(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, \
+                                   uint64_t g, uint64_t h) {                                               \
+        uint64_t args[UIREP_ARGS] = {a, b, c, d, e, f, g, h};                                              \
+        x4ppath_scope_begins();                                                                            \
+        return uirep_call(hook, args);                                                                     \
+    }
+UIREP_CALL_WORDS(ap_start, UIREP_H_AP_START)
+UIREP_CALL_WORDS(ap_stop, UIREP_H_AP_STOP)
 UIREP_CALL(quickdock, UIREP_H_QUICKDOCK)
 UIREP_CALL(dockat, UIREP_H_DOCKAT)
 UIREP_CALL(dockreason, UIREP_H_DOCKREASON)

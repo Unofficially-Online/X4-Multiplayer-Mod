@@ -339,7 +339,7 @@ static unsigned lookahead_recv_error_stop(int error) {
     if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR) {
         return 0u;
     }
-    if (error == WSAEMSGSIZE || error == WSAENETDOWN || error == WSAENETUNREACH || error == WSAENETRESET ||
+    if (error == WSA_IO_PENDING || error == WSAEMSGSIZE || error == WSAENETDOWN || error == WSAENETUNREACH || error == WSAENETRESET ||
         error == WSAECONNABORTED || error == WSAECONNRESET || error == WSAENOBUFS ||
         error == WSAECONNREFUSED || error == WSAEHOSTUNREACH) {
         if (++lookahead_recv_err_streak < 64u) {

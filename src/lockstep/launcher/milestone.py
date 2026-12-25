@@ -1372,6 +1372,29 @@ def player1_walks(sidecar):
     return bool(((sidecar.get('slots') or {}).get('1') or {}).get('walking'))
 
 
+def slot1_own_ship(header, sidecar, first, others, look):
+    """The header with a ship of player 1's own when X4's player is on foot aboard a ship that is not the players' at the
+    save (GitHub issue 47, 24 Dec: a host walking on a story's carrier; the continue took the ship around them for slot 1's
+    and the identity plan's 'ship' step made the Boron carrier the players'). As for a host walking on a station: the ship
+    slot 1 last flew is its own and player 1 stands where it stood; that ship is the first of these that is the players' and
+    no other slot's (others): the one X4's player last controlled, the save's row of slot 1, the session's first. None is:
+    shipless where it stood. look(ids) -> their components. Unchanged when the ship is the players', when player 1 does not
+    walk, or when another slot flies it (refused by continue_session, as before)."""
+    p = header['player']
+    if not p.get('owner') or p['ship'] in others or not player1_walks(sidecar):
+        return header
+    row = ((sidecar.get('slots') or {}).get('1') or {}).get('ship')
+    named = [i for i in dict.fromkeys((p.get('last'), row, first.get('player_ship'))) if i and i != p['ship'] and i not in others]
+    got = look(named) if named else {}
+    stands = {'aboard': False, 'room': p.get('room'), 'place': p.get('place'), 'place_macro': p.get('place_macro')}
+    for i in named:
+        ship = got.get(i) or {}
+        if ship.get('owner') == 'player' and ship.get('sector') and (ship['class'] or '').startswith('ship_'):
+            return {**header, 'player': {'ship': i, 'macro': ship['macro'], 'sector': ship['sector'], **stands}}
+    return {**header, 'player': {'ship': tools()[3].gamestarts.SHIPLESS_SHIP, 'macro': None, 'sector': p['sector'], **stands,
+                                 'shipless': True}}
+
+
 def player1_foot_blocked(sidecar):
     """A save with player 1 on foot that no session starts from: only with X4LS_P1_FOOT_SAVES=0, the rule before 7 Dec
     (753254c1a). Otherwise the session starts with player 1 walking where it stood (the gate's pfoot_walking_start)."""
@@ -2401,6 +2424,11 @@ def prepare(o, log=print):
                                 'controlled') from None
     if header['start'] != first['base_start']:
         raise ContinueError(f"{save}: a save of {header['start']}, the session's base start is {first['base_start']}")
+    around = header['player']
+    header = slot1_own_ship(header, sidecar, first, set(ships), lambda ids: session_start.components(prepared, ids))
+    if header['player'] is not around:
+        log(f"{save.name}: player 1 stands aboard {around['macro']} of {around['owner']}: it stays theirs; slot 1's own ship is "
+            f"{header['player']['macro'] or 'none (shipless)'}")
     if looked_at:
         places, components = looked_at[1:]
     else:

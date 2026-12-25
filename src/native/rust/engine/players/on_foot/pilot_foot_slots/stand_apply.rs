@@ -8,10 +8,14 @@ use super::bank_apply;
 use super::c_api;
 use super::placement_apply::{Placed, place};
 use super::seats_find::{fpc_of, seat_lookup};
+use super::ships_resolve::ship_here;
 use super::sit_apply::sit_down_at;
 use super::state::{STATE, bump, slot};
-use super::types::{BANK_BYTES, CLICK_POSITION_SHIFT, IDENTITY_POSE, Pose, SEAT_CLICK};
+use super::types::{BANK_BYTES, CLICK_POSITION_SHIFT, IDENTITY_POSE, Pose, SEAT_CLICK, SEAT_TOLD};
 use super::{armed, at, fail_with, moves, read_object};
+
+/// Dynamic sector loading, as `x4::perf_hooks::satt_mode` says it.
+const SECTOR_LOADING: u32 = 2;
 
 /// The stand-up's base pose from the slot's own seat's UI anchor (X4's camera holds that for its own seated player),
 /// relative to `seat_at`, the room the slot is under (pslot_at); counted seeded / unseeded (pfslot_seed).
@@ -173,12 +177,19 @@ pub fn get_up(k: u32, now: f64, value: u32) -> bool {
     let walk = slot(k);
     bump(&walk.getups);
     if value != 0 {
-        // a seat click; above the low byte the seat's control position plus one (0: the pilot's)
+        // a seat click; above the low byte the seat's control position plus one (0: the pilot's), or the pilot's
+        // seat as told
         bump(&STATE.seat_clicks);
         if walk.walking.get() != 0 {
             let above = value >> CLICK_POSITION_SHIFT;
-            let position = if above != 0 { above as i32 - 1 } else { 0 };
-            return sit_down_at(k, position);
+            let told = if (SEAT_TOLD + 1..=SEAT_TOLD + 3).contains(&above) { above - SEAT_TOLD } else { 0 };
+            let position = if above != 0 && told == 0 { above as i32 - 1 } else { 0 };
+            // sector loading on: this click means the slot's own ship (another one's goes as an event, ui_compslot),
+            // whatever room this PC has it in
+            if x4::perf_hooks::satt_mode() == SECTOR_LOADING && !ship_here(k).is_null() {
+                c_api::body_walk_home(k);
+            }
+            return sit_down_at(k, position, told as i32);
         }
         bump(&walk.ignored);
         return true;

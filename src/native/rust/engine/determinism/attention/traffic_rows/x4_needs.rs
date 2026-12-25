@@ -47,6 +47,15 @@ pub fn runtime(zone: Address) -> Option<u64> {
     zone.offset(component::RUNTIME_ID.offset).read()
 }
 
+/// One of the picture's two copies of the object's attention level is not the level it has.
+pub fn level_copy_apart(object: Address) -> bool {
+    let level = object.offset(component::ATTENTION.offset).load_plain::<i32>();
+    (0..2).any(|bank| {
+        let copy = object.offset(component::VIEW_ATTENTION + bank * component::VIEW_CACHE_STRIDE);
+        copy.load_plain::<i32>() != level
+    })
+}
+
 /// The sector used to filter latched views.
 pub fn sector(zone: Address) -> Address {
     c::ancestor(zone, component::CLASS_SECTOR as i32)

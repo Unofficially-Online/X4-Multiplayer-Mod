@@ -1,11 +1,55 @@
 /* Gate, part: gate.poll: the counters and many modules' state as one table (its keys are the probe's
  * interface). */
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (counters_poll) */
-/* gate.poll: the counters and many modules' state as one table; nil off the UI thread. */
+/* gate.poll([mode]): the counters and many modules' state as one table; nil off the UI thread.
+ * Passing 'step' while s.active != 0 returns only the live-step fields needed per tick. */
 static int lua_poll(lua_State *L) {
     gate_stats s;
     if (!x4gate_poll(&s)) {
         p_lua_pushnil(L);
+        return 1;
+    }
+    size_t mode_len = 0;
+    const char *mode = (s.active && L && p_lua_tolstring) ? p_lua_tolstring(L, 1, &mode_len) : NULL;
+    if (mode && mode_len == 4 && !memcmp(mode, "step", 4)) {
+        p_lua_createtable(L, 0, 32);
+        push_inputs(L);
+#define SFIELD(name)                     \
+    p_lua_pushnumber(L, (double)s.name); \
+    p_lua_setfield(L, -2, #name)
+        SFIELD(issued);
+        SFIELD(completed);
+        SFIELD(waits);
+        SFIELD(report_tick);
+        SFIELD(game);
+        SFIELD(real);
+        SFIELD(wait_game_delta);
+        SFIELD(max_dt_error);
+        SFIELD(active);
+        SFIELD(reason);
+        SFIELD(restored);
+        SFIELD(slot);
+#undef SFIELD
+        p_lua_pushnumber(L, boot_phase);
+        p_lua_setfield(L, -2, "boot_phase");
+        p_lua_pushnumber(L, LOCKSTEP_RNG_SCHEMA);
+        p_lua_setfield(L, -2, "rng_schema");
+        p_lua_pushnumber(L, (double)brk_installed);
+        p_lua_setfield(L, -2, "breakup_installed");
+        p_lua_pushnumber(L, (double)brk_keyed);
+        p_lua_setfield(L, -2, "breakup_keyed");
+        p_lua_pushnumber(L, (double)brk_other);
+        p_lua_setfield(L, -2, "breakup_other");
+        p_lua_pushnumber(L, (double)brk_lost);
+        p_lua_setfield(L, -2, "breakup_lost");
+        void **slots = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
+        if (slots && slots[0]) {
+            uint64_t rng = *(uint64_t *)((unsigned char *)slots[0] + 0x318);
+            char value[17];
+            snprintf(value, sizeof(value), "%016llx", (unsigned long long)rng);
+            p_lua_pushlstring(L, value, 16);
+            p_lua_setfield(L, -2, "rng");
+        }
         return 1;
     }
     p_lua_createtable(L, 0, 12);

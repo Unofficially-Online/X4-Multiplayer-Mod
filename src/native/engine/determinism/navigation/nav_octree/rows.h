@@ -186,6 +186,13 @@ static int noct_status(char *out, size_t cap) {
     if (status_fits(&row)) {
         const status_mark mark = status_mark_here(&row);
         status_int(&row, "view_ask", noct_view_ask_done);
+        status_u64(&row, "display_asks", noct_view_asks);
+        status_keep_whole(&row, mark, 0);
+    }
+    noct_models_status(&row);
+    if (noct_apart && status_fits(&row)) { /* the players apart: the probe asks for it at a hot join */
+        const status_mark mark = status_mark_here(&row);
+        status_int(&row, "apart", 1);
         status_keep_whole(&row, mark, 0);
     }
     if (adapt_replay && status_fits(&row)) { /* journal replay only; the part only when it fits whole */

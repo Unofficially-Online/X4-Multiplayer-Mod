@@ -98,6 +98,12 @@ static int uimis_run(unsigned slot, const unsigned char *data, unsigned n, char 
             return 0;
         }
     }
+    /* A dead player's click runs nowhere (their player has no ship, zone or place for a mission's script to read);
+     * dead is the simulation's own state, the same on every client. An open briefing may close. */
+    if (slot != 1 && k != UIMIS_BRIEFING_STOP && pilot_slots[slot - 1].dead) {
+        snprintf(what, capacity, "%s:dead", uimis_exports[k].name);
+        return 0;
+    }
     if (!uimis_fn[k]) {
         snprintf(what, capacity, "no_function");
         return -1;

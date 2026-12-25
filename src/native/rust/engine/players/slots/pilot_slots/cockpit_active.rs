@@ -19,17 +19,24 @@ const TRIGGER_INSIDE: u64 = 1 << 32;
 /// One slot's observable state for cockpit activation.
 #[derive(Clone, Copy)]
 struct SlotView {
+    /// In the pilot's seat.
     seated: bool,
+    /// On foot.
     walking: bool,
+    /// The ship asked about.
     ship: Address,
+    /// The ship the player is on.
     aboard: Address,
+    /// The player's camera on foot.
     fpc: Address,
 }
 
 /// Reason the hook flipped X4's `0` to `1`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MatchKind {
+    /// The player sits in it.
     Seated,
+    /// The player walks in it.
     Walking,
 }
 

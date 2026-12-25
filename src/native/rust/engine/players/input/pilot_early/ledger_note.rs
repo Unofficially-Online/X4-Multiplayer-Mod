@@ -8,11 +8,11 @@ fn slot(tick: u64) -> usize {
     (tick % ROWS as u64) as usize
 }
 
-/// The ledger's hash at `tick`: None while pilot early is off, for tick 0, or when the row holds another
-/// tick.
+/// The ledger's hash at `tick`: None while pilot early is off, for tick 0, when the row holds another tick, or
+/// once a held stop dropped a pass here (core/gate/split_hold_pilot.h): the running hash lacks that step.
 pub fn ledger_at(tick: u64) -> Option<u32> {
     let row = STATE.rows.at(slot(tick));
-    if !c_api::early() || tick == 0 || row.tick != tick {
+    if !c_api::early() || tick == 0 || row.tick != tick || c_api::pass_dropped() {
         return None;
     }
     Some(row.hash)

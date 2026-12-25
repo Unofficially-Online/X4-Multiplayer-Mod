@@ -16,6 +16,9 @@ K.OPNAME={'save_at','saved','failed','handover','abort','start_pick'}
 K.REASONS={'not_armed','not_possible','save_failed','file_missing','capture','unsupported_module','package_write','busy','timeout',
  'mismatch','saver_disagree','joiner_lost','pause_too_long','refused_by_relay','platform','dropped'}
 K.SIZE={16,63,8,7,8}
+-- A saver's portable key when its world is its own (Dynamic Sector Loading, the players were apart: C.apart): compared with
+-- no other saver's (tools/dev/native_gate_join.py OWN_WORLD). The JOIN_RESULT row keeps the package's real key.
+K.OWN_WORLD=string.rep('0',32)
 local function hex_ok(h) return type(h)=='string' and #h%2==0 and not h:find('[^0-9a-f]') end
 local function byte(h,i) return tonumber(h:sub(2*i-1,2*i),16) end
 local function u(h,i,n) local v=0;for k=n,1,-1 do v=v*256+byte(h,i+k-1) end;return v end   -- little endian, n<=6 exact
@@ -87,7 +90,8 @@ end
 -- absent slot's records end: gate.pilot_abort), optional save_at(k,T,mask) (every client but a joiner, saver or not: the
 -- pilot layer takes the cockpit bodies off around the save at T on all of them), joiner (true for a client that loaded a
 -- join package; it applies no SAVE_AT of the save it loaded), optional joiner_base() (the tick T of that save; nil or 0: not
--- known yet). With joiner_base a joiner applies every later SAVE_AT as the session's other clients do: it saves when in the
+-- known yet), optional cannot_save(k,alone) (X4 saves no game now: this client's player talks, sees a call video or sits
+-- down; alone: it is the only saver, so the relay asks again). With joiner_base a joiner applies every later SAVE_AT as the session's other clients do: it saves when in the
 -- mask and its save_at step runs (5 Dec, a headless server game: slot 2, a joiner handed over at 3313, applied no SAVE_AT of the
 -- second join at 9157 and parted at 9158; without the step its traffic, shapes, cockpit bodies and nav builds stayed as they
 -- were while every other client set them for the save).
@@ -95,7 +99,8 @@ function K.client(o)
  assert(integer(o.slot,1,8) and type(o.log)=='function' and type(o.arm)=='function' and type(o.result)=='function' and
   type(o.handover)=='function','join client needs slot, log, arm, result and handover')
  -- save_ticks[T]: a SAVE_AT for save tick T was applied here (every client, in the mask or not: native_gate_world_hash_join).
- local C={armed=nil,outbox=nil,handovers={},aborted={},start_picks={},refusals=0,saves=0,save_ticks={}}  -- not 'refused': the multiplexer's optional callback name
+ -- apart: this client's world is its own from here on (the probe's ticklog.satt_part sets it): SAVED tells K.OWN_WORLD.
+ local C={armed=nil,outbox=nil,apart=false,handovers={},aborted={},start_picks={},refusals=0,saves=0,save_ticks={}}  -- not 'refused': the multiplexer's optional callback name
  local function refuse(tick,slot,why) C.refusals=C.refusals+1;o.log('JOIN_REFUSED tick='..tick..' slot='..slot..' reason='..why) end
  function C.apply(tick,inputs,clients)
   local receipt={}
@@ -122,7 +127,7 @@ function K.client(o)
         C.outbox={op='failed',slot=r.slot,tick=r.tick,reason='not_armed'}
         o.log('JOIN_ARM_REFUSED save_tick='..r.tick)
        else
-        C.armed={tick=r.tick,k=r.slot}
+        C.armed={tick=r.tick,k=r.slot,alone=r.mask==2^(o.slot-1)}
        end
       end
      elseif r.op=='handover' then
@@ -158,9 +163,11 @@ function K.client(o)
    local a=C.armed;C.armed=nil
    if state=='done' and tonumber(t)==a.tick and tonumber(k)==a.k then
     C.saves=C.saves+1
-    C.outbox={op='saved',slot=a.k,tick=a.tick,bytes=tonumber(bytes),package=package,portable=portable}
+    C.outbox={op='saved',slot=a.k,tick=a.tick,bytes=tonumber(bytes),package=package,
+     portable=C.apart and K.OWN_WORLD or portable}
    else
     C.outbox={op='failed',slot=a.k,tick=a.tick,reason=K.REASONS[tonumber(why or 0) or 0] or 'save_failed'}
+    if C.outbox.reason=='not_possible' and o.cannot_save then o.cannot_save(a.k,a.alone) end
    end
    o.log('JOIN_RESULT '..text)
   end

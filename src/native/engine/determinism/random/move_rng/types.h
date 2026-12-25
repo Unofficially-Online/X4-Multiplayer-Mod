@@ -38,9 +38,9 @@ typedef struct {
     uint64_t id, over_tick;
     uint32_t motion, used;
     double start, whole;
-    uint32_t observed;
+    uint32_t observed, carried;
     double seen;
-} bclk_entry_t; /* over_tick: 0 running */
+} bclk_entry_t; /* over_tick: 0 running; carried: a join brought it, no ask has taken it yet */
 #define BCLK_CHARS 4096u
 #define BCLK_AMBIGUOUS UINT64_MAX
 typedef struct {

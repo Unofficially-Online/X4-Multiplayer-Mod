@@ -8,9 +8,9 @@ use x4::data::{return_unit_event, trade_cargo_arrived_event};
 
 use super::c_api::{KeptShape, TablesOut, actor_capacity, bclk_entries};
 use super::records::{
-    AnisRecord, AresRecord, BodyRecord, DEFR_TRADE, DEFR_UNIT, DefrRecord, GRAVB_ROLES, IKV_GROUPS,
-    IKV_JOINTS, KEYS_ATTENTION_ACTOR, KEYS_TABLES, KidsRecord, LIVEF_BITS, NeedRecord, RefpRecord,
-    ShootRecord, SpwnRecord, SrcsRecord, ViewlRecord,
+    AnisRecord, AresRecord, AttkRecord, BodyRecord, DEFR_TRADE, DEFR_UNIT, DefrRecord, GRAVB_ROLES,
+    IKV_GROUPS, IKV_JOINTS, KEYS_ATTENTION_ACTOR, KEYS_TABLES, KidsRecord, LIVEF_BITS, NeedRecord,
+    RefpRecord, ShootRecord, SpwnRecord, SrcsRecord, ViewlRecord,
 };
 
 /// A check's outcome: Err with the refusal's reason.
@@ -191,8 +191,30 @@ fn shoot_ok(r: &ShootRecord) -> bool {
         && (r.has_ctl != 0 || r.tol == 0)
 }
 
-/// VIEWP keyed; SHOOT, ATTK, LIVEF keyed with their own fields; SPEC by (portable, kind) (version 13; C's
-/// join_shapes_viewp_spec).
+/// Whether an ATTK record holds, by (portable, kind): attack times (kind 0), a ship's evasion (kind 1: a time, a
+/// float, no attacker), a gun's chosen target (kind 2: at most a target), its aim point (kind 3: four floats) or a
+/// shooter in a player's list (kind 4: the player and a time; of this kind one for each player).
+fn attk_ok(before: Option<&AttkRecord>, r: &AttkRecord) -> bool {
+    let kind_ok = match r.pad {
+        0 => (r.times[0] | r.times[1] | r.times[2]) != 0,
+        1 => {
+            r.times[0] != 0
+                && r.times[1] <= u64::from(u32::MAX)
+                && r.times[2] == 0
+                && r.attacker == 0
+                && r.method == 0
+        }
+        2 => (r.times[0] | r.times[1] | r.times[2]) == 0 && r.method == 0,
+        3 => r.times[2] == 0 && r.attacker == 0 && r.method == 0,
+        4 => r.attacker != 0 && r.times[0] != 0 && (r.times[1] | r.times[2]) == 0 && r.method == 0,
+        _ => false,
+    };
+    let place = |x: &AttkRecord| (x.portable, x.pad, if r.pad == 4 { x.attacker } else { 0 });
+    kind_ok && r.portable != 0 && before.is_none_or(|p| place(p) < place(r))
+}
+
+/// VIEWP keyed; SHOOT, LIVEF keyed with their own fields; ATTK by (portable, kind); SPEC by (portable, kind)
+/// (version 13; C's join_shapes_viewp_spec).
 fn viewp_spec(t: TablesOut, version: u32) -> Shaped {
     if version < VERSION_ALL {
         return Ok(());
@@ -200,9 +222,7 @@ fn viewp_spec(t: TablesOut, version: u32) -> Shaped {
     require(keyed(t.viewp_records(), |r| r.portable), c"viewp_shape")?;
     let shoot = t.shoot_records();
     require(keyed(shoot, |r| r.portable) && shoot.iter().all(shoot_ok), c"shoot_shape")?;
-    let attk = t.attk_records();
-    let attk_ok = attk.iter().all(|r| r.pad == 0 && (r.times[0] | r.times[1] | r.times[2]) != 0);
-    require(keyed(attk, |r| r.portable) && attk_ok, c"attk_shape")?;
+    require(each(t.attk_records(), attk_ok), c"attk_shape")?;
     let livef = t.livef_records();
     let livef_ok = livef.iter().all(|r| {
         let bits = r.set | r.clear;

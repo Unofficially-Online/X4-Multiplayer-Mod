@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 import shutil
 
-from . import game, report
+from . import game, report, wineplat
 
 ALL_PROFILES = (45850, 45851, 45853, 45854, 45855, 45856, 45857, 45858, 45859, 45860, 45861, 45862,
                 45863, 45864, 45865, 45866, 45867, 45868, 45869, 45870)
@@ -209,12 +209,14 @@ def with_settings(text, items):
     return text
 
 
-def content_xml(extension_ids):
-    """The profile's extensions: the given ones on, and the official ones no client runs off (game.NOT_IN_VIEWS: X4
-    turns on an extension its content.xml does not name, wherever X4 finds it)."""
+def content_xml(extension_ids, disabled=()):
+    """The profile's extensions: the given ones on, and the official ones no client runs off (game.NOT_IN_VIEWS plus
+    any session-specific `disabled` DLCs left out of the view: X4 turns on an extension its content.xml does not name,
+    wherever X4 finds it)."""
     from .game import NOT_IN_VIEWS
-    rows = ''.join(f'<extension id="{attribute(name)}" enabled="true" />' for name in extension_ids if name not in NOT_IN_VIEWS)
-    rows += ''.join(f'<extension id="{name}" enabled="false" />' for name in sorted(NOT_IN_VIEWS))
+    off = set(NOT_IN_VIEWS) | {str(name) for name in (disabled or ()) if name}
+    rows = ''.join(f'<extension id="{attribute(name)}" enabled="true" />' for name in extension_ids if name not in off)
+    rows += ''.join(f'<extension id="{attribute(name)}" enabled="false" />' for name in sorted(off))
     return f'<?xml version="1.0"?><content>{rows}</content>\n'
 
 
@@ -235,10 +237,13 @@ def running_profiles():
     found = {}
     try:
         if os.name == 'nt':
-            out = subprocess.run(['powershell', '-NoProfile', '-Command',
-                                  "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.CommandLine }"],
-                                 capture_output=True, text=True, timeout=60).stdout
-            rows = [line.partition('|')[::2] for line in out.splitlines()]
+            known = wineplat.listed({'x4.exe'})
+            if known is not None:
+                rows = [(str(pid), command) for pid, _name, _path, command in known]
+            else:
+                out = wineplat.asked(['powershell', '-NoProfile', '-Command',
+                                      "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.CommandLine }"]) or ''
+                rows = [line.partition('|')[::2] for line in out.splitlines()]
         else:
             rows = []
             for entry in Path('/proc').iterdir():
@@ -412,7 +417,7 @@ save_text = {}     # prepare() / stage(): the snapshot's written-out texts (save
 
 
 def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=None, fast=False, borderless=False, settings=(),
-            own=None, game=None, language=None):
+            own=None, game=None, language=None, disabled=()):
     """Fresh profile: windowed config, autosave and protected UI off, optional snapshot; settings: client_settings().
     The snapshot goes in with its written-out texts in this PC's language (savetext.py; language: X4's id, None: the
     game's lang.dat).
@@ -461,7 +466,7 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
         if player and is_onedrive_path(path):
             # a cloud-synced Documents folder: two PCs of one account share this profile folder, and each start rewrites it
             last_note += '; the multiplayer profile is in a OneDrive folder'
-        (path / 'content.xml').write_text(content_xml(extension_ids), encoding='utf-8')
+        (path / 'content.xml').write_text(content_xml(extension_ids, disabled=disabled), encoding='utf-8')
         for name, data in ui_memory.items():
             (path / name).write_bytes(data)
         for name, data in libraries.items():

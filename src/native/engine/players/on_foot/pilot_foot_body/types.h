@@ -51,6 +51,15 @@ typedef void (*pfbody_room_fn)(void *self, void *target, double time, void *room
                                unsigned char a, unsigned char b);
 typedef void (*pfbody_rebase_fn)(void *controller, void *from, void *to);
 
+/* ---- Player::ChangeParent (vfunc 0x1380) camera guard ---- */
+
+#define PFBODY_PARENT_SLOT_OFFSET 0x1380u /* U::Player vtable slot 624: Player::ChangeParent */
+#define PFBODY_PARENT_ENTRY (X4_RVA_PLAYER_VTABLE + PFBODY_PARENT_SLOT_OFFSET) /* 0x2b33d28u on 9.00 */
+#define PFBODY_PARENT_HANDLER X4_RVA_PLAYER_CHANGE_PARENT /* 0x702f40u */
+typedef void (*pfbody_parent_change_fn)(void *self, void *old_parent, void *old_conn, void *new_parent,
+                                        void *new_conn, unsigned char flag);
+typedef void (*pfbody_set_camera_fn)(void *camera);
+
 /* A lift press latches the ship room. Enter it before the next drive and remember the floor afterwards. */
 static int pflift_room_hold(unsigned k, unsigned char *old, unsigned char *room);
 static void pflift_drive_before(unsigned k);

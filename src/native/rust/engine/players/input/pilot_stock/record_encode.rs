@@ -4,9 +4,9 @@ use super::c_api::{FOOT_CONTEXT, FOOT_GET_UP, FOOT_SEAT_CLICK, foot_armed, pilot
 use super::types::{
     BYTES_MAX, EVENT, EVENTS_MAX, Event, FLAG_AIM, FLAG_CURSOR, FLAG_FIRE, FLAG_PICK, FLAG_VIEW, FLAGS_KNOWN,
     HEAD, KIND_ACTION, KIND_RANGE, KIND_SPACE, KIND_STATE, LEDGER_BIT, PICK, PICK_EVENTS_MAX, REPLAY, Record,
-    STEER_ASSIST, STEER_MANUAL, VERSION,
+    SETA_REASONS, STEER_ASSIST, STEER_MANUAL, VERSION,
 };
-use super::verdict_decide::verdict;
+use super::verdict_decide::{ACTION_SETA, verdict};
 
 /// `value`'s four bytes at `out[at..at + 4]`, little endian.
 fn put_u32(out: &mut [u8], at: usize, value: u32) {
@@ -149,7 +149,10 @@ fn event_check(x: &Event) -> bool {
         return false;
     }
     let v = x.value;
-    if x.kind == KIND_ACTION && v != 0 && (u32::from(x.id) != FOOT_GET_UP || (v & 0xff) != FOOT_SEAT_CLICK) {
+    // GET_UP: a click on the own seat; the SETA key: X4's reason, told by the player's own PC (session/seta)
+    let click = u32::from(x.id) == FOOT_GET_UP && (v & 0xff) == FOOT_SEAT_CLICK;
+    let told = i32::from(x.id) == ACTION_SETA && v <= SETA_REASONS;
+    if x.kind == KIND_ACTION && v != 0 && !click && !told {
         return false;
     }
     if (x.kind == KIND_STATE || x.kind == KIND_SPACE) && v > 1 {

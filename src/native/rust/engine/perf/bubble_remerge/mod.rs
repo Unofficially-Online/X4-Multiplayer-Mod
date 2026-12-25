@@ -1,6 +1,8 @@
-//! Live Seamless Bubble Re-Merge Bridge (`X4MP_BUBBLE_REMERGE=0|1|2`, default `0` OFF).
-//! Pairs with `X4MP_SPLIT_ATTENTION=2`: isolates high-attention transient `AutoIDMap` allocations,
-//! syncs live `X4SA` puppet deltas, and converges sectors in place via 2-round Merkle reconciliation.
+//! Live Seamless Bubble Re-Merge Bridge (`X4MP_BUBBLE_REMERGE=0|1|2`; unset: `2` with `X4MP_SPLIT_ATTENTION=2`,
+//! else `0`). Isolates high-attention transient `AutoIDMap` allocations. Mode 1 also sends each player's ship as
+//! `X4SA` frames and compares; no mode writes what came from another PC into the world. Every PC computes every
+//! ship from the same inputs. A frame arrives at another step on every PC, or never, its rotation and shields are
+//! rounded, and the PC that sent it keeps its own values: written into the world it makes the PCs differ.
 
 pub(crate) mod autoid_lane;
 #[allow(dead_code)]
@@ -30,7 +32,7 @@ pub(crate) const SWITCH_KEY: &CStr = c"X4MP_BUBBLE_REMERGE";
 pub(crate) const MODE_OFF: u32 = 0;
 /// Mode `1`: shadow-observe transient `AutoIDMap` shifts, puppet capture, and merge diffs without mutating X4.
 pub(crate) const MODE_OBSERVE: u32 = 1;
-/// Mode `2`: active transient-lane isolation, live `X4SA` puppet apply, and in-place Merkle merge convergence.
+/// Mode `2`: active transient-lane isolation. No `X4SA` ship frames: neither sent, nor read, nor written.
 pub(crate) const MODE_ACTIVE: u32 = 2;
 
 /// Sentinel stored in `MODE` before `X4MP_BUBBLE_REMERGE` has been read from the environment.
@@ -95,9 +97,14 @@ pub(crate) fn split_routing_active() -> bool {
     mode_now() == MODE_ACTIVE && autoid_lane::split_active()
 }
 
+/// Whether this mode sends and reads the players' ships as `X4SA` frames: only the one that compares.
+const fn ship_frames(mode: u32) -> bool {
+    mode == MODE_OBSERVE
+}
+
 /// Decode one incoming binary `X4SA` datagram from the relay socket and stage remote deltas for step apply.
 pub(crate) fn on_x4sa_datagram(data: &[u8]) {
-    if mode_now() == MODE_OFF || data.len() < FRAME_OVERHEAD {
+    if !ship_frames(mode_now()) || data.len() < FRAME_OVERHEAD {
         return;
     }
     let local_slot = view_points::local_slot_now();
@@ -154,8 +161,9 @@ fn publish_local_puppet(tick: u64, local_sector_id: u32) {
     }
 }
 
-/// Drain staged incoming `X4SA` puppet deltas on the frame thread, apply them safely, and cache for merge heal.
-fn drain_and_apply_puppets(write_live: bool) {
+/// Drain staged incoming `X4SA` puppet deltas on the frame thread, look at their ships, and cache them for the
+/// comparison at a merge. Writes nothing into the world.
+fn drain_puppets() {
     if INBOX_COUNT.load(Acquire) == 0 || !try_lock_inbox() {
         return;
     }
@@ -186,13 +194,13 @@ fn drain_and_apply_puppets(write_live: bool) {
             }
         });
         if let Some(remote_addr) = view_points::player_ship_addr_by_rid(d.rid) {
-            let _ = puppet_sync::apply_puppet_to_entity_banks(remote_addr, d, 0.0, write_live);
+            let _ = puppet_sync::apply_puppet_to_entity_banks(remote_addr, d, 0.0, false);
         }
     }
 }
 
-/// Run in-place 2-round Merkle reconciliation on cached remote bubble deltas when two bubbles merge.
-fn heal_pending_merge(local_sector_id: u32, write_live: bool) {
+/// Compare the cached remote deltas with our own ships when two bubbles merge. Writes nothing into the world.
+fn compare_at_merge(local_sector_id: u32) {
     let n = (LAST_REMOTE_COUNT.load(Acquire) as usize).min(PUPPET_INBOX_CAP);
     if n == 0 {
         return;
@@ -223,7 +231,7 @@ fn heal_pending_merge(local_sector_id: u32, write_live: bool) {
         &mut local[..count],
         |rid, target| {
             view_points::player_ship_addr_by_rid(rid).is_some_and(|addr| {
-                let outcome = puppet_sync::apply_puppet_to_entity_banks(addr, target, 0.0, write_live);
+                let outcome = puppet_sync::apply_puppet_to_entity_banks(addr, target, 0.0, false);
                 matches!(
                     outcome,
                     puppet_sync::ApplyOutcome::Applied | puppet_sync::ApplyOutcome::ObservedOnly
@@ -285,6 +293,17 @@ pub(crate) fn active() -> bool {
     mode() == MODE_ACTIVE && autoid_lane::installed_mask() == autoid_lane::ALL_MASK
 }
 
+/// At the session's arm, before the load: the hooks can go in at the first step, or nobody asked for them.
+pub(crate) fn prepared() -> bool {
+    mode() == MODE_OFF || autoid_lane::prepared()
+}
+
+/// The hooks that give IDs from the separate list were asked for and refused in this session, even if a later step
+/// got them in: the IDs given between came from X4's list, which the other PCs did not touch.
+pub(crate) fn refused() -> bool {
+    mode_now() == MODE_ACTIVE && autoid_lane::refused_count() != 0
+}
+
 /// Arm all 4 dual-pinned transient-lane hooks lazily once `boot_phase >= 3` and switch is non-zero.
 #[allow(dead_code)]
 pub(crate) fn ensure_installed() -> bool {
@@ -334,12 +353,15 @@ pub(crate) fn on_step_sectors(
         MERGE_GRACE_TICKS.store(grace - 1, Release);
     }
     autoid_lane::set_split_active(routing_on);
+    if !ship_frames(m) {
+        return;
+    }
     if active_split {
-        // Publish local player's authoritative X4SA puppet frame at 30 Hz (every 2 steps) and apply incoming frames.
+        // Send this player's ship every 2 steps and look at the frames that came.
         if tick & 1 == 0 {
             publish_local_puppet(tick, local_sector_id);
         }
-        drain_and_apply_puppets(m == MODE_ACTIVE);
+        drain_puppets();
     }
     if merged_now {
         PENDING_MERGES.fetch_add(merges_this_tick.max(1), Relaxed);
@@ -348,7 +370,7 @@ pub(crate) fn on_step_sectors(
             INBOX_COUNT.store(0, Release);
             INBOX_LOCK.store(false, Release);
         }
-        heal_pending_merge(local_sector_id, m == MODE_ACTIVE);
+        compare_at_merge(local_sector_id);
         LAST_REMOTE_COUNT.store(0, Release);
     }
 }
@@ -432,6 +454,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     }
     row.uint("brm_mode", m);
     row.u64("brm_lane_routed", autoid_lane::lane_routed());
+    row.u64("brm_lane_missed", autoid_lane::lane_missed());
     row.u64("brm_puppets_cap", puppet_sync::puppets_captured());
     row.u64("brm_puppets_app", puppet_sync::puppets_applied());
     row.u64("brm_merges_healed", sector_heal::merges_healed());

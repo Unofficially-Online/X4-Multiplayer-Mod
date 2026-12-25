@@ -416,6 +416,10 @@ static void test_pres_render(void *self) {
         *nothing = 1;
     }
 }
+static void test_pres_render_plain(void *self) {
+    assert(self == test_pres_self && !pres_open);
+    ++test_pres_renders;
+}
 /* X4's 0x8e8450 for the player it finds: its room becomes the anchor's parent. */
 static unsigned char test_pres_universe_anchor[0x100], *test_pres_room1;
 static unsigned test_pres_anchor_calls;
@@ -484,6 +488,178 @@ typedef struct {
 } test_pslot3_row;
 static test_pslot3_row test_pslot3_rows[8];
 static unsigned test_pslot3_row_count;
+uint32_t x4perf_satt_mode_test(uint32_t mode);
+static unsigned test_pslot3_parked_calls;
+static unsigned test_pslot3_parked(void *self, void **out, unsigned capacity) {
+    (void)out;
+    assert(!self && capacity >= 2 && !test_pslot3_row_count); /* no player's Move in front, before the updates */
+    ++test_pslot3_parked_calls;
+    return 0;
+}
+/* Slots 2 and 3 seated, their bodies off the tree (somebody walks). Sector loading off: both Moves run behind X4's own
+ * player's. On: that one may never come, so they are due at the slots' updates, once, and only for a slot of this PC's
+ * world. */
+static void test_pslot3_parked_moves(void *p1) {
+    void *out[4] = {0};
+    const uint32_t loading_was = x4perf_satt_mode_test(0);
+    const unsigned mask = pfbody_mask, latched = view_latched, count = view_count, first = view_slots[0],
+                   second = view_slots[1];
+    const int installed = pt_installed, phase = boot_phase;
+    const uint32_t active = stats.active;
+    const uint64_t issued = stats.issued;
+    unsigned (*const parked)(void *, void **, unsigned) = pt_slot_parked;
+    stats.active = 1; /* an admitted frame, as in a session's step */
+    boot_phase = 3;
+    stats.issued = 5;
+    pfbody_mask = 0;
+    view_latched = 1;
+    view_count = 1;
+    view_slots[0] = 3;
+    view_slots[1] = 2;
+    pt_installed = 1;
+    pt_slot_parked = test_pslot3_parked;
+    assert(pfbody_move_parked(p1, out, 4) == 2 && out[0] == pslots[2].player && out[1] == pslots[3].player);
+    assert(!pfbody_move_parked(NULL, out, 4) && !pfbody_move_parked(pslots[3].player, out, 4));
+    test_pslot3_row_count = 0;
+    pslot_update_slots(100.0);
+    assert(!test_pslot3_parked_calls && test_pslot3_row_count == 2);
+    x4perf_satt_mode_test(2);
+    assert(pfbody_move_parked(NULL, out, 4) == 1 && out[0] == pslots[3].player);
+    assert(!pfbody_move_parked(p1, out, 4));
+    view_count = 2;
+    assert(pfbody_move_parked(NULL, out, 4) == 2 && out[0] == pslots[2].player && out[1] == pslots[3].player);
+    pfbody_mask = 2; /* slot 2's body is in the tree: X4 reaches it */
+    assert(pfbody_move_parked(NULL, out, 4) == 1 && out[0] == pslots[3].player);
+    test_pslot3_row_count = 0;
+    pslot_update_slots(100.0);
+    assert(test_pslot3_parked_calls == 1 && test_pslot3_row_count == 2);
+    boot_phase = 2; /* no admitted frame: the slots' updates alone */
+    test_pslot3_row_count = 0;
+    pslot_update_slots(100.0);
+    assert(test_pslot3_parked_calls == 1 && test_pslot3_row_count == 2);
+    test_pslot3_row_count = 0;
+    stats.active = active;
+    boot_phase = phase;
+    stats.issued = issued;
+    pt_slot_parked = parked;
+    pt_installed = installed;
+    view_slots[0] = (unsigned char)first;
+    view_slots[1] = (unsigned char)second;
+    view_count = count;
+    view_latched = latched;
+    pfbody_mask = mask;
+    x4perf_satt_mode_test(loading_was);
+}
+/* A ship flown by hand that X4 does not move on this PC (sector loading on, its pilot elsewhere): the hand step runs the
+ * upkeep first, in the pilot's scope, once a step, and gives the thread's random word back. Not when X4 ran it in this
+ * step, not on autopilot, not with sector loading off. */
+static struct {
+    void *controller, *singleton;
+    unsigned rows;
+} test_pslot3_upkeeps[8];
+static unsigned test_pslot3_upkeep_count;
+static uint64_t *test_pslot3_word(void) {
+    unsigned char *block = (*(unsigned char ***)((unsigned char *)NtCurrentTeb() + 0x58))[0];
+    return (uint64_t *)(block + X4_OFF_THREAD_STATE_RNG_STATE);
+}
+static void test_pslot3_upkeep(void *controller, double now) {
+    assert(now == 100.0 && test_pslot3_upkeep_count < 8);
+    test_pslot3_upkeeps[test_pslot3_upkeep_count].controller = controller;
+    test_pslot3_upkeeps[test_pslot3_upkeep_count].singleton = test_pslot_singleton();
+    test_pslot3_upkeeps[test_pslot3_upkeep_count++].rows = test_pslot3_row_count;
+    ++*test_pslot3_word();
+}
+static void test_pslot3_frame(void *controller) {
+    ++stats.issued;
+    test_pslot3_row_count = test_pslot3_upkeep_count = 0;
+    pslot_update(controller, 100.0);
+    assert(test_pslot3_row_count == 3);
+}
+static void test_pslot3_far_upkeep(void *p1, unsigned char *controller, unsigned char *region) {
+    static unsigned char own_ship[0x300];
+    const uint32_t loading_was = x4perf_satt_mode_test(0);
+    void (*const upkeep)(void *, double) = pslot_fn.upkeep;
+    unsigned char *const image_was = image, *ship = own_ship, *ship_was = NULL;
+    const uint64_t issued = stats.issued, tick = nav_player_tick, word = *test_pslot3_word();
+    const uint32_t active = stats.active;
+    const int installed = nav_player_installed, phase = boot_phase;
+    void *const c2 = test_pslot3_c[0], *const c3 = test_pslot3_c[1];
+    memcpy(&ship_was, controller + 0x28, 8);
+    memcpy(controller + 0x28, &ship, 8);
+    own_ship[NAV_PLAYER_OWN] = 1;
+    image = region; /* X4's words are the scope's */
+    uint64_t autopilot_was = 0;
+    memcpy(&autopilot_was, region + NAV_PLAYER_AUTOPILOT, 8);
+    const unsigned char flight_was = region[NAV_PLAYER_FLIGHT];
+    uint64_t slot_autopilot[2];
+    unsigned char slot_flight[2];
+    memset(region + NAV_PLAYER_AUTOPILOT, 0, 8);
+    region[NAV_PLAYER_FLIGHT] = 1;
+    for (unsigned k = 2; k <= 3; k++) {
+        assert(pslot_enter(k));
+        memcpy(&slot_autopilot[k - 2], region + NAV_PLAYER_AUTOPILOT, 8);
+        slot_flight[k - 2] = region[NAV_PLAYER_FLIGHT];
+        memset(region + NAV_PLAYER_AUTOPILOT, 0, 8);
+        region[NAV_PLAYER_FLIGHT] = 1;
+        assert(pslot_leave(k));
+    }
+    pslot_fn.upkeep = test_pslot3_upkeep;
+    nav_player_installed = 1;
+    nav_player_tick = 0;
+    stats.active = 1;
+    boot_phase = 3;
+    test_pslot3_frame(controller); /* sector loading off: X4 runs them all */
+    assert(!test_pslot3_upkeep_count);
+    x4perf_satt_mode_test(2);
+    test_pslot3_frame(controller); /* X4 ran none: each before its own hand step, in its own scope */
+    assert(test_pslot3_upkeep_count == 3 && test_pslot3_upkeeps[0].controller == controller &&
+           test_pslot3_upkeeps[0].singleton == p1 && !test_pslot3_upkeeps[0].rows);
+    for (unsigned i = 0; i < 2; i++) {
+        assert(test_pslot3_upkeeps[i + 1].controller == test_pslot3_c[i] &&
+               test_pslot3_upkeeps[i + 1].singleton == test_pslot3_p[i] && test_pslot3_upkeeps[i + 1].rows == i + 1);
+    }
+    assert(*test_pslot3_word() == word);
+    test_pslot3_row_count = test_pslot3_upkeep_count = 0;
+    pslot_update(controller, 100.0); /* a second frame of the same step: player 1's too ran already */
+    assert(!test_pslot3_upkeep_count && test_pslot3_row_count == 3);
+    boot_phase = 2; /* no admitted frame */
+    test_pslot3_frame(controller);
+    assert(!test_pslot3_upkeep_count);
+    boot_phase = 3;
+    /* X4 runs player 1's and slot 2's (through its table) in this step: slot 3's alone is missing. */
+    nav_player_tick = stats.issued + 1;
+    ++stats.issued;
+    test_pslot3_row_count = test_pslot3_upkeep_count = 0;
+    ((void (*)(void *, double))(*(void ***)c2)[33])(c2, 100.0);
+    assert(test_pslot3_upkeep_count == 1 && test_pslot3_upkeeps[0].controller == c2);
+    pslot_update(controller, 100.0);
+    assert(test_pslot3_upkeep_count == 2 && test_pslot3_upkeeps[1].controller == c3);
+    /* Slot 2 on autopilot: X4's path pass flies its ship here too. Player 1's own words say nothing about it. */
+    assert(pslot_enter(2));
+    region[NAV_PLAYER_AUTOPILOT] = 1;
+    assert(pslot_leave(2) && !region[NAV_PLAYER_AUTOPILOT]);
+    nav_player_installed = 0; /* nobody can tell for player 1: left alone */
+    test_pslot3_frame(controller);
+    assert(test_pslot3_upkeep_count == 1 && test_pslot3_upkeeps[0].controller == c3);
+    for (unsigned k = 2; k <= 3; k++) {
+        assert(pslot_enter(k));
+        memcpy(region + NAV_PLAYER_AUTOPILOT, &slot_autopilot[k - 2], 8);
+        region[NAV_PLAYER_FLIGHT] = slot_flight[k - 2];
+        assert(pslot_leave(k));
+    }
+    *test_pslot3_word() = word;
+    memcpy(region + NAV_PLAYER_AUTOPILOT, &autopilot_was, 8);
+    region[NAV_PLAYER_FLIGHT] = flight_was;
+    image = image_was;
+    memcpy(controller + 0x28, &ship_was, 8);
+    pslot_fn.upkeep = upkeep;
+    nav_player_installed = installed;
+    nav_player_tick = tick;
+    stats.issued = issued;
+    stats.active = active;
+    boot_phase = phase;
+    x4perf_satt_mode_test(loading_was);
+}
 static void **test_pslot3_factory(void *universe, void **out, void *parent, void *conn, void *a5, void *a6,
                                   void *macro, void *a8, uint64_t activate, void *a10, uint64_t a11,
                                   const void *s12, const void *s13, const void *s14, void *a15, uint64_t mode,
@@ -757,6 +933,28 @@ static void test_crash_note(void) {
                crash_note_outside_count == outside + 1);
         uint64_t word = 0;
         assert(!sample_read((const void *)(uintptr_t)0x10, &word, 8) && !crash_note_guard_depth);
+#if defined(X4MP_RUST_CRASH_NOTE) && defined(_WIN32)
+        /* The guarded copies raise no depth: a fault at one of their own reads is theirs by its address and takes
+         * no line of the gate's own faults; one byte behind the copy does. */
+        {
+            extern const unsigned char x4_guard_fault_point[], x4_guard_fast_start[], x4_guard_fast_end[];
+            extern const unsigned char x4_guard_sample_fault_point[], x4_guard_sample_fast_start[];
+            const unsigned char *const owned[] = {x4_guard_fault_point, x4_guard_fast_start,
+                                                  x4_guard_fast_end - 1, x4_guard_sample_fault_point,
+                                                  x4_guard_sample_fast_start};
+            const LONG seen = crash_note_gate_count + crash_note_outside_count + crash_note_first_count;
+            for (unsigned i = 0; i < sizeof(owned) / sizeof(*owned); i++) {
+                test_crash_record.ExceptionAddress = (void *)(uintptr_t)owned[i];
+                assert(crash_note_first_chance(&info) == EXCEPTION_CONTINUE_SEARCH &&
+                       crash_note_gate_count + crash_note_outside_count + crash_note_first_count == seen);
+            }
+            const LONG gate = crash_note_gate_count;
+            test_crash_record.ExceptionAddress = (void *)(uintptr_t)x4_guard_fast_end;
+            assert(crash_note_first_chance(&info) == EXCEPTION_CONTINUE_SEARCH &&
+                   crash_note_gate_count + crash_note_outside_count + crash_note_first_count == seen + 1);
+            crash_note_gate_count = gate;
+        }
+#endif
         crash_note_outside_count = outside;
         image = saved_image;
         test_crash_record.ExceptionAddress = saved_address;
@@ -910,6 +1108,40 @@ static unsigned char *test_pfbody_singleton;
 static void *test_pfbody_target;
 static int32_t test_pfbody_hold_seen;
 static unsigned test_pfbody_marked;
+static unsigned test_pfbody_parent_calls, test_pfbody_parent_saw_standin, test_pfbody_parent_made_cam;
+static unsigned test_pfbody_parent_force_hijack, test_pfbody_set_camera_calls;
+static void *test_pfbody_set_camera_last;
+static void test_pfbody_set_camera_fake(void *camera) {
+    ++test_pfbody_set_camera_calls;
+    test_pfbody_set_camera_last = camera;
+    memcpy(test_pnat_universe + PFBODY_CAMERAS, &camera, 8);
+}
+/* Fake X4 0x702f40 (Player::ChangeParent): calls 0x71a560 whenever self+0x4e8 == NULL (or when
+ * test_pfbody_parent_force_hijack simulates a future build overwriting Universe+0x3c8/+0x3d0 anyway). */
+static void test_pfbody_parent_fake(void *self, void *old_parent, void *old_conn, void *new_parent,
+                                    void *new_conn, unsigned char flag) {
+    (void)old_parent;
+    (void)old_conn;
+    (void)new_conn;
+    assert(flag == 1);
+    ++test_pfbody_parent_calls;
+    unsigned char *p = (unsigned char *)self;
+    void *cam = NULL;
+    memcpy(&cam, p + PFBODY_CAMERA, 8);
+    if (cam == (void *)pfbody_no_camera) {
+        ++test_pfbody_parent_saw_standin;
+    }
+    memcpy(p + 0x70, &new_parent, 8);
+    if (!cam || test_pfbody_parent_force_hijack) {
+        void *made = test_pfbody_x4_camera;
+        if (!cam) {
+            memcpy(p + PFBODY_CAMERA, &made, 8);
+        }
+        memcpy(test_pnat_universe + PFBODY_CAMERAS, &made, 8);
+        memcpy(test_pnat_universe + PFBODY_CAMERAS + 8, &made, 8);
+        ++test_pfbody_parent_made_cam;
+    }
+}
 static void test_pfbody_mark(void *component, unsigned char flag) {
     ++test_pfbody_marked;
     ((unsigned char *)component)[PFBODY_PLACED] = flag;
@@ -3410,6 +3642,35 @@ static void test_pilot_slots(void) {
         test_pres_off = 0;
         assert(test_pres_ui_calls == calls + 1);
     }
+    /* Slot 10 after pres_fault_stop(): pres_render_call skips hbox_frame() while pres_failed is set,
+     * and still runs hbox_frame() in normal non-scoped frames when pres_failed is 0. */
+    {
+        const int was_armed = hbox_armed, was_off = hbox_off, was_ref = hbox_ref, was_failed = pres_failed;
+        void *const was_L = hbox_L;
+        const uint64_t was_frames = hbox_frames, was_thread = hbox_thread;
+        const DWORD was_ui = ui_thread;
+        const unsigned was_renders = test_pres_renders;
+        hbox_armed = 1;
+        hbox_off = 0;
+        hbox_ref = 7;
+        hbox_L = (void *)p1;
+        ui_thread = GetCurrentThreadId() + 1; /* off-thread returns right after ++hbox_frames */
+        assert(pres_failed && !pres_active);
+        pres_render_call(test_pres_render_plain, test_pres_self);
+        assert(test_pres_renders == was_renders + 1 && hbox_frames == was_frames);
+        pres_failed = 0;
+        pres_render_call(test_pres_render_plain, test_pres_self);
+        assert(test_pres_renders == was_renders + 2 && hbox_frames == was_frames + 1);
+        pres_failed = was_failed;
+        hbox_armed = was_armed;
+        hbox_off = was_off;
+        hbox_ref = was_ref;
+        hbox_L = was_L;
+        hbox_frames = was_frames;
+        hbox_thread = was_thread;
+        ui_thread = was_ui;
+        test_pres_renders = was_renders;
+    }
     /* A failure found outside the pass: the tick gate leaves the stop to the frame thread for a while, then takes it. */
     {
         DWORD saved_thread = ui_thread;
@@ -3860,6 +4121,90 @@ static void test_pilot_slots(void) {
                        strstr(row, " room=1/0/0/0/0 "));
             }
         }
+        /* Player::ChangeParent (vtable +0x1380, 0x702f40) camera guard:
+         * A synthetic slot player P_2 without a camera whose parent X4 changes OUTSIDE pfbody_guarded() gets
+         * the pfbody_no_camera stand-in for the duration of 0x702f40 and has +0x4e8 cleared back to NULL
+         * afterwards, leaving Universe+0x3c8/+0x3d0 untouched and preventing stop 222 (slot_camera). */
+        {
+            pfbody_parent_change_fn const was_native = pfbody_parent_native;
+            pfbody_set_camera_fn const was_setter = pfbody_set_camera;
+            const LONG64 was_guarded = pfbody_camera_guarded, was_reverted = pfbody_camera_reverted;
+            void *saved_u_cams[2] = {NULL, NULL}, *saved_p2_parent = NULL, *saved_p2_cam = NULL,
+                 *saved_p1_parent = NULL, *saved_p1_cam = NULL;
+            void *own_cam = test_pview_camera;
+            memcpy(saved_u_cams, test_pnat_universe + PFBODY_CAMERAS, sizeof(saved_u_cams));
+            memcpy(&saved_p2_parent, p2 + 0x70, 8);
+            memcpy(&saved_p2_cam, p2 + PFBODY_CAMERA, 8);
+            memcpy(&saved_p1_parent, p1 + 0x70, 8);
+            memcpy(&saved_p1_cam, p1 + PFBODY_CAMERA, 8);
+            memcpy(test_pnat_universe + PFBODY_CAMERAS, &own_cam, 8);
+            memcpy(test_pnat_universe + PFBODY_CAMERAS + 8, &own_cam, 8);
+            memset(p2 + PFBODY_CAMERA, 0, 8);
+            pfbody_parent_native = test_pfbody_parent_fake;
+            pfbody_set_camera = test_pfbody_set_camera_fake;
+            test_pfbody_parent_calls = test_pfbody_parent_saw_standin = test_pfbody_parent_made_cam = 0;
+            test_pfbody_parent_force_hijack = 0;
+            test_pfbody_set_camera_calls = 0;
+            test_pfbody_set_camera_last = NULL;
+            /* 1. P_2 parent change outside pfbody_guarded(): stand-in held during 0x702f40, cleared after,
+             *    Universe+0x3c8/+0x3d0 untouched, P_2+0x4e8 empty, and ptele_x4_took(2) == NULL (no stop 222). */
+            pfbody_parent_change(p2, room, NULL, test_pfbody_elsewhere, NULL, 1);
+            {
+                void *after_cam = (void *)1, *after_parent = NULL, *u_cams[2] = {NULL, NULL};
+                memcpy(&after_cam, p2 + PFBODY_CAMERA, 8);
+                memcpy(&after_parent, p2 + 0x70, 8);
+                memcpy(u_cams, test_pnat_universe + PFBODY_CAMERAS, sizeof(u_cams));
+                assert(test_pfbody_parent_calls == 1 && test_pfbody_parent_saw_standin == 1 &&
+                       test_pfbody_parent_made_cam == 0 && after_parent == (void *)test_pfbody_elsewhere &&
+                       after_cam == NULL && u_cams[0] == own_cam && u_cams[1] == own_cam &&
+                       pfbody_camera_guarded == was_guarded + 1 && pfbody_camera_reverted == was_reverted &&
+                       ptele_x4_took(2) == NULL);
+            }
+            /* 2. Nested inside pfbody_guarded(): stand-in already present -> preserved for outer caller. */
+            {
+                void *standin = pfbody_no_camera, *after_cam = NULL;
+                memcpy(p2 + PFBODY_CAMERA, &standin, 8);
+                pfbody_parent_change(p2, test_pfbody_elsewhere, NULL, room, NULL, 1);
+                memcpy(&after_cam, p2 + PFBODY_CAMERA, 8);
+                assert(test_pfbody_parent_calls == 2 && test_pfbody_parent_saw_standin == 2 &&
+                       after_cam == standin && pfbody_camera_guarded == was_guarded + 1);
+                memset(p2 + PFBODY_CAMERA, 0, 8);
+            }
+            /* 3. Fallback if X4 overwrote Universe+0x3c8/+0x3d0 anyway: +0x3c8 via 0x97df60, +0x3d0 plain write. */
+            test_pfbody_parent_force_hijack = 1;
+            pfbody_parent_change(p2, room, NULL, test_pfbody_elsewhere, NULL, 1);
+            test_pfbody_parent_force_hijack = 0;
+            {
+                void *after_cam = (void *)1, *u_cams[2] = {NULL, NULL};
+                memcpy(&after_cam, p2 + PFBODY_CAMERA, 8);
+                memcpy(u_cams, test_pnat_universe + PFBODY_CAMERAS, sizeof(u_cams));
+                assert(test_pfbody_parent_calls == 3 && test_pfbody_set_camera_calls == 1 &&
+                       test_pfbody_set_camera_last == own_cam && u_cams[0] == own_cam && u_cams[1] == own_cam &&
+                       after_cam == NULL && pfbody_camera_reverted == was_reverted + 1);
+            }
+            /* 4. Slot 1 (P_1) passes straight through untouched (no stand-in, X4 makes P_1's camera normally). */
+            memset(p1 + PFBODY_CAMERA, 0, 8);
+            pfbody_parent_change(p1, NULL, NULL, room, NULL, 1);
+            {
+                void *p1_cam = NULL;
+                memcpy(&p1_cam, p1 + PFBODY_CAMERA, 8);
+                assert(test_pfbody_parent_calls == 4 && test_pfbody_parent_saw_standin == 3 &&
+                       p1_cam == (void *)test_pfbody_x4_camera);
+            }
+            {
+                char row[512];
+                assert(pfbody_status(row, sizeof(row)) && strstr(row, " camera="));
+            }
+            memcpy(p1 + 0x70, &saved_p1_parent, 8);
+            memcpy(p1 + PFBODY_CAMERA, &saved_p1_cam, 8);
+            memcpy(p2 + 0x70, &saved_p2_parent, 8);
+            memcpy(p2 + PFBODY_CAMERA, &saved_p2_cam, 8);
+            memcpy(test_pnat_universe + PFBODY_CAMERAS, saved_u_cams, sizeof(saved_u_cams));
+            pfbody_parent_native = was_native;
+            pfbody_set_camera = was_setter;
+            InterlockedExchange64(&pfbody_camera_guarded, was_guarded);
+            InterlockedExchange64(&pfbody_camera_reverted, was_reverted);
+        }
         /* stop+1: off before the release, the upward pointer back; the release then finds the seat as it left it. */
         assert(pfbody_pass(41, 0) && !pfbody_mask && test_pfbody_calls == 2 && !test_pfbody_target &&
                test_pfbody_singleton == p2 && *(void **)(p2 + 0x70) == room &&
@@ -3871,6 +4216,24 @@ static void test_pilot_slots(void) {
                !memcmp(region + PFBODY_KILL_SITE, pfbody_kill_bytes, 8)); /* X4's call back */
         assert(pfbody_kill_install()); /* for the live checks below */
         assert(pslot_release(2) && !pslots[2].seated && !*(void **)(p2 + 0x70));
+        /* A player without a seat (dead) hangs on nothing and has its own vector, while the record names the old room:
+         * no failure (report of 23 Dec: 'leave=parent' at a dead player's click stopped every client, 164). */
+        {
+            const LONG64 fails = pslot_leave_fails, seatless = pslot_leave_seatless;
+            assert(pslots[2].room == room && pslot_enter(2) && pslot_leave(2));
+            assert(pslot_leave_fails == fails && pslot_leave_seatless == seatless + 1 && !pslot_leave_last);
+            /* ...also when the record names no room any more (pslot_retire), where the vector's check failed. */
+            pslots[2].room = NULL;
+            assert(pslot_enter(2) && pslot_leave(2) && pslot_leave_seatless == seatless + 2);
+            pslots[2].room = room;
+            /* Without a seat but under something else: still a failure. */
+            void *stray = test_pfbody_elsewhere;
+            memcpy(p2 + 0x70, &stray, 8);
+            assert(pslot_enter(2) && !pslot_leave(2) && !strcmp(pslot_leave_last, "parent") &&
+                   pslot_leave_fails == fails + 1 && pslot_leave_seatless == seatless + 2);
+            InterlockedExchange64(&pslot_leave_fails, fails);
+            InterlockedExchange64(&pslot_leave_seatless, seatless);
+        }
         /* Moved off the room while live: stop. */
         memset(p2 + 0x70, 0, 8);
         assert(pslot_seat(2));
@@ -4783,6 +5146,8 @@ static void test_pilot_slots(void) {
                test_pslot3_rows[2].controller == test_pslot3_c[1] &&
                test_pslot3_rows[2].singleton == test_pslot3_p[1] && test_pslot3_rows[2].bank == 0x61 &&
                test_pslot_singleton() == p1 && pslot_hash() == canonical3);
+        test_pslot3_parked_moves(p1);
+        test_pslot3_far_upkeep(p1, controller, region);
         /* A write in slot 2's scope stays in slot 2's store. */
         assert(pslot_enter(2));
         *PNAT_U8(0x2f4b750) = 0x70;

@@ -78,7 +78,8 @@ static int join_grav_vector(const unsigned char *at, uintptr_t *begin, uint64_t 
     return 1;
 }
 /* native_gate_join_grav_dead: the joiner's radar lists keep the session's destroyed contacts
- * (JOIN_GRAVC_DEAD) for the next scan to remove. Status grav_dead=on:captured:written. */
+ * (JOIN_GRAVC_DEAD) for the next scan to remove: by runtime ID, also when the destroyed object still has its name in
+ * the save's table (the joiner has no object of that name and left the contact out). Status grav_dead=on:captured:written. */
 static int join_grav_dead_on;
 static uint64_t join_grav_ids[JOIN_GRAV_CONTACTS_MAX];
 static uint32_t join_grav_ccap;
@@ -102,8 +103,9 @@ static int join_grav_list(join_tables *t, join_grav_rec *r, unsigned list, const
         c.portable = r->portable;
         c.list = list;
         c.index = (uint32_t)i;
-        c.contact = join_grav_ids[i] ? join_key(join_grav_ids[i], &klass) : 0;
-        if (!c.contact && join_grav_ids[i] && !join_object(join_grav_ids[i])) {
+        const int dead = join_grav_ids[i] && !join_object(join_grav_ids[i]);
+        c.contact = join_grav_ids[i] && !dead ? join_key(join_grav_ids[i], &klass) : 0;
+        if (dead) {
             c.contact = join_grav_ids[i];
             c.flags = JOIN_GRAVC_DEAD;
             ++join_cap.grav_dead;

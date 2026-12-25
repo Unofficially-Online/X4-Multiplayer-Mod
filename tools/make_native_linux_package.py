@@ -38,6 +38,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import make_release_kit as release_kit  # noqa: E402
+import oldest_python  # noqa: E402
 
 SCRIPTS = ('install-native.sh', 'uninstall-native.sh', 'x4-online-native')
 GATE_SO = 'libx4lan_gate_64.so'
@@ -46,7 +47,7 @@ WIRE_CRYPTO_SO = 'libx4mp_wire_crypto.so'
 VK_DISCARD_SO = 'vklayer/libVkLayer_x4mp_discard.so'
 VK_DISCARD_JSON = 'vklayer/VkLayer_x4mp_discard.json'
 REQUIRED_SO = (GATE_SO, PORTABLE_MATH_SO)
-VERSION = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,5}(\.\d{1,5})?(-pre\d{1,3})?$')
+VERSION = re.compile(r'^\d{1,3}\.\d{1,3}\.\d{1,5}(\.\d{1,5})?(-(pre\d{1,3}|experimental\d*))?$')
 
 ELF64_LE_MAGIC = b'\x7fELF\x02\x01\x01'
 ET_DYN = 3
@@ -84,6 +85,8 @@ def check_inputs(kit, gate_so, portable_math_so, wire_crypto_so=None, expect_rel
     release = json.loads((kit / 'release.json').read_text(encoding='utf-8'))
     if expect_release and release.get('release') != expect_release:
         raise SystemExit(f'{kit} is release {release.get("release")}, not {expect_release}')
+    manifest = json.loads((kit / release_kit.MANIFEST).read_text(encoding='utf-8'))
+    oldest_python.refuse(oldest_python.folder_files(kit, manifest['files']), kit)   # a Linux player's own Python runs the launcher
 
     binaries = {}
     for target_name, src in (

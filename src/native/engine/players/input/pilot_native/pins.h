@@ -89,6 +89,7 @@ static void pnat_use_image(void) {
     pstk_fn.ship = (pstk_ship_fn)(X4P(0x55aeb0));
     pstk_fn.ray = (pstk_ray_fn)(X4P(0x719750));
     pstk_fn.zone = pstk_zone_native;
+    pkey_use_image();
     pview_fn.fov = (float (*)(void *))(X4P(0x97c140));
     pview_fn.floating = (unsigned char (*)(void))(X4P(0x9fbf50));
     pview_fn.portable = world_identity_portable;
@@ -137,7 +138,7 @@ static const struct {
          "77e5a7025cc9214fb24212fd50f05f2f158e159ab000d24ae649826227b5e11b"}}; /* camera FOV factor (entry) */
 static int pstk_pins(void) {
     if (!pstk_pins_checked) {
-        int ok = 1;
+        int ok = pkey_pins();
         for (unsigned i = 0; ok && i < sizeof(pstk_pin_table) / sizeof(*pstk_pin_table); i++) {
             if (!(ok = hash_ok(X4P(pstk_pin_table[i].rva), pstk_pin_table[i].size, pstk_pin_table[i].sha))) {
                 pin_failed_rva = pstk_pin_table[i].rva;

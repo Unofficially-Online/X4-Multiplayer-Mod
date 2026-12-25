@@ -103,11 +103,13 @@ static void test_find_order(void) {
     assert(test_fo_count() == 3 && test_fo_vector[1] == end - 16 && test_fo_buffer[0] == (uintptr_t)c10 &&
            test_fo_buffer[1] == (uintptr_t)c20 && test_fo_buffer[2] == (uintptr_t)n1 &&
            find_order_duplicates == 2 && find_order_ring[0].duplicates == 2 && find_order_ring[0].raw == 5);
-    /* A null entry is an unmapped entry and is never read. */
-    void *z[] = {NULL, c10};
-    test_fo_set(z, 2);
+    /* A null entry is an unmapped entry and is never read; unmapped entries sort by ascending runtime_id
+     * with null/zero entries last. */
+    void *z[] = {NULL, n2, c10, n1};
+    test_fo_set(z, 4);
     test_fo_run();
-    assert(test_fo_buffer[0] == (uintptr_t)c10 && !test_fo_buffer[1] && find_order_ring[1].unmapped == 1 &&
+    assert(test_fo_buffer[0] == (uintptr_t)c10 && test_fo_buffer[1] == (uintptr_t)n1 &&
+           test_fo_buffer[2] == (uintptr_t)n2 && !test_fo_buffer[3] && find_order_ring[1].unmapped == 3 &&
            !find_order_failures);
     /* Empty lists are counted and recorded. */
     test_fo_set(NULL, 0);

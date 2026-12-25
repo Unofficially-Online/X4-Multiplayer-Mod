@@ -148,7 +148,8 @@ static void *ptf_call_dispatch(unsigned site, void *a, float *out, void *b, uint
     }
     const int fallback = outcome == PTF_OUT_OUTSIDE || outcome == PTF_OUT_NAV ||
                          outcome == PTF_OUT_NOT_ANCESTOR || outcome == PTF_OUT_FAILURE;
-    if ((site == PTF_SITE_FORMATION || site >= PTF_SITE_DOCK || (ptf_window_all && fallback)) &&
+    if ((site == PTF_SITE_FORMATION || (site >= PTF_SITE_DOCK && site <= PTF_SITE_TARGET_POINT) ||
+         (ptf_window_all && fallback)) &&
         ptf_window_to && stats.issued >= ptf_window_from && stats.issued <= ptf_window_to && out) {
         __declspec(align(16)) float m[16];
         memcpy(m, out, sizeof(m));
@@ -248,8 +249,65 @@ static void ptf_hook17(void *a, float *out, float *vel, void *b, uint8_t flag, u
 static void ptf_hook18(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
     ptf_call_frame(18, a, out, vel, b, flag, include_vel);
 }
+/* Helper hook dispatchers for sites 22..28. */
+static char ptf_call_space_box(unsigned site, void *space, const float *pos) {
+    void **slots = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
+    const unsigned char *tls = ptf_test_tls ? ptf_test_tls : slots ? (const unsigned char *)slots[0] : NULL;
+    return ptf_space_box_core(site, space, pos, path_thread_class(), tls,
+                              (ptf_contains_fn)(void *)(X4P(PTF_SPACE_BOX)),
+                              ptf_gtr_native ? ptf_gtr_native : (ptf_gtr_fn)(void *)(X4P(PTF_GTR)),
+                              *(const unsigned char *const *)(X4P(PTF_MANAGER)));
+}
+static const void *ptf_call_part_pose(unsigned site, void *comp, const void *part) {
+    void **slots = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
+    const unsigned char *tls = ptf_test_tls ? ptf_test_tls : slots ? (const unsigned char *)slots[0] : NULL;
+    return ptf_part_pose_core(site, comp, part, path_thread_class(), tls,
+                              (ptf_part_pose_fn)(void *)(X4P(PTF_PART_POSE)));
+}
+static void **ptf_call_walk_obj(unsigned site, void *comp, void **out, uint8_t inc_self, void *stop_at) {
+    void **slots = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
+    const unsigned char *tls = ptf_test_tls ? ptf_test_tls : slots ? (const unsigned char *)slots[0] : NULL;
+    return ptf_walk_obj_core(site, comp, out, inc_self, stop_at, path_thread_class(), tls,
+                             (ptf_walk_obj_fn)(void *)(X4P(PTF_WALK_OBJ)),
+                             *(const unsigned char *const *)(X4P(PTF_MANAGER)));
+}
+static void **ptf_call_common_ancestor(unsigned site, void *a, void **out, void *b, uint8_t inc_a,
+                                       uint8_t inc_b, void *stop_at) {
+    void **slots = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
+    const unsigned char *tls = ptf_test_tls ? ptf_test_tls : slots ? (const unsigned char *)slots[0] : NULL;
+    return ptf_common_ancestor_core(site, a, out, b, inc_a, inc_b, stop_at, path_thread_class(), tls,
+                                    (ptf_common_ancestor_fn)(void *)(X4P(PTF_COMMON_ANCESTOR)),
+                                    *(const unsigned char *const *)(X4P(PTF_MANAGER)));
+}
 static void *ptf_hook19(void *a, float *out, void *b, uint64_t flag) {
     return ptf_call(19, a, out, b, flag);
+}
+static void ptf_hook20(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
+    ptf_call_frame(20, a, out, vel, b, flag, include_vel);
+}
+static void ptf_hook21(void *a, float *out, float *vel, void *b, uint8_t flag, uint8_t include_vel) {
+    ptf_call_frame(21, a, out, vel, b, flag, include_vel);
+}
+static char ptf_hook22(void *space, const float *pos) {
+    return ptf_call_space_box(22, space, pos);
+}
+static const void *ptf_hook23(void *comp, const void *part) {
+    return ptf_call_part_pose(23, comp, part);
+}
+static void **ptf_hook24(void *comp, void **out, uint8_t inc_self, void *stop_at) {
+    return ptf_call_walk_obj(24, comp, out, inc_self, stop_at);
+}
+static void **ptf_hook25(void *comp, void **out, uint8_t inc_self, void *stop_at) {
+    return ptf_call_walk_obj(25, comp, out, inc_self, stop_at);
+}
+static void **ptf_hook26(void *a, void **out, void *b, uint8_t inc_a, uint8_t inc_b, void *stop_at) {
+    return ptf_call_common_ancestor(26, a, out, b, inc_a, inc_b, stop_at);
+}
+static void **ptf_hook27(void *a, void **out, void *b, uint8_t inc_a, uint8_t inc_b, void *stop_at) {
+    return ptf_call_common_ancestor(27, a, out, b, inc_a, inc_b, stop_at);
+}
+static void **ptf_hook28(void *a, void **out, void *b, uint8_t inc_a, uint8_t inc_b, void *stop_at) {
+    return ptf_call_common_ancestor(28, a, out, b, inc_a, inc_b, stop_at);
 }
 /* The hook of site i (the last one for any other index). */
 static const ptf_hier_fn ptf_hooks[15] = {ptf_hook0,  ptf_hook1,  ptf_hook2,  ptf_hook3,  ptf_hook4,
@@ -263,6 +321,27 @@ static void *ptf_hook(unsigned i) {
     if (i < 19u) {
         return (void *)ptf_frame_hooks[i - 15u];
     }
-    return (void *)ptf_hook19;
+    switch (i) {
+    case 19u:
+        return (void *)ptf_hook19;
+    case 20u:
+        return (void *)ptf_hook20;
+    case 21u:
+        return (void *)ptf_hook21;
+    case 22u:
+        return (void *)ptf_hook22;
+    case 23u:
+        return (void *)ptf_hook23;
+    case 24u:
+        return (void *)ptf_hook24;
+    case 25u:
+        return (void *)ptf_hook25;
+    case 26u:
+        return (void *)ptf_hook26;
+    case 27u:
+        return (void *)ptf_hook27;
+    default:
+        return (void *)ptf_hook28;
+    }
 }
-_Static_assert(PTF_SITES == 20u, "one hook per site");
+_Static_assert(PTF_SITES == 29u, "one hook per site");

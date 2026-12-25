@@ -897,6 +897,19 @@ static void test_runtime_ids_local(void) {
         TEST_RID_ROUTE(RID_ROUTE_UI, 0x80d42e, 0xb3bb00);
         TEST_RID_ROUTE(RID_ROUTE_UI, 0x997000, 0x121c225);
         InterlockedExchange(&rid_probe_frame, 0);
+        /* The HUD part runs the probe's step inside the UI move's entry, before X4's function (c1kp-1-02: a ship's
+         * action list asked as player 1's click took the world's numbers): the entry's depth stands for its frames,
+         * outside the probe's mark and on its own thread only. */
+        TEST_RID_ROUTE(RID_ROUTE_SHARED, 0x350ecb, 0x7c7f9e, 0x7da1c1, 0x199fb7, 0xef46b6, 0x14b779a);
+        InterlockedExchange(&uirep_ui_depth, 1);
+        TEST_RID_ROUTE(RID_ROUTE_UI, 0x350ecb, 0x7c7f9e, 0x7da1c1, 0x199fb7, 0xef46b6, 0x14b779a);
+        InterlockedExchange(&rid_probe_frame, 1);
+        TEST_RID_ROUTE(RID_ROUTE_SHARED, 0x350ecb, 0x7c7f9e, 0x7da1c1, 0x199fb7, 0xef46b6, 0x14b779a);
+        InterlockedExchange(&rid_probe_frame, 0);
+        ui_thread = GetCurrentThreadId() + 1u;
+        TEST_RID_ROUTE(RID_ROUTE_SHARED, 0x350ecb, 0x7c7f9e, 0x7da1c1, 0x199fb7, 0xef46b6, 0x14b779a);
+        ui_thread = GetCurrentThreadId();
+        InterlockedExchange(&uirep_ui_depth, 0);
         /* A presentation scope is all local, on its own thread only. */
         InterlockedExchange(&pres_open, 1);
         TEST_RID_ROUTE(RID_ROUTE_UI, 0x5c0017, 0x5c7a99);
@@ -1467,7 +1480,7 @@ static void test_rid_finish_reuse(test_rid_process *a, test_rid_process *b, unsi
     InterlockedExchange(&rid_active, 0);
     rid_remove_native = NULL;
     rid_again_on = 0;
-    rid_low_given = rid_again_used = rid_again_blocks = 0;
+    rid_low_given = rid_low_room = rid_again_used = rid_again_blocks = 0;
     rid_mode = RID_OFF;
     rid_base = 0;
     rid_head_before = rid_cut = rid_skipped = rid_below_base = 0;
@@ -1489,13 +1502,14 @@ static void test_runtime_ids_again(void) {
     assert(rid_give_low(a.map) && !rid_give_low(a.map));
     {
         const rid_counts_t now = rid_counts(a.map);
-        assert(now.head == 341 && now.tail == before.tail && now.free == before.free + rid_skipped &&
-               rid_low_given == 0x10000 - 341);
+        /* Every free slot below the base: all but the 40 at 301..340. */
+        assert(now.head == 1 && now.tail == before.tail && now.free == before.free + 0xffffu - 40u &&
+               rid_low_given == 0xffffu - 40u);
     }
     InterlockedExchange(&rid_active, 0);
     for (unsigned i = 0; i < 200; i++) {
         menu[i] = test_rid_insert(&a);
-        assert(menu[i] == 341 + i);
+        assert((uint32_t)(menu[i] % (1u << 25)) == 1 + i);
     } /* the start menu's */
     /* Set while the first session's objects are there: refused, the table as it was. */
     {
@@ -1507,7 +1521,7 @@ static void test_runtime_ids_again(void) {
     }
     test_rid_all_gone(&a, 0x10000);
     assert(test_rid_remove_native(a.map, menu[3]));
-    assert(rid_apply(a.map, 0x10000) && !strcmp(rid_stage, "set") && rid_head_before == 541 &&
+    assert(rid_apply(a.map, 0x10000) && !strcmp(rid_stage, "set") && rid_head_before == 201 &&
            !rid_again_used && a.map);
     {
         void *one;
@@ -1562,9 +1576,9 @@ static void test_runtime_ids_again(void) {
         rid_again_on = 1;
         assert(rid_give_low(s.map));
         InterlockedExchange(&rid_active, 0);
-        /* Advance menu head from 341 to 5112 (matching R-DX2X head_before=5112 <= base). */
-        for (uint32_t slot = 341; slot < 5112u; slot++) {
-            assert(test_rid_insert(&s) == slot);
+        /* Advance menu head from 1 to 5112 (matching R-DX2X head_before=5112 <= base), over the 40 at 301..340. */
+        for (uint32_t slot = 1; slot < 5112u; slot += slot == 300u ? 41u : 1u) {
+            assert((uint32_t)(test_rid_insert(&s) % (1u << 25)) == slot);
         }
         assert(rid_counts(s.map).head == 5112u);
         /* Live session 1 objects in block 0 still refused cleanly with again_used. */
@@ -1633,7 +1647,7 @@ static void test_runtime_ids_again_evict(void) {
     assert(rid_give_low(a.map));
     InterlockedExchange(&rid_active, 0);
     for (unsigned i = 0; i < 200; i++) {
-        assert(test_rid_insert(&a) == 341 + i); /* the start menu's */
+        assert((uint32_t)(test_rid_insert(&a) % (1u << 25)) == 1 + i); /* the start menu's */
     }
     /* Keep three slots in block zero and one in the second block. */
     uint64_t left[4] = {0};
@@ -1669,8 +1683,103 @@ static void test_runtime_ids_again_evict(void) {
     puts("runtime IDs after eviction PASS");
 }
 
+/* One return: the stop, a menu that used `drain` low slots and kept every `keep`th, the old world gone but for
+ * `left` slots, the next start (a new gate copy: its counters start at 0). */
+static int test_rid_return(test_rid_process *p, uint32_t base, uint32_t drain, uint32_t keep, uint32_t left) {
+    rid_mode = RID_SET;
+    rid_low_given = 0;
+    assert(rid_give_low(p->map));
+    InterlockedExchange(&rid_active, 0);
+    for (uint32_t i = 0; i < drain; i++) {
+        const uint64_t id = test_rid_insert(p);
+        if (!keep || i % keep) {
+            assert(test_rid_remove_native(p->map, id));
+        }
+    }
+    for (uint32_t slot = base; slot <= p->blocks * RID_BLOCK_LAST; slot++) {
+        if (rid_slot(p->map, slot) && rid_slot_used(p->map, slot)) {
+            const uint32_t gone = left ? 0u : 1u;
+            left -= !gone;
+            assert(!gone || test_rid_remove_native(p->map,
+                                                   ((uint64_t)rid_slot_generation(p->map, slot) << 25) | slot));
+        }
+    }
+    rid_again_foreign = 1; /* as the launcher asks it of every kept X4 */
+    rid_again_evicted = 0;
+    const int ok = rid_apply(p->map, base);
+    if (ok) {
+        p->blocks = 1;
+        InterlockedExchange(&rid_active, 1);
+        rid_below_base = 0;
+        assert(rid_walk(p->map));
+    }
+    return ok;
+}
+/* Player reports and game c1igate-3-01: the second resync of one X4 was refused. Each return used 17,000 to 35,000
+ * of the 65,536 low slots, and only the rest came back at the next stop. */
+static void test_runtime_ids_again_many(void) {
+    unsigned char *saved_map = test_rid_map();
+    test_rid_process a = test_rid_new(), b = test_rid_new();
+    uint64_t old[40], menu[40];
+    static uint64_t keep_a[512], keep_b[512];
+    const uint32_t base = RID_DEFAULT_BASE;
+    test_rid_preload(&a, menu, 40, 300);
+    test_rid_preload(&b, old, 40, 900);
+    rid_remove_native = test_rid_remove_native;
+    InterlockedExchange(&rid_active, 1);
+    InterlockedExchange(&rid_local_on, 0);
+    rid_failures = 0;
+    rid_base = base;
+    rid_again_on = rid_again_evict = 1;
+    assert(rid_apply(b.map, base) && rid_low_room == base - 941u);
+    test_rid_select(b.map);
+    const uint64_t fresh = test_rid_load(&b, old, 0, 50000, keep_b, 512);
+    assert(rid_apply(a.map, base));
+    test_rid_select(a.map);
+    assert(test_rid_load(&a, old, 0, 50000, keep_a, 512) == fresh);
+    uint32_t kept = 40;
+    for (unsigned round = 0; round < 8; round++) {
+        /* What the return keeps: every 100th of 35,000. */
+        assert(test_rid_return(&a, base, 35000, 100, 100) && !strcmp(rid_stage, "set"));
+        assert(rid_low_given == base - 1u - kept && rid_low_room == rid_low_given - 35000u);
+        assert(rid_again_used == 100 && rid_again_evicted == 100 && rid_again_foreign == 2);
+        kept += 350;
+        for (unsigned i = 0; i < 40; i++) {
+            assert(rid_slot_used(a.map, (uint32_t)(menu[i] % (1u << 25))));
+        }
+        char s[1024], want[96];
+        snprintf(want, sizeof(want), "/foreign:1:%u->65536/room:%u", (unsigned)rid_head_before,
+                 (unsigned)rid_low_room);
+        assert(rid_status(s, sizeof(s)) && strstr(s, want));
+        assert(test_rid_load(&a, old, 0, 50000, keep_a, 512) == fresh && !rid_failures);
+        assert(!memcmp(keep_a, keep_b, sizeof(keep_a)));
+    }
+    /* A return that uses more than the whole range: the menu's own may stand past it, so nothing is cleared. */
+    assert(!test_rid_return(&a, base, 70000, 100, 100) && !strcmp(rid_stage, "again_foreign_used"));
+    assert(rid_again_used == 100 && !rid_again_evicted && !rid_low_room && rid_counts(a.map).head > base);
+    /* From the highest base a session can agree on there is room for 400,000 a return. */
+    test_rid_process c = test_rid_new();
+    test_rid_preload(&c, menu, 40, 300);
+    InterlockedExchange(&rid_active, 1);
+    rid_base = RID_BASE_MAX;
+    rid_again_foreign = 0;
+    assert(rid_apply(c.map, RID_BASE_MAX));
+    test_rid_select(c.map);
+    for (unsigned round = 0; round < 3; round++) {
+        test_rid_load(&c, old, 0, 50000, keep_a, 512);
+        assert(test_rid_return(&c, RID_BASE_MAX, 400000, 100, 100) && !strcmp(rid_stage, "set"));
+        assert(rid_low_room == RID_BASE_MAX - 1u - 40u - round * 4000u - 400000u && !rid_failures);
+    }
+    test_rid_free_process(&c);
+    test_rid_finish_reuse(&a, &b, saved_map);
+    rid_again_foreign = rid_again_evict = 0;
+    rid_again_evicted = 0;
+    rid_floor_heads = 0;
+    puts("runtime IDs after many returns PASS");
+}
+
 /* native_gate_again_foreign: the host's own X4 made a universe without runtime IDs before its session.
- * A head past the base restarts after the highest slot used below it; the load then matches a fresh X4. */
+ * A head past the base restarts at the base; the load then matches a fresh X4. */
 static void test_rid_universe(test_rid_process *p, uint32_t count) {
     for (uint32_t i = 0; i < count; i++) {
         test_rid_insert(p);
@@ -1722,12 +1831,12 @@ static void test_runtime_ids_again_foreign(void) {
     test_rid_select(a.map);
     rid_again_on = rid_again_evict = 1; /* the kit's switches (mode 6) */
     test_rid_foreign_refused(&a, base);
-    const uint32_t before = rid_counts(a.map).head; /* none left: the run from 341, the head at the base */
-    assert(rid_apply(a.map, base) && !strcmp(rid_stage, "set") && rid_head_before == 341 && !rid_again_used);
-    assert(rid_again_foreign == 3 && rid_floor_heads == ((uint64_t)before << 32 | 341u));
+    const uint32_t before = rid_counts(a.map).head; /* none left: the run from the base */
+    assert(rid_apply(a.map, base) && !strcmp(rid_stage, "set") && rid_head_before == base && !rid_again_used);
+    assert(rid_again_foreign == 3 && rid_floor_heads == ((uint64_t)before << 32 | base) && !rid_low_room);
     {
         char s[1024], want[64];
-        snprintf(want, sizeof(want), "/foreign:2:%u->341", (unsigned)before);
+        snprintf(want, sizeof(want), "/foreign:2:%u->65536/room:0", (unsigned)before);
         assert(rid_status(s, sizeof(s)) && strstr(s, want));
     }
     for (unsigned i = 0; i < 40; i++) {
@@ -1740,7 +1849,7 @@ static void test_runtime_ids_again_foreign(void) {
     const uint64_t second = test_rid_load(&a, old, 0, 1100000, keep_a, 512);
     assert(second == fresh && !memcmp(keep_a, keep_b, sizeof(keep_a)) && !rid_failures);
     rid_again_foreign = 1; /* block 0 only: the floor without a second block */
-    assert(rid_apply(c.map, base) && !strcmp(rid_stage, "set") && rid_head_before == 341);
+    assert(rid_apply(c.map, base) && !strcmp(rid_stage, "set") && rid_head_before == base);
     assert(rid_again_foreign == 3);
     rid_again_foreign = rid_again_evict = 0;
     rid_floor_heads = 0;

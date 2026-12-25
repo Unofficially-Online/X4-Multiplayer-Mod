@@ -483,6 +483,16 @@ static void test_view_points(void) {
         pslots[2].seated = 0;
         assert(view_frame(9) && x4_component_pointer(view_points[1]) == &test_vp_b);
         pslots[2].seated = 1;
+        /* The first steps after a load: player one is not set up yet, X4's own player is that player. Saved on
+         * foot far from their ship, they need the view point where they stand from the first latch on. */
+        test_vp_player.parent = &test_vp_guest.room;
+        assert(!pslot_p1 && x4_component_pointer(view_slot_parent(1)) == &test_vp_guest.room);
+        assert(view_frame(9) && view_points_latched.followed == 2);
+        assert(x4_component_pointer(view_points[0]) == &test_vp_guest.far_object &&
+               view_ids[0] == test_vp_guest.far_object.id);
+        test_vp_player.parent = NULL; /* no place known: the ship, as before */
+        assert(view_frame(9) && view_points_latched.followed == 1);
+        assert(x4_component_pointer(view_points[0]) == &test_vp_a);
         pslot_p1 = (unsigned char *)&test_vp_player;
         test_vp_player.parent = &test_vp_guest.room;
         assert(x4_component_pointer(view_slot_parent(1)) == &test_vp_guest.room);
@@ -805,6 +815,23 @@ static void test_view_connect(void) {
         view_connect_attention(x4_component_from_pointer(&test_vcn_other), 1);
         view_connect_attention(x4_component_from_pointer(&test_vcn_ships[1]), 6);
         assert(test_vcn_trace.after_n == 1);
+        /* This client's own copy of that ship (an ID of the interface's block, then of the view's): X4's recompute, no
+         * discovery; without the local lists the same ID is a shared one. */
+        const uint64_t ship_id = test_vcn_ships[1].id;
+        const int saved_built = rid_local_built;
+        const uint32_t own_ids[] = {0x1f00001u, 0x1e00001u};
+        for (unsigned i = 0; i < 2; i++) {
+            test_vcn_ships[1].id = own_ids[i];
+            rid_local_built = 1;
+            test_vcn_trace.logged = 0;
+            view_connect_attention(x4_component_from_pointer(&test_vcn_ships[1]), 1);
+            assert(test_vcn_trace.logged == 4 && test_vcn_trace.after_n == 1 + i);
+            rid_local_built = 0;
+            view_connect_attention(x4_component_from_pointer(&test_vcn_ships[1]), 1);
+            assert(test_vcn_trace.after_n == 2 + i);
+        }
+        rid_local_built = saved_built;
+        test_vcn_ships[1].id = ship_id;
         view_after_connect = NULL;
         view_count = saved_count;
     }

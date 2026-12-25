@@ -41,6 +41,14 @@ pub const SWITCH_ATTEMPTS: u32 = 200;
 pub const WAIT_OBJECT_0: u32 = 0;
 /// Maximum worker delay in the synthetic phase fixture.
 pub const DELAY_MAX_MS: u32 = 200;
+/// Maximum obstacle pointers sorted for one route request (SCW_OBSTACLES_MAX).
+pub const OBSTACLES_MAX: usize = 65_536;
+/// Stack buffer capacity before heap fallback when sorting obstacles (SCW_OBSTACLES_STACK).
+pub const OBSTACLES_STACK: usize = 256;
+/// Insertion sort cutoff before switching to UCRT qsort (SCW_OBSTACLES_INSERTION).
+pub const OBSTACLES_INSERTION: usize = 32;
+/// Key class for unmapped or null obstacles (C's WORLD_KEY_NONE).
+pub const KEY_NONE: u32 = 2;
 
 #[test]
 fn drain_timeout_allows_late_game_cpu_spikes() {

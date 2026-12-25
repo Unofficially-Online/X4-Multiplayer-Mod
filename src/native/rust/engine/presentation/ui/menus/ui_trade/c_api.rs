@@ -101,6 +101,19 @@ pub fn new_account() -> Address {
     Address::new(account as usize)
 }
 
+/// The longest company id asked for, with its NUL: X4 keeps ids this short in the faction itself.
+const COMPANY_ID: usize = 16;
+
+/// The player's company with this id in X4's faction tree (faction_present); null when there is none.
+pub fn company_by_id(id: &[u8]) -> Address {
+    if id.len() >= COMPANY_ID || id.contains(&0) {
+        return Address::NULL;
+    }
+    let mut text = [0u8; COMPANY_ID];
+    text[..id.len()].copy_from_slice(id);
+    company_by_id_c(text.as_ptr().cast())
+}
+
 /// Export `hook`'s trampoline as a typed function; C's call through NULL raises its access violation.
 fn trampoline<F: x4::facts::CFn>(hook: u32) -> F {
     let at = STATE.trampolines.get()[hook as usize];
@@ -313,6 +326,7 @@ x4::c_api! {
         fn uitrade_owner(object: *mut c_void) -> *mut c_void = owner_c(object);
         fn uitrade_slot_faction(slot: c_uint) -> *mut c_void = factions_read::slot_faction(slot).map_or(core::ptr::null_mut(), |f| f.as_c().cast());
         fn uitrade_balance(faction: *mut c_void, cents: *mut i64) -> c_int = balance_c(faction, cents);
+        fn uitrade_company_keep(slot: c_uint, id: *const c_char) -> c_int = flag(factions_read::company_keep(slot, cstr(id).expect("uitrade_company_keep id")));
         fn uitrade_account_ensure(slot: c_uint) -> c_int = account_write::account_ensure(slot);
         fn uitrade_frame_text(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::frame_text);
         fn uitrade_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);
@@ -327,6 +341,7 @@ x4::c_api! {
         lua_ui_trade_scope_end = lua_export::ui_trade_scope_end;
         lua_ui_trade_money = lua_export::ui_trade_money;
         lua_ui_trade_account = lua_export::ui_trade_account;
+        lua_ui_trade_company = lua_export::ui_trade_company;
         lua_ui_trade_frame = lua_export::ui_trade_frame;
         lua_ui_trade_status = lua_export::ui_trade_status;
     }
@@ -341,6 +356,7 @@ x4::c_api! {
         fn company_named(faction: Address) -> c_int =
             "fpres_named(faction, \"player\") || fpres_pool_faction(faction)";
         fn faction_held(faction: Address) -> c_int = "fpres_holds(faction)";
+        fn company_by_id_c(id: *const c_char) -> Address = "(unsigned char *)fpres_company(id)";
         fn check_of(runtime: u64) -> u32 = "uirep_check_of(runtime)";
         fn put_ref(out: *mut u8, runtime: u64) = "uirep_put_ref(out, runtime)";
         fn resolve_ref(data: *const u8, runtime: *mut u64) -> c_int = "uirep_resolve(data, runtime, &(unsigned char *){NULL})";

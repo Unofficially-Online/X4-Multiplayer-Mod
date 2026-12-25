@@ -3,10 +3,11 @@
 use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use super::large_pages::{LARGE_PAGE_BYTES, LargePageBudget, RegionRequest, SMALL_PAGE_BYTES, align_up};
-use super::topology::{CoreInfo, CpuTopology, TopologyKind};
+use super::topology::{CoreInfo, CpuTopology, MAX_LOGICAL_CPUS, TopologyKind};
 use super::{
-    init_from_host, mode_of, pin_lane_with, pin_pres_thread, pin_sim_thread, pinned_pres_count,
-    pinned_sim_count, restore,
+    init_from_host, left_alone, mode, mode_of, pin_bg_thread, pin_lane_with, pin_pres_thread, pin_sim_thread,
+    pin_sim_worker_thread, pinned_bg_count, pinned_pres_count, pinned_sim_count, pinned_worker_count,
+    restore, sim_worker_core_count,
 };
 
 /// Build a 16-core / 32-thread dual-CCD AMD Ryzen 7950X topology (8 physical cores per CCD, 2 SMT threads/core).
@@ -168,6 +169,86 @@ fn homogeneous_8c_dedicates_move_and_presentation_cores() {
     assert_eq!(plan.background_mask, 1u64 << 15);
 }
 
+/// A topology of `groups` L3 caches with `cores` cores each, two processors a core with `smt`.
+fn make_groups(groups: u8, cores: u8, smt: bool) -> CpuTopology {
+    let mut topo = CpuTopology::new();
+    let threads = if smt { 2 } else { 1 };
+    for core in 0..groups * cores {
+        for thread in 0..threads {
+            assert!(topo.push(CoreInfo {
+                logical_id: core * threads + thread,
+                physical_core: core,
+                l3_group: core / cores,
+                efficiency_class: 0,
+            }));
+        }
+    }
+    topo
+}
+
+/// A rented server that names a cache of its own for every processor (EPYC, 24 Dec 2026): its first cache is one
+/// processor, and the plan for several caches put `MoveWorker` and every helper on it.
+#[test]
+fn hidden_caches_do_not_make_one_processor_the_simulation_lane() {
+    // A game's 7 processors: as on one CCD of 7 cores, wherever they lie.
+    for shift in [0u32, 7, 21, 57] {
+        let topo = make_groups(64, 1, false);
+        let mask = 0x7fu64 << shift;
+        assert_eq!(topo.classify(mask), TopologyKind::Hidden);
+        let plan = topo.plan(mask);
+        assert!(plan.is_assigned() && plan.is_subset_of(mask));
+        assert_eq!(plan.move_worker_mask, 1u64 << shift);
+        assert_eq!(plan.sim_workers_mask, 0x3eu64 << shift);
+        assert_eq!(plan.presentation_mask, 0x40u64 << shift);
+    }
+    // All 64: 46 for the simulation, 16 for background, 2 for the pictures, nothing twice.
+    let plan = make_groups(64, 1, false).plan(u64::MAX);
+    assert_eq!(plan.move_worker_mask, 1);
+    assert_eq!(plan.sim_workers_mask, (1u64 << 46) - 2);
+    assert_eq!(plan.background_mask, ((1u64 << 16) - 1) << 46);
+    assert_eq!(plan.presentation_mask, 3u64 << 62);
+    assert_eq!(plan.all_mask(), u64::MAX);
+    // Two processors a core: still one core a cache; `MoveWorker`'s sibling stays free.
+    let plan = make_groups(8, 1, true).plan(0xffff);
+    assert_eq!(make_groups(8, 1, true).classify(0xffff), TopologyKind::Hidden);
+    assert_eq!((plan.sim_lane_mask(), plan.presentation_mask), (0x1555, 0xc000));
+    // Two processors, two caches: one for `MoveWorker`, one for all else, as before.
+    let plan = make_groups(2, 1, false).plan(3);
+    assert_eq!((plan.move_worker_mask, plan.sim_workers_mask, plan.presentation_mask), (1, 2, 2));
+}
+
+/// Real caches of eight cores: the plan is what it was, and more than 16 of them are told apart.
+#[test]
+fn caches_of_eight_cores_keep_their_plan() {
+    for groups in [2u8, 4, 8] {
+        let topo = make_groups(groups, 8, false);
+        let mask = if groups == 8 { u64::MAX } else { (1u64 << (8 * u32::from(groups))) - 1 };
+        assert_eq!(topo.classify(mask), TopologyKind::MultiCcd);
+        let plan = topo.plan(mask);
+        assert_eq!((plan.move_worker_mask, plan.sim_workers_mask), (1, 0xfe));
+        assert_eq!(plan.presentation_mask, if groups == 2 { 0x0f00 } else { 0xff00 });
+    }
+    assert_eq!(super::MAX_L3_GROUPS, MAX_LOGICAL_CPUS);
+}
+
+/// Groups of three cores (Ryzen 5 1600 to 3600, Threadripper 1920X): one alone is too small for `MoveWorker` and its
+/// helpers. Groups of four keep their plan.
+#[test]
+fn small_groups_are_joined_for_the_simulation() {
+    // 2 x 3 cores, two processors a core: as on one CCD of 6 cores.
+    let plan = make_groups(2, 3, true).plan(0xfff);
+    assert_eq!(make_groups(2, 3, true).classify(0xfff), TopologyKind::MultiCcd);
+    assert_eq!((plan.sim_lane_mask(), plan.presentation_mask), (0x155, 0xc00));
+    // 4 x 3: two groups for the simulation, one for the pictures, one for background.
+    let plan = make_groups(4, 3, false).plan(0xfff);
+    assert_eq!((plan.move_worker_mask, plan.sim_workers_mask), (1, 0x3e));
+    assert_eq!((plan.presentation_mask, plan.background_mask), (0x1c0, 0xe00));
+    // 2 x 4 cores: the first group, as before.
+    let plan = make_groups(2, 4, false).plan(0xff);
+    assert_eq!((plan.move_worker_mask, plan.sim_workers_mask), (1, 0xe));
+    assert_eq!((plan.presentation_mask, plan.background_mask), (0x30, 0xc0));
+}
+
 /// Restricted process mask (`0xff00`) and empty mask (`0`) fail closed without assigning any disallowed logical CPU.
 #[test]
 fn restricted_process_mask_fails_closed() {
@@ -313,24 +394,46 @@ fn host_l3_query_parsing_and_topology_building() {
     assert_eq!(fb_plan.sim_workers_mask & fb_plan.presentation_mask, 0);
 }
 
-/// `X4MP_CORE_ISOLATION` defaults OFF (`0`) on stable, while plan stays strictly inside `GetProcessAffinityMask`.
+/// Only the kind nobody has timed is left alone, and only while nobody set the switch.
+#[test]
+fn a_hybrid_pc_is_left_alone_unless_the_switch_is_set() {
+    assert!(left_alone(TopologyKind::Hybrid, true) && !left_alone(TopologyKind::Hybrid, false));
+    for kind in [TopologyKind::Homogeneous, TopologyKind::MultiCcd, TopologyKind::Hidden] {
+        assert!(!left_alone(kind, true) && !left_alone(kind, false));
+    }
+}
+
+/// `X4MP_CORE_ISOLATION` defaults ON (`2`) on experimental, pins cleanly inside `GetProcessAffinityMask`, and fails closed when mode=0.
 #[test]
 fn pin_threads_off_by_default_and_bounded_to_process_mask() {
     let plan = init_from_host();
     let proc_mask = x4::os::process_affinity_mask(x4::os::current_process()).map(|(p, _)| p as u64);
-    if x4::thread::logical_processor_count() > 0 {
+    if x4::thread::logical_processor_count() > 0 && mode() != 0 {
         assert!(plan.is_assigned());
         if let Some(mask) = proc_mask {
             assert!(plan.is_subset_of(mask));
             assert_eq!(plan.all_mask() & !mask, 0);
         }
+        assert!(sim_worker_core_count() >= 1);
     }
     // Zero affinity mask must always fail closed.
     assert!(!x4::thread::set_current_thread_affinity(0));
 
-    // With X4MP_CORE_ISOLATION unset (default 0 on stable), pinning stays off.
-    assert!(!pin_sim_thread());
-    assert!(!pin_pres_thread());
+    // Experimental default (`X4MP_CORE_ISOLATION=2`) pins all 4 lanes cleanly when logical CPUs exist.
+    if x4::thread::logical_processor_count() > 0 && mode() != 0 {
+        assert!(pin_sim_thread());
+        assert!(pin_sim_worker_thread());
+        assert!(pin_pres_thread());
+        assert!(pin_bg_thread());
+        assert!(pinned_sim_count() >= 1);
+        assert!(pinned_worker_count() >= 1);
+        assert!(pinned_pres_count() >= 1);
+        assert!(pinned_bg_count() >= 1);
+        // Restore test thread affinity back to full process mask so sibling test threads are unaffected.
+        if let Some(mask) = proc_mask {
+            let _ = x4::thread::set_current_thread_affinity(mask);
+        }
+    }
 
     // Verify lane-pinning helper gates on mode >= 1 and nonzero mask, updating counters only on success.
     let counter = AtomicU64::new(0);
@@ -341,6 +444,51 @@ fn pin_threads_off_by_default_and_bounded_to_process_mask() {
     assert!(pin_lane_with(1, 0x0f, &counter, |m| m == 0x0f));
     assert!(pin_lane_with(2, 0xf0, &counter, |m| m == 0xf0));
     assert_eq!(counter.load(Relaxed), 2);
+}
+
+/// Win10/VBS uniform-EfficiencyClass hybrid fallback detects i7-13620H (6P+4E) & 13700K (8P+8E) strictly
+/// via SMT asymmetry, and 3-tier Meteor Lake (2P+4E+2LP-E) prefers E-cores over LP-E for Presentation.
+#[test]
+fn hybrid_win10_smt_fallback_and_meteor_lake_3tier_placement() {
+    // Intel i7-13620H (6P HT + 4E non-HT) reporting uniform EfficiencyClass == 0 (Windows 10 / VBS / Proton).
+    let mut win10_13620h = [x4::thread::ProcessorCoreRecord::default(); 10];
+    for p in 0u8..6 {
+        win10_13620h[p as usize] = x4::thread::ProcessorCoreRecord {
+            mask: (1u64 << (p * 2)) | (1u64 << (p * 2 + 1)),
+            efficiency_class: 0,
+        };
+    }
+    for e in 0u8..4 {
+        win10_13620h[6 + e as usize] =
+            x4::thread::ProcessorCoreRecord { mask: 1u64 << (12 + e), efficiency_class: 0 };
+    }
+    let topo = CpuTopology::from_host_topology(16, &[0xffff], &win10_13620h);
+    assert_eq!(topo.classify(0xffff), TopologyKind::Hybrid);
+    let plan = topo.plan(0xffff);
+    assert_eq!(plan.move_worker_mask, 1u64 << 0);
+    assert_eq!(plan.sim_workers_mask, 0x0154); // P1..P4 primaries only (4 cores, zero E-cores!)
+    assert_eq!(plan.sim_lane_mask(), 0x0155);
+    assert_eq!(plan.presentation_mask, 0x0c00); // P5 pair (CPUs 10, 11)
+    assert_eq!(plan.background_mask, 0xf000); // E0..E3 (CPUs 12..15)
+    assert_eq!(plan.sim_lane_mask() & plan.background_mask, 0);
+
+    // 3-tier Intel Meteor Lake (2P HT eff=2, 4E eff=1, 2LP-E eff=0): sim on P0..P1, Pres on E, BG on LP-E.
+    let mut ml = [x4::thread::ProcessorCoreRecord::default(); 8];
+    ml[0] = x4::thread::ProcessorCoreRecord { mask: 0b0011, efficiency_class: 2 };
+    ml[1] = x4::thread::ProcessorCoreRecord { mask: 0b1100, efficiency_class: 2 };
+    for e in 0u8..4 {
+        ml[2 + e as usize] = x4::thread::ProcessorCoreRecord { mask: 1u64 << (4 + e), efficiency_class: 1 };
+    }
+    for lpe in 0u8..2 {
+        ml[6 + lpe as usize] =
+            x4::thread::ProcessorCoreRecord { mask: 1u64 << (8 + lpe), efficiency_class: 0 };
+    }
+    let ml_topo = CpuTopology::from_host_topology(10, &[0x03ff], &ml);
+    assert_eq!(ml_topo.classify(0x03ff), TopologyKind::Hybrid);
+    let ml_plan = ml_topo.plan(0x03ff);
+    assert_eq!(ml_plan.sim_lane_mask(), 0b0101); // P0 + P1 primaries
+    assert_eq!(ml_plan.presentation_mask, 0x00f0); // 4 E-cores (CPUs 4..7)
+    assert_eq!(ml_plan.background_mask, 0x0300); // 2 LP-E cores (CPUs 8..9)
 }
 
 /// Encode one synthetic `SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX` `RelationProcessorCore` record (48 bytes).

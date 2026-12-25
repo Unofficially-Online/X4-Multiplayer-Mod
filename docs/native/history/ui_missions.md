@@ -112,3 +112,80 @@ Nothing runs without the families. The arming claims the entries in the guard (d
 docs/LOCKSTEP-REGISTRY.txt section 3); the guard's hook then asks this module first, and it answers "not ours" (refuse
 as before) for every call it does not capture. At the replay's first pass the guard must be armed with the families'
 groups, so calls of other slots and calls the Lua core does not see are refused.
+
+## 24 Dec 2026: a mission click with dynamic sector loading
+
+What happened: with X4MP_SPLIT_ATTENTION=2 (p1gate-3-01, step 16,175) player 1 took an offer from the board. The event
+carried the offer's runtime ID, 2099967. On player 2's PC that ID was nothing ("gone"), so the accept ran on one PC and
+the worlds parted; 30 steps later the same the other way round, and again for SetActiveMission. Each PC makes objects
+near its own player that the others do not have, so every ID given out after the start differs. The offers themselves
+came at the same steps on both PCs; the second had eleven more, the ones a script makes near a player.
+
+Two things follow, both only with sector loading on (`satt_mode` 2; else nothing changed, not a byte on the wire):
+
+1. **A lasting name** (`names_compute.rs`). A cue is named by what is the same on every PC: its script's path key, its
+   way up to its root instance, that instance's start (to the six digits a save keeps, so a joiner has the same name),
+   and what created it. Several alike: which of how many, in the order they were made. If the numbers differ, the name
+   fits none. The runtime ID never travels. The join's own cue key could not be used: it counts the creator's instances,
+   and an extra instance near one player shifts that count.
+2. **The question first** (`asks_run.rs`). An offer can be on one PC only. A name alone would then still be "gone" on
+   the others while the clicking PC takes the mission. So the clicking PC first asks who has it (kind 6 of op 0x48), each
+   other PC answers (kind 7), and the click goes out when all of them have it; else it is dropped with a row in the log
+   (`not_on_every_pc`, or `no_answer` after 300 steps). Clicks keep their order. A mission every PC has said yes to is
+   not asked again. Price: a click on a mission takes about three input delays in place of one, the first time.
+
+The waiting clicks are the clicking PC's own and no part of the simulation; the question and the answer are events like
+any other, applied on every PC with the same result, so nothing has to be carried to a joiner.
+
+The answer to a notification's question had the same fault: it went by the number of notifications so far, and in the
+same game player 2's PC had one more from step 7,700 on. With sector loading on its number is made of when the
+notification started, in whose scope and who calls (`md_media/questions_name.rs`), and the question goes out first as
+for a mission, with `QUESTION` as the name's second part.
+
+The accept of an offer is a signal to the person behind it, and that person has another ID on every PC too: the offer's
+cue makes them on each PC. The first mission game (24 Dec) asked rightly, and the click after it was "gone" on the other
+PC all the same. The signal now travels without the person (`K.offer_signal` in the Lua core); every PC signals the person
+of its own offer. The question before an accept is a kind of its own (10), asked every time: a PC that has the offer
+without its person says no, and the click goes nowhere on any PC.
+
+Wares and people handed over for a mission (`ware_mission_delivery`, `npc_mission_delivery`) signal an object, not an
+offer's person. Their question (kind 11) carries the mission and every object the signal names; a PC that lacks one of
+them says no. Each PC finds the object by its identity (`uirep_resolve`), so another runtime ID there is no reason.
+`C.SignalObjectWithNPCSeedAndMissionID` (a person who is no object yet) is not asked this way.
+
+The world's one conversation had it as well (24 Dec, found by a reader, not seen in a game): a trader on a station near
+player 2 exists on player 2's PC only, so that talk runs there alone, that PC's conversation is busy and player 1's is
+free. Player 1's next comm then began on one PC and not on the other. A click that takes the conversation (a start, an
+offer's talk, the answer to a question) now asks for it too (kind 8: also "is it free for me"), every time; the answer is
+no, yes or busy. Of two clicks within the same steps every PC says yes to the first only, since all see the questions in
+the same order: it counts until its click was applied, was refused, or 300 steps passed. That holds for two clicks of one
+player too (a reader's model of the clicks: a call to a person only that PC has, then at once one to somebody everybody
+has, began the second on the others alone). The clicking PC answers its own question as well.
+
+Hiring a person only one PC has would be paid on that PC alone, so the question for a talk names the person (kind 9: the
+component's reference), and a PC that is free but does not have them says so (answer 3). The talk may begin then. Every PC
+sees every answer, so all of them know that this talk is not everybody's (`conversation_owner`'s `alone`), and
+`talks_verify.rs` holds the one rule for it on the clicking PC: of X4's choices only the goodbye, the two ends of a menu,
+the wheel's second page and the details on the map go out; everything else (hiring, money, orders, crew, inventory,
+missions, asking for the way, a menu's result, a choice we cannot read) plays the sound and ends the talk in its place
+(`person_not_everywhere`). The section a choice leads to is read from X4's conversation (`read_section`).
+
+| choice in X4's standard talk | changes | in such a talk |
+|---|---|---|
+| goodbye, cancel, finish | nothing but a spoken line | passes |
+| more options; the details of a ship or station | nothing | passes |
+| work somewhere else, hire, fire, cancel a transfer | money, crew | refused |
+| hand over the inventory, a training seminar | inventory, skills | refused |
+| join or leave the squad, remove orders, proceed, attack, flee | orders | refused |
+| help in a spacesuit, take me there, surrender, drop the cargo | orders, ships, standing | refused |
+| back to work, leave the seat, return to the post | the person's own script | refused |
+| ask for the way | the player's guidance, a mission | refused |
+| trade, missions, every story's and add-on's own choice | money, inventory, missions | refused |
+
+Left open: a conversation that a script starts on one PC alone between the question and the click (some 20 steps), and
+what a script does by itself when such a talk begins or ends, which stays on that PC.
+
+A click that goes nowhere plays X4's own sound for it (`ui_target_set_fail`), on the clicking PC; a taken conversation is
+also said, with the words of the refusal at the apply. Row UI_ASKED_IN_VAIN.
+
+Not covered: a cue that is neither an offer nor an accepted mission has no name and is refused on the clicking PC.

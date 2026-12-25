@@ -4,6 +4,7 @@ use x4::crt::CBlock;
 
 use super::c_api as c;
 use super::types::{EMPTY, NOCT_FRESH, NOCT_SNAPS, PENDING, Part, Snapshot};
+use crate::perf::octree_store;
 
 /// The snapshot hash table always has a power-of-two capacity.
 const MASK: usize = NOCT_SNAPS - 1;
@@ -106,4 +107,6 @@ pub fn clear() {
     }
     c::snapshots_used.set(0);
     c::queued.set(0);
+    super::models_track::clear();
+    octree_store::clear();
 }

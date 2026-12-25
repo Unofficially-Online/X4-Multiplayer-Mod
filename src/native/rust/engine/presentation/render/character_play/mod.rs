@@ -15,3 +15,8 @@ mod state;
 mod status_write;
 mod types;
 mod x4_needs;
+
+/// X4's lookup of a body (slot 15 of the character manager) is ours: every question for one passes `cplay_lookup`.
+pub(crate) fn lookup_ours() -> bool {
+    hooks_arm::lookup_ours()
+}

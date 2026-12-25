@@ -42,6 +42,7 @@ mod ui_half;
 pub(crate) mod ui_scope;
 pub(crate) mod ui_thread;
 
+pub(crate) use events_push::is_live;
 pub use state::STATE;
 
 /// Pending replay events shared by the queue and the multipart capture paths.

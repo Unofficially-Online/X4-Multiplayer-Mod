@@ -87,6 +87,7 @@ function feet_place  0xd82750  pin=0  status=proposed  -- comment only: place mi
 const class_entity  0x2c  status=proposed  -- comment only: class ID of the registry entities asked
 const flag_no_trigger  0x200  status=proposed  -- entity flag (at +0x3d0) the presence test refuses
 slot set_place  653  status=verified  -- comment only: vtable +0x1468 sets the place in the same room
+slot set_velocity  655  status=proposed  -- vtable +0x1478 (object, speed and spin in its parent's frame, game time): sets them in the movement controller and the physics body
 field owner  0x2c0  status=verified  -- the owner faction slot 706 answers without a cover (comment only)
 slot has_cover_vslot  705  status=verified  -- Entity slot 705: +0x2c8 != 0
 slot get_owner  706  status=verified  -- Entity vtable slot 706: the cover if any, else the owner (PSS_OWNER_SLOT)

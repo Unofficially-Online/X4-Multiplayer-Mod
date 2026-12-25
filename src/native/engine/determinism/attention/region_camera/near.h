@@ -13,6 +13,12 @@ static unsigned rc_jump_stub_bytes(unsigned i, unsigned char *p, const void *res
     if (rc_jumps[i].rva == TP_HOOK_SITE) {
         return tp_hook_stub_bytes(p);
     }
+    if (rc_jumps[i].rva == TP_START_SITE) {
+        return tp_start_stub_bytes(p);
+    }
+    if (rc_jumps[i].rva == TP_END_SITE) {
+        return tp_end_stub_bytes(p);
+    }
     if (rc_jumps[i].rva == 0xeb0a2cu) {
         return rc_hw_speed_stub_bytes(p, resume);
     }
@@ -50,6 +56,7 @@ static unsigned rc_jump_stub_bytes(unsigned i, unsigned char *p, const void *res
 typedef char (*rc_xs_external_fn)(void);
 typedef float (*rc_xs_distance_fn)(void *);
 typedef void **(*rc_xs_target_fn)(void *, void **);
+typedef float (*rc_xs_player_fn)(void *, void *, void *, uint32_t);
 /* camera_probe's call types (highway.h's GetOffset stand-in has the offset type). */
 typedef float (*rc_probe_distance_fn)(void *, void *);
 typedef void **(*rc_probe_walk_fn)(void *, void **);
@@ -58,7 +65,8 @@ typedef void *(*rc_probe_offset_fn)(void *, float *, double, void *);
 static rc_xs_external_fn rc_xs_external_native; /* tests only: replaces 0x9fc0e0 */
 static rc_xs_distance_fn rc_xs_distance_native; /* tests only: replaces 0x3e40a0 */
 static rc_xs_target_fn rc_xs_target_native; /* tests only: replaces 0x9fcd70 */
-static volatile LONG64 rc_xs_near, rc_xs_far, rc_xs_targets;
+static rc_xs_player_fn rc_xs_player_native; /* tests only: replaces 0x3e1d00 */
+static volatile LONG64 rc_xs_near, rc_xs_far, rc_xs_targets, rc_xs_players;
 /* The virtual players' per-slot view (players/input/pilot_stock_view.h), through pointers tests can stand in
  * for. */
 static void *rc_vpl_ship_native(unsigned k) {
@@ -155,6 +163,48 @@ static float rc_xs_distance(void *ship) {
         rc_pick_note_pos(0x10au, ship, RC_OBJ_R12, best < 4.0e6f, row);
     }
     return best;
+}
+/* 0x7e5391 and 0x7e5404: how far an XS ship is from X4's player, and from the ship he steers from elsewhere. X4 measures
+ * in the picture's copies of the places, and each PC's own camera writes those: with player 1 in the outside view his PC
+ * answered "far" for the drones beside his ship and made their bodies anew, and the other PC kept them (24 Dec 2026).
+ * The answer is the squared distance to the nearest latched view point in the ship's sector, where the simulation has
+ * both; 3.0e38 without one. So XS ships beside any player keep their bodies, on every PC. */
+static float rc_xs_player(unsigned call, void *from, void *ship, void *space, uint32_t flag) {
+    InterlockedIncrement64(&rc_stub_calls[call]);
+    const LONG count = InterlockedCompareExchange(&rc_shape_count, 0, 0);
+    if (count < 0) {
+        return (rc_xs_player_native ? rc_xs_player_native : (rc_xs_player_fn)(void *)(X4P(rc_calls[call].target)))(
+                from, ship, space, flag);
+    }
+    void *sector = ship ? rc_shape_sector(*(unsigned char *volatile *)((unsigned char *)ship + 0x70)) : NULL;
+    const double now = rc_thread_time();
+    float best = -1.0f;
+    for (LONG i = 0; sector && i < count && i < (LONG)VIEW_MAX; i++) {
+        void *point = rc_shape_points[i];
+        if (!point || rc_shape_sectors[i] != sector) {
+            continue;
+        }
+        __declspec(align(16)) float a[16], b[16];
+        rc_gtr(point, a, now, sector);
+        rc_gtr(ship, b, now, sector);
+        const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2], d = dx * dx + dy * dy + dz * dz;
+        if (best < 0 || d < best) {
+            best = d;
+        }
+    }
+    if (best < 0) {
+        best = 3.0e38f;
+    }
+    if (best < 4.0e6f) {
+        InterlockedIncrement64(&rc_xs_players);
+    }
+    return best;
+}
+static float rc_xs_player_place(void *from, void *ship, void *space, uint32_t flag) {
+    return rc_xs_player(RC_XS_PLAYER_CALL, from, ship, space, flag);
+}
+static float rc_xs_player_ship(void *from, void *ship, void *space, uint32_t flag) {
+    return rc_xs_player(RC_XS_PLAYER_CALL + 1u, from, ship, space, flag);
 }
 /* camera_probe: pass-through counters by thread class. */
 static volatile LONG64 rc_probe_counts[RC_PROBE_SITES][3];

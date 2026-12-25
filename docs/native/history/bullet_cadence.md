@@ -29,3 +29,17 @@ module must be installed. The status also samples the player camera: mode, ancho
 context caches GetCachedDistanceSqToCamera reads.
 
 It shipped off by default; it is now a session default, which slot fire and hit claims require.
+
+## 24 Dec: two shots of a save, tested on one PC only
+
+Six two-player games started from one battle save with 23 shots in the air. In five of them the PCs did not test the
+same number of them in the steps 1 and 2 (22 and 21, 21 and 23): two shots, both gone at step 3, that X4 tested on one
+PC and not on the other. From step 3 on the numbers were equal: neither of the two was about to hit. Forty games of
+other battles had equal numbers from the first step. The rule above does not draw a time since it is armed before the load, so it is
+not the camera again. `U::Bullet::UpdateFlight` leaves a shot untested for four other reasons: its next test or its
+start (`+0x278`) lies ahead, its hits are used up, or it or what carries it is below attention 7 (`0xd4eef0`). Which one
+it was is not known. Crash note `BULLET_UNTESTED` (`determinism/physics/bullet/start_note.h`) now has a row for each
+untested shot of the first four steps after a start or a join, with all of them.
+
+The row named it the same day: the START of the two shots lay ahead, by another time on each PC. They are shot in the
+frame that ends the load, on the thread's own random word; `weapon_fire.md` (24 Dec) has the cure.

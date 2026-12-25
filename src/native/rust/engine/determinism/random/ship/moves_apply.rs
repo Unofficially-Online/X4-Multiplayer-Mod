@@ -9,6 +9,7 @@ use x4::{Address, Ordering, gate, os, tls};
 use super::c_api;
 use super::state::STATE;
 use super::types::{ACTOR_CAPACITY, DOMAIN, MoveFn, PHASE_ADMITTED, SampleCells};
+use crate::perf::fight_move::batch;
 
 /// X4's own Move of a ship.
 pub fn x4_move() -> MoveFn {
@@ -40,6 +41,9 @@ pub fn move_apply(this: Opaque) {
     let gated = in_frame();
     let slot = if gated { fixture_slot(this) } else { None };
     let Some(slot) = slot else {
+        if gated && batch::collect(this) {
+            return;
+        }
         if gated && c_api::actor_all_on() {
             c_api::actor_all_ship_execute(original, this);
         } else {
@@ -104,6 +108,9 @@ pub fn ml_move_apply(this: Opaque) {
     if gated && ml_fixture_of(this) {
         STATE.ml_fixture.fetch_add(1, Ordering::SeqCst);
         original(this);
+        return;
+    }
+    if gated && batch::collect(this) {
         return;
     }
     if gated && c_api::actor_all_on() {

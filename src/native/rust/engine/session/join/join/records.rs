@@ -377,19 +377,22 @@ pub struct ShootRecord {
     pub tol: u32,
 }
 
-/// An ATTK record: a destructible's attack throttle times at full precision.
+/// An ATTK record: a destructible's attack throttle times at full precision, a ship's evasion (kind 1), or
+/// what a gun's controller chose (kinds 2 and 3), or a shooter in a player's list (kind 4).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct AttkRecord {
     /// The destructible's portable key.
     pub portable: u64,
-    /// The attacker's portable key.
+    /// The attacker's portable key; kind 2: the target the gun chose last (0 none); kind 4: the player whose list it is.
     pub attacker: u64,
-    /// The three times' bits (not all 0).
+    /// The three times' bits (not all 0); kind 1: the evasion's time, its value, 0; kind 3: the aim point's four
+    /// floats, 0; kind 4: until when the shooter does not count again, 0, 0.
     pub times: [u64; 3],
     /// The method.
     pub method: u32,
-    /// 0 (C's pad).
+    /// The kind: 0 attack times, 1 (C's JOIN_ATTK_EVASION) a ship's evasion, 2 (JOIN_ATTK_TARGET) a gun's chosen
+    /// target, 3 (JOIN_ATTK_AIM) a gun's aim point, 4 (JOIN_ATTK_NOTICED) a shooter in a player's list.
     pub pad: u32,
 }
 
@@ -1166,14 +1169,15 @@ pub struct BayfRecord {
 /// EVQT flag: a source without a portable ID, named by its runtime ID (C's JOIN_EVQT_RUNTIME).
 pub const EVQT_RUNTIME: u32 = 2;
 
-/// EVQT flag: a second record of an NPC created event, naming its NPC (C's JOIN_EVQT_PAYLOAD).
+/// EVQT flag: a second record of an NPC created or a turret folded event, naming its NPC or turret (C's
+/// JOIN_EVQT_PAYLOAD).
 pub const EVQT_PAYLOAD: u32 = 4;
 
 /// An EVQT record: one event waiting in its source at T (sorted by portable, class, time, place).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EvqtRecord {
-    /// The source's portable key (with RUNTIME its runtime ID; with PAYLOAD the NPC's).
+    /// The source's portable key (with RUNTIME its runtime ID; with PAYLOAD the NPC's or turret's).
     pub portable: u64,
     /// The event's class: its vtable's 9.00 RVA.
     pub cls: u32,

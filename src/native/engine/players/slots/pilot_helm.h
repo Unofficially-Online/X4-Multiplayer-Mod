@@ -11,8 +11,9 @@
  * tick
  *   phelm_seat(k)             players/slots/pilot_slots.h, in slot k's scope: a seat at the controls just
  * made
- *   phelm_sit(k)              players/on_foot/pilot_foot_slots.h, in slot k's scope: 1 sit now, 0 stay on
- * foot
+ *   phelm_sit(k, told)        players/on_foot/pilot_foot_slots.h, in slot k's scope: 1 sit now, 0 stay on
+ * foot; told: the seat as the PC of the player who clicked had it, 0 each PC asks its own world
+ *   phelm_ask(ship, room)     presentation/ui/menus/ui_compslot/c_kept_seat.h: the seat in this PC's world
  *   phelm_stand(k)            pilot_foot_slots, in slot k's scope: a stand-up, before the placement
  *   phelm_flush(k)            pilot_slots, after slot k's scope closed: its signals, outside every scope
  *   phelm_status(out, size)   pilot_foot_slots: helm= in the PILOT_INPUTS row
@@ -31,6 +32,8 @@ static int phelm_armed, phelm_pins_checked, phelm_hold,
         phelm_board; /* phelm_failed: players/input/pilot_inputs.h (the stop reason) */
 static uint64_t phelm_digest = PHELM_DOMAIN;
 static const char *phelm_stage = "off", *phelm_why = "-";
+/* Sector loading on: the clicks carried out as told, and those where this PC's own world had it otherwise. */
+static volatile LONG64 phelm_told, phelm_apart;
 static const struct {
     unsigned rva, size;
     const char *sha;
@@ -88,16 +91,16 @@ static int phelm_is(void *component, int cls) {
     }
     return ((unsigned char (*)(void *, int))vtable[0x11e8u / 8u])(component, cls) != 0;
 }
-/* The NPC in the pilot seat of slot k's ship (the click's lookups with the pilot position's type: the ship's
- * own seat, 456160; else the seat of the room slot k is seated in, 771600, when that room is a class 0x54
+/* The NPC in the pilot seat of a ship (the click's lookups with the pilot position's type: the ship's own
+ * seat, 456160; else the seat of the room the player is seated in, 771600, when that room is a class 0x54
  * component: the click's two branches 0x35b92d and 0x35b9c4); an entity of class 0x48. Live 27 Nov, player 1
  * on the Argon destroyer's bridge: X4's click on con_commander with the returned pilot there sent it away and
  * did not seat the player; the ship's own lookup alone never finds a bridge's commander. */
-static unsigned char *phelm_in_seat(const pslot_slot *s) {
+static unsigned char *phelm_in_seat(unsigned char *ship, unsigned char *room) {
     void *out = NULL;
-    phelm_fn.occupant(s->ship, &out, PHELM_PILOT_TYPE);
-    if (!out && s->room && s->room != s->ship && phelm_is(s->room, PHELM_ROOM_CLASS)) {
-        phelm_fn.room_occupant(s->room, &out, PHELM_PILOT_TYPE);
+    phelm_fn.occupant(ship, &out, PHELM_PILOT_TYPE);
+    if (!out && room && room != ship && phelm_is(room, PHELM_ROOM_CLASS)) {
+        phelm_fn.room_occupant(room, &out, PHELM_PILOT_TYPE);
     }
     return out && phelm_is(out, PHELM_NPC_CLASS) ? (unsigned char *)out : NULL;
 }
@@ -125,6 +128,23 @@ static int phelm_click_refused(unsigned char *ship) {
         return 1;
     }
     return phelm_fn.other_post(ship) != 0;
+}
+/* The pilot's seat of `ship` in this PC's world now, as X4's click would find it: PHELM_FREE, PHELM_TAKEN or
+ * PHELM_REFUSES; 0 unarmed or unreadable. Reads only. */
+static int phelm_ask(unsigned char *ship, unsigned char *room) {
+    int seat = 0;
+    if (!phelm_armed || !ship) {
+        return 0;
+    }
+    __try {
+        seat = !phelm_in_seat(ship, room)  ? PHELM_FREE
+               : phelm_click_refused(ship) ? PHELM_REFUSES
+                                           : PHELM_TAKEN;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                 : EXCEPTION_CONTINUE_SEARCH) {
+        seat = 0;
+    }
+    return seat;
 }
 
 /* ---- Signals ---- */
@@ -256,7 +276,7 @@ static void phelm_seat(unsigned k) {
     unsigned char *npc = NULL;
     int fault = 0;
     __try {
-        npc = phelm_in_seat(s);
+        npc = phelm_in_seat(s->ship, s->room);
         if (!npc) {
             npc = phelm_at_work(s->ship);
         }
@@ -275,8 +295,12 @@ static void phelm_seat(unsigned k) {
     phelm_queue(k, npc, PHELM_LEAVE);
 }
 /* In slot k's scope, a sit-down due (pfslot_sit_down, its own seat's ship): 1 sit down now, 0 the slot stays
- * on foot (X4's click on an occupied seat: the NPC leaves, or refuses). */
-static int phelm_sit(unsigned k) {
+ * on foot (X4's click on an occupied seat: the NPC leaves, or refuses).
+ * With sector loading on the ship's NPC walks on each PC by itself, so two PCs can have it in its seat and on
+ * its way: told is then the seat as the PC of the player who clicked had it, and every PC goes by that. An NPC
+ * still there on another PC is told to leave, as at a seat just made (phelm_seat). told 0: this PC's own
+ * world, the same on every PC with sector loading off. */
+static int phelm_sit(unsigned k, int told) {
     if (!phelm_armed || k < 2 || k > PILOT_SLOTS) {
         return 1;
     }
@@ -288,7 +312,7 @@ static int phelm_sit(unsigned k) {
     unsigned char *npc = NULL, *away = NULL;
     int fault = 0, refused = 0;
     __try {
-        npc = phelm_in_seat(s);
+        npc = phelm_in_seat(s->ship, s->room);
         if (npc) {
             refused = phelm_click_refused(s->ship);
         } else {
@@ -301,18 +325,27 @@ static int phelm_sit(unsigned k) {
     if (fault) {
         return phelm_fail("helm_fault");
     }
-    if (npc && refused) {
+    const int here = !npc ? PHELM_FREE : refused ? PHELM_REFUSES : PHELM_TAKEN;
+    const int seat = told ? told : here;
+    if (told) {
+        InterlockedIncrement64(&phelm_told);
+        if (told != here) {
+            InterlockedIncrement64(&phelm_apart);
+        }
+    }
+    if (seat == PHELM_REFUSES) {
         InterlockedIncrement64(&h->refused);
         return 0;
     }
-    if (npc) {
-        phelm_queue(k, npc, PHELM_LEAVE);
+    unsigned char *const leaves = npc ? npc : away;
+    if (leaves) {
+        phelm_queue(k, leaves, PHELM_LEAVE);
+    }
+    if (seat == PHELM_TAKEN) {
         InterlockedIncrement64(&h->waited);
         return 0;
     }
-    if (away) {
-        phelm_queue(k, away, PHELM_LEAVE);
-    } else {
+    if (!leaves) {
         InterlockedIncrement64(&h->kept);
     }
     return 1;
@@ -396,6 +429,8 @@ static int phelm_arm_using(void) {
         return pstk_arm_refuse("helm_functions");
     }
     memset(phelms, 0, sizeof(phelms));
+    InterlockedExchange64(&phelm_told, 0);
+    InterlockedExchange64(&phelm_apart, 0);
     phelm_digest = PHELM_DOMAIN;
     phelm_hold = 0;
     phelm_board = 0;
@@ -442,6 +477,14 @@ static int phelm_status(char *out, size_t capacity) {
         int more = snprintf(out + n, capacity - (size_t)n, " helm%u=%lld/%lld/%lld/%lld/%lld/%lld", k,
                             (long long)h->left, (long long)h->returned, (long long)h->waited,
                             (long long)h->refused, (long long)h->kept, (long long)h->held);
+        if (more < 0) {
+            return 0;
+        }
+        n += more;
+    }
+    if (n > 0 && (size_t)n < capacity && phelm_told) { /* sector loading on: clicks as told/otherwise here */
+        const int more = snprintf(out + n, capacity - (size_t)n, " helm_told=%lld/%lld",
+                                  (long long)phelm_told, (long long)phelm_apart);
         if (more < 0) {
             return 0;
         }

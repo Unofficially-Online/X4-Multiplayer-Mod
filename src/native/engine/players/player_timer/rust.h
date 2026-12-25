@@ -79,6 +79,10 @@ void x4pt_pt_run(void (*original)(void *), void *object, const uint8_t *tls);
 static inline void pt_run(void (*original)(void *), void *object, const uint8_t *tls) {
     x4pt_pt_run(original, object, tls);
 }
+void x4pt_pt_parked_moves(void);
+static inline void pt_parked_moves(void) {
+    x4pt_pt_parked_moves();
+}
 int x4pt_pt_arm(void);
 static inline int pt_arm(void) {
     return x4pt_pt_arm();

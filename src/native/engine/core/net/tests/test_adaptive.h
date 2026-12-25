@@ -4,7 +4,8 @@
  * the Lua surface. No engine hooks or native simulation are exercised here. */
 #define AD_TOKEN "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 /* The relay side, written separately from the client's functions: entries (start, lag, pilot). */
-static const adapt_entry ad_scenario[] = {{0, 2, 5}, {20, 4, 5}, {40, 1, 5}, {60, 3, 5}};
+static const adapt_entry ad_near[] = {{0, 2, 5}, {20, 4, 5}, {40, 1, 5}, {60, 3, 5}};
+static const adapt_entry *ad_scenario = ad_near;
 static unsigned ad_announced;
 static unsigned ad_lag(uint64_t c) {
     unsigned lag = ad_scenario[0].lag;
@@ -263,6 +264,116 @@ static void test_adaptive_permits(void) {
     lookahead_reset();
 }
 /* Every proposal applied once, in order, on the tick the schedule names; gaps carry nothing; quiet ticks nothing. */
+/* The CRC-32 of zlib, written again here: the module's own must give the same. */
+static unsigned ad_crc(const char *text, size_t n) {
+    unsigned crc = ~0u;
+    for (size_t i = 0; i < 8 * n; i++) {
+        crc = (i % 8 ? crc : crc ^ (unsigned char)text[i / 8]);
+        crc = crc & 1u ? crc >> 1 ^ 0xEDB88320u : crc >> 1;
+    }
+    return ~crc;
+}
+/* One datagram, as the socket gives it. */
+static unsigned ad_datagram(const char *text) {
+    char reply[GATE_PERMIT_MAX];
+    size_t n = strlen(text);
+    assert(n < sizeof(reply));
+    memcpy(reply, text, n + 1);
+    return adapt_datagram(reply, (int)n, 0);
+}
+/* Part `part` of the permit `text`; `check` as the relay names it. */
+static const char *ad_part(const char *text, uint64_t tick, unsigned part, unsigned check) {
+    static char out[2048];
+    const unsigned total = (unsigned)strlen(text), parts = (total + 1023) / 1024;
+    int n = snprintf(out, sizeof(out), "NGPART|5|%s|%u|%llu|%u|%u|%u|%08x|%.1024s", secret, stats.slot,
+                     (unsigned long long)tick, part, parts, total, check, text + 1024 * part);
+    assert(n > 0 && n <= 1200);
+    return out;
+}
+/* A permit too large for one packet: joined from its parts in any order, read as if it had come whole. */
+static void test_adaptive_parts(void) {
+    static char blobs[8][GATE_BLOB_HEX_MAX + 1], text[GATE_PERMIT_MAX], other[GATE_PERMIT_MAX];
+    const char *rows[8], *none[8] = {"", "", "", "", "", "", "", ""};
+    char packet[GATE_STATE_MAX];
+    const adapt_entry plan = {0, 3, 4};
+    assert(ad_crc("123456789", 9) == 0xCBF43926u);
+    strcpy(secret, AD_TOKEN);
+    stats.slot = 2;
+    wire_version = 3;
+    wire_clients = 8;
+    wire_adaptive = 1;
+    adapt_kmax = 4;
+    wire_lookahead = 4;
+    adapt_reset();
+    lookahead_reset();
+    stats.completed = 0;
+    stats.issued = 0;
+    for (unsigned i = 0; i < 8; i++) {
+        memset(blobs[i], '0' + (int)i, GATE_BLOB_HEX_MAX);
+        blobs[i][GATE_BLOB_HEX_MAX] = 0;
+        rows[i] = blobs[i];
+    }
+    snprintf(packet, sizeof(packet), "NGSTATE|5|%s|2|0|x", AD_TOKEN);
+    assert(lookahead_seal(0, packet, strlen(packet), blobs[1]));
+    ad_permit_text(text, sizeof(text), 2, 1, 1, 0, 1, &plan, 0, none);
+    assert(!ad_datagram(text) && adapt_epoch == 1 && !adapt_parts_received); /* a small one comes whole */
+    assert(!ad_datagram(ad_part(text, 1, 0, ad_crc(text, strlen(text)))) && adapt_parts_received == 1);
+    assert(adapt_parts_joined == 1 && adapt_duplicates == 1); /* ... or as its only part */
+    adapt_parts_received = adapt_parts_joined = adapt_duplicates = 0;
+    ad_permit_text(text, sizeof(text), 2, 3, 0, 0, 1, &plan, 0, rows);
+    const unsigned check = ad_crc(text, strlen(text));
+    assert(strlen(text) > 3 * 1024 && strlen(text) < 4 * 1024);
+    assert(!ad_datagram(ad_part(text, 3, 2, check)) && !ad_datagram(ad_part(text, 3, 0, check)));
+    assert(!ad_datagram(ad_part(text, 3, 0, check)) && !adapt_held(3)); /* a part twice is one part */
+    assert(!ad_datagram(ad_part(text, 3, 3, check)) && !adapt_held(3) && !adapt_parts_joined);
+    assert(!ad_datagram(ad_part(text, 3, 1, check)) && adapt_held(3) && adapt_parts_joined == 1);
+    assert(adapt_parts_received == 5 && !strcmp(adapt_permits[3 % LOOKAHEAD_RING].blobs[7], blobs[7]) &&
+           !strcmp(adapt_permits[3 % LOOKAHEAD_RING].blobs[0], blobs[0]));
+    /* The whole again, in one piece and in parts: an identical copy. */
+    assert(!ad_datagram(text) && adapt_duplicates == 1);
+    for (unsigned i = 0; i < 4; i++) {
+        assert(!ad_datagram(ad_part(text, 3, i, check)));
+    }
+    assert(adapt_duplicates == 2 && adapt_parts_joined == 2);
+    /* Parts of two texts of one tick never make a permit: the other checksum starts anew. */
+    memcpy(other, text, sizeof(other));
+    other[strlen(other) - 1] = 'a';
+    for (unsigned i = 0; i < 3; i++) {
+        assert(!ad_datagram(ad_part(text, 3, i, check)));
+    }
+    assert(!ad_datagram(ad_part(other, 3, 3, ad_crc(other, strlen(other)))) && adapt_parts_joined == 2);
+    /* A wrong checksum: nothing is read. Another whole text: the same stop as a permit that came whole. */
+    for (unsigned i = 0; i < 4; i++) {
+        assert(!ad_datagram(ad_part(text, 3, i, check ^ 1u)));
+    }
+    assert(adapt_parts_joined == 2 && adapt_duplicates == 2);
+    unsigned reason = 0;
+    for (unsigned i = 0; i < 4; i++) {
+        reason = ad_datagram(ad_part(other, 3, i, ad_crc(other, strlen(other))));
+    }
+    assert(reason == LOOKAHEAD_STOP_CONFLICT && adapt_parts_joined == 3);
+    /* Malformed or not this client's: ignored. */
+    const uint64_t kept = adapt_parts_received;
+    const char *ignored[] = {"NGPART|5|" AD_TOKEN "|1|3|0|1|2|00000000|ab",
+                             "NGPART|5|" AD_TOKEN "|2|0|0|1|2|00000000|ab",
+                             "NGPART|5|" AD_TOKEN "|2|3|1|1|2|00000000|ab",
+                             "NGPART|5|" AD_TOKEN "|2|3|0|2|2|00000000|ab",
+                             "NGPART|5|" AD_TOKEN "|2|3|0|1|3|00000000|ab",
+                             "NGPART|5|" AD_TOKEN "|2|3|0|1|2|0000000A|ab",
+                             "NGPART|5|" AD_TOKEN "|2|3|0|1|2|0000000|ab",
+                             "NGPART|5|" AD_TOKEN "|2|3|0|5|4097|00000000|ab",
+                             "NGPART|5|" AD_TOKEN "|2|3|0|0|0|00000000|",
+                             "NGPART|5|" AD_TOKEN "|2|3|0|1|2|00000000",
+                             "NGPART|5|" AD_TOKEN "|2|3|0|1|2",
+                             "NGPART|5|" AD_TOKEN "|2|",
+                             "NGPART|5|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb|2|3|0|1|2|00000000|ab"};
+    for (unsigned i = 0; i < sizeof(ignored) / sizeof(*ignored); i++) {
+        assert(!ad_datagram(ignored[i]) && adapt_parts_received == kept);
+    }
+    adapt_reset();
+    lookahead_reset();
+    assert(!adapt_parts_received && !adapt_parts_joined && !adapt_parts_hellos);
+}
 static void test_adaptive_walk(void) {
     strcpy(secret, AD_TOKEN);
     stats.slot = 2;
@@ -443,6 +554,354 @@ static void test_adaptive_first_wait(void) {
     timeout_ms = saved_timeout;
     first_wait_ms = saved_first;
 }
+/* One game of slot 2 whose permits come `round` steps after the report that released them, so it runs on the others'
+ * copies; the permit of step `lost` is lost `times` times (`big`: one part of it), and comes again only when its report
+ * is sent again. Every step must get the inputs of its proposal step, and no check may stop the game. Uses the sockets
+ * of test_adaptive_socket. */
+#define AD_GAME_STEPS 240u
+#define AD_GAME_LAG 5u /* the longest delay of the two schedules below */
+typedef struct {
+    unsigned clients, top, round, times;
+    int big;
+    uint64_t lost, walls, waits, asked;
+    /* The line is gone for `gone` walls (a wall is 20 ms) from step `from` on: AD_GONE_* say what is lost meanwhile. With
+     * `after` the line comes back badly: the permit of a step after it is lost once more. */
+    unsigned gone, how, after;
+    uint64_t from;
+    int close; /* the changes of the delay come close behind each other */
+} ad_game;
+enum {
+    AD_GONE_DOWN = 1, /* the relay's permits and copies */
+    AD_GONE_UP = 2,
+    /* another player's line, seen from the host: nothing of ours is lost, the others stand still */
+    AD_GONE_OTHERS = 4,
+    AD_GONE_COPIES = 8 /* the copies of the next steps too */
+};
+static void ad_game_blob(const ad_game *g, unsigned slot, uint64_t c, char out[GATE_BLOB_HEX_MAX + 1]) {
+    ad_blob(slot, c, out);
+    if (g->big && out[0]) {
+        const size_t n = strlen(out);
+        memset(out + n, '0' + (int)slot, GATE_BLOB_HEX_MAX - n);
+        out[GATE_BLOB_HEX_MAX] = 0;
+    }
+}
+/* The permit of step t, as a small one or in parts; the part `skip` is lost (4: none). */
+static unsigned ad_game_deliver(const char *text, uint64_t t, unsigned skip) {
+    const unsigned parts = ((unsigned)strlen(text) + 1023) / 1024;
+    if (parts < 2) {
+        return ad_datagram(text);
+    }
+    unsigned reason = 0;
+    for (unsigned i = 0; !reason && i < parts; i++) {
+        if (i != skip) {
+            reason = ad_datagram(ad_part(text, t, i, ad_crc(text, strlen(text))));
+        }
+    }
+    return reason;
+}
+static void ad_fwd(unsigned from, uint64_t source, const char *blob);
+static void ad_seal(uint64_t c, const char *own);
+static int ad_game_run(ad_game *g) {
+    static const adapt_entry far_apart[] = {{0, 2, 5}, {60, 4, 5}, {120, 1, 5}, {180, 3, 5}};
+    /* the third is known while steps 60 and 61 still wait for reports sealed under the first */
+    static const adapt_entry close_by[] = {{0, 5, 6}, {60, 2, 6}, {100, 3, 6}, {140, 1, 6}};
+    static struct {
+        uint64_t due, freed, source;
+        unsigned epoch;
+        int gap;
+    } permits[AD_GAME_STEPS + 8];
+    static char b[8][GATE_BLOB_HEX_MAX + 1], text[GATE_PERMIT_MAX], reply[GATE_PERMIT_MAX];
+    const char *rows[8];
+    static uint8_t got[AD_GAME_STEPS + 8]; /* the reports the relay has */
+    uint64_t next_permit = 1, cursor = 0, wall = 1;
+    uint64_t heard = 0, others = 0, no_copy = 0;
+    uint64_t back = 0; /* the wall at which the line is there again */
+    unsigned times = g->times, reason = 0;
+    memset(permits, 0, sizeof(permits));
+    memset(got, 0, sizeof(got));
+    ad_scenario = g->close ? close_by : far_apart;
+    ad_announced = 1;
+    for (uint64_t c = 0; c < AD_GAME_STEPS; c++) { /* what each report releases (Barrier.issue) */
+        if (ad_announced < 4 && next_permit + 40 >= ad_first(ad_announced)) {
+            ++ad_announced; /* beyond the window, as the relay announces a change */
+        }
+        if (ad_quiet(c)) {
+            continue;
+        }
+        uint64_t next = c + 1;
+        while (ad_quiet(next)) {
+            ++next;
+        }
+        for (; next_permit < next + ad_lag(next) && next_permit < AD_GAME_STEPS + 8; next_permit++) {
+            permits[next_permit].freed = c;
+            permits[next_permit].source = cursor;
+            permits[next_permit].epoch = ad_announced;
+            permits[next_permit].gap = cursor + ad_lag(cursor) != next_permit;
+            while (!permits[next_permit].gap && ad_quiet(++cursor)) {
+            }
+        }
+    }
+    wire_clients = g->clients;
+    adapt_kmax = 4;
+    wire_lookahead = 4;
+    adapt_reset();
+    lookahead_reset();
+    adapt_forward = 1;
+    adapt_follows = 1; /* the delay follows the rate: copies are used after a change too */
+    adapt_fwd_top = g->top;
+    stats.issued = stats.completed = 0;
+    for (uint64_t t = 0, sealed = 0;; wall++) {
+        if (sealed ==
+            t) { /* the report of the step just run: with the relay now, its permits here a round later */
+            ad_game_blob(g, 2, t, b[1]);
+            ad_seal(t, b[1]);
+            lookahead_reports[t % LOOKAHEAD_RING].sent = GetTickCount64();
+            if (g->gone && t == g->from) {
+                back = wall + g->gone;
+            }
+            got[t] = wall >= back || !(g->how & AD_GONE_UP);
+            ++sealed;
+        }
+        const int out = wall < back;
+        if (back && wall == back && g->after) {
+            g->lost = t + AD_GAME_LAG + g->after;
+            times = 1;
+        }
+        if (!out || !(g->how & AD_GONE_OTHERS)) {
+            others = AD_GAME_STEPS;
+        } else if (others == AD_GAME_STEPS) {
+            others = t; /* their last report before their line went */
+        }
+        /* a step all have run frees its permits */
+        for (; heard < AD_GAME_STEPS && got[heard] && heard <= others; heard++) {
+            for (unsigned i = 1; i < AD_GAME_STEPS + 8; i++) {
+                if (permits[i].freed == heard && permits[i].epoch) {
+                    permits[i].due = wall + g->round;
+                }
+            }
+        }
+        if (t == AD_GAME_STEPS - 8) {
+            break;
+        }
+        if (wall > 4 * AD_GAME_STEPS + g->gone) {
+            reason = 7; /* it stands still */
+            break;
+        }
+        for (unsigned i = 1; !reason && i < AD_GAME_STEPS + 8; i++) {
+            if (!permits[i].due || permits[i].due > wall) {
+                continue;
+            }
+            const int gone = i == g->lost && times;
+            permits[i].due = 0;
+            if (out && g->how & AD_GONE_DOWN) {
+                continue;
+            }
+            times -= gone ? 1u : 0u;
+            for (unsigned s = 0; s < g->clients; s++) {
+                b[s][0] = 0;
+                if (!permits[i].gap) {
+                    ad_game_blob(g, s + 1, permits[i].source, b[s]);
+                }
+                rows[s] = b[s];
+            }
+            ad_permit_text(text, sizeof(text), 2, i, permits[i].gap, permits[i].source, permits[i].epoch,
+                           &ad_scenario[permits[i].epoch - 1], 0, rows);
+            if (!gone || strlen(text) > 1024) {
+                reason = ad_game_deliver(text, i, gone ? 1u : 4u);
+            }
+        }
+        uint64_t again = adapt_resends + adapt_lost_asked;
+        if (!reason) {
+            reason = adapt_drain(reply, sizeof(reply));
+        }
+        if (reason) {
+            break;
+        }
+        if (out) { /* copies sent meanwhile are lost for good: a report sent again brings its permits only */
+            no_copy = adapt_cursor + AD_GAME_LAG + (g->how & AD_GONE_COPIES ? 20 : 0);
+        }
+        for (unsigned s = 1; s <= g->clients && !(out && g->how & (AD_GONE_DOWN | AD_GONE_OTHERS)); s++) {
+            if (s != 2 && adapt_cursor <= t && (adapt_cursor >= no_copy || !(g->how & AD_GONE_DOWN))) {
+                ad_game_blob(g, s, adapt_cursor, b[s - 1]);
+                ad_fwd(s, adapt_cursor, b[s - 1]);
+            }
+        }
+        const int held = adapt_held(t + 1);
+        const unsigned taken = adapt_take(t + 1);
+        if (taken > 1 || held != (int)taken) {
+            reason = taken > 1 ? taken - 1 : 1000;
+            break;
+        }
+        if (taken) {
+            stats.completed = ++t;
+            for (unsigned s = 1; s <= g->clients; s++) {
+                b[0][0] = 0;
+                if (adapt_source_set) {
+                    ad_game_blob(g, s, adapt_source, b[0]);
+                }
+                if (strcmp(blob_inputs[s - 1], b[0]) ||
+                    (adapt_source_set && t != adapt_source + ad_lag(adapt_source))) {
+                    reason = 1001; /* another step's inputs */
+                }
+            }
+        } else {
+            ++g->waits;
+            adapt_resend(t, GetTickCount64());
+        }
+        for (again = adapt_resends + adapt_lost_asked - again;
+             again;) { /* the relay answers each report sent again */
+            unsigned long long c = 0;
+            const int n = recv(ad_relay, reply, sizeof(reply) - 1, 0);
+            if (n <= 0) {
+                reason = 1002;
+                break;
+            }
+            reply[n] = 0;
+            if (sscanf(reply, "NGSTATE|5|" AD_TOKEN "|2|%llu|", &c) != 1) {
+                continue; /* the hello that goes with it */
+            }
+            --again;
+            if (out && g->how & AD_GONE_UP) {
+                continue;
+            }
+            assert(c < AD_GAME_STEPS);
+            got[c] = 1;
+            for (unsigned i = 1; i < AD_GAME_STEPS + 8; i++) {
+                if (c < heard && permits[i].freed == c && permits[i].epoch && !permits[i].due) {
+                    permits[i].due = wall + g->round;
+                }
+            }
+        }
+        for (unsigned i = 0; i < LOOKAHEAD_RING; i++) { /* a step is 20 ms */
+            lookahead_reports[i].sent -= lookahead_reports[i].sent > 20 ? 20 : 0;
+        }
+    }
+    g->walls = wall;
+    g->asked = adapt_lost_asked;
+    if (reason) {
+        printf("lost permit: clients %u window %u round %u lost %llu x%u big %d gone %u from %llu how %u after %u: "
+               "stop %u why %s at step %llu final %llu\n",
+               g->clients, g->top, g->round, (unsigned long long)g->lost, g->times, g->big, g->gone,
+               (unsigned long long)g->from, g->how, g->after, reason, adapt_why,
+               (unsigned long long)stats.completed, (unsigned long long)adapt_final);
+    }
+    ad_scenario = ad_near;
+    adapt_forward = 0;
+    return !reason;
+}
+/* One datagram lost ends no game: player games of 0.28.18.1 stopped with 102 (source_window) 33 steps after it. */
+static void test_adaptive_lost_permit(void) {
+    static const unsigned clients[] = {2, 3, 4, 8}, tops[] = {8, GATE_FORWARD_MAX}, rounds[] = {8, 15};
+    unsigned games = 0, red = 0;
+    uint64_t longest = 0;
+    char old[256];
+    while (recv(ad_relay, old, sizeof(old), 0) > 0) { /* what the test before this one left */
+    }
+    for (unsigned q = 0; q < 4 * 2 * 2 * 3; q++) {
+        ad_game plain = {clients[q % 4],
+                         tops[q / 4 % 2],
+                         rounds[q / 8 % 2],
+                         0,
+                         clients[q % 4] == 8,
+                         0,
+                         0,
+                         0,
+                         0,
+                         0,
+                         0,
+                         0,
+                         0,
+                         0};
+        const unsigned times = 1 + q / 16; /* the answer lost too, and the next */
+        red += !ad_game_run(&plain);
+        assert(!plain.asked);
+        for (uint64_t lost = 1 + q % 10; lost < AD_GAME_STEPS - 50; lost += 10) {
+            ad_game g = plain;
+            g.lost = lost;
+            g.times = times;
+            g.waits = 0;
+            red += !ad_game_run(&g);
+            ++games;
+            if (g.top == GATE_FORWARD_MAX && g.round == 8 && times == 1 && lost > 40 && g.asked) {
+                assert(g.waits == plain.waits); /* asked for at once: nobody waits for it */
+            }
+            longest = g.walls - plain.walls > longest ? g.walls - plain.walls : longest;
+        }
+    }
+    assert(!red);
+    assert(longest <= 3 * 15 + 8); /* a pause of the lost answers' round trips at most */
+    printf("adaptive: a lost permit, its answer lost too, one part of a large one, 2 to 8 players: %u games, longest pause %llu "
+           "steps PASS\n",
+           games, (unsigned long long)longest);
+}
+/* A line that is gone for 11 or 25 seconds and comes back: a player of 0.29.0.3 stopped with 102, 33 steps after an outage
+ * of 11 seconds, because the line came back badly and one more permit was lost. The whole ring waits meanwhile. Gone for
+ * one wall is one lost report or its answers: a quiet tick's report was never sent again, and the game stood still. */
+static void test_adaptive_line_gone(void) {
+    static const unsigned clients[] = {2, 8}, tops[] = {8, GATE_FORWARD_MAX}, gones[] = {1, 5, 50, 550, 1250};
+    static const unsigned hows[] = {AD_GONE_DOWN, AD_GONE_UP, AD_GONE_DOWN | AD_GONE_UP, AD_GONE_OTHERS};
+    static const uint64_t froms[] = {25, 57, 100, 116, 117, 118, 119, 150, 179}; /* 117 to 119 are quiet */
+    unsigned games = 0, red = 0;
+    uint64_t longest = 0;
+    char old[256];
+    int room = 1 << 20; /* a whole ring of large reports at once */
+    assert(!setsockopt(ad_relay, SOL_SOCKET, SO_RCVBUF, (const char *)&room, sizeof(room)));
+    while (recv(ad_relay, old, sizeof(old), 0) > 0) { /* what the test before this one left */
+    }
+    for (unsigned q = 0; q < 2 * 2 * 5; q++) {
+        ad_game plain = {
+                clients[q % 2], tops[q / 2 % 2], 8, 0, clients[q % 2] == 8, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+        const unsigned gone = gones[q / 4];
+        red += !ad_game_run(&plain);
+        for (unsigned h = 0; h < 4; h++) {
+            for (unsigned f = 0; f < 9; f++) {
+                if (gone > 50 && ((f + h) % 3 || q % 2)) {
+                    continue; /* the long ones: three places each, two players */
+                }
+                for (unsigned after = 0; after < 10;
+                     after += after ? 4 : 1) { /* 0: a clean return; 1, 5, 9 steps later */
+                    ad_game g = plain;
+                    g.gone = gone;
+                    g.how = hows[h];
+                    g.from = froms[f];
+                    g.after = after;
+                    red += !ad_game_run(&g);
+                    ++games;
+                    assert(red ||
+                           g.walls >= plain.walls + (gone > 32 ? gone - 32 : 0)); /* it did stand still */
+                    const uint64_t more = g.walls > plain.walls + gone ? g.walls - plain.walls - gone : 0;
+                    longest = more > longest ? more : longest;
+                }
+            }
+        }
+    }
+    assert(!red);
+    assert(longest <=
+           7 * 8); /* beyond the outage: a few round trips (8 steps each); the second loss costs most */
+    printf("adaptive: a line gone for 0.02 to 25 s, down, up, both, another player's, a permit lost behind it: %u games, "
+           "longest pause beyond the outage %llu steps PASS\n",
+           games, (unsigned long long)longest);
+}
+/* Two changes of the delay close together, a short outage that takes copies along, and the permit of a step still to
+ * run lost behind it: the report asked for must be one of the first delay's. */
+static void test_adaptive_close_changes(void) {
+    static const unsigned tops[] = {8, GATE_FORWARD_MAX}, afters[] = {0, 5, 6, 7};
+    unsigned games = 0, red = 0;
+    for (unsigned q = 0; q < 2 * 2 * 2 * 4; q++) {
+        for (uint64_t from = 44; from < 62; from++) {
+            ad_game g = {2, tops[q % 2], 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1};
+            g.gone = q / 2 % 2 ? 5 : 1;
+            g.how = AD_GONE_DOWN | AD_GONE_COPIES | (q / 4 % 2 ? AD_GONE_UP : 0);
+            g.after = afters[q / 8];
+            g.from = from;
+            red += !ad_game_run(&g);
+            ++games;
+        }
+    }
+    assert(!red);
+    printf("adaptive: a permit lost while two changes of the delay follow each other closely: %u games PASS\n",
+           games);
+}
 static void test_adaptive_socket(void) {
     WSADATA w;
     assert(!WSAStartup(MAKEWORD(2, 2), &w));
@@ -507,7 +966,7 @@ static void test_adaptive_socket(void) {
     assert(adapt_wait(reply, sizeof(reply)) == 7 && GetTickCount64() - begin >= 290);
     assert(WaitForSingleObject(pinger, 3000) == WAIT_OBJECT_0);
     CloseHandle(pinger);
-    int pongs = 0, reports = 0;
+    int pongs = 0, reports = 0, hellos = 0;
     for (;;) {
         count = recv(ad_relay, data, sizeof(data) - 1, 0);
         if (count < 0) {
@@ -524,12 +983,29 @@ static void test_adaptive_socket(void) {
             ++pongs;
             assert(sscanf(data, "NGPONG|5|" AD_TOKEN "|2|%llu|%llu%1s", &ping, &ping_held, rest) == 2 &&
                    ping == 9 && ping_held < 1000000);
+        } else if (!strncmp(data, "NGPARTON|", 9)) {
+            ++hellos; /* every resend says again that this client joins permits in parts */
+            assert(!strcmp(data, "NGPARTON|5|" AD_TOKEN "|2|1"));
         } else {
             ++reports;
             assert(!strcmp(data, packet));
         }
     }
-    assert(pongs == 1 && reports >= 2 && adapt_pings == 2);
+    assert(pongs == 1 && reports >= 2 && hellos == reports && adapt_pings == 2);
+    /* The first permit may be waited for much longer than timeout_ms, as long as the relay pings: with one ping 60 ms
+     * into the wait it ends timeout_ms after that ping (at most a minute in a game), not after first_wait_ms (15 minutes:
+     * the host left while the others loaded, and its relay with it). */
+    unsigned saved_first = first_wait_ms;
+    first_wait_ms = 5000;
+    pinger = CreateThread(NULL, 0, ad_ping_later, NULL, 0, NULL);
+    assert(pinger);
+    begin = GetTickCount64();
+    assert(adapt_wait(reply, sizeof(reply)) == 7 && !strcmp(adapt_why, "relay_silent"));
+    ULONGLONG waited = GetTickCount64() - begin;
+    assert(waited >= 330 && waited < 4000 && adapt_pings == 3);
+    assert(WaitForSingleObject(pinger, 3000) == WAIT_OBJECT_0);
+    CloseHandle(pinger);
+    first_wait_ms = saved_first;
     /* The plan's first permit, then the stop for a reported tick, a drop, a quiet proposal. */
     const adapt_entry plan = {0, 2, 3};
     char text[GATE_PERMIT_MAX];
@@ -549,6 +1025,10 @@ static void test_adaptive_socket(void) {
     assert(adapt_frame(packet, strlen(packet), reply, sizeof(reply)) == ADAPT_STOP_QUIET &&
            !strcmp(adapt_why, "quiet_input"));
     blob_proposal[0] = 0;
+    test_adaptive_lost_permit();
+    test_adaptive_line_gone();
+    test_adaptive_close_changes();
+    wire_clients = 3;
     closesocket(connection);
     closesocket(ad_relay);
     ad_relay = INVALID_SOCKET;
@@ -760,8 +1240,12 @@ static void test_adaptive_forward_wide(void) {
         const unsigned other = slot == 8 ? 1u : 8u;
         const struct {
             unsigned to, value, top;
-        } grants[] = {{other, 16, 8}, {slot, 17, 8},  {slot, 0, 8},
-                      {slot, 16, 16}, {slot, 12, 16}, {slot, 8, 16}};
+        } grants[] = {{other, GATE_FORWARD_MAX, 8},
+                      {slot, GATE_FORWARD_MAX + 1, 8},
+                      {slot, 0, 8},
+                      {slot, GATE_FORWARD_MAX, GATE_FORWARD_MAX},
+                      {slot, 12, GATE_FORWARD_MAX},
+                      {slot, 8, GATE_FORWARD_MAX}};
         for (unsigned i = 0; i < 6; i++) {
             int n = snprintf(text, sizeof(text), "NGFWDW|5|%s|%u|%u", AD_TOKEN, grants[i].to,
                              grants[i].value);
@@ -797,7 +1281,7 @@ static void test_adaptive_forward_wide(void) {
         const uint64_t before = adapt_resends;
         adapt_resend(stats.completed, GetTickCount64() + LOOKAHEAD_RESEND_MS);
         assert(adapt_resends - before ==
-               stats.completed + 1); /* 0..16: the oldest report's permit is the one missing */
+               stats.completed + 1); /* 0..k+m: the oldest report's permit is the one missing */
         for (uint64_t t = k + 1; t <= k + m; t++) {
             const uint64_t src = t - k - 1;
             const char *b[8];
@@ -818,13 +1302,13 @@ static void test_adaptive_forward_wide(void) {
     stats.completed = 0;
     wire_clients = 3;
     stats.slot = 2;
-    printf("adaptive forwarding, window 16: granted, %u ticks on copies and their permits, resends, slots 1, 3, 8 PASS\n",
-           GATE_FORWARD_MAX - 2u);
+    printf("adaptive forwarding, window %u: granted, %u ticks on copies and their permits, resends, slots 1, 3, 8 PASS\n",
+           GATE_FORWARD_MAX, GATE_FORWARD_MAX - 2u);
 }
 static void test_adaptive_lua(void) {
     assert(!used && wire_version == 2 && !wire_lookahead && !wire_adaptive);
     assert(!adapt_configure(2)); /* protocol 2 has no window */
-    assert(x4gate_wire(3, 3) && !adapt_configure(0) && !adapt_configure(GATE_LOOKAHEAD_MAX + 1));
+    assert(x4gate_wire(3, 3) && !adapt_configure(0) && !adapt_configure(ADAPT_KMAX_MAX + 1));
     peer_window = 1;
     assert(!adapt_configure(4) && !wire_adaptive);
     peer_window = -1; /* peer links extend protocol 4 only */
@@ -847,7 +1331,7 @@ static void test_adaptive_lua(void) {
     assert(wire3_call(lua_lookahead_adaptive, 1.5, NULL, NULL) == 0 &&
            wire3_call(lua_lookahead_adaptive, 0, NULL, NULL) == 0 &&
            wire3_call(lua_lookahead_adaptive, NAN, NULL, NULL) == 0 &&
-           wire3_call(lua_lookahead_adaptive, 9, NULL, NULL) == 0);
+           wire3_call(lua_lookahead_adaptive, ADAPT_KMAX_MAX + 1, NULL, NULL) == 0);
     assert(wire3_call(lua_lookahead_adaptive, 2, NULL, NULL) == 1 && adapt_kmax == 2);
     /* s fields: before the plan only the window maximum; then the inputs' tick, quiet, lag, pilot delay, dropped. */
     void (*old_pushstring)(lua_State *, const char *, size_t) = p_lua_pushlstring;
@@ -914,6 +1398,7 @@ static void test_adaptive(void) {
     memcpy(saved_secret, secret, sizeof(secret));
     test_adaptive_schedule();
     test_adaptive_permits();
+    test_adaptive_parts();
     test_adaptive_walk();
     test_adaptive_pilot();
     test_adaptive_first_wait();

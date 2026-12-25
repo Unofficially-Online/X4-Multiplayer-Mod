@@ -374,7 +374,22 @@ X4_API int *x4c_gate_boot_phase_at(void) {
 
 X4_API uint32_t *x4c_gate_ui_thread_at(void);
 X4_API uint32_t *x4c_gate_ui_thread_at(void) {
-    return (uint32_t *)&ui_thread;
+    return (uint32_t *)&ui_thread_move;
+}
+
+/* The HUD helper's ID while X4's UI move runs on it, 0 without such a job (core/gate/hud_thread.h). */
+/* The hooks' side of X4MP_FIGHT_GUNS (core/gate/fight_guns.h). */
+X4_API void *x4c_fight_guns(void);
+X4_API void *x4c_fight_guns(void) {
+#ifndef X4MP_RUST_HIT_NATIVE
+    fight_guns.claims = hitn_claims;
+#endif
+    return &fight_guns;
+}
+
+X4_API uint32_t *x4c_gate_hud_thread_at(void);
+X4_API uint32_t *x4c_gate_hud_thread_at(void) {
+    return (uint32_t *)&hud_thread;
 }
 
 X4_API int x4c_accept_ui(void);

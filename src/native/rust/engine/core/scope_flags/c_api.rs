@@ -152,7 +152,7 @@ x4::c_api! {
     }
     imports {
         fn thread_id() -> c_ulong = "scf_thread()";
-        fn ui_thread() -> c_ulong = "ui_thread";
+        fn ui_thread() -> c_ulong = "ui_thread_move";
         fn replay_installed() -> c_int = "uirep_installed";
         fn accept_ui() -> c_int = "accept_ui()";
         fn running() -> c_int = "stats.active";

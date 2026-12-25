@@ -11,3 +11,5 @@ mod refresh_apply;
 mod shield_read;
 mod state;
 mod text_write;
+
+pub(crate) use shield_read::value_at;

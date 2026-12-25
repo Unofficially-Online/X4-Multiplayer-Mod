@@ -205,6 +205,23 @@ class TestSplitAttentionAnd60Hz:
         res = checks.check_split_attention_invariants({1: c1, 2: c2})
         assert all(r.ok for r in res), [(r.name, r.detail) for r in res if not r.ok]
 
+    def test_split_attention_accepts_deterministic_async_nav_mesh_and_tick1_world_hash(self):
+        c1 = make_clean_satt_client_log(1, nav_mode='async', join_builds=2, wh_scans=1, extra_lines=[
+            '[=ERROR=] 16.40 [X4LAN] NATIVE_GATE NAV_MESH tick=120 mode=async installed=1 join_builds=2 free_builds=0 failures=0',
+        ])
+        c2 = make_clean_satt_client_log(2, nav_mode='async', join_builds=2, wh_scans=1, extra_lines=[
+            '[=ERROR=] 16.40 [X4LAN] NATIVE_GATE NAV_MESH tick=120 mode=async installed=1 join_builds=2 free_builds=0 failures=0',
+        ])
+        res = checks.check_split_attention_invariants({1: c1, 2: c2})
+        assert all(r.ok for r in res), [(r.name, r.detail) for r in res if not r.ok]
+
+        # Async nav_mesh with non-zero free_builds fails closed.
+        c2_free = make_clean_satt_client_log(2, nav_mode='async', join_builds=2, wh_scans=1, extra_lines=[
+            '[=ERROR=] 16.40 [X4LAN] NATIVE_GATE NAV_MESH tick=120 mode=async installed=1 join_builds=2 free_builds=3 failures=0',
+        ])
+        bad = {r.name: r for r in checks.check_split_attention_invariants({1: c1, 2: c2_free})}
+        assert not bad['nav_mesh_observe_zero_join_builds'].ok
+
     def test_split_attention_catches_each_regression(self):
         c1 = make_clean_satt_client_log(1)
         c2 = make_clean_satt_client_log(

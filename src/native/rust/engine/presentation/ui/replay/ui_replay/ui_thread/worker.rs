@@ -6,6 +6,8 @@ use core::sync::atomic::{AtomicBool, AtomicU32};
 use x4::thread::{self, Handle, WAIT_FOREVER, WAIT_SIGNALLED};
 use x4::{Address, Global, os, tls};
 
+use crate::perf::pipe_events;
+
 use super::timing::{self, Span};
 use super::x4_needs::Context;
 
@@ -42,10 +44,15 @@ extern "system" fn serve(_: Address) -> u32 {
         return 1;
     }
     let _ = x4::perf_hooks::init_from_host();
-    let _ = x4::perf_hooks::pin_pres_thread();
+    if crate::perf::pipe_hud::requested() {
+        crate::perf::pipe_hud::pin_helper();
+    } else {
+        let _ = x4::perf_hooks::pin_pres_thread();
+    }
     serve_loop(|| {
         let (context, object, hud) = INPUT.get()?;
-        Some(timing::measure(true, || context.run(block, object, hud)))
+        let run = || context.run(block, object, hud);
+        Some(timing::measure(true, || pipe_events::helper(pipe_events::Lane::Hud, run)))
     })
 }
 

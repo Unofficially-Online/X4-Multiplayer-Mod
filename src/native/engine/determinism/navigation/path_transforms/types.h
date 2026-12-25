@@ -7,9 +7,17 @@
 #define PTF_HIER_SIZE 0x811u
 #define PTF_HIER_SHA "3b757e4ac925248a081c1a675a3491b28a368289fb7434ced473c75dd073d0eb"
 #define PTF_FRAME_TRANSFORM X4_RVA_COMPONENT_FRAME_TRANSFORM /* 0x3df3f0: transform + velocity */
+#define PTF_SPACE_BOX 0x83b850u /* Space::ContainsPoint_ViewCache */
+#define PTF_PART_POSE 0x74ccb0u /* Component::GetPartLocalTransform (published +0x110 vs static +0xf0) */
+#define PTF_WALK_OBJ 0xf231e0u /* WalkToNextObject_ViewCache */
+#define PTF_COMMON_ANCESTOR 0x3d8f90u /* FindCommonAncestor_ViewCache */
 #define PTF_GTR X4_RVA_COMPONENT_TRANSFORM_RELATIVE_TO
 #define PTF_GTR_SIZE 0x465u
 #define PTF_GTR_SHA "6e28847e1ab6eb2e206ec564645b32dee94a0fdd2eefe0884bdedad46da1ad90"
+/* the live twin of PTF_FRAME_TRANSFORM: the same steps a link, from the live poses and motions at a time */
+#define PTF_LIVE_MOTION X4_RVA_COMPONENT_GET_TRANSFORM_AND_VELOCITY_RELATIVE_TO /* 0x3dc690 */
+#define PTF_LIVE_MOTION_SIZE 0xa48u
+#define PTF_LIVE_MOTION_SHA "325cf23e8c8c6233175773f2acc8c24b8515e0e479cdecab41fe3e9f34e3eaae"
 #define PTF_WALK 0xe8a110u
 #define PTF_WALK_SIZE 0x383u
 #define PTF_WALK_SHA "39ddd07f5a13f364e7931d8795985f638fb050e9e29d4173c7e4a403bfbbfdfa"
@@ -21,20 +29,30 @@
 #define PTF_CONTROLLER X4_OFF_POSITIONAL_MOVEMENT_CONTROLLER
 #define PTF_CLASS_SLOT 0x11e8u /* IsOfClass(int) */
 #define PTF_CLASS_OBJECT 0x49 /* the class 0xf231e0 stops at: an object with a controller */
+#define PTF_CLASS_SECTOR 0x58 /* the class 0x83b850 stops at: Sector */
+#define PTF_SPACE_BOX_OFF 0x400u /* Space+0x400: bounding box object (slot +0x8 Contains) */
+#define PTF_PART_STATIC_POSE 0xf0u /* part+0xf0: static part local matrix (fallback of 0x74ccb0) */
+#define PTF_REFCOUNT_OFF 0x40u /* Component+0x40: intrusive strong refcount */
+#define PTF_REFSTATE_OFF 0x44u /* Component+0x44: intrusive ref state (1 -> 2 on acquire) */
 /* the bank index a thread without a view reads */
 #define PTF_PUBLISHED_BANK X4_RVA_COMPONENT_VIEW_CACHE_INDEX
 #define PTF_PUBLISHED_PARENT 0xe0u /* + bank * 0x80: the published parent */
 #define PTF_BANK_INDEX 0x38f4ee4u /* g_PathingStateBufferIndex: the read bank */
 typedef void *(*ptf_hier_fn)(void *, float *, void *, uint64_t);
 typedef void (*ptf_frame_fn)(void *, float *, float *, void *, uint8_t, uint8_t);
+typedef char (*ptf_contains_fn)(void *, const float *);
+typedef const void *(*ptf_part_pose_fn)(void *, const void *);
+typedef void **(*ptf_walk_obj_fn)(void *, void **, uint8_t, void *);
+typedef void **(*ptf_common_ancestor_fn)(void *, void **, void *, uint8_t, uint8_t, void *);
 typedef void (*ptf_gtr_fn)(void *, float *, double, void *, unsigned char);
+typedef void (*ptf_live_motion_fn)(void *, float *, float *, double, void *, uint8_t, uint8_t);
 typedef char (*ptf_class_fn)(void *, int);
 typedef void (*ptf_walk_fn)(float *, void *, void **, void **);
 
 /* ---- Sites, modes and limits ---- */
 
 #define PTF_DEPTH 32u
-#define PTF_SITES 20u
+#define PTF_SITES 29u
 /* 5, 6: the route calculator's two calls (its thread, outside any pass): walked through the pathing walk
  * (read banks for Agent ships, live transforms at the pass time for non-Agent spans and sibling zones) */
 #define PTF_SITE_ROUTE 5u
@@ -45,38 +63,67 @@ typedef void (*ptf_walk_fn)(float *, void *, void **, void **);
  * the pathing walk too */
 #define PTF_SITE_DOCK 7u
 #define PTF_SITE_AVOID 16u
+#define PTF_SITE_TARGET_POINT 19u
+/* 20..21: PTF_WALK's two 0x3df3f0 velocity-transform calls (must compose via gtr, never recurse into walk). */
+#define PTF_SITE_WALK_VEL 20u
+#define PTF_SITE_WALK_END_VEL 21u
+/* 22: Agent::Update Space::ContainsPoint_ViewCache (0xe90fd8 -> 0x83b850). */
+#define PTF_SITE_SPACE_BOX 22u
+/* 23: Component::GetPartLocalTransform (0x74c545 -> 0x74ccb0, animated +0x110 vs static +0xf0). */
+#define PTF_SITE_PART_POSE 23u
+/* 24..25: PTF_WALK's two WalkToNextObject_ViewCache calls (0xe8a170, 0xe8a365 -> 0xf231e0). */
+#define PTF_SITE_WALK_OBJ 24u
+/* 26..28: Pathing FindCommonAncestor_ViewCache calls (0xe8a520, 0xe8a94b, 0xe9487f -> 0x3d8f90). */
+#define PTF_SITE_COMMON_ANCESTOR 26u
 #define PTF_SITE_FORMATION 4u
+/* Call target kinds in ptf_sites[]. */
+enum {
+    PTF_KIND_HIER = 0,
+    PTF_KIND_FRAME = 1,
+    PTF_KIND_SPACE_BOX = 2,
+    PTF_KIND_PART_POSE = 3,
+    PTF_KIND_WALK_OBJ = 4,
+    PTF_KIND_COMMON_ANCESTOR = 5
+};
 /* Inline published-parent walk hops replaced with live [comp+0x70] in non-observe modes:
  * 0..3 AvoidanceCacheRefresh (ship walk 0xeafc2b/0xeafc6b, Gravidar neighbor walk 0xeafe12/0xeafe53),
- * 4..6 SplineCalculator::Run (target class-0x23 walk 0xec0ef2, obstacle sector walk 0xec12e2/0xec1322). */
-#define PTF_AVOID_WALKS 7u
+ * 4..6 SplineCalculator::Run (target class-0x23 walk 0xec0ef2, obstacle sector walk 0xec12e2/0xec1322),
+ * 7..8 convert_path_point (0xe8be60: live-parent hops 0xe8bee3 [12B] and 0xe8bf33 [8B]). */
+#define PTF_AVOID_WALKS 9u
 #define PTF_AVOID_WALK_SIZE 12u
 static const struct {
     uint32_t rva;
+    uint8_t size;
     unsigned char original[PTF_AVOID_WALK_SIZE];
     unsigned char patched[PTF_AVOID_WALK_SIZE];
 } ptf_avoid_walks[PTF_AVOID_WALKS] = {
-        {0xeafc2bu,
+        {0xeafc2bu, 12u,
          {0x48, 0xc1, 0xe7, 0x07, 0x4a, 0x8b, 0xbc, 0x2f, 0xe0, 0x00, 0x00, 0x00},
          {0x49, 0x8b, 0x7d, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
-        {0xeafc6bu,
+        {0xeafc6bu, 12u,
          {0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0xbc, 0x38, 0xe0, 0x00, 0x00, 0x00},
          {0x48, 0x8b, 0x7f, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
-        {0xeafe12u,
+        {0xeafe12u, 12u,
          {0x48, 0xc1, 0xe3, 0x07, 0x48, 0x8b, 0x9c, 0x0b, 0xe0, 0x00, 0x00, 0x00},
          {0x48, 0x8b, 0x59, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
-        {0xeafe53u,
+        {0xeafe53u, 12u,
          {0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00},
          {0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
-        {0xec0ef2u,
+        {0xec0ef2u, 12u,
          {0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00},
          {0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
-        {0xec12e2u,
+        {0xec12e2u, 12u,
          {0x48, 0xc1, 0xe0, 0x07, 0x4a, 0x8b, 0x9c, 0x28, 0xe0, 0x00, 0x00, 0x00},
          {0x49, 0x8b, 0x5d, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
-        {0xec1322u,
+        {0xec1322u, 12u,
          {0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00},
-         {0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}}};
+         {0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {0xe8bee3u, 12u,
+         {0x48, 0xc1, 0xe0, 0x07, 0x4c, 0x8b, 0xbc, 0x18, 0xe0, 0x00, 0x00, 0x00},
+         {0x4c, 0x8b, 0x7b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00}},
+        {0xe8bf33u, 8u,
+         {0x4e, 0x8b, 0xbc, 0x38, 0xe0, 0x00, 0x00, 0x00},
+         {0x4d, 0x8b, 0x7f, 0x70, 0x0f, 0x1f, 0x40, 0x00}}};
 #define PTF_RING 4096u
 #define PTF_ROWS_PER_TICK 256u
 #define PTF_STOP_REASON 180u /* 179 fp redirect */
@@ -88,40 +135,46 @@ enum {
     PTF_ALL,
     PTF_ALL_OUTSIDE /* 'all+outside': as 'all', and calls outside a pass at the thread's game time */
 };
-/* The sixteen calls of the hierarchy transform: five in the pathing code, two in the route calculator's job
- * (the request's component, then each obstacle), two in the Steering step, five in the dock/undock
- * SteeringBehaviours (DockPathBehaviourBase, DockPathBehaviour, UndockPathBehaviour, DockBehaviour), one in
- * BigFightBehaviour (0x3dde10, b=NULL), and one in ChaseBehaviour (0x3df3f0, b=NULL, velocity unused). */
+/* The twenty-nine redirected view-cache calls in pathing, steering, avoidance, TargetPoint, and part poses. */
 static const struct {
     uint32_t site;
     const char *name;
-    uint8_t is_frame;
-} ptf_sites[PTF_SITES] = {{0xe8a221u, "walk", 0},
-                          {0xe8a416u, "walk_end", 0},
-                          {0xe8d5eau, "point_space", 0},
-                          {0xe94842u, "agent_space", 0},
-                          {0xe9a713u, "formation", 0},
-                          {X4_RVA_SPLINE_CALCULATOR_RUN_TRANSFORM_CALL_SITE, "route", 0},
-                          {X4_RVA_SPLINE_CALCULATOR_RUN_TRANSFORM_CALL_SITE_2, "route_obstacle", 0},
-                          {0xec7cfeu, "dock_point", 0},
-                          {0xec7e1bu, "dock_frame", 0},
-                          {0xed310bu, "dock_path_base", 0},
-                          {0xed37beu, "dock_path", 0},
-                          {0xed4149u, "undock_path", 0},
-                          {0xed4cd8u, "dock_setup", 0},
-                          {0xed5169u, "dock_step", 0},
-                          {0xed0e9eu, "big_fight", 0},
-                          {0xed6a3cu, "chase", 1},
-                          {0xeafa98u, "avoid_fast", 1},
-                          {0xeb0193u, "avoid_agent", 1},
-                          {0xeb0247u, "avoid_neighbor", 1},
-                          {0xa30e32u, "target_point", 0}};
-/* Pinned: the calls' argument setup outside the walk (pinned whole), the pass time's store and read
- * (the route calculator's job is pinned whole beside them: x4_fn_spline_calculator_run). */
+    uint8_t kind;
+} ptf_sites[PTF_SITES] = {{0xe8a221u, "walk", PTF_KIND_HIER},
+                          {0xe8a416u, "walk_end", PTF_KIND_HIER},
+                          {0xe8d5eau, "point_space", PTF_KIND_HIER},
+                          {0xe94842u, "agent_space", PTF_KIND_HIER},
+                          {0xe9a713u, "formation", PTF_KIND_HIER},
+                          {X4_RVA_SPLINE_CALCULATOR_RUN_TRANSFORM_CALL_SITE, "route", PTF_KIND_HIER},
+                          {X4_RVA_SPLINE_CALCULATOR_RUN_TRANSFORM_CALL_SITE_2, "route_obstacle", PTF_KIND_HIER},
+                          {0xec7cfeu, "dock_point", PTF_KIND_HIER},
+                          {0xec7e1bu, "dock_frame", PTF_KIND_HIER},
+                          {0xed310bu, "dock_path_base", PTF_KIND_HIER},
+                          {0xed37beu, "dock_path", PTF_KIND_HIER},
+                          {0xed4149u, "undock_path", PTF_KIND_HIER},
+                          {0xed4cd8u, "dock_setup", PTF_KIND_HIER},
+                          {0xed5169u, "dock_step", PTF_KIND_HIER},
+                          {0xed0e9eu, "big_fight", PTF_KIND_HIER},
+                          {0xed6a3cu, "chase", PTF_KIND_FRAME},
+                          {0xeafa98u, "avoid_fast", PTF_KIND_FRAME},
+                          {0xeb0193u, "avoid_agent", PTF_KIND_FRAME},
+                          {0xeb0247u, "avoid_neighbor", PTF_KIND_FRAME},
+                          {0xa30e32u, "target_point", PTF_KIND_HIER},
+                          {0xe8a214u, "walk_vel", PTF_KIND_FRAME},
+                          {0xe8a40cu, "walk_end_vel", PTF_KIND_FRAME},
+                          {0xe90fd8u, "space_box", PTF_KIND_SPACE_BOX},
+                          {0x74c545u, "part_pose", PTF_KIND_PART_POSE},
+                          {0xe8a170u, "walk_next_obj", PTF_KIND_WALK_OBJ},
+                          {0xe8a365u, "walk_next_obj_2", PTF_KIND_WALK_OBJ},
+                          {0xe8a520u, "fca_between", PTF_KIND_COMMON_ANCESTOR},
+                          {0xe8a94bu, "fca_transform", PTF_KIND_COMMON_ANCESTOR},
+                          {0xe9487fu, "fca_space", PTF_KIND_COMMON_ANCESTOR}};
+/* Pinned: the calls' argument setup outside the walk (pinned whole), the pass time's store and read,
+ * Space::ContainsPoint_ViewCache, and convert_path_point (route job & AvoidanceCacheRefresh pinned whole). */
 static const struct {
     uint32_t rva, size;
     const char *sha;
-} ptf_pins[15] = {{0xec7cecu, 0x17u, "91dd7f0f0ee28de47dab983b64ffdbafb0085cfd4822d01b0ce5888de99d23c8"},
+} ptf_pins[22] = {{0xec7cecu, 0x17u, "91dd7f0f0ee28de47dab983b64ffdbafb0085cfd4822d01b0ce5888de99d23c8"},
                   {0xec7e09u, 0x17u, "782801d67c931ef7d5976d0135282bd91004f06f7a8731d9ad607f913b5cf93f"},
                   {0xe8d5dcu, 0x18u, "75692118a89a6db8b99b2dde7b3e44499d4fb01baac1fec01485a98156f982c7"},
                   {0xe94835u, 0x12u, "2334ab86dcfba3ce89d82a2440c24251b4d80934b58ad03e252e19db98235df2"},
@@ -135,7 +188,14 @@ static const struct {
                   {0xed5158u, 0x16u, "7681453b9b9fc42a047c26ae1d25076604091c98df2c6ca5ae5ce68a05f62ded"},
                   {0xed0e90u, 0x13u, "8c166e03a7436473eb96f443300c68d88c6dbbbb6cea79bdce9be8ac83804e8c"},
                   {0xed6a22u, 0x1fu, "a8622de3a65e1ab6fdd6e91fa462363863ebb2dee960b25fe64ea08b47b9b9f0"},
-                  {0xa30e24u, 0x13u, "2c9329362f4124f9db638a5b0eaacc33588d3de9ca291286fa1a8d5502a764cb"}};
+                  {0xa30e24u, 0x13u, "2c9329362f4124f9db638a5b0eaacc33588d3de9ca291286fa1a8d5502a764cb"},
+                  {0xe90fceu, 0x13u, "d2465fd17323645cf4566a73adcc0293fb5b1a866b5cb6a29de764bd6223cb9e"},
+                  {0x74c520u, 0x2au, "dad426c27033e9868d62e92c4aab9c8acc8a09cdeda7d3259245fba4344a7f52"},
+                  {0xe8a505u, 0x20u, "00a2e0f03195e22bd19f944d0932bf50fc8cb533ac505abcb26875e5dcc470df"},
+                  {0xe8a936u, 0x1au, "aa487cd016024555ec76d5135e15bda5d9498733df2ea02fd45d66b0f5fc4003"},
+                  {0xe94866u, 0x1eu, "933742e53b11ddb5fb4eb697c0471dbe56e6740950e5f3befd8a10df5d033fd1"},
+                  {0x83b850u, 0x200u, "2d3a74414b9656916a246aa240c36abbe9f941c618fe0dfc5e670fba1d918fe1"},
+                  {0xe8be60u, 0x520u, "4c0e585c1be84586d171aa40f14ccdc0724bcf3167dc0be62eac7150fc95300e"}};
 
 /* ---- Records ---- */
 

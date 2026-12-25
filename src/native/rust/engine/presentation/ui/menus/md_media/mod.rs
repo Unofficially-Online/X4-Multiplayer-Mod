@@ -13,6 +13,7 @@ mod pictures_apply;
 mod pictures_find;
 mod pins_verify;
 mod questions_find;
+mod questions_name;
 mod session_arm;
 mod session_restore;
 mod state;
@@ -20,3 +21,5 @@ mod status_write;
 mod types;
 mod ui_filter;
 mod x4_needs;
+
+pub(crate) use questions_name::asks;

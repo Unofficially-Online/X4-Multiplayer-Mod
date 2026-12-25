@@ -5,5 +5,6 @@
 pub mod company_accounts;
 pub mod faction_notices;
 pub mod faction_present;
+pub(crate) mod players_property;
 pub mod research_owner;
 pub mod ui_faction;

@@ -7,8 +7,8 @@ use core::sync::atomic::{
     fence,
 };
 
-/// Number of sets in the global production cache (`512 * 2 = 1024` entries, 64 KiB static BSS).
-pub(super) const RUNTIME_SETS: usize = 512;
+/// Number of sets in the global production cache (`2048 * 2 = 4096` entries, 256 KiB static BSS).
+pub(super) const RUNTIME_SETS: usize = 2048;
 /// Number of associative ways per cache set.
 const WAYS: usize = 2;
 /// Mask for the 48-bit tick portion packed into each entry's `stamp` word.

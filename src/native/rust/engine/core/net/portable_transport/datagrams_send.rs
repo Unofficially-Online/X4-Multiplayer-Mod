@@ -1,6 +1,6 @@
 //! The fixture uses the connected socket directly, with the C receive seam left intact for tests.
 use x4::crypto::Sha256Algorithm;
-use x4::net::{self, SOCKET_ERROR, WSAETIMEDOUT, WSAEWOULDBLOCK};
+use x4::net::{self, SOCKET_ERROR, WSA_IO_PENDING, WSAETIMEDOUT, WSAEWOULDBLOCK};
 
 use super::c_api as c;
 
@@ -33,7 +33,7 @@ pub fn receive(tick: Option<u32>) -> Result<Option<i32>, ()> {
     let count = c::receive(&mut reply);
     if count == SOCKET_ERROR {
         return match net::last_error() {
-            WSAETIMEDOUT | WSAEWOULDBLOCK => Ok(None),
+            WSA_IO_PENDING | WSAETIMEDOUT | WSAEWOULDBLOCK => Ok(None),
             _ => Err(()),
         };
     }

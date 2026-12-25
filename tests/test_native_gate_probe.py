@@ -1056,13 +1056,14 @@ class SnapshotProbeTests(unittest.TestCase):
               gate.actor_rng_all_status=function() return 'armed=1' end
               gate.bullet_cadence=function(mode) return mode=='every' and 1 or 0 end
               gate.bullet_cadence_status=function() return 'mode=every' end
-              gate.pilot_fire=function(m) fire_arms[#fire_arms+1]=m;return 1 end
+              gate.pilot_fire=function(m,slots,both) fire_arms[#fire_arms+1]=m;fire_both=both;return 1 end
               gate.pilot_fire_frame=function() return 'PFIRE_1:'..state.issued..':2:00000000000000ff' end
               gate.pilot_fire_status=function() return 'mode=record armed=1' end
             ''' % mode)
             lines=self.run_admitted([30,31])
             self.assertEqual(list(self.lua.globals().fire_arms.values()),[expected,expected])
-            self.assertTrue(any('PILOT_FIRE_ARMED mode='+expected in line for line in lines))
+            self.assertTrue(any('PILOT_FIRE_ARMED mode='+expected+' both=0' in line for line in lines))
+            self.assertEqual(self.lua.globals().fire_both,0)
             self.assertIn('|PFIRE_1:31:2:00000000000000ff',self.lua.globals().hashed_data)
             self.assertFalse(any('ERROR' in line for line in lines))
         for case in ("X4LAN_CONFIG.native_gate_pilot_fire='always'","X4LAN_CONFIG.native_gate_pilot_fire=true;X4LAN_CONFIG.native_gate_actor_rng_all=nil",
@@ -2730,7 +2731,7 @@ class SnapshotProbeTests(unittest.TestCase):
             self.assertIn(refused,self._runtime_ids_probe(config),config)
 
     def test_runtime_ids_arm_right_before_the_load(self):
-        for value,base in (('true',65536),("'observe'",0),('70000',70000)):
+        for value,base in (('true',524288),("'observe'",0),('70000',70000)):
             lines=self._runtime_ids_probe("X4LAN_CONFIG.native_gate_world_identities=true;X4LAN_CONFIG.native_gate_runtime_ids="+value)
             self.assertIn('ORDER runtime_ids '+str(base)+' load_requested',lines,value)
             self.assertIn('RUNTIME_IDS_ARMED mode=x',lines,value)
@@ -2738,7 +2739,7 @@ class SnapshotProbeTests(unittest.TestCase):
     def test_runtime_ids_local_arms_after_the_set_and_before_the_load(self):
         ids="X4LAN_CONFIG.native_gate_world_identities=true;X4LAN_CONFIG.native_gate_created_identities=true;"
         lines=self._runtime_ids_probe(ids+"X4LAN_CONFIG.native_gate_runtime_ids=true;X4LAN_CONFIG.native_gate_runtime_ids_local=true")
-        self.assertIn('ORDER runtime_ids 65536 runtime_ids_local load_requested',lines)
+        self.assertIn('ORDER runtime_ids 524288 runtime_ids_local load_requested',lines)
         self.assertIn('RUNTIME_IDS_LOCAL_ARMED',lines)
         for config in ("X4LAN_CONFIG.native_gate_runtime_ids_local=true",
                        ids+"X4LAN_CONFIG.native_gate_runtime_ids='observe';X4LAN_CONFIG.native_gate_runtime_ids_local=true",
@@ -2754,11 +2755,11 @@ class SnapshotProbeTests(unittest.TestCase):
              "X4LAN_CONFIG.native_gate_runtime_ids=true;X4LAN_CONFIG.native_gate_runtime_ids_local=true;")
         frames="X4LAN_CONFIG.native_gate_script_rng='key';X4LAN_CONFIG.native_gate_script_rng_mask=7;X4LAN_CONFIG.native_gate_md_timed_rng=true;"
         lines=self._runtime_ids_probe(guidance+ids+frames+"X4LAN_CONFIG.native_gate_guidance_local=true")
-        self.assertIn('ORDER runtime_ids 65536 runtime_ids_local guidance_local load_requested',lines)
+        self.assertIn('ORDER runtime_ids 524288 runtime_ids_local guidance_local load_requested',lines)
         self.assertIn('GUIDANCE_LOCAL_ARMED armed=1',lines)
         # Off: nothing armed, nothing asked of the gate.
-        self.assertIn('ORDER runtime_ids 65536 runtime_ids_local load_requested',self._runtime_ids_probe(ids+frames))
-        self.assertIn('ORDER runtime_ids 65536 runtime_ids_local load_requested',
+        self.assertIn('ORDER runtime_ids 524288 runtime_ids_local load_requested',self._runtime_ids_probe(ids+frames))
+        self.assertIn('ORDER runtime_ids 524288 runtime_ids_local load_requested',
                       self._runtime_ids_probe(guidance+ids+frames+"X4LAN_CONFIG.native_gate_guidance_local=false"))
         for config in (guidance+ids+frames+"X4LAN_CONFIG.native_gate_guidance_local=1",
                        guidance+ids.replace('X4LAN_CONFIG.native_gate_runtime_ids_local=true;','')+frames+"X4LAN_CONFIG.native_gate_guidance_local=true",
@@ -2772,7 +2773,7 @@ class SnapshotProbeTests(unittest.TestCase):
             self.assertIn('guidance local refused',lines,config)
             self.assertNotIn('load_requested',lines,config)
         text=SOURCE.replace(chr(13),'')
-        self.assertIn("  if cfg.native_gate_guidance_local then ticklog.status('GUIDANCE_LOCAL',tick,gate.guidance_local_status,'guidance local status unavailable') end",text)
+        self.assertIn("  if cfg.native_gate_guidance_local and gate.guidance_local_status then ticklog.status('GUIDANCE_LOCAL',tick,gate.guidance_local_status,'guidance local status unavailable') end",text)
         self.assertIn("  if cfg.native_gate_guidance_local then log('GUIDANCE_LOCAL_STOP '..tostring(gate.guidance_local_status())) end",text)
 
     def test_runtime_ids_caller_stride_is_checked_and_written_at_once(self):
@@ -2792,7 +2793,7 @@ class SnapshotProbeTests(unittest.TestCase):
         rows="gate.runtime_ids_rows=function() order[#order+1]='runtime_ids_rows';return 1 end;gate.runtime_ids_row=function() end;"
         ids="X4LAN_CONFIG.native_gate_world_identities=true;X4LAN_CONFIG.native_gate_created_identities=true;"
         lines=self._runtime_ids_probe(rows+ids+"X4LAN_CONFIG.native_gate_runtime_ids=true;X4LAN_CONFIG.native_gate_runtime_ids_rows=true")
-        self.assertIn('ORDER runtime_ids 65536 runtime_ids_rows load_requested',lines)
+        self.assertIn('ORDER runtime_ids 524288 runtime_ids_rows load_requested',lines)
         self.assertIn('RUNTIME_IDS_ROWS_ARMED',lines)
         for config in (rows+"X4LAN_CONFIG.native_gate_runtime_ids_rows=true",
                        rows+ids+"X4LAN_CONFIG.native_gate_runtime_ids='observe';X4LAN_CONFIG.native_gate_runtime_ids_rows=true",
@@ -2823,9 +2824,9 @@ class SnapshotProbeTests(unittest.TestCase):
         ids=("X4LAN_CONFIG.native_gate_world_identities=true;X4LAN_CONFIG.native_gate_created_identities=true;"
              "X4LAN_CONFIG.native_gate_runtime_ids=true;")
         lines=self._runtime_ids_probe(idm+ids+"X4LAN_CONFIG.native_gate_id_maps=true")
-        self.assertIn('ORDER runtime_ids 65536 id_maps load_requested',lines)
+        self.assertIn('ORDER runtime_ids 524288 id_maps load_requested',lines)
         self.assertIn('IDMAPS_ARMED installed=1 armed=1',lines)
-        self.assertIn('ORDER runtime_ids 65536 load_requested',self._runtime_ids_probe(idm+ids))
+        self.assertIn('ORDER runtime_ids 524288 load_requested',self._runtime_ids_probe(idm+ids))
         for config in (idm+ids+"X4LAN_CONFIG.native_gate_id_maps=1",ids+"X4LAN_CONFIG.native_gate_id_maps=true",
                        idm.replace("return 1 end;","return 0 end;")+ids+"X4LAN_CONFIG.native_gate_id_maps=true"):
             lines=self._runtime_ids_probe(config)
@@ -2840,10 +2841,10 @@ class SnapshotProbeTests(unittest.TestCase):
         ids=("X4LAN_CONFIG.native_gate_world_identities=true;X4LAN_CONFIG.native_gate_created_identities=true;"
              "X4LAN_CONFIG.native_gate_runtime_ids=true;X4LAN_CONFIG.native_gate_runtime_ids_local=true;")
         lines=self._runtime_ids_probe(temp+ids+"X4LAN_CONFIG.native_gate_tempzone_local=true")
-        self.assertIn('ORDER runtime_ids 65536 runtime_ids_local tempzone_local 1 load_requested',lines)
+        self.assertIn('ORDER runtime_ids 524288 runtime_ids_local tempzone_local 1 load_requested',lines)
         self.assertIn('TEMPZONE_LOCAL_ARMED installed=1',lines)
-        self.assertIn('ORDER runtime_ids 65536 runtime_ids_local load_requested',self._runtime_ids_probe(temp+ids))
-        self.assertIn('ORDER runtime_ids 65536 runtime_ids_local load_requested',
+        self.assertIn('ORDER runtime_ids 524288 runtime_ids_local load_requested',self._runtime_ids_probe(temp+ids))
+        self.assertIn('ORDER runtime_ids 524288 runtime_ids_local load_requested',
                       self._runtime_ids_probe(temp+ids+"X4LAN_CONFIG.native_gate_tempzone_local=false"))
         for config in (temp+ids+"X4LAN_CONFIG.native_gate_tempzone_local=1",
                        temp+ids.replace('X4LAN_CONFIG.native_gate_runtime_ids_local=true;','')+"X4LAN_CONFIG.native_gate_tempzone_local=true",
@@ -4242,10 +4243,11 @@ class SnapshotProbeTests(unittest.TestCase):
         lines = list(self.lua.globals().logs.values())
         self.assertTrue(any('PERIODIC_SAVE_NEXT tick=300 hold_ms=900 interval=1080 next=1380' in l for l in lines))
         self.assertTrue(any('INPUT_SECTION ARMED section=save owner=periodic_save' in l for l in lines))
-        # A joiner's package carries the state ('periodic_save' provider): the next allowed tick and the newest save's reports.
-        self.assertEqual(self.lua.eval('providers.periodic_save.save()'), '1380|300|1:200,2:900')   # the save of 1500's reports not applied here
-        self.lua.execute("providers.periodic_save.restore('2400|1500|1:7000')")
-        self.assertEqual(self.lua.eval('providers.periodic_save.save()'), '2400|1500|1:7000')
+        # A joiner's package carries the state ('periodic_save' provider): the next allowed tick, the newest save's reports,
+        # the interval of now, a retry's tick and count, the last multiple used.
+        self.assertEqual(self.lua.eval('providers.periodic_save.save()'), '1380|300|1:200,2:900|300|-|0|1500')   # the save of 1500's reports not applied here
+        self.lua.execute("providers.periodic_save.restore('2400|1500|1:7000|600|1830|2|1200')")
+        self.assertEqual(self.lua.eval('providers.periodic_save.save()'), '2400|1500|1:7000|600|1830|2|1200')
 
     def test_periodic_save_passes_the_deflate_level(self):
         """native_gate_save_level (a session default, 1): gate.save_arm's fifth argument, X4's deflate level for that save;
@@ -5872,6 +5874,22 @@ class SnapshotProbeTests(unittest.TestCase):
         self.lua.execute('state.issued=3;coroutine.wrap(update)()')
         self.assertEqual((self.lua.globals().requested,self.lua.globals().reports),(2,3))
 
+    def test_step_driver_offers_the_step_from_x4s_main_lua_state(self):
+        """X4's LuaJIT has Lua 5.2's coroutine.running: the main thread and true, not nil."""
+        for running, asked in (('return "main thread",true', 2), ('return "a coroutine",false', 0), ('return nil', 2)):
+            self.setUp()
+            self.lua.execute("""
+              X4LAN_CONFIG.native_gate_step_driver='drive'
+              requested=0
+              package.loadlib('gate')().step_driver=function()
+                if state.issued>0 then requested=requested+1 end
+                return 0
+              end
+              coroutine.running=function() %s end
+            """ % running)
+            self.run_admitted([1, 2])
+            self.assertEqual((self.lua.globals().requested, self.lua.globals().reports), (asked, 2), running)
+
     def test_ui_cap_requires_the_driver_and_a_bounded_integer_rate(self):
         for config in ('native_gate_ui_cap=30', "native_gate_step_driver='bad'",
                        *("native_gate_step_driver='drive';X4LAN_CONFIG.native_gate_ui_cap="+v
@@ -5937,11 +5955,45 @@ class SnapshotProbeTests(unittest.TestCase):
                 self.lua.execute(SOURCE)
                 self.assertEqual(self.lua.globals().sequence, expected)
                 self.assertEqual(self.lua.globals().X4LAN_AGAIN_COPY, 2)
-                self.assertTrue(self.lua.eval('X4LAN_AGAIN_ARM_AT()==math.huge'))
+                # no second in the file: X4 at its start menu waits; the loaded game's interface goes on (its second is over,
+                # the launcher took the file away once the game played)
+                self.assertTrue(self.lua.eval('X4LAN_AGAIN_ARM_AT()==' + ('math.huge' if menu else '0')))
                 self.assertTrue(self.lua.globals().arm_path.endswith('/x4lan-arm-again.txt'))
                 self.assertEqual(self.lua.globals().arm_limit, 4000000000)
                 self.lua.globals().offered_second = 1234
                 self.assertEqual(self.lua.eval('X4LAN_AGAIN_ARM_AT()'), 1234)
+
+    def test_the_ended_rounds_interface_at_the_start_menu_loads_itself_again_and_starts_nothing(self):
+        """24 Dec, two players' reports: the player left the game by X4's own exit and pressed Restart at the start menu.
+        That interface has the ended round's settings: it took the next round's second and the gate refused its start.
+        Now the launcher's menu word makes it load X4's interface again, once, and it takes no second any more."""
+        self.lua.execute('''
+          X4LAN_CONFIG.native_gate_again=1
+          require('ffi').C.GetGameStartName=function() return 'startmenu' end
+          local next_gate=package.loadlib('gate')()
+          local finished={spent=function() return 1 end,unhook=function() return 0 end}
+          words={};reloads=0
+          ScheduleReloadUI=function() reloads=reloads+1 end
+          next_gate.spent=function() return 0 end
+          next_gate.arm_early=function(path,limit) return words[path:match('[^/]+$')] end
+          next_gate.image_take=function() return 1 end
+          next_gate.image_status=function() return 'image=taken' end
+          package.loadlib=function(path) return function() return path:find('_2.dll',1,true) and next_gate or finished end end
+        ''')
+        self.lua.execute(SOURCE)
+        ask = "X4LAN_AGAIN_ARM_AT()"
+        self.lua.execute("words['x4lan-menu-now.txt']=1700000000")
+        self.assertTrue(self.lua.eval(ask + '==math.huge'))
+        self.assertEqual(self.lua.globals().reloads, 0)   # no lobby session's interface (a test rig): the word is not for it
+        self.lua.execute("X4LAN_LOBBY_AFTER_LOAD=true;words={['x4lan-arm-again.txt']=1234}")
+        self.assertEqual(self.lua.eval(ask), 1234)        # its own round's second still counts
+        self.lua.execute("words={['x4lan-menu-now.txt']=1700000000,['x4lan-arm-again.txt']=1234}")
+        for _ in range(3):
+            self.assertTrue(self.lua.eval(ask + '==math.huge'))
+        self.assertEqual(self.lua.globals().reloads, 1)
+        self.lua.execute("words={['x4lan-arm-again.txt']=1234}")   # the word is gone, the next round's second is there
+        self.assertTrue(self.lua.eval(ask + '==math.huge'))
+        self.assertEqual(self.lua.globals().reloads, 1)
 
     def test_ui_reload_reports_first_admitted_frame_and_loads_only_once(self):
         self.lua.execute(SOURCE)
@@ -6577,6 +6629,68 @@ class StatusStrideTests(unittest.TestCase):
         self.assertIn('first=900 last=1500 ticks=8',kept)
         self.assertLess(lines.index(kept),next(i for i,line in enumerate(lines) if 'ERROR' in line))
 
+    CUTS="gate.path_parallel_status=function(kind) if kind=='rows' then asked=(asked or 0)+1;return cut end return 'row' end;cut=1;"
+
+    @staticmethod
+    def distance(name):
+        """ticklog.later_add's: how many ticks behind its status tick a row is made."""
+        places=[d for d in range(2,60,2) if d not in (30,40)]
+        value=5381
+        for byte in name.encode(): value=(value*33+byte)%65521
+        return places[value%len(places)]
+
+    def test_the_status_rows_one_after_another(self):
+        stride='X4LAN_CONFIG.native_gate_status_stride=60;'
+        full=self.run_ticks(620,stride)
+        state=[list(self.lua.globals()[name].values()) for name in ('hashes','digests')]
+        calls=self.lua.globals().status_calls
+        self.setUp()
+        lines=self.run_ticks(620,stride+self.CUTS)
+        self.assertEqual([list(self.lua.globals()[name].values()) for name in ('hashes','digests')],state)  # only the log differs
+        self.assertEqual(self.lua.globals().asked,9)                           # 120 180 ... 600: no other tick asks
+        first,due=list(range(1,61)),list(range(120,601,60))
+        names={m.group(1) for m in (re.search(r'NATIVE_GATE (\w+) tick=120 ',line) for line in full) if m}
+        later={name for name in names if self.ticks(lines,name)!=self.ticks(full,name)}
+        self.assertIn('PATH_DETERMINISM',later)
+        for name in later:                                                     # each row once a status tick, at its own distance
+            self.assertEqual(self.ticks(full,name),first+due)
+            self.assertEqual(self.ticks(lines,name),[t for t in first+[t+self.distance(name) for t in due] if t<=620])
+        self.assertEqual(self.lua.globals().status_calls,calls-(self.distance('PATH_DETERMINISM')>20))
+        self.assertEqual(self.ticks(lines,'RNG'),self.ticks(full,'RNG'))       # the ticks' other rows as ever
+        self.assertTrue(all('frames=%d'%t in line for line in lines for t in self.ticks([line],'PATH_DETERMINISM')))   # made then, not kept
+        # a desync: what still waits comes at once, then every status tick has its rows itself for 1,800 ticks
+        self.lua.execute("for tick=621,661 do state.issued=tick;update() end;X4LAN_STATUS_ROWS('desync');for tick=662,840 do state.issued=tick;update() end")
+        self.assertEqual(self.ticks(self.lines(),'PATH_DETERMINISM')[-4:],[661,720,780,840])
+        self.assertFalse(any('ERROR' in line for line in self.lines()))
+        self.setUp()   # the comparison's off half
+        self.assertEqual(self.ticks(self.run_ticks(620,stride+self.CUTS+'cut=0;'),'PATH_DETERMINISM'),first+due)
+        self.setUp()   # another stride than 60: as ever
+        self.assertEqual(self.ticks(self.run_ticks(130,'X4LAN_CONFIG.native_gate_status_stride=50;'+self.CUTS),'PATH_DETERMINISM'),list(range(1,51))+[100])
+
+    def test_the_status_rows_one_after_another_when_most_are_kept(self):
+        """'hosted': a row made later goes to the kept statuses of its status tick; a getter that fails is a line, a stop asks none."""
+        self.run_ticks(300,self.HOSTED+self.CUTS)
+        at=self.distance('PATH_DETERMINISM')
+        self.assertEqual(self.ticks(self.lines(),'PATH_DETERMINISM'),list(range(1,61))+[240+at][:240+at<=300])
+        self.lua.execute("X4LAN_STATUS_ROWS('desync')")
+        kept=self.lines()
+        self.assertTrue(any('STATUS_ROWS why=desync first=120 last=300' in line for line in kept))
+        self.assertEqual(self.ticks(kept,'PATH_DETERMINISM')[-3:],[120+at,180+at,300])
+        self.setUp();self.run_ticks(110,'X4LAN_CONFIG.native_gate_status_stride=60;'+self.CUTS)
+        self.lua.execute("package.loadlib('gate')().path_determinism_status=function() error('gone') end")
+        self.lua.execute('for tick=111,179 do state.issued=tick;update() end')
+        self.assertTrue(any(re.search(r'PATH_DETERMINISM tick=%d ERROR .*gone'%(120+at),line) for line in self.lines()))
+        self.assertEqual(self.lua.globals().state.active,1)
+        self.setUp();self.run_ticks(121,'X4LAN_CONFIG.native_gate_status_stride=60;'+self.CUTS)
+        self.assertEqual(self.ticks(self.stop(),'PATH_DETERMINISM'),list(range(1,61)))
+        self.assertTrue(any('PATH_DETERMINISM_STOP' in line for line in self.lines()))
+
+    def test_the_rows_places_are_spread(self):
+        names=set(re.findall(r"ticklog\.status\('([A-Z0-9_]+)'",SOURCE))
+        self.assertGreater(len(names),150)
+        places=[self.distance(name) for name in names]
+        self.assertLessEqual(max(places.count(p) for p in places),len(names)//10)   # no tick has a tenth of them
+
     def test_the_log_key_is_checked_and_full_is_todays_log(self):
         lines=self.run_ticks(130,"X4LAN_CONFIG.native_gate_status_stride=60;X4LAN_CONFIG.native_gate_log_rows='full'")
         self.lua.execute("X4LAN_STATUS_ROWS('desync')")
@@ -6809,7 +6923,7 @@ class StatusStrideTests(unittest.TestCase):
         self.assertIn("ticklog.phase=ticklog.phased and math.floor(ticklog.stride/3) or 0",text)
         self.assertIn("ticklog.slow=ticklog.phased and ticklog.stride<300 and (ticklog.phase+math.floor(ticklog.stride/2))%300 or 0",text)
         # the 300-tick tables go out at once: their tick emits no held lines
-        self.assertIn("local current={tick=tick,status=status,write=status or (world~=nil and tick%world==0)}",text)
+        self.assertIn("later=status and not asked and ticklog.rows_later(tick),write=status or (world~=nil and tick%world==0)}",text)
         self.assertIn("if every then ticklog.write(marker) else ticklog.slow_log(marker) end",text)
 
     def test_status_phase_is_a_boolean(self):
@@ -6828,7 +6942,9 @@ class StatusStrideTests(unittest.TestCase):
         self.assertEqual(list(fields),['ticks']+[f'{name}_us' for name in ('drains','inputs','pilot','modules','sample','capture',
                          'digest','log','actor','health','orders','fleet','bodies',
                          'world_scan','world_output','record','callers','m_view','m_region','m_ids','m_trace','m_watch','m_map','m_contact','m_body',
-                         'm_players','m_render','m_speech','m_saves','m_rng','total')]+['max_total_us','alloc_bytes']+
+                         'm_players','m_render','m_speech','m_period','m_grav','m_stat','m_saves','m_rng','p_rows','p_mpp','p_plots','p_death','p_tele','p_apply','p_kits','p_capture','p_native','p_predict','p_solver',
+                         'p_sinp','p_sconv','p_status','p_inputs','p_stock','u_apply','u_talk','u_script','u_watch','u_guard','u_gate','u_x1','u_x2','u_x3','u_x4','u_miss','p_ui','p_ships','p_fire','c_rid','c_satt','c_motion','c_nav',
+                         'c_world','c_rest','d_hash','d_parts','d_propose','d_report','total')]+['max_total_us','alloc_bytes']+
                          ['alloc_'+name for name in ('drains','inputs','pilot','modules','sample','capture','digest','log')])
         self.assertEqual(fields['ticks'],'60')
         self.assertTrue(all(value.isdigit() for value in fields.values()))
@@ -6955,6 +7071,224 @@ class NativeDigestTests(unittest.TestCase):
         lines=list(self.lua.globals().logs.values())
         self.assertTrue(any('native SHA-256 differs from X4LAN_SHA256' in line for line in lines))
         self.assertEqual(self.lua.globals().boots,0);self.assertEqual(self.lua.globals().reports,0)
+
+class SplitAttentionIssue34Tests(unittest.TestCase):
+    """Issue #34 & #28: X4MP_SPLIT_ATTENTION=2 must keep nav deterministic, never mask same-sector
+    desyncs, keep UI_REF_SPLIT=in_sync while unsplit, and surface mission/UI refusals when split."""
+    setUp = SnapshotProbeTests.setUp
+
+    def test_nav_octree_stays_agreed_and_nav_mesh_keeps_async_model_under_satt_2(self):
+        self.arm_navigation()
+        oct_armed = dict(self.lua.globals().oct_armed.items())
+        mesh_armed = dict(self.lua.globals().mesh_armed.items())
+        # Agreed, not a fixed delay: 30 steps stood still at every start, with 3600 nobody landed in the first minute.
+        self.assertEqual(oct_armed, {'mode': 'agreed', 'delay': 0, 'snap': 1})
+        self.assertEqual(mesh_armed['mode'], 'async')
+        self.assertEqual(mesh_armed['pose'], 'sim')
+        self.assertEqual(mesh_armed['release'], 'model')
+        self.lua.execute('save_at(2, 500, 1)')
+        self.assertEqual(self.lua.globals().mesh_win, 500)
+        logs = list(self.lua.globals().logs.values())
+        self.assertTrue(any('SPLIT_ATTENTION_NAV_LOCAL what=octree from=agreed to=agreed until the players part' in l for l in logs))
+        self.assertTrue(any('INPUT_SECTION ARMED section=octree' in l for l in logs))
+        self.assertTrue(any('SPLIT_ATTENTION_NAV_LOCAL what=navmesh from=async/agreed to=async/model' in l for l in logs))
+
+    def test_a_nav_octree_delay_set_by_hand_still_counts_under_satt_2(self):
+        self.arm_navigation('X4LAN_CONFIG.native_gate_nav_octree_delay=300')
+        self.assertEqual(dict(self.lua.globals().oct_armed.items()), {'mode': 'deadline', 'delay': 300, 'snap': 1})
+        self.assertFalse(any('INPUT_SECTION ARMED section=octree' in l for l in self.lua.globals().logs.values()))
+
+    def arm_navigation(self, more=''):
+        self.lua.execute(MUX)
+        self.lua.execute('''
+          X4LAN_CONFIG.native_gate_clients=2
+          X4LAN_CONFIG.native_gate_nav_octree='agreed'
+          X4LAN_CONFIG.native_gate_nav_octree_snapshot=true
+          X4LAN_CONFIG.native_gate_nav_mesh='async'
+          X4LAN_CONFIG.native_gate_nav_mesh_pose='sim'
+          X4LAN_CONFIG.native_gate_nav_mesh_release='agreed'
+          X4LAN_CONFIG.native_gate_join=true
+          local gate=package.loadlib('gate')()
+          gate.wire=function() return 1 end
+          gate.propose=function() return 1 end
+          state.wire_version=3;state.clients=2;state.inputs={'',''}
+          gate.split_attention_state=function() return 2,0,1 end
+          gate.nav_octree=function(mode,delay,snap) oct_armed={mode=mode,delay=delay,snap=snap};return 1 end
+          gate.nav_octree_status=function() return 'mode='..tostring(oct_armed and oct_armed.mode) end
+          gate.nav_octree_row=function() return nil end
+          gate.nav_octree_report=function() return nil end
+          gate.nav_octree_agree=function(tick) return 'OCT_1|'..tick end
+          gate.nav_mesh=function(mode,model,pose,release) mesh_armed={mode=mode,model=model,pose=pose,release=release};return 1 end
+          gate.nav_mesh_status=function() return 'mode='..tostring(mesh_armed and mesh_armed.mode) end
+          gate.nav_mesh_row=function() return nil end
+          gate.nav_mesh_frame=function() return 'NMESH_A1:ok' end
+          gate.nav_mesh_window=function(t) mesh_win=t;return 1 end
+          gate.join_arm=true;gate.join_result=true;gate.join_load=true;gate.join_handover=true;gate.join_lua=true
+          X4LAN_JOIN_CORE={provide=function() end,client=function(j)
+            save_at=j.save_at
+            return {sample=function() return '' end,apply=function() end}
+          end}
+          state.boot_phase=3;state.issued=1;is_menu=false
+        '''+more)
+        self.lua.execute(SOURCE)
+        self.lua.execute('update()')
+
+    def test_same_sector_satt_2_uses_full_lockstep_digest_and_in_sync_ui_ref_split(self):
+        self.lua.execute('''
+          X4LAN_CONFIG.native_gate_runtime_ids_barrier=true
+          X4LAN_CONFIG.native_gate_world_hash_stride=1
+          X4LAN_CONFIG.native_gate_nav_mesh='async'
+          X4LAN_CONFIG.native_gate_nav_mesh_pose='sim'
+          X4LAN_CONFIG.native_gate_nav_mesh_release='agreed'
+          X4LAN_CONFIG.native_gate_motion_digest=true
+          local gate=package.loadlib('gate')()
+          satt_split=0;satt_bubbles=1;rid_word='0000000000010000';split_calls={}
+          gate.split_attention_state=function() return 2,satt_split,satt_bubbles end
+          gate.runtime_ids_word=function() return rid_word end
+          gate.motion_digest=function(t) return 'MOTION_1:'..t end
+          gate.motion_digest_status=function() return 'ok' end
+          gate.nav_mesh=function() return 1 end
+          gate.nav_mesh_status=function() return 'mode=async free_builds=0' end
+          gate.nav_mesh_row=function() return nil end
+          gate.nav_mesh_frame=function() return 'NMESH_A1:same' end
+          gate.nav_mesh_window=function() return 1 end
+          gate.world_capture=function(t) return 'tick='..t..' state=WORLD_IMPORTED_1:'..t end
+          gate.world_banks=function() return 'ok' end
+          gate.world_page=function() return 0 end
+          gate.world_detail=function() return 0 end
+          gate.ui_replay_split=function(st) if st then split_calls[#split_calls+1]=st end return 'apart=0 sections=0 refs=0 last=0:0:-' end
+          hashed={}
+          X4LAN_SHA256.digest=function(d) hashed[#hashed+1]=d;return string.format('%064x',#d) end
+          state.boot_phase=3;state.issued=1;is_menu=false
+        ''')
+        self.lua.execute(SOURCE)
+        self.lua.execute('update()')
+        logs = list(self.lua.globals().logs.values())
+        hashed = list(self.lua.globals().hashed.values())
+        # Same sector (ssplit=0): full lockstep digest active, NOT SPLIT_ATTENTION_1, UI_REF_SPLIT=in_sync!
+        self.assertFalse(any('SPLIT_ATTENTION_DIGEST_ACTIVE' in l for l in logs))
+        self.assertTrue(any('UI_REF_SPLIT state=in_sync satt=2' in l for l in logs))
+        self.assertFalse(any('UI_REF_SPLIT state=apart' in l for l in logs))
+        self.assertIn('RUNTIME_IDS_1|0000000000010000', hashed[-1])
+        self.assertIn('MOTION_1:1', hashed[-1])
+        self.assertIn('NMESH_A1:same', hashed[-1])
+        self.assertIn('WORLD_IMPORTED_1:1', hashed[-1])
+        self.assertNotIn('SPLIT_ATTENTION_1', hashed[-1])
+        # Genuine cross-sector split (ssplit=1): activates SPLIT_ATTENTION_1 and transitions UI_REF_SPLIT to apart.
+        self.lua.execute('satt_split=1;satt_bubbles=2;state.issued=2;update()')
+        logs = list(self.lua.globals().logs.values())
+        hashed = list(self.lua.globals().hashed.values())
+        self.assertTrue(any('SPLIT_ATTENTION_DIGEST_ACTIVE tick=2 split=1 bubbles=2' in l for l in logs))
+        self.assertTrue(any('UI_REF_SPLIT state=apart satt=2' in l for l in logs))
+        self.assertTrue(hashed[-1].startswith('SPLIT_ATTENTION_1|'))
+
+    def test_split_digest_holds_the_calls_every_pc_was_given_not_what_x4_answered(self):
+        """A menu call on a thing one PC alone has (an offer, a person, a crate) is done there and 'gone' on the others: that
+        parted the check for one step and ended a session (24 Dec, step 1,698: an offer accepted). Which calls came is
+        the same on every PC and stays in."""
+        self.lua.execute(SnapshotProbeTests.PILOT_PREREQUISITES + '''
+          X4LAN_CONFIG.native_gate_pilot_source='script'
+          X4LAN_CONFIG.native_gate_pilot_window={30,600}
+          local gate=package.loadlib('gate')()
+          gate.pilot_inputs=function() return 1 end
+          gate.split_attention_state=function() return 2,1,2 end
+          ui_res='aaaa1111';mis_offers=5;money=1000000;soft_tgt='1001';ui_calls='1:deadbeef'
+          gate.pilot_inputs_frame=function()
+            return 'PILOT_1|PUIREP_1:'..state.issued..':'..ui_calls..':'..ui_res..'|0/'..soft_tgt..'|UIMIS_1:o'..mis_offers..'/c1.0|UITRADE_1:'..money
+          end
+          gate.pilot_inputs_status=function() return 'ok' end
+          hashed={}
+          X4LAN_SHA256.digest=function(d) hashed[#hashed+1]=d;return string.format('%064x',#d) end
+          state.boot_phase=3;state.issued=1;is_menu=false
+        ''')
+        self.lua.execute(SOURCE)
+        self.lua.execute('update()')
+        # Per-bubble soft target after '|' in PUIREP_1 is excluded from the split digest (no false positive).
+        self.lua.execute('soft_tgt="9999";state.issued=2;update()')
+        h_tgt = list(self.lua.globals().hashed.values())[-1]
+        self.assertNotIn('9999', h_tgt)
+        self.assertIn('PUIREP_1:2:1:deadbeef;', h_tgt)
+        self.assertIn(';UITRADE_1:;', h_tgt)
+        # Applied here, 'gone' there: the results differ, the check does not.
+        self.lua.execute('state.issued=3;update()')
+        applied = list(self.lua.globals().hashed.values())[-1]
+        self.lua.execute('ui_res="bbbb2222";mis_offers=4;state.issued=4;update()')
+        gone = list(self.lua.globals().hashed.values())[-1]
+        self.assertIn('PUIREP_1:4:1:deadbeef;', gone)
+        self.assertEqual(applied.replace('PUIREP_1:3:', 'PUIREP_1:4:'), gone)
+        # Another call on one PC than on the other still parts it.
+        self.lua.execute('ui_calls="1:0badcafe";state.issued=5;update()')
+        self.assertIn('PUIREP_1:5:1:0badcafe;', list(self.lua.globals().hashed.values())[-1])
+
+    def test_split_digest_lets_a_reward_be_paid_on_one_pc_first(self):
+        """Sector loading on, players apart: 30,000 credits for a defended station stood on one PC only (24 Dec, step 16,918)
+        and ended the session. The balances are not compared then; the players' ships' trade settings behind them are."""
+        self.lua.execute(SnapshotProbeTests.PILOT_PREREQUISITES + '''
+          X4LAN_CONFIG.native_gate_pilot_source='script'
+          X4LAN_CONFIG.native_gate_pilot_window={30,600}
+          local gate=package.loadlib('gate')()
+          split=1
+          gate.pilot_inputs=function() return 1 end
+          gate.split_attention_state=function() return 2,split,2 end
+          trade='2656824500,436851900;0;0'
+          gate.pilot_inputs_frame=function()
+            return 'PILOT_1|PUIREP_1:1:1:deadbeef:aaaa1111|0/1001|UIMIS_1:o9/c1.0|UITRADE_1:'..trade..'|UIFAC_1:b1.1'
+          end
+          gate.pilot_inputs_status=function() return 'ok' end
+          hashed={}
+          X4LAN_SHA256.digest=function(d) hashed[#hashed+1]=d;return string.format('%064x',#d) end
+          state.boot_phase=3;state.issued=1;is_menu=false
+        ''')
+        self.lua.execute(SOURCE)
+        texts = []
+        for step, trade in enumerate(('2656824500,436851900;0;0', '2659824500,436851900;0;0', '-5,n;0;0',
+                                      '2656824500,436851900;0;1'), 1):
+            self.lua.execute(f'trade="{trade}";state.issued={step};update()')
+            texts.append(list(self.lua.globals().hashed.values())[-1])
+        self.assertTrue(all(text.startswith('SPLIT_ATTENTION_1|') for text in texts))
+        self.assertEqual(texts[0], texts[1])
+        self.assertEqual(texts[0], texts[2])
+        self.assertIn('UITRADE_1:;0;0', texts[0])
+        self.assertNotEqual(texts[0], texts[3])
+
+    def test_split_digest_lets_somebody_speak_to_one_player_only(self):
+        """Sector loading on, players apart: the offers and X4's one conversation are what each
+        PC's own player has around it. Somebody spoke to player 1 for 76 steps (24 Dec, step 14,836: state 3 on PC 1, 1 on
+        PC 2) and the session ended. Together, before the first split, a conversation on one PC still parts the check."""
+        self.lua.execute(SnapshotProbeTests.PILOT_PREREQUISITES + '''
+          X4LAN_CONFIG.native_gate_pilot_source='script'
+          X4LAN_CONFIG.native_gate_pilot_window={30,600}
+          local gate=package.loadlib('gate')()
+          gate.pilot_inputs=function() return 1 end
+          split=0
+          gate.split_attention_state=function() return 2,split,2 end
+          mis_receipt='UIMIS_1:o99/c1.0'
+          gate.pilot_inputs_frame=function()
+            return 'PILOT_1|PUIREP_1:1:1:deadbeef:aaaa1111|0/1001|'..mis_receipt..'|UITRADE_1:1000000'
+          end
+          gate.pilot_inputs_status=function() return 'ok' end
+          hashed={};digests={}
+          X4LAN_SHA256.digest=function(d)
+            hashed[#hashed+1]=d
+            local h=0
+            for i=1,#d do h=(h*131+d:byte(i))%4294967296 end
+            local out=string.format('%064x',h)
+            digests[#digests+1]=out
+            return out
+          end
+          state.boot_phase=3;state.issued=1;is_menu=false
+        ''')
+        self.lua.execute(SOURCE)
+        self.lua.execute('mis_receipt="UIMIS_1:o99/c3.1";state.issued=1;update()')
+        self.assertIn('UIMIS_1:o99/c3.1', list(self.lua.globals().hashed.values())[-1])
+        self.lua.execute('split=1')
+        for step, own in enumerate(('o99/c1.0', 'o92/c1.0', 'o99/c3.1', 'o99/c4.1'), 2):
+            self.lua.execute(f'mis_receipt="UIMIS_1:{own}";state.issued={step};update()')
+        hashed = list(self.lua.globals().hashed.values())[-4:]
+        self.assertTrue(all(text.startswith('SPLIT_ATTENTION_1|') for text in hashed))
+        self.assertEqual(hashed, hashed[:1] * 4)
+        self.assertEqual(len(set(list(self.lua.globals().digests.values())[-4:])), 1)
+
 
 class TraceRowsTests(unittest.TestCase):
     def test_trace_rows_are_written_at_once_not_held_by_the_status_stride(self):

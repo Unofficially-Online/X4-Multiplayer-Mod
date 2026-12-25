@@ -6,8 +6,8 @@
 
 /* While the module is Rust these names are its constants (c_api.rs #[c_define], defined by the generated shell). */
 #ifndef X4MP_RUST_NAV_OCTREE
-/* Table sizes, the join's timeout, the 'deadline' delay's default and cap. */
-#define NOCT_JOIN_MS 10000u
+/* Table sizes, the join's timeout (180 s: large megastation tick-0 drains exceed 10 s; stays under relay 200 s load drop), the 'deadline' delay's default and cap. */
+#define NOCT_JOIN_MS 180000u
 #define NOCT_STOP_REASON 137u /* 136 is the engine refresh module's */
 #define NOCT_RING 8192u
 #define NOCT_STUB_SIZE 0x1000u
@@ -30,6 +30,8 @@
 #define NOCT_LOOK_RING 16384u
 #define NOCT_JOIN_WAITS 1024u
 #define NOCT_JOIN_MARKS 4096u
+#define NOCT_READY 1024u /* keys finished between two joins with the players apart */
+#define NOCT_HEAD_APART (1ull << 63) /* the join's head, in the agreed count: the saver's players were apart */
 /* native_gate_nav_octree's modes. */
 enum {
     NOCT_OFF,
@@ -197,6 +199,7 @@ static unsigned noct_hidden_count, noct_record_count, noct_live;
  * ('deadline'). */
 static uint64_t noct_gen, noct_serial, noct_inval_count, noct_visible_tick, noct_next_due = NOCT_NEVER;
 /* Counters (drain_us: the first join's drain). */
+static uint64_t noct_view_asks; /* asks of this PC's own display, which reads only */
 static uint64_t noct_requested, noct_published, noct_hides, noct_rerequests, noct_invalidations, noct_stale,
         noct_unrecorded, noct_inline, noct_inline_us, noct_max_inline_us, noct_postponed, noct_max_records,
         noct_max_hidden, noct_drain_us;
@@ -211,7 +214,15 @@ static uint64_t noct_next_index, noct_shown_index, noct_local_w, noct_agreed_tot
         noct_unheard;
 static unsigned noct_silent; /* the last admission's slots without a report of their own (bit k-1: slot k) */
 static uint32_t noct_held_flag;
+/* Under noct_lock: the requested key the builder thread is building, 0 once its object is invalidated. */
+static uint64_t noct_building;
 static int noct_enumerated;
+/* Under noct_lock. The players have been in different sectors (sector loading): each PC shows its octrees when
+ * they are finished, by itself, until the session ends. ready: the keys finished since the last join; a count
+ * above NOCT_READY looks through all records. */
+static int noct_apart;
+static uint64_t noct_ready[NOCT_READY];
+static unsigned noct_ready_count;
 static noct_slot_report noct_slot_reports[GATE_CLIENTS_MAX];
 /* The frame's rows (under the lock), the ring (interlocked index), the sites' and results' names. */
 static noct_look noct_look_frame[NOCT_LOOK_FRAME], noct_look_ring[NOCT_LOOK_RING];
@@ -229,6 +240,7 @@ static uint64_t noct_snap_fresh[NOCT_FRESH];
 static unsigned noct_snap_fresh_count;
 static __attribute__((aligned(16))) unsigned char noct_scratch_builder[NOCT_BUILDER_SIZE];
 static volatile LONG noct_builder_view = -1;
+static volatile LONG noct_collector; /* the thread inside our collection: its questions get the live answers */
 static LONG noct_main_view = -1;
 static uint64_t noct_snap_captured, noct_snap_gone, noct_snap_used, noct_snap_live, noct_snap_waits,
         noct_snap_max_parts, noct_snap_us, noct_snap_max_us, noct_snap_dropped;

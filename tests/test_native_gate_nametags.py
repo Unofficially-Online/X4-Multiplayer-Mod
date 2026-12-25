@@ -1,0 +1,631 @@
+"""Floating Minecraft-style player nametags (tools/dev/native_gate_nametags_core.lua & native_gate_nametags.lua).
+
+Tests:
+- 3D Anark-to-screen coordinate projection (Y-axis inversion, centered origin -> top-left Helper coords)
+- Ship hull bounding-box upward offset & on-foot avatar head offset
+- Behind-camera culling (onScreen=false), cross-sector culling, and distance limits (80 km space, 250 m cross-container foot)
+- Distance formatting (m, km, omitted < 50 m when standing nearby on foot)
+- Overlap de-cluttering when two peers stand/fly near each other on screen
+- HUD & menu visibility: hides on start menu, cutscene, HUD-hide (IsHUDActive=false / onHUDRenderStateChanged),
+  non-map fullscreen menus (Encyclopedia, Player Info, Station Build, Options); switches cleanly to Map mode in MapMenu
+- MapMenu support: presentation-only MapMenu.getContainerNameAndColors badges for remote ships AND stations with
+  walking players (never mutating simulation names), plus 3D holomap projection pins, hover pin, and fallback top-bar pills
+- Split Companies (factions) vs Co-op (cyan/green) color palettes
+- Opt-out config flag (native_gate_nametags=false), default ON, table config, and live /nametags chat toggle
+- View.maxFrames yielding, transparent click-through frame (no frame background), headless Linux graceful no-op
+- LuaJIT compilation, UI_FILES bundling, and native_gate_lobby.lua <= 200 top-level locals budget
+"""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+from lupa.luajit21 import LuaRuntime
+
+ROOT = Path(__file__).resolve().parents[1]
+DEV = ROOT / 'tools/dev'
+sys.path.insert(0, str(DEV))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import native_gate_defaults as defaults  # noqa: E402
+import test_native_gate_chat as chat_tests  # noqa: E402
+
+CORE_LUA = (DEV / 'native_gate_nametags_core.lua').read_text(encoding='utf-8')
+MOD_LUA = (DEV / 'native_gate_nametags.lua').read_text(encoding='utf-8')
+
+
+class FakeNametagsEnv:
+    """Minimal LuaJIT X4 UI/FFI/Helper/View/MapMenu test harness for X4LAN_NAMETAGS."""
+
+    def __init__(self, headless=False, with_map_menu=True):
+        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        self.g = self.lua.globals()
+        self.lua.execute(r"""
+            logs = {}
+            events = {}
+            clock = 10.0
+            DebugError = function(s) logs[#logs + 1] = tostring(s) end
+            GetCurRealTime = function() return clock end
+            getElapsedTime = function() return clock end
+            RegisterEvent = function(name, fn) events[name] = fn end
+            ConvertIDTo64Bit = function(id) return tonumber(id) or 0 end
+            ConvertStringTo64Bit = function(s) return tonumber(s) or 0 end
+            ConvertStringToLuaID = function(s) return tostring(s) end
+
+            -- Mock world state
+            state = {
+                startmenu = false,
+                cutscene = false,
+                hud_active = true,
+                fs_any = false,
+                fs_map = false,
+                local_ship = 1001,
+                local_container = 1001,
+                local_player = 9001,
+                picked_map = 0,
+                mouse_x = 0,
+                mouse_y = 0,
+                operational = {},
+                sectors = {},
+                stations = {},
+                ships = {},
+                classes = {},
+                sizes = {},
+                distances = {},
+                screen = {},
+                names = {},
+            }
+            GetLocalMousePosition = function() return state.mouse_x, state.mouse_y end
+            GetComponentData = function(id, prop)
+                if prop == 'name' then return state.names[tostring(id)] end
+                return nil
+            end
+
+            -- Mock FFI C surface
+            mock_C = {
+                IsStartmenu = function() return state.startmenu end,
+                IsFullscreenCutsceneActive = function() return state.cutscene end,
+                IsHUDActive = function() return state.hud_active end,
+                IsFullscreenMenuDisplayed = function(any, name)
+                    if any then return state.fs_any end
+                    if name == 'MapMenu' then return state.fs_map end
+                    return false
+                end,
+                GetPlayerOccupiedShipID = function() return state.local_ship or 0 end,
+                GetPlayerContainerID = function() return state.local_container or 0 end,
+                GetPlayerID = function() return state.local_player or 0 end,
+                IsComponentOperational = function(id)
+                    local v = state.operational[tostring(id)]
+                    if v == nil then return true end
+                    return v
+                end,
+                GetContextByClass = function(id, cls, inc)
+                    local k = tostring(id)
+                    if cls == 'sector' then return state.sectors[k] or 0 end
+                    if cls == 'station' then return state.stations[k] or 0 end
+                    if cls == 'ship' then return state.ships[k] or 0 end
+                    return 0
+                end,
+                IsComponentClass = function(id, cls)
+                    return state.classes[tostring(id)] == cls
+                end,
+                GetComponentCollidableSize = function(id)
+                    return state.sizes[tostring(id)] or 24.0
+                end,
+                GetDistanceBetween = function(a, b)
+                    local key = tostring(a) .. ':' .. tostring(b)
+                    return state.distances[key] or state.distances[tostring(b)] or 500.0
+                end,
+                GetComponentScreenPosition = function(id, on_sz, off_sz)
+                    local sp = state.screen[tostring(id)]
+                    if sp then return sp end
+                    return {x = 0, y = 0, onScreen = false}
+                end,
+                GetTextWidth = function(text, font, sz)
+                    return #tostring(text) * (tonumber(sz) or 10) * 0.6
+                end,
+                GetPickedMapComponent = function(holo)
+                    return state.picked_map or 0
+                end,
+            }
+            cdef_calls = 0
+            mock_ffi = {
+                cdef = function() cdef_calls = cdef_calls + 1 end,
+                new = function(t, v) return tonumber(v) or 0 end,
+                C = mock_C,
+            }
+            require = function(name)
+                if name == 'ffi' then return mock_ffi end
+                error('unexpected require ' .. tostring(name))
+            end
+
+            -- Mock chat names
+            chat_names = { [1] = 'HostPilot', [2] = 'Nightowl', [3] = 'Mara', [4] = 'Vex' }
+            X4LAN_CHAT = {
+                section = {
+                    name_of = function(slot) return chat_names[slot] end
+                }
+            }
+
+            -- Mock gate
+            gate_state = { ships = {}, entities = {}, foot_places = {}, holomap_project = nil }
+            gate = {
+                pilot_ship = function(k) return gate_state.ships[k] end,
+                ui_inventory_player = function(k) return gate_state.entities[k] end,
+                pilot_foot_place = function(k, container)
+                    local p = gate_state.foot_places[k]
+                    if p and (p.container == nil or p.container == container) then
+                        return p.x, p.y, p.z, 0, 1
+                    end
+                    return nil
+                end,
+            }
+        """)
+
+        if not headless:
+            self.lua.execute(r"""
+                frames_built = {}
+                frames_cleared = 0
+                View = {
+                    currentFrames = 0,
+                    maxFrames = 5,
+                    menus = {},
+                    registerMenu = function(id, kind, cb, clear, descs, name, props)
+                        local n = 0
+                        for _ in pairs(descs or {}) do n = n + 1 end
+                        local replaced = 0
+                        for i, v in ipairs(View.menus) do
+                            if v.id == id then
+                                replaced = v.numframes or 0
+                                View.menus[i] = {id = id, name = name, numframes = n}
+                                View.currentFrames = View.currentFrames - replaced + n
+                                return
+                            end
+                        end
+                        if View.currentFrames + n > View.maxFrames then return end
+                        View.menus[#View.menus + 1] = {id = id, name = name, numframes = n}
+                        View.currentFrames = View.currentFrames + n
+                    end,
+                }
+                Helper = {
+                    viewWidth = 1920,
+                    viewHeight = 1080,
+                    uiScale = 1.0,
+                    minimizedMenu = 'KeepMe',
+                    scaleX = function(v) return v end,
+                    scaleY = function(v) return v end,
+                    scaleFont = function(font, sz) return sz end,
+                    registerMenu = function(m) m.registered = true end,
+                    clearDataForRefresh = function(m, layer) end,
+                    clearFrame = function(m, layer)
+                        frames_cleared = frames_cleared + 1
+                        for i = #View.menus, 1, -1 do
+                            if View.menus[i].id == 'Helper' .. layer then
+                                View.currentFrames = View.currentFrames - (View.menus[i].numframes or 1)
+                                table.remove(View.menus, i)
+                            end
+                        end
+                    end,
+                    createFrameHandle = function(m, props)
+                        local f = {
+                            menu = m,
+                            properties = props,
+                            background_set = false,
+                            tables = {},
+                            setBackground = function(self, ...) self.background_set = true end,
+                            addTable = function(self, cols, tprops)
+                                local tbl = {
+                                    cols = cols,
+                                    props = tprops,
+                                    rows = {},
+                                    addRow = function(s, sel, rprops)
+                                        local row = { props = rprops, cells = {} }
+                                        row[1] = {
+                                            createText = function(c, text, cprops)
+                                                row.cells[1] = {text = text, props = cprops}
+                                            end
+                                        }
+                                        s.rows[#s.rows + 1] = row
+                                        return row
+                                    end,
+                                }
+                                self.tables[#self.tables + 1] = tbl
+                                return tbl
+                            end,
+                            display = function(self)
+                                assert(Helper.minimizedMenu == nil, 'minimizedMenu must be preserved around display')
+                                frames_built[#frames_built + 1] = self
+                                View.registerMenu('Helper' .. self.properties.layer, self.properties.viewHelperType,
+                                    nil, nil, {[self.properties.layer] = true}, self.menu.name, self.properties)
+                            end,
+                        }
+                        return f
+                    end,
+                }
+            """)
+
+        if with_map_menu:
+            self.lua.execute(r"""
+                MapMenu = {
+                    name = 'MapMenu',
+                    shown = false,
+                    holomap = 0,
+                    getContainerNameAndColors = function(container)
+                        local base = state.names[tostring(container)] or ('Ship ' .. tostring(container))
+                        return base, {r = 255, g = 255, b = 255, a = 100}, {r = 0, g = 0, b = 0, a = 50}, 'Zekton', '', ''
+                    end,
+                }
+                Menus = { MapMenu }
+            """)
+        else:
+            self.lua.execute("Menus = {}")
+
+        self.lua.execute(CORE_LUA)
+        self.lua.execute(MOD_LUA)
+
+    def run(self, code):
+        return self.lua.execute(code)
+
+
+class CoreProjectionAndLayoutTests(unittest.TestCase):
+    def setUp(self):
+        self.lua = LuaRuntime(unpack_returned_tuples=True)
+        self.lua.execute(CORE_LUA)
+        self.K = self.lua.globals().X4LAN_NAMETAGS_CORE
+
+    def test_anark_to_screen_flips_y_and_centers_origin(self):
+        # Center (0, 0) -> (960, 540)
+        sx, sy = self.K.anark_to_screen(0, 0, 1920, 1080)
+        self.assertEqual((sx, sy), (960.0, 540.0))
+        # Above center (+100 Anark Y) -> smaller Helper Y (440)
+        sx, sy = self.K.anark_to_screen(120, 100, 1920, 1080)
+        self.assertEqual((sx, sy), (1080.0, 440.0))
+        # Below center (-100 Anark Y) -> larger Helper Y (640)
+        sx, sy = self.K.anark_to_screen(-200, -100, 1920, 1080)
+        self.assertEqual((sx, sy), (760.0, 640.0))
+
+    def test_vertical_offset_scales_for_ship_size_and_avatar_head(self):
+        # Small fighter vs capital ship at same distance -> capital ship tag floats higher
+        small = self.K.vertical_offset_px(self.lua.eval('{view_h=1080, scale=1, dist_m=1500, size_m=20, on_foot=false}'))
+        large = self.K.vertical_offset_px(self.lua.eval('{view_h=1080, scale=1, dist_m=1500, size_m=400, on_foot=false}'))
+        self.assertGreater(large, small)
+        self.assertGreaterEqual(small, self.K.SHIP_MIN_OFFSET_PX)
+        self.assertLessEqual(large, self.K.SHIP_MAX_OFFSET_PX)
+
+        # On-foot avatar at 3m floats cleanly above head (larger offset than at 30m)
+        near_foot = self.K.vertical_offset_px(self.lua.eval('{view_h=1080, scale=1, dist_m=3, on_foot=true}'))
+        far_foot = self.K.vertical_offset_px(self.lua.eval('{view_h=1080, scale=1, dist_m=30, on_foot=true}'))
+        self.assertGreater(near_foot, far_foot)
+        self.assertLessEqual(near_foot, self.K.FOOT_MAX_OFFSET_PX)
+        self.assertGreaterEqual(far_foot, self.K.FOOT_MIN_OFFSET_PX)
+
+    def test_distance_formatting_and_near_foot_label(self):
+        self.assertEqual(self.K.format_distance(12.4), '12 m')
+        self.assertEqual(self.K.format_distance(420), '420 m')
+        self.assertEqual(self.K.format_distance(1240), '1.2 km')
+        self.assertEqual(self.K.format_distance(24600), '25 km')
+        self.assertIsNone(self.K.format_distance(-5))
+
+        # Standing nearby on foot (< 50 m): crisp name only (no distance clutter)
+        plain, colored = self.K.format_label(
+            self.lua.eval('{slot=2, name="Nightowl", dist_m=8, on_foot=true}'),
+            self.lua.eval('{mode="world", show_distance=true, color_mode="coop"}'),
+        )
+        self.assertEqual(plain, 'Nightowl')
+        self.assertIn('Nightowl', colored)
+        self.assertNotIn('8 m', plain)
+
+        # In space at 1.2 km: Name · 1.2 km
+        plain_space, _ = self.K.format_label(
+            self.lua.eval('{slot=2, name="Nightowl", dist_m=1200, on_foot=false}'),
+            self.lua.eval('{mode="world", show_distance=true, color_mode="coop"}'),
+        )
+        self.assertEqual(plain_space, 'Nightowl · 1.2 km')
+
+        # Fallback name when blank
+        plain_fb, _ = self.K.format_label(
+            self.lua.eval('{slot=3, name="", dist_m=300, on_foot=false}'),
+            self.lua.eval('{mode="world", show_distance=true}'),
+        )
+        self.assertEqual(plain_fb, 'Player 3 · 300 m')
+
+    def test_coop_vs_factions_color_mapping(self):
+        self.assertEqual(self.K.color_mode(self.lua.eval('{company="coop"}')), 'coop')
+        self.assertEqual(self.K.color_mode(self.lua.eval('{company="own"}')), 'factions')
+        self.assertEqual(self.K.color_mode(self.lua.eval('{native_gate_player_identity_plan={mode="factions"}}')), 'factions')
+
+        c_coop = self.K.slot_color(2, 'coop')
+        c_fact = self.K.slot_color(2, 'factions')
+        # Co-op slot 2 is crisp cyan (high g & b), Factions slot 2 is violet (165, 85, 235)
+        self.assertGreater(c_coop.g, 200)
+        self.assertGreater(c_coop.b, 200)
+        self.assertEqual((c_fact.r, c_fact.g, c_fact.b), (165, 85, 235))
+
+    def test_culling_behind_camera_cross_sector_distance_and_local_slot(self):
+        tags, bounds = self.lua.eval("""
+            X4LAN_NAMETAGS_CORE.layout_world_tags({
+                {slot=1, name='Self', sector='100', dist_m=0, screen={x=0, y=0, on_screen=true}},
+                {slot=2, name='Visible', sector='100', dist_m=1500, size_m=30, screen={x=100, y=50, on_screen=true}},
+                {slot=3, name='BehindCam', sector='100', dist_m=500, size_m=30, screen={x=0, y=0, on_screen=false}},
+                {slot=4, name='OtherSector', sector='200', dist_m=500, size_m=30, screen={x=0, y=0, on_screen=true}},
+                {slot=5, name='TooFar', sector='100', dist_m=95000, size_m=30, screen={x=0, y=0, on_screen=true}},
+                {slot=6, name='FootNearSame', sector='100', container='50', dist_m=4, on_foot=true, screen={x=-80, y=20, on_screen=true}},
+                {slot=7, name='FootFarOther', sector='100', container='99', dist_m=400, on_foot=true, screen={x=40, y=20, on_screen=true}},
+            }, {
+                local_slot=1, local_sector='100', local_container='50',
+                view_w=1920, view_h=1080, scale=1, max_dist_m=80000, max_foot_dist_m=250,
+            })
+        """)
+        slots = [tags[i].slot for i in range(1, len(tags) + 1)]
+        # Nearest first: slot 6 (4m on foot) then slot 2 (1500m in space); all others culled!
+        self.assertEqual(slots, [6, 2])
+        self.assertIsNotNone(bounds)
+        self.assertGreater(bounds.w, 0)
+        self.assertGreater(bounds.h, 0)
+
+    def test_overlap_decluttering_separates_colliding_tags(self):
+        tags, _ = self.lua.eval("""
+            X4LAN_NAMETAGS_CORE.layout_world_tags({
+                {slot=2, name='Nightowl', sector='100', dist_m=200, size_m=25, screen={x=0, y=0, on_screen=true}},
+                {slot=3, name='Mara', sector='100', dist_m=210, size_m=25, screen={x=2, y=1, on_screen=true}},
+            }, {
+                local_slot=1, local_sector='100', view_w=1920, view_h=1080, scale=1,
+            })
+        """)
+        self.assertEqual(len(tags), 2)
+        t1, t2 = tags[1], tags[2]
+        # Second tag must be nudged cleanly outside t1's vertical span
+        non_overlapping = (t2.y + t2.h <= t1.y) or (t2.y >= t1.y + t1.h)
+        self.assertTrue(non_overlapping, f'Overlapping tags: t1=({t1.x},{t1.y},{t1.w},{t1.h}) t2=({t2.x},{t2.y},{t2.w},{t2.h})')
+
+    def test_resolve_view_mode_rules(self):
+        self.assertEqual(self.K.resolve_view_mode(self.lua.eval('{enabled=true, hud_active=true}')), 'world')
+        self.assertEqual(self.K.resolve_view_mode(self.lua.eval('{enabled=false, hud_active=true}')), 'hidden')
+        self.assertEqual(self.K.resolve_view_mode(self.lua.eval('{enabled=true, startmenu=true, hud_active=true}')), 'hidden')
+        self.assertEqual(self.K.resolve_view_mode(self.lua.eval('{enabled=true, cutscene=true, hud_active=true}')), 'hidden')
+        self.assertEqual(self.K.resolve_view_mode(self.lua.eval('{enabled=true, hud_active=false}')), 'hidden')
+        self.assertEqual(self.K.resolve_view_mode(self.lua.eval('{enabled=true, fullscreen_menu=true, hud_active=true}')), 'hidden')
+        # MapMenu open -> switches cleanly to 'map' mode (even when HUD is inactive behind the map!)
+        self.assertEqual(self.K.resolve_view_mode(self.lua.eval('{enabled=true, map_open=true, hud_active=false, show_on_map=true}')), 'map')
+        self.assertEqual(self.K.resolve_view_mode(self.lua.eval('{enabled=true, map_open=true, show_on_map=false}')), 'hidden')
+
+    def test_map_row_badge_is_idempotent(self):
+        res = self.K.format_map_row_name(
+            'Discoverer Vanguard (ABC-123)',
+            self.lua.eval('{{slot=2, name="Nightowl", color={r=76, g=232, b=245}}}'),
+        )
+        self.assertIn('Nightowl', res)
+        self.assertIn('Discoverer Vanguard (ABC-123)', res)
+        # Calling again never doubles the prefix
+        res2 = self.K.format_map_row_name(
+            res,
+            self.lua.eval('{{slot=2, name="Nightowl", color={r=76, g=232, b=245}}}'),
+        )
+        self.assertEqual(res2, res)
+
+
+class RuntimeNametagsTests(unittest.TestCase):
+    def test_space_and_on_foot_avatars_render_cleanly_in_transparent_layer0_frame(self):
+        env = FakeNametagsEnv()
+        env.run("""
+            state.sectors['1001'] = 500
+            state.sectors['2002'] = 500
+            state.sectors['3003'] = 500
+            state.sectors['4004'] = 600  -- different sector
+            state.stations['3003'] = 7000
+            state.local_container = 7000
+            state.sizes['2002'] = 32
+            state.distances['1001:2002'] = 1520
+            state.distances['1001:3003'] = 12
+            state.screen['2002'] = {x = 120, y = 40, onScreen = true}
+            state.screen['3003'] = {x = -200, y = 10, onScreen = true}
+            state.screen['4004'] = {x = 0, y = 0, onScreen = true}
+
+            gate_state.ships[2] = 2002
+            gate_state.ships[4] = 4004
+            gate_state.foot_places[3] = {container = 7000, x = 1, y = 0, z = 2}
+
+            X4LAN_NAMETAGS.start{cfg = {}, gate = gate, slot = 1, clients = 4, foot_figures = {[3] = 3003}}
+            X4LAN_NAMETAGS.update()
+        """)
+        self.assertTrue(env.g.X4LAN_NAMETAGS.shown)
+        self.assertEqual(env.g.X4LAN_NAMETAGS.mode, 'world')
+        self.assertEqual(len(env.g.frames_built), 1)
+        frame = env.g.frames_built[1]
+        # Transparent click-through frame on Layer 0 with playerControls=true, no frame background
+        self.assertEqual(frame.properties.layer, 0)
+        self.assertFalse(frame.background_set)
+        self.assertTrue(frame.properties.playerControls)
+        self.assertFalse(frame.properties.enableDefaultInteractions)
+        self.assertEqual(env.g.Helper.minimizedMenu, 'KeepMe')
+        # Two visible peers: Mara (slot 3, on foot, 12m -> no distance suffix) & Nightowl (slot 2, ship, 1.5 km)
+        self.assertEqual(len(frame.tables), 2)
+        plains = [env.g.X4LAN_NAMETAGS.last_tags[i].plain for i in range(1, len(env.g.X4LAN_NAMETAGS.last_tags) + 1)]
+        self.assertEqual(plains, ['Mara', 'Nightowl · 1.5 km'])
+        # Zero extra ffi.cdef calls on subsequent frames
+        before_cdefs = env.g.cdef_calls
+        env.run("clock = clock + 1; X4LAN_NAMETAGS.update()")
+        self.assertEqual(env.g.cdef_calls, before_cdefs)
+        # Stationary tags -> signature unchanged -> no redundant frame rebuild!
+        self.assertEqual(len(env.g.frames_built), 1)
+
+    def test_hides_on_hud_hide_startmenu_and_non_map_fullscreen_menus(self):
+        env = FakeNametagsEnv()
+        env.run("""
+            state.sectors['1001'] = 500
+            state.sectors['2002'] = 500
+            state.distances['1001:2002'] = 800
+            state.screen['2002'] = {x = 0, y = 0, onScreen = true}
+            gate_state.ships[2] = 2002
+            X4LAN_NAMETAGS.start{cfg = {}, gate = gate, slot = 1, clients = 2}
+            X4LAN_NAMETAGS.update()
+        """)
+        self.assertTrue(env.g.X4LAN_NAMETAGS.shown)
+
+        # HUD-hide (Shift+H -> IsHUDActive() == false) hides nametags
+        env.run("state.hud_active = false; clock = clock + 1; X4LAN_NAMETAGS.update()")
+        self.assertFalse(bool(env.g.X4LAN_NAMETAGS.shown))
+        self.assertEqual(env.g.X4LAN_NAMETAGS.mode, 'hidden')
+
+        # HUD back on -> reappears
+        env.run("state.hud_active = true; clock = clock + 1; X4LAN_NAMETAGS.update()")
+        self.assertTrue(bool(env.g.X4LAN_NAMETAGS.shown))
+
+        # Fullscreen non-map menu (e.g. Encyclopedia / Player Info / Station Build) -> hides
+        env.run("state.fs_any = true; clock = clock + 1; X4LAN_NAMETAGS.update()")
+        self.assertFalse(bool(env.g.X4LAN_NAMETAGS.shown))
+
+        # Start menu -> hides
+        env.run("state.fs_any = false; state.startmenu = true; clock = clock + 1; X4LAN_NAMETAGS.update()")
+        self.assertFalse(bool(env.g.X4LAN_NAMETAGS.shown))
+
+        # onHUDRenderStateChanged(false) immediately hides
+        env.run("state.startmenu = false; clock = clock + 1; X4LAN_NAMETAGS.update()")
+        self.assertTrue(bool(env.g.X4LAN_NAMETAGS.shown))
+        env.run("events['onHUDRenderStateChanged'](nil, false)")
+        self.assertFalse(bool(env.g.X4LAN_NAMETAGS.shown))
+
+    def test_map_menu_row_badges_and_holomap_tags_for_ships_and_walking_stations(self):
+        env = FakeNametagsEnv()
+        env.run("""
+            state.sectors['1001'] = 500
+            state.sectors['2002'] = 500
+            state.sectors['3003'] = 600
+            state.sectors['7000'] = 600
+            state.stations['3003'] = 7000
+            state.names['500'] = 'Argon Prime'
+            state.names['600'] = 'Second Contact'
+            state.names['2002'] = 'Discoverer Vanguard (ABC-123)'
+            state.names['7000'] = 'Argon Wharf (XYZ-789)'
+            gate_state.ships[2] = 2002
+            gate_state.foot_places[3] = {container = 7000, x = 1, y = 0, z = 2}
+
+            X4LAN_NAMETAGS.start{cfg = {company = 'own'}, gate = gate, slot = 1, clients = 3, foot_figures = {[3] = 3003}}
+            MapMenu.shown = true
+            MapMenu.holomap = 9999
+            state.fs_any = true
+            state.fs_map = true
+            state.hud_active = false
+            X4LAN_NAMETAGS.update()
+        """)
+        self.assertEqual(env.g.X4LAN_NAMETAGS.mode, 'map')
+        self.assertTrue(bool(env.g.X4LAN_NAMETAGS.shown))
+
+        # Presentation-only MapMenu.getContainerNameAndColors badges for remote ship AND station where player walks!
+        ship_row = env.run("return (MapMenu.getContainerNameAndColors(2002))")
+        station_row = env.run("return (MapMenu.getContainerNameAndColors(7000))")
+        self.assertIn('Nightowl', ship_row)
+        self.assertIn('Discoverer Vanguard (ABC-123)', ship_row)
+        self.assertIn('Mara', station_row)
+        self.assertIn('Argon Wharf (XYZ-789)', station_row)
+        # Underlying mock simulation name was NEVER mutated!
+        self.assertEqual(env.run("return state.names['2002']"), 'Discoverer Vanguard (ABC-123)')
+        self.assertEqual(env.run("return state.names['7000']"), 'Argon Wharf (XYZ-789)')
+
+        # Pure-Lua map fallback pills show both players + sectors + On Foot status
+        plains = [env.g.X4LAN_NAMETAGS.last_tags[i].plain for i in range(1, len(env.g.X4LAN_NAMETAGS.last_tags) + 1)]
+        self.assertEqual(plains, ['Nightowl · Argon Prime', 'Mara · Second Contact · On Foot'])
+
+        # When gate.holomap_project is available, tags pin directly to exact 3D holomap icon positions!
+        env.run("""
+            gate.holomap_project = function(holo, target)
+                if target == 2002 then return 640, 420, true end
+                if target == 7000 then return 1120, 560, true end
+                return 0, 0, false
+            end
+            clock = clock + 1
+            X4LAN_NAMETAGS.update()
+        """)
+        tags = env.g.X4LAN_NAMETAGS.last_tags
+        self.assertEqual(len(tags), 2)
+        self.assertEqual(tags[1].kind, 'map_pin')
+        self.assertEqual(tags[2].kind, 'map_pin')
+        self.assertLess(tags[1].y, 420)   # floats cleanly above map icon at y=420
+        self.assertLess(tags[2].y, 560)   # floats cleanly above station icon at y=560
+
+    def test_config_opt_out_and_live_chat_nametags_toggle(self):
+        # Opt-out via cfg.native_gate_nametags = false starts disabled
+        env = FakeNametagsEnv()
+        env.run("""
+            state.sectors['1001'] = 500
+            state.sectors['2002'] = 500
+            state.screen['2002'] = {x = 0, y = 0, onScreen = true}
+            gate_state.ships[2] = 2002
+            X4LAN_NAMETAGS.start{cfg = {native_gate_nametags = false}, gate = gate, slot = 1, clients = 2}
+            X4LAN_NAMETAGS.update()
+        """)
+        self.assertFalse(bool(env.g.X4LAN_NAMETAGS.enabled))
+        self.assertFalse(bool(env.g.X4LAN_NAMETAGS.shown))
+
+        # Wire live X4LAN_CHAT /nametags command in FakeX4
+        x = chat_tests.FakeX4(self)
+        x.lua.execute(CORE_LUA)
+        x.lua.execute(MOD_LUA)
+        x.run("X4LAN_NAMETAGS.start{cfg = {}, gate = {}, slot = 1, clients = 2}")
+        self.assertTrue(bool(x.g.X4LAN_NAMETAGS.enabled))
+
+        ok, why = x.run("return X4LAN_CHAT.submit('/nametags off')")
+        self.assertTrue(ok)
+        self.assertEqual(why, 'nametags')
+        self.assertFalse(bool(x.g.X4LAN_NAMETAGS.enabled))
+
+        ok2, _ = x.run("return X4LAN_CHAT.submit('/nametags')")
+        self.assertTrue(ok2)
+        self.assertTrue(bool(x.g.X4LAN_NAMETAGS.enabled))
+
+        ok3, _ = x.run("return X4LAN_CHAT.submit('/nametags map')")
+        self.assertTrue(ok3)
+        self.assertFalse(bool(x.g.X4LAN_NAMETAGS.show_on_map))
+
+        ok4, why4 = x.run("return X4LAN_CHAT.submit('/nametags bogus')")
+        self.assertFalse(ok4)
+        self.assertEqual(why4, 'nametags_arg')
+
+    def test_view_max_frames_yield_and_headless_linux_noop(self):
+        # Yield cleanly when View.registerMenu needs all View.maxFrames
+        env = FakeNametagsEnv()
+        env.run("""
+            state.sectors['1001'] = 500
+            state.sectors['2002'] = 500
+            state.screen['2002'] = {x = 0, y = 0, onScreen = true}
+            gate_state.ships[2] = 2002
+            X4LAN_NAMETAGS.start{cfg = {}, gate = gate, slot = 1, clients = 2}
+            X4LAN_NAMETAGS.update()
+        """)
+        self.assertTrue(bool(env.g.X4LAN_NAMETAGS.shown))
+        # Another menu asks for 5 frames (View.maxFrames = 5) -> nametags must yield Layer 0 immediately!
+        env.run("View.registerMenu('BigMenu', 'Helper', nil, nil, {1, 2, 3, 4, 5}, 'BigMenu', {})")
+        self.assertFalse(bool(env.g.X4LAN_NAMETAGS.shown))
+
+        # Headless Linux (no Helper table) -> clean no-op, zero errors
+        headless = FakeNametagsEnv(headless=True)
+        headless.run("""
+            X4LAN_NAMETAGS.start{cfg = {}, gate = gate, slot = 1, clients = 2}
+            X4LAN_NAMETAGS.update()
+        """)
+        self.assertFalse(bool(headless.g.X4LAN_NAMETAGS.shown))
+        self.assertEqual(headless.g.X4LAN_NAMETAGS.frames, 1)
+
+
+class PackagingAndConstraintsTests(unittest.TestCase):
+    def test_shipped_in_default_ui_files_in_load_order(self):
+        ui = defaults.UI_FILES
+        self.assertIn('ui/native_gate_nametags_core.lua', ui)
+        self.assertIn('ui/native_gate_nametags.lua', ui)
+        self.assertLess(ui.index('ui/native_gate_nametags_core.lua'), ui.index('ui/native_gate_nametags.lua'))
+
+    def test_lobby_and_nametags_compile_under_luajit_200_local_limit(self):
+        lua = LuaRuntime()
+        compile_fn = lua.eval('function(s, n) local f, e = loadstring(s, n) if f then return "ok" end return e end')
+        for fname in ('native_gate_lobby.lua', 'native_gate_nametags_core.lua', 'native_gate_nametags.lua'):
+            text = (DEV / fname).read_text(encoding='utf-8')
+            self.assertEqual(compile_fn(text, '@' + fname), 'ok', fname)
+        # Nametags files stay tiny and modular (well under 50 locals each)
+        for fname in ('native_gate_nametags_core.lua', 'native_gate_nametags.lua'):
+            text = (DEV / fname).read_text(encoding='utf-8')
+            top_locals = sum(1 for line in text.splitlines() if re.match(r'^local\s+', line))
+            self.assertLessEqual(top_locals, 50, fname)
+
+
+if __name__ == '__main__':
+    unittest.main()

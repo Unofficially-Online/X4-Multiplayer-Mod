@@ -2,7 +2,7 @@
 //! frame thread; the kill query on any thread X4 kills on (counters interlocked); the status row from any thread.
 use x4::{Address, AtomicI64, CText, Cell, Flag};
 
-use super::types::{AttentionFn, CAMERA_BYTES, ConnectFn, LAST_SLOT, MarkFn, RebaseFn};
+use super::types::{AttentionFn, CAMERA_BYTES, ConnectFn, LAST_SLOT, MarkFn, ParentChangeFn, RebaseFn, SetCameraFn};
 use x4::data::component;
 
 /// The module's state.
@@ -60,6 +60,16 @@ pub struct State {
     pub kill_patched: Cell<[u8; 5]>,
     /// The kill site holds our call (kill_install / kill_restore).
     pub kill_installed: Flag,
+    /// X4's `Player::ChangeParent` (`0x702f40`, or a test's fake).
+    pub parent_native: Cell<Option<ParentChangeFn>>,
+    /// X4's `SetActiveCamera` (`0x97df60`, or a test's fake).
+    pub set_camera: Cell<Option<SetCameraFn>>,
+    /// `U::Player` vtable `+0x1380` holds `pfbody_parent_change`.
+    pub parent_installed: Flag,
+    /// `Player::ChangeParent` calls on `P_2..P_N` guarded with `pfbody_no_camera`.
+    pub camera_guarded: AtomicI64,
+    /// Fallback `Universe+0x3c8/+0x3d0` camera restores after a slot player's parent change.
+    pub camera_reverted: AtomicI64,
     /// X4's 'in the universe' setter (set at arming; C tests set a fake).
     pub mark: Cell<Option<MarkFn>>,
     /// Marks set by us.
@@ -145,6 +155,11 @@ pub static STATE: State = State {
     kill_bytes: Cell::new(KILL_SITE_BYTES),
     kill_patched: Cell::new([0; 5]),
     kill_installed: Flag::new(false),
+    parent_native: Cell::new(None),
+    set_camera: Cell::new(None),
+    parent_installed: Flag::new(false),
+    camera_guarded: AtomicI64::new(0),
+    camera_reverted: AtomicI64::new(0),
     mark: Cell::new(None),
     marks: AtomicI64::new(0),
     unmarks: AtomicI64::new(0),

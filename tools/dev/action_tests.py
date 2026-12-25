@@ -36,6 +36,9 @@ Scenarios (the snapshot is the two-player one: both ships side by side in a sect
   deploy  each player renames its own ship, launches a satellite, a nav beacon, a resource probe, a mine and a laser
           tower from it, drops cargo, switches its satellite off and on and has it destroy itself.
   mines   each player's tracker mine goes for its own ship, its friend-or-foe mine for a Xenon (players apart).
+  keys    each player presses every item key (flares, drones, the five deploy keys, the three keys for the last item) and
+          the comm key on a station, players in two clusters (--near: beside each other); each count on both clients.
+  wingkeys each player has a fighter follow its own ship, targets a Xenon and presses the two wing keys.
   systems each player sets its own ship's weapon groups, flight assist and travel mode, then a fleet warship's turret
           modes, armed state and drones (the docked menu and the map's loadout page).
   settings each player changes settings of the player information menu (standing orders, waiting ships, resupply
@@ -16927,6 +16930,262 @@ class CarrierDoor:
 
 
 SCENARIOS[CarrierDoor.name] = CarrierDoor
+
+
+class SeatWalked:
+    """Player 2 sits down in another own ship than the one it got up in, far from player 1, with sector loading on (24 Dec
+    2026). A walk runs only on the walker's own PC there, so the other PC still has the player in its first ship; the seat
+    click named no ship, and that PC seated it in the first one. Player 1 goes to another cluster. A second ship is made for
+    the player faction at the station; player 2 docks there, gets up and goes aboard it ("Go to Ship"). Every 15 ticks player
+    1's client puts player 2 back into its first ship on its own PC alone (op walk_back), the state after a walk. Then
+    player 2 clicks the seat, undocks and flies on. Wanted: every client carried out the same clicks, player 1's client
+    brought player 2 over, nothing was lost, and player 2 sits in the second ship on both."""
+    name = 'seatwalked'
+    minutes = 6
+    sets = ('native_gate_battle_engage=false',)
+    STATION = Rooms.STATION
+    AWAY = Rooms.AWAY
+    MACRO = 'ship_arg_s_heavyfighter_01_a_macro'
+    marks = ('aboard', 'seated', 'flown')
+
+    @staticmethod
+    def options(s):
+        s.add_argument('--station', default=SeatWalked.STATION, help='saved ID of the station player 2 docks at')
+        s.add_argument('--away', default=SeatWalked.AWAY, help="saved ID of the station player 1 goes to")
+        s.add_argument('--macro', default=SeatWalked.MACRO, help='the second ship (a macro)')
+
+    @staticmethod
+    def chain(k, a):
+        if k == 1:
+            return [('away', 'op', 'goto_obj', a.away, 3000), ('arrived', 'poll', '^sector=cluster_08', 5, 600, 'place'),
+                    ('idle', 'wait', 60)]
+        ship = 'elev:2'
+        return [
+            ('dock', 'until', '^docked', 'ai_dock_station', a.station, 6000), ('settle', 'wait', 150),
+            ('up', 'op', 'input', 'action', 0x115, 0), ('up_wait', 'wait', 150), ('stood', 'op', 'foot_where'),
+            ('goto', 'try', 'result=sent', 60, 900, 'goto_ship', ship), ('goto_settle', 'wait', 300),
+            ('menu_close', 'op', 'menu_close', 'PlatformUndockMenu'), ('aboard', 'op', 'foot_where'),
+            # an NPC pilot in the chair leaves at the first click; seated already: nothing
+            ('sit', 'op', 'seat_menu'), ('sit_wait', 'wait', 240), ('sit2', 'op', 'seat_menu'), ('sit2_wait', 'wait', 240),
+            ('seated', 'op', 'foot_where'), ('after', 'op', 'seat_walked'),
+            ('undock_ready', 'poll', '^granted', 10, 900, 'undock_check'), ('undock', 'op', 'undock'),
+            ('undocked', 'poll', 'docked=false', 30, 1800, 'foot_where'), ('fly', 'wait', 600), ('flown', 'op', 'foot_where')]
+
+    @staticmethod
+    def watch(a):
+        return []
+
+    @staticmethod
+    def plan(a):
+        last = SeatWalked.minutes * 1800 - 300
+        kit = [(30, 'dock_kit', k) for k in PLAYERS]
+        made = {2: [(40, 'elev_ship', 2, a.station, a.macro)]}
+        looks = [(450, 'every', 15, last, [('walk_back', 2), ('seat_walked',), ('ship_look', 2)])]
+        return [kit + made.get(k, []) + looks + [(60 + 30 * (k - 1), 'chain', last, SeatWalked.chain(k, a))] for k in PLAYERS]
+
+    @staticmethod
+    def report(check, clients, a):
+        c = clients[2]
+        check('docked', bool(last_answer(c, 'dock', 'docked')), 'player 2 at the station: %s' % shown(c, 'dock'))
+        check('aboard', bool(last_answer(c, 'goto', 'goto_ship result=sent')), 'player 2 went aboard its second ship: %s; %s' % (
+            shown(c, 'goto'), shown(c, 'aboard', 200)))
+        back = [t for t, ok, text in clients[1]['ops'].get('walk_back', []) if ok and text == 'walk_back moved=1']
+        check('put_back', bool(back), "player 1's client had player 2 in its first ship again at ticks %s" % (back[:5] or 'none'))
+        counts = {}
+        for k in PLAYERS:
+            rows = [text for t, ok, text in clients[k]['ops'].get('seat_walked', []) if ok]
+            m = re.fullmatch(r'seat_walked=(\d+)/(\d+)/(\d+)', rows[-1]) if rows else None
+            counts[k] = tuple(map(int, m.groups())) if m else (0, 0, 0)
+        check('clicks', counts[1][0] == counts[2][0] > 0 and not counts[1][2] and not counts[2][2],
+              'carried out/brought over/lost: %s' % ', '.join('client %d %d/%d/%d' % ((k,) + counts[k]) for k in PLAYERS))
+        check('brought', counts[1][1] > 0 and not counts[2][1], "only player 1's client had to bring player 2 over")
+        ships = {k: [rig.field(text, 'ship') for t, ok, text in clients[k]['ops'].get('ship_look', []) if ok] for k in PLAYERS}
+        check('same_ship', bool(ships[1]) and bool(ships[2]) and ships[1][-1] == ships[2][-1] is not None and ships[1][0] != ships[1][-1],
+              "player 2's ship at the end: %s" % ', '.join('client %d %s' % (k, ships[k][-1] if ships[k] else 'no row') for k in PLAYERS))
+        check('undocked', bool(last_answer(c, 'undocked')), 'player 2 flew off in it: %s; %s' % (shown(c, 'undocked'), shown(c, 'flown', 200)))
+
+
+SCENARIOS[SeatWalked.name] = SeatWalked
+
+
+class Keys:
+    """Every item key of both players, pressed as a person presses it (players' reports of 24 Dec 2026: the keys for a laser
+    tower and for the comm do nothing, another key does not help; the gate refused the ids). Player 1 in another cluster
+    than player 2 unless --near; with sector loading on, each sees the other's ship only from afar. Each player: flares, again
+    at once (X4's wait: refused for both), again later; the drones' key twice; one key each for a satellite, a beacon, a
+    probe, a mine and a laser tower (player 2 in another order), then the three keys for the last item (of the
+    satellite kind, of any kind, of the mine kind), which must launch that player's own last ones; then, with a station
+    as its target, the guidance key twice (a course to it, and its end), the comm key and the end of that talk. Wanted: each count goes down by what was pressed, on both clients at the same
+    step (the readings), and the talk is the presser's."""
+    name = 'keys'
+    minutes = 5
+    sets = ('native_gate_battle_engage=false',)
+    marks = ('flared', 'last_any', 'talking')
+    AWAY = Rooms.AWAY
+    STATION = Rooms.STATION
+    FLARES, DRONES, COMM, COURSE = 0x133, 0x149, 0x81, 0x13f
+    # kind: its key, its count in the reading, what the fixture puts aboard. Two satellites: the key takes the dearer one
+    ITEMS = {'satellite': (0x159, 'satellites', ('eq_arg_satellite_01_macro', 'eq_arg_satellite_02_macro')),
+             'beacon': (0x15a, 'navbeacons', ('env_deco_nav_beacon_t1_macro',)),
+             'probe': (0x15b, 'resourceprobes', ('eq_arg_resourceprobe_01_macro',)),
+             'mine': (0x15c, 'mines', ('weapon_gen_mine_01_macro',)),
+             'tower': (0x15d, 'lasertowers', ('ship_gen_xs_lasertower_01_a_macro',))}
+    ORDER = {1: ('satellite', 'probe', 'beacon', 'tower', 'mine'), 2: ('satellite', 'beacon', 'probe', 'mine', 'tower')}
+    # the last of the satellite kind; that one is then the last of any kind; the last of the mine kind
+    LAST = {1: (('last_aid', 0x15f, 'beacon'), ('last_any', 0x15e, 'beacon'), ('last_arm', 0x160, 'mine')),
+            2: (('last_aid', 0x15f, 'probe'), ('last_any', 0x15e, 'probe'), ('last_arm', 0x160, 'tower'))}
+    HELD = 4                              # of each macro
+    FLARE_MACRO, FLARE_COUNT = 'countermeasure_flares_01_macro', 40
+    WAIT = 60                             # ticks from a press to its reading: both clients have carried it out
+    FREE = CommCancel.FREE
+
+    @staticmethod
+    def options(s):
+        s.add_argument('--near', action='store_true', help='player 1 stays beside player 2')
+        s.add_argument('--away', default=Keys.AWAY, help='saved ID of the station player 1 goes to')
+        s.add_argument('--station', default=Keys.STATION, help='saved ID of the station player 2 calls')
+
+    @staticmethod
+    def press(name, k, key, wait=0):
+        return [(name + '_key', 'op', 'input_local', 'action', key, 0), (name + '_wait', 'wait', wait or Keys.WAIT),
+                (name, 'op', 'keys_look', k)]
+
+    @staticmethod
+    def chain(k, a):
+        call = a.away if k == 1 and not a.near else a.station
+        steps = [('away', 'op', 'goto_obj', call, 3000 if k == 1 else 5000), ('away_wait', 'wait', 240),
+                 ('at', 'op', 'place'), ('start', 'op', 'keys_look', k)]
+        steps += Keys.press('flared', k, Keys.FLARES, 15) + Keys.press('flared_early', k, Keys.FLARES, 300)
+        steps += Keys.press('flared_late', k, Keys.FLARES)
+        steps += Keys.press('drones_a', k, Keys.DRONES) + Keys.press('drones_b', k, Keys.DRONES)
+        for kind in Keys.ORDER[k]:
+            steps += Keys.press(kind, k, Keys.ITEMS[kind][0])
+        for name, key, kind in Keys.LAST[k]:
+            steps += Keys.press(name, k, key)
+        return steps + [
+            ('free', 'poll', Keys.FREE, 10, 3000, 'conversation_look'),
+            ('target', 'op', 'target_obj', call), ('target_wait', 'wait', 90),
+            ('course_key', 'op', 'input_local', 'action', Keys.COURSE, 0),
+            ('course', 'try', '^guidance=[^n]', 5, 300, 'guidance_look'),
+            ('course_key2', 'op', 'input_local', 'action', Keys.COURSE, 0),
+            ('course_end', 'try', '^guidance=none', 5, 300, 'guidance_look'),
+            ('comm_key', 'op', 'input_local', 'action', Keys.COMM, 0),
+            ('talking', 'try', 'owner=%d ' % k, 5, 150, 'conversation_look'), ('talk_wait', 'wait', 120),
+            ('bye', 'op', 'conv_cancel'), ('bye_wait', 'wait', 120), ('ended', 'op', 'conversation_look'),
+            ('end', 'op', 'keys_look', k)]
+
+    @staticmethod
+    def watch(a):
+        return [('keys_look', 1), ('keys_look', 2)]
+
+    @staticmethod
+    def plan(a):
+        kit = [(30, 'launch_stock', k, macro, Keys.HELD) for k in PLAYERS for key, word, macros in Keys.ITEMS.values() for macro in macros]
+        kit += [(30, 'launch_stock', k, Keys.FLARE_MACRO, Keys.FLARE_COUNT) for k in PLAYERS]
+        return [kit + [(120 + 40 * (k - 1), 'chain', Keys.minutes * 1800 - 300, Keys.chain(k, a))] for k in PLAYERS]
+
+    @staticmethod
+    def count(client, step, word):
+        row = last_answer(client, step)
+        value = rig.field(row['text'], word) if row else None
+        return int(value) if value and value.isdigit() else None
+
+    @staticmethod
+    def report(check, clients, a):
+        for k in PLAYERS:
+            c, at = clients[k], lambda step, word: Keys.count(clients[k], step, word)
+            start = last_answer(c, 'start')
+            stocked = [word for key, word, macros in Keys.ITEMS.values() if not at('start', word)]
+            check('fixture', bool(start) and not stocked and bool(at('start', 'countermeasures')), "player %d's ship at the start: %s%s" % (
+                k, start['text'][:200] if start else 'no row', '; none of ' + ', '.join(stocked) if stocked else ''))
+            flares = [at(step, 'countermeasures') for step in ('start', 'flared', 'flared_early', 'flared_late')]
+            check('flares', None not in flares and flares[1] == flares[2] == flares[0] - 1 and flares[3] == flares[0] - 2,
+                  'player %d: flares left at the start, after a press, after one at once, after one later: %s' % (k, flares))
+            drones = [rig.field((last_answer(c, step) or {'text': ''})['text'], 'drones') for step in ('start', 'drones_a', 'drones_b')]
+            check('drones', None not in drones and drones[0] != drones[1] != drones[2],
+                  "player %d: the drones' armed states before, after the key, after the key again: %s" % (k, drones))
+            before = 'drones_b'
+            for step, kind in [(kind, kind) for kind in Keys.ORDER[k]] + [(name, kind) for name, key, kind in Keys.LAST[k]]:
+                word = Keys.ITEMS[kind][1]
+                was, now, others = at(before, word), at(step, word), [
+                    other for key, other, macros in Keys.ITEMS.values() if other != word and at(before, other) != at(step, other)]
+                check('launched', was is not None and now == was - 1 and not others, 'player %d: %s: %s %s -> %s aboard%s' % (
+                    k, step, word, was, now, '; also changed: ' + ', '.join(others) if others else ''))
+                before = step
+            course = held(c, 'course', '^guidance=[^n]')
+            check('course', bool(course) and bool(held(c, 'course_end', '^guidance=none')), "player %d's guidance key: %s, then %s" % (
+                k, shown(c, 'course', 80), shown(c, 'course_end', 80)))
+            talk = held(c, 'talking', 'owner=%d ' % k)
+            check('comm', bool(talk), "player %d's comm key: %s" % (k, 'its own talk from tick %d' % talk['tick'] if talk else
+                  'no talk (target %s; %s)' % (shown(c, 'target', 40), shown(c, 'talking', 200))))
+            check('ended', 'owner=0 ' in shown(c, 'ended', 300), "player %d's talk ended: %s" % (k, shown(c, 'ended', 120)))
+
+
+SCENARIOS[Keys.name] = Keys
+
+
+class WingKeys:
+    """The two wing keys of both players: a fighter is made to follow the player's own ship ("Assign as subordinate"), the
+    player targets a Xenon fighter and presses 'attack my target', then 'resume'. The follower's queue must hold the Attack
+    order after the first key and no more after the second, on both clients at the same steps. Before it has a follower
+    each player presses the key once: nothing but X4's sound. At last each gets up from the pilot's seat and presses it
+    again: who is aboard and does not fly orders nothing."""
+    name = 'wingkeys'
+    minutes = 4
+    marks = ('attacks', 'follows')
+    ATTACK, RESUME, GET_UP = 0x157, 0x158, 0x115
+    SUBS, TARGETS = Wing.SUBS, Wing.TARGETS
+    sets = ("native_gate_ui_replay_fleet={'%s','%s'}" % (SUBS[1], SUBS[2]), 'native_gate_battle_engage=false')
+    LIMIT = 6000
+
+    @staticmethod
+    def options(s):
+        pass
+
+    @staticmethod
+    def chain(k, a):
+        sub, target = WingKeys.SUBS[k], WingKeys.TARGETS[k]
+        return [
+            ('clear_sub', 'op', 'clear', sub), ('settle', 'wait', 60),
+            ('target', 'op', 'target_obj', target), ('target_wait', 'wait', 60),
+            ('none', 'op', 'input_local', 'action', WingKeys.ATTACK, 0), ('none_wait', 'wait', 60),
+            ('none_look', 'op', 'ship_look', sub),
+            ('assign', 'op', 'assign', sub, k, 'defence', 1),
+            ('assigned', 'try', 'commander=[1-9]', 10, 600, 'ship_look', sub), ('assigned_wait', 'wait', 60),
+            ('attack', 'op', 'input_local', 'action', WingKeys.ATTACK, 0),
+            ('attacks', 'try', 'orders=[^ ]*Attack', 5, 300, 'ship_look', sub), ('attack_wait', 'wait', 150),
+            ('resume', 'op', 'input_local', 'action', WingKeys.RESUME, 0), ('resume_wait', 'wait', 60),
+            ('follows', 'op', 'ship_look', sub),
+            ('stand_up', 'op', 'input', 'action', WingKeys.GET_UP, 0), ('stand_wait', 'wait', 240),
+            ('aboard', 'op', 'input_local', 'action', WingKeys.ATTACK, 0), ('aboard_wait', 'wait', 60),
+            ('aboard_look', 'op', 'ship_look', sub),
+        ]
+
+    @staticmethod
+    def watch(a):
+        return [('ship_look', ship) for group in (WingKeys.SUBS, WingKeys.TARGETS) for ship in (group[1], group[2])]
+
+    @staticmethod
+    def plan(a):
+        return [[(60 + 30 * (k - 1), 'chain', WingKeys.LIMIT, WingKeys.chain(k, a))] for k in PLAYERS]
+
+    @staticmethod
+    def report(check, clients, a):
+        for k in PLAYERS:
+            c = clients[k]
+            check('alone', bool(last_answer(c, 'none_look')) and 'Attack' not in shown(c, 'none_look', 600),
+                  "player %d's key without a follower orders nothing: %s" % (k, shown(c, 'none_look')))
+            check('assigned', bool(held(c, 'assigned', 'commander=[1-9]')), "player %d's fighter follows its ship: %s; %s" % (
+                k, shown(c, 'assign', 60), shown(c, 'assigned')))
+            row = held(c, 'attacks', 'orders=[^ ]*Attack')
+            check('attacks', bool(row), "player %d's follower attacks the target: %s" % (k, 'at tick %d' % row['tick'] if row else shown(c, 'attacks')))
+            check('follows', bool(last_answer(c, 'follows')) and 'Attack' not in shown(c, 'follows', 600) and
+                  bool(re.search('commander=[1-9]', shown(c, 'follows', 600))), 'player %d: after the resume key: %s' % (k, shown(c, 'follows')))
+            check('aboard', bool(last_answer(c, 'aboard_look')) and 'Attack' not in shown(c, 'aboard_look', 600),
+                  "player %d's key while it stands on its bridge orders nothing: %s" % (k, shown(c, 'aboard_look')))
+
+
+SCENARIOS[WingKeys.name] = WingKeys
 
 
 class SuitDeath:

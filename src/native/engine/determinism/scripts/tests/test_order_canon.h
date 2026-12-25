@@ -45,6 +45,21 @@ __asm__(".text\n"
         " mov %rcx,0x10(%r12)\n mov %rdx,0x18(%r12)\n mov %r9,0x20(%r12)\n"
         " mov %r10,0x28(%r12)\n mov %r11,0x30(%r12)\n movsd %xmm1,0x40(%r12)\n"
         " movzx %al,%eax\n"
+        " pop %r12\n pop %rdi\n pop %rsi\n pop %rbp\n pop %rbx\n ret\n"
+        "test_oc_orgsub_enter:\n"
+        " push %rbx\n push %rbp\n push %rsi\n push %rdi\n push %r12\n"
+        " mov %rcx,%rsi\n"
+        " lea 0x19(%rdx),%rbp\n"
+        " mov %r8,%r12\n"
+        " mov $0x1122334455667788,%rcx\n mov $0x2233445566778899,%rdx\n"
+        " mov $0x33445566778899aa,%r8\n mov $0x445566778899aabb,%r9\n"
+        " mov $0x5566778899aabbcc,%r10\n mov $0x66778899aabbccdd,%r11\n"
+        " jmp *%rsi\n"
+        "test_oc_orgsub_back:\n"
+        " mov %rbx,0x00(%r12)\n mov %rax,0x08(%r12)\n"
+        " mov %rcx,0x10(%r12)\n mov %rdx,0x18(%r12)\n"
+        " mov %r8,0x20(%r12)\n mov %r9,0x28(%r12)\n"
+        " mov %r10,0x30(%r12)\n mov %r11,0x38(%r12)\n"
         " pop %r12\n pop %rdi\n pop %rsi\n pop %rbp\n pop %rbx\n ret\n");
 extern uint64_t test_oc_enter(const void *stub, const void *a, const void *b);
 extern char test_oc_back[];
@@ -54,6 +69,8 @@ extern char test_oc_prod1_back[];
 extern uint64_t test_oc_prod2_enter(const void *stub, const void *vec, const void *rbx_end, const void *unused,
                                     void *ctx);
 extern char test_oc_prod2_back[];
+extern void test_oc_orgsub_enter(const void *stub, void *hdr, void *out);
+extern char test_oc_orgsub_back[];
 typedef struct {
     unsigned char pad[0x10];
     char sso[16];
@@ -203,6 +220,38 @@ static void test_order_canon(void) {
     a.value = (uint64_t)(uintptr_t)wa;
     b.value = (uint64_t)(uintptr_t)wb;
     assert(test_oc_enter(page, &b, &a) == 1 && test_oc_enter(page, &a, &b) == 0);
+    /* PatchUniverse local std::set<U::Component*> canonicalisation by ascending Component::runtime_id. */
+    {
+        struct {
+            uint64_t vtable, rid;
+        } comps[3] = {{0, 300}, {0, 100}, {0, 200}};
+        unsigned char nodes[3][0x28];
+        unsigned char hdr[0x30];
+        memset(nodes, 0, sizeof(nodes));
+        memset(hdr, 0, sizeof(hdr));
+        /* Build valid balanced RB-tree in pointer order: root = nodes[1](100), left = nodes[0](300), right = nodes[2](200). */
+        *(void **)(nodes[0] + 0x00) = nodes[1];
+        *(void **)(nodes[0] + 0x20) = &comps[0];
+        *(void **)(nodes[1] + 0x00) = hdr;
+        *(void **)(nodes[1] + 0x08) = nodes[0];
+        *(void **)(nodes[1] + 0x10) = nodes[2];
+        *(void **)(nodes[1] + 0x20) = &comps[1];
+        *(void **)(nodes[2] + 0x00) = nodes[1];
+        *(void **)(nodes[2] + 0x20) = &comps[2];
+        *(void **)(hdr + 0x08) = nodes[1];
+        *(void **)(hdr + 0x20) = nodes[0];
+        *(uint64_t *)(hdr + 0x28) = 3;
+        oc_mode = OC_CANONICAL;
+        oc_patch_canon_set(hdr);
+        /* Relinked right-leaning chain: nodes[1](100) -> nodes[2](200) -> nodes[0](300). */
+        assert(*(void **)(hdr + 0x08) == nodes[1] && *(void **)(hdr + 0x20) == nodes[1]);
+        assert(*(void **)(nodes[1] + 0x00) == hdr && *(void **)(nodes[1] + 0x08) == NULL &&
+               *(void **)(nodes[1] + 0x10) == nodes[2]);
+        assert(*(void **)(nodes[2] + 0x00) == nodes[1] && *(void **)(nodes[2] + 0x08) == NULL &&
+               *(void **)(nodes[2] + 0x10) == nodes[0]);
+        assert(*(void **)(nodes[0] + 0x00) == nodes[2] && *(void **)(nodes[0] + 0x08) == NULL &&
+               *(void **)(nodes[0] + 0x10) == NULL);
+    }
     /* UpdateProduction equal-time tie-breaker stubs (Site 1 -> cl, Site 2 -> al) run for real. */
     {
         struct {
@@ -273,9 +322,137 @@ static void test_order_canon(void) {
         assert(test_oc_prod2_enter(page + 0x200, vec, popped + 1, NULL, &ctx) == 0);
         oc_mode = OC_CANONICAL;
     }
+    /* JobEngine::OrganiseSubordinates RB-tree canonicalization stub & hash/string tie-breaker. */
+    {
+        typedef struct {
+            uint64_t vtable;
+            uint64_t id_hash;
+            union {
+                char sso[16];
+                const char *ptr;
+            } str;
+            uint64_t size;
+            uint64_t cap;
+        } test_oc_job_t;
+        typedef struct {
+            void *parent, *left, *right;
+            uint64_t color;
+            void *job;
+            uint32_t missing, pad;
+        } test_oc_node_t;
+        typedef struct {
+            void *parent, *root, *right;
+            uint64_t pad18;
+            void *first;
+            uint64_t count;
+            uint64_t pad30;
+            void *slabs;
+        } test_oc_hdr_t;
+        static const char heap_b[] = "boron_carrier_escort_l_flagship";
+        static const char heap_a[] = "boron_aaa_long_colliding_job_id";
+        test_oc_job_t jobs[5];
+        memset(jobs, 0, sizeof(jobs));
+        /* jobs[0]..jobs[4] placed in non-canonical order with both distinct hashes and a 3-way hash tie
+         * spanning SSO (<16) and heap (>=16) MSVC std::string layouts. */
+        jobs[0].id_hash = 0x9000ULL;
+        memcpy(jobs[0].str.sso, "zeta", 4);
+        jobs[0].size = 4;
+        jobs[0].cap = 15;
+        jobs[1].id_hash = 0x2000ULL;
+        jobs[1].str.ptr = heap_b;
+        jobs[1].size = sizeof(heap_b) - 1;
+        jobs[1].cap = 47;
+        jobs[2].id_hash = 0x2000ULL;
+        memcpy(jobs[2].str.sso, "boron_mid", 9);
+        jobs[2].size = 9;
+        jobs[2].cap = 15;
+        jobs[3].id_hash = 0x2000ULL;
+        jobs[3].str.ptr = heap_a;
+        jobs[3].size = sizeof(heap_a) - 1;
+        jobs[3].cap = 47;
+        jobs[4].id_hash = 0x1000ULL;
+        memcpy(jobs[4].str.sso, "first", 5);
+        jobs[4].size = 5;
+        jobs[4].cap = 15;
+        /* Build a balanced 6-node RB-tree (5 jobs + 1 NULL job) in arbitrary pointer order:
+         * in-order before canon: nodes[0](9000), nodes[1](2000,heap_b), nodes[5](NULL),
+         *                        nodes[2](2000,sso "boron_mid"), nodes[3](2000,heap_a), nodes[4](1000). */
+        test_oc_hdr_t hdr;
+        test_oc_node_t nodes[6];
+        memset(&hdr, 0, sizeof(hdr));
+        memset(nodes, 0, sizeof(nodes));
+        for (unsigned i = 0; i < 5; i++) {
+            nodes[i].job = &jobs[i];
+            nodes[i].missing = i + 1;
+        }
+        nodes[5].job = NULL;
+        nodes[5].missing = 99;
+        /* Tree structure: root = nodes[2]; left = nodes[1] (L=nodes[0], R=nodes[5]); right = nodes[3] (R=nodes[4]). */
+        hdr.root = &nodes[2];
+        hdr.first = &nodes[0];
+        hdr.count = 6;
+        hdr.slabs = (void *)0xdeadbeefULL;
+        nodes[2].parent = &hdr;
+        nodes[2].left = &nodes[1];
+        nodes[2].right = &nodes[3];
+        nodes[1].parent = &nodes[2];
+        nodes[1].left = &nodes[0];
+        nodes[1].right = &nodes[5];
+        nodes[0].parent = &nodes[1];
+        nodes[5].parent = &nodes[1];
+        nodes[3].parent = &nodes[2];
+        nodes[3].right = &nodes[4];
+        nodes[4].parent = &nodes[3];
+        /* Observe mode leaves tree untouched. */
+        oc_mode = OC_OBSERVE;
+        oc_orgsub_canon_map(&hdr);
+        assert(hdr.first == &nodes[0] && hdr.root == &nodes[2]);
+        /* Canonical mode through the real emitted machine-code stub! */
+        assert(VirtualProtect(page, 0x1000, PAGE_READWRITE, &old));
+        oc_orgsub_write_stub(page + OC_STUB_ORGSUB, test_oc_orgsub_back);
+        assert(VirtualProtect(page, 0x1000, PAGE_EXECUTE_READ, &ignored));
+        FlushInstructionCache(GetCurrentProcess(), page, 0x1000);
+        uint64_t regs[8];
+        memset(regs, 0, sizeof(regs));
+        oc_mode = OC_CANONICAL;
+        test_oc_orgsub_enter(page + OC_STUB_ORGSUB, &hdr, regs);
+        /* Verify reloaded rbx = hdr.first, rax = &hdr, preserved volatile regs, and intact slab pointer. */
+        assert(regs[0] == (uint64_t)(uintptr_t)&nodes[4] && regs[1] == (uint64_t)(uintptr_t)&hdr);
+        assert(regs[2] == 0x1122334455667788ULL && regs[3] == 0x2233445566778899ULL &&
+               regs[4] == 0x33445566778899aaULL && regs[5] == 0x445566778899aabbULL &&
+               regs[6] == 0x5566778899aabbccULL && regs[7] == 0x66778899aabbccddULL);
+        assert(hdr.slabs == (void *)0xdeadbeefULL && hdr.count == 6);
+        /* Expected sorted order:
+         * 0: nodes[4] (0x1000)
+         * 1: nodes[3] (0x2000, "boron_aaa_long_colliding_job_id")
+         * 2: nodes[1] (0x2000, "boron_carrier_escort_l_flagship")
+         * 3: nodes[2] (0x2000, "boron_mid")
+         * 4: nodes[0] (0x9000, "zeta")
+         * 5: nodes[5] (NULL job) */
+        test_oc_node_t *want[6] = {&nodes[4], &nodes[3], &nodes[1], &nodes[2], &nodes[0], &nodes[5]};
+        /* Walk with X4's exact successor algorithm to confirm termination at &hdr. */
+        unsigned char *cur = (unsigned char *)hdr.first;
+        for (unsigned i = 0; i < 6; i++) {
+            assert(cur == (unsigned char *)want[i]);
+            assert(((test_oc_node_t *)cur)->left == NULL);
+            unsigned char *right = (unsigned char *)((test_oc_node_t *)cur)->right;
+            if (right) {
+                cur = right;
+            } else {
+                unsigned char *child = cur;
+                unsigned char *parent = (unsigned char *)((test_oc_node_t *)child)->parent;
+                while (*(unsigned char **)(parent + 0x08) != child) {
+                    child = parent;
+                    parent = *(unsigned char **)child;
+                }
+                cur = parent;
+            }
+        }
+        assert(cur == (unsigned char *)&hdr);
+    }
     VirtualFree(page, 0, MEM_RELEASE);
     assert(oc_status(out, sizeof(out)) > 0 && strstr(out, "mode=canonical frame=187 ") &&
-           strstr(out, " window=150-200 "));
+           strstr(out, " window=150-200 ") && strstr(out, " orgsub="));
     /* Arming refusals (mode and window first, then the zero image). */
     oc_installed = 0;
     oc_mode = OC_OFF;
@@ -456,6 +633,10 @@ static void test_order_canon_native_image(const char *path) {
     oc_page = NULL;
     assert(oc_pins());
     assert(oc_prod_site_state(0) == 0 && oc_prod_site_state(1) == 0);
+    assert(oc_patch_site_state() == 0);
+    assert(oc_orgsub_site_state() == 0);
+    /* U::Job base constructor (0xf26950) writes FNV-1a id_hash to [r14+8] and std::string id at [r14+0x10]. */
+    assert(!memcmp(X4P(0xf269c7), "\x49\x89\x46\x08\x49\x8d\x4e\x10", 8));
     /* The comparator's dispatch: types 0x47, 0x49 and 0x50 reach the unsigned compare; its epilogue reads al only. */
     {
         static const int types[3] = {OC_TYPE_WARE, OC_TYPE_FACTION, OC_TYPE_MACRO};

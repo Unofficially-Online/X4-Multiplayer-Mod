@@ -44,5 +44,16 @@ static sprof_mark sprof_marks[] = {
         {0xeac170u, "wait_swap", 0, 0}, /* WaitAndSwapBuffers: the pathing orders and the bank flip */
         {0x3d4a80u, "build_cache", 0, 0}, /* U::Component::BuildCache: the view cache build */
         {0xef41e0u, "publish_views", 0, 0}, /* PublishComponentViewCache */
-        {0x1092e80u, "release_list", 0, 0}}; /* the release list (zero-reference entries) */
+        {0x1092e80u, "release_list", 0, 0}, /* the release list (zero-reference entries) */
+        /* The MoveWorker's other per-frame slots (the step's time outside slots 3, 6, 10 and 11). */
+        {0x14d2620u, "slot_ticker", 0, 0}, /* VBI slot 1: game- and real-time timers */
+        {0xdcc80u, "slot_input", 0, 0}, /* VBI slot 4: XIn::Base */
+        {0x129f370u, "slot_characters", 0, 0}, /* VBI slot 8: character animation */
+        {0x14ea490u, "slot_sound", 0, 0}, /* VBI slot 9: XSfx::Base::Move */
+        {0x149010u, "slot_steam", 0, 0}, /* VBI slot 14 */
+        {0x8e7c90u, "flush_orphans", 0, 0}, /* the parentless components' view cache builds */
+        /* The end of UniverseFrameUpdate, between the view cache and the end of the slot. */
+        {0xf64930u, "particles", 0, 0}, /* the particle systems' step */
+        {0x717ed0u, "pick", 0, 0}, /* the crosshair and cursor pick's rays */
+        {0xd7f8d0u, "foot_update", 0, 0}}; /* the FirstPersonController's update */
 #define SPROF_MARKS (sizeof(sprof_marks) / sizeof(*sprof_marks))

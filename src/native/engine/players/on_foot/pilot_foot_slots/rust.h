@@ -208,9 +208,9 @@ int x4pfslot_pfslot_sit_down(unsigned k);
 static inline int pfslot_sit_down(unsigned k) {
     return x4pfslot_pfslot_sit_down(k);
 }
-int x4pfslot_pfslot_sit_down_at(unsigned k, int position);
-static inline int pfslot_sit_down_at(unsigned k, int position) {
-    return x4pfslot_pfslot_sit_down_at(k, position);
+int x4pfslot_pfslot_sit_down_at(unsigned k, int position, int told);
+static inline int pfslot_sit_down_at(unsigned k, int position, int told) {
+    return x4pfslot_pfslot_sit_down_at(k, position, told);
 }
 int x4pfslot_pfslot_undocked(void);
 static inline int pfslot_undocked(void) {

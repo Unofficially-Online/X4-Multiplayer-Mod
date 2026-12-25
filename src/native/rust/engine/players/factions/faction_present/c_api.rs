@@ -77,6 +77,11 @@ pub fn node_of(faction_at: Address) -> Address {
     Address::new(faction_at.value().wrapping_sub(node::proposed::FACTION))
 }
 
+/// The faction in a node of X4's faction tree (node_of's inverse).
+pub fn faction_of_node(node_at: Address) -> Address {
+    node_at.offset(node::proposed::FACTION)
+}
+
 /// The cell of g_PlayerFaction (fpres_cell: a C test's (C data, c_shared.h), else ui_trade's).
 pub fn cell() -> Address {
     if cell_test_set() != 0 { cell_from_test() } else { player_faction_cell() }
@@ -439,6 +444,7 @@ x4::c_api! {
         fn fpres_named(faction: *const u8, id: *const c_char) -> c_int =
             flag(tree_read::named(at(faction), id_of(id)));
         fn fpres_holds(faction: *const u8) -> c_int = flag(scope_apply::holds(at(faction)));
+        fn fpres_company(id: *const c_char) -> *mut void = scope_apply::company(id_of(id)).value() as *mut void;
         fn fpres_exchange(anchor: *mut u8, a: *mut u8, b: *mut u8) = tree_write::exchange(at(anchor), at(a), at(b));
         fn fpres_pins() -> c_int = flag(entries_install::pins());
     }

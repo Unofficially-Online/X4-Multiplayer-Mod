@@ -977,6 +977,55 @@ class ContinueTests(unittest.TestCase):
         self.assertIn('<component class="room" macro="room_ter_corridor_01_macro" connection="space" id="[0x78]">', text)
         self.assertIn('id="[0x69539]"', text)   # X4's own player stays in the room: never moved into its ship
 
+    STATION = '<component class="station" macro="station_macro" owner="argon" id="[0x77]">'
+
+    def walks_aboard(self, owner, last, row='0000000000069534', walking=True, own='player', **options):
+        """(session, saved text, log) of a continue whose player 1 walks in a room of a ship of `owner`."""
+        self.setUp()
+        text = save_text(2, p1_in_ship=False, p1_last=last, p1_place=('room', 'room_bor_corridor_01_macro'))
+        self.assertEqual(text.count(self.STATION), 1)
+        text = text.replace(self.STATION, f'<component class="ship_l" macro="ship_bor_l_carrier_01_a_macro" owner="{owner}" id="[0x77]">')
+        text = text.replace('macro="ship_arg_s_scout_01_a_macro" owner="player"', f'macro="ship_arg_s_scout_01_a_macro" owner="{own}"')
+        rows = {'1': {'player': '0000000000069539', 'ship': row, 'walking': walking, 'inventory': None, 'research': []},
+                '2': {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': [], 'research': []}}
+        said = []
+        self.prepare(self.milestone(text, slots=rows), log=said.append, **options)
+        with gzip.open(self.root / 'new' / milestone.SESSION_SAVE, 'rt', encoding='utf-8') as f:
+            return json.loads((self.root / 'new/session.json').read_text()), f.read(), said
+
+    def test_player1_walking_aboard_an_npc_ship_keeps_its_own_ship(self):
+        """GitHub issue 47 (24 Dec): the host walked aboard a story's Boron carrier at the save; the continue made the carrier
+        slot 1's ship and so the players'. The carrier stays the Boron's, slot 1's ship is the one it last flew."""
+        for look in ('', '0'):   # the lookup by ID and the walks of the save
+            for last, row in (('[0x69534]', '0000000000069534'), (None, '0000000000069534'), ('[0x69534]', None),
+                              ('[0x3ce11]', '0000000000069534'),    # it last flew what is slot 2's now
+                              ('[0x77]', '0000000000069534')):
+                with self.subTest(look=look, last=last, row=row), mock.patch.dict(milestone.os.environ, {milestone.LOOK_SWITCH: look}):
+                    session, text, said = self.walks_aboard('boron', last, row)
+                    self.assertEqual((session['player_ship'], session['player_macro'], session['player_sector'], session['hulls']),
+                                     ('0000000000069534', 'ship_arg_s_scout_01_a_macro', 'cluster_23_sector001_macro',
+                                      {'2': '000000000003ce11'}))
+                    self.assertNotIn('shipless', session)
+                    self.assertIn('macro="ship_bor_l_carrier_01_a_macro" owner="boron" id="[0x77]"', text)
+                    self.assertTrue(any('player 1 stands aboard ship_bor_l_carrier_01_a_macro of boron: it stays theirs' in line
+                                        for line in said), said)
+                    self.assertTrue(any('slot 1 walks where it stood (room 0000000000000078), its ship ship_arg_s_scout_01_a_macro'
+                                        in line for line in said), said)
+
+    def test_player1_walking_aboard_an_npc_ship_without_a_ship_of_its_own_is_shipless(self):
+        _, _, _, session_start = milestone.tools()
+        for last, row, own in ((None, None, 'player'), ('[0x69534]', '0000000000069534', 'argon')):   # none named; sold
+            session, _, said = self.walks_aboard('boron', last, row, own=own)
+            self.assertEqual((session['player_ship'], session['player_macro'], session['shipless']),
+                             (session_start.gamestarts.SHIPLESS_SHIP, None, True))
+            self.assertEqual(session['player_sector'], 'cluster_23_sector001_macro')
+            self.assertTrue(any('shipless in cluster_23_sector001_macro' in line for line in said), said)
+
+    def test_player1_aboard_a_ship_of_the_players_continues_in_it(self):
+        session, _, said = self.walks_aboard('player', '[0x69534]')   # walking in its own capital ship: that ship, as before
+        self.assertEqual((session['player_ship'], session['player_macro']), ('0000000000000077', 'ship_bor_l_carrier_01_a_macro'))
+        self.assertFalse(any('it stays theirs' in line for line in said), said)
+
     def test_player1_walking_on_a_dock_pad_continues(self):
         """The owner's save of 10 Dec after a view bug: X4's player walking (first person) on a station's M dock pad, under
         the dockingbay's player connection, its ship out in space. The session starts with it where it stood; without a

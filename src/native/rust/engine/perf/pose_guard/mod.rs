@@ -48,6 +48,12 @@ pub(crate) enum User {
     BankWriter = 0,
     /// The presentation window's job (GameRender on a helper, X4MP_PICTURE_WINDOW=4..=6).
     PictureWindow = 1,
+    /// The weapons' and bullets' workers (perf/fight_guns).
+    Weapons = 2,
+    /// The threaded walk of the ships (X4MP_FIGHT_MOVE).
+    FightMove = 3,
+    /// X4's UI move on its helper (X4MP_PIPE_HUD), beside slots 7..9 or the walk of the player's camera.
+    UiMove = 4,
 }
 
 /// Prepared once; the page is never rewritten after a call can reach it.
@@ -182,9 +188,13 @@ pub(crate) fn locked<R>(body: impl FnOnce() -> R) -> R {
     if HELD_BY.load(Relaxed) == me {
         return body();
     }
-    let start = os::now_ns();
+    // X4MP_OWN_TRIM part 16: thousands of asks a step, hardly one waits: the clock only while another thread is in.
+    let timed = HELD_BY.load(Relaxed) != 0 || !x4::own_trim::on(x4::own_trim::CLOCKS);
+    let start = timed.then(os::now_ns);
     POSE_LOCK.with_exclusive(|| {
-        WAIT_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+        if let Some(start) = start {
+            WAIT_NS.fetch_add(os::now_ns().saturating_sub(start), Relaxed);
+        }
         HELD_BY.store(me, Relaxed);
         let r = body();
         HELD_BY.store(0, Relaxed);

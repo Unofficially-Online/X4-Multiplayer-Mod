@@ -18,6 +18,7 @@ static void *uitrade_owner(void *object) {
 static int fpres_named(const unsigned char *faction, const char *id);
 static int fpres_pool_faction(const unsigned char *faction);
 static int fpres_holds(const uint8_t *faction);
+static void *fpres_company(const char *id);
 /* Each slot's company as last read from its ship (slot k at k - 1). */
 static void *uitrade_slot_company[PILOT_SLOTS];
 /* Slot k's faction: the owner of its ship now (the same on every client) while that is a player's company (X4's
@@ -38,6 +39,16 @@ static void *uitrade_slot_faction(unsigned slot) {
     }
     void *kept = uitrade_slot_company[slot - 1];
     return kept && fpres_holds((const uint8_t *)kept) ? kept : owner;
+}
+/* A joiner's slot keeps the company the session's PCs kept (its ship was sold before the join): 1, or 0 for a slot out of
+ * range or a company X4 does not hold. The slot's own ship counts first, as ever. */
+static int uitrade_company_keep(unsigned slot, const char *id) {
+    void *company = slot >= 1 && slot <= pilot_slot_count && slot <= PILOT_SLOTS ? fpres_company(id) : NULL;
+    if (!company) {
+        return 0;
+    }
+    uitrade_slot_company[slot - 1] = company;
+    return 1;
 }
 /* A faction's balance in cents, as GetPlayerMoney reads the player's: 1, or 0 without a faction, -1 without
  * an account. The dummy account counts as none: its balance getter draws from the thread's RNG, and a read

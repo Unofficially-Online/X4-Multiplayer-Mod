@@ -6,6 +6,7 @@ use x4::{Address, os, patch};
 
 use super::types::{AGREED, DEADLINE, DEFAULT_DELAY, MAX_DELAY, OBSERVE, OFF, Part, SCRATCH_PARTS};
 use super::{builds_drain, c_api as c, counters_reset, requests_read, sites_update, stubs_write, x4_needs};
+use crate::perf::octree_store;
 
 /// Failures before installation publish the stage without incrementing the runtime failure counter.
 type Check = Result<(), &'static CStr>;
@@ -196,6 +197,7 @@ pub fn restore() {
     }
     builds_drain::open();
     restore_slot();
+    octree_store::end();
     if sites_update::unpatch() && c::swapped() == 0 {
         c::set_installed(0);
         c::set_restored(1);

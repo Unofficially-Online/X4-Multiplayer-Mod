@@ -208,3 +208,53 @@ buffer held six slots and stopped an eight-slot session at its first step.
 The module became an umbrella with fourteen parts in `players/input/pilot_stock/` (text only: the gate DLL's code is
 unchanged). `pilot_stock_view.h` and `pilot_foot.h` stay included where they were, between the second and the third
 part.
+
+## 24 Dec: the item keys, the comm key and the map's own keys
+
+A player's report: the keys for the laser tower and for the comm did nothing, whatever they were bound to. The ids stood
+in the refuse list since the first stock mode, for player 1 too, while the same actions worked through the menus.
+
+- **Flares 0x133, drones 0x149, deploy 0x159..0x15d** ride the record into X4's player handler
+  `0x71bac0` in the slot's scope (`pstk_item_key`; with the UI replay's flight family). `c_kept_item_keys.h` stands around
+  the handler:
+  - *Flares.* The core `0x4ecb90` takes one off the stock and refuses while the macro is in the ship's release list
+    (`+0x670`). It makes the entry only where the ship is active at its attention, so with sector loading on a second press
+    was refused on the pilot's PC and accepted on the other: other counts. Now the ship's cooldown word (`+0x678`, X4's own
+    for the flares of scripts, saved with the ship) decides on every PC: now + count * 1.2 intervals + 0.1 s (X4 waits 0.8
+    to 1.2 intervals between two flares). An entry left over on one PC is set aside while the handler runs. The flares
+    themselves leave in the ship's Move, whose draws are the ship's own.
+  - *Deploy.* X4 copies the stock into a map ordered by the macros' addresses and takes the first of the highest price.
+    None of 9.00's items tie; for mods the first by name is left in the stock while the handler picks.
+  - The thread's random word is one of (step, slot, key) while the handler runs and is put back after it.
+- **The last item again 0x15e..0x160** (of any kind, of the satellite kind, of the mine kind). X4 keeps the three macros in
+  its player entity (`+0x8a708`, `+0x8a710`, `+0x8a718`), saved with it; the entities of slots 2..N are the gate's own and
+  in no save, so a joiner does not have them and would not launch. So the key is the presser's PC's (`pstk_repeat_key`):
+  `ui_compslot/c_kept_repeat.h` reads the macro there and sends the launch by its name, as the ship menu's (`uirep_call`,
+  LaunchSatellite and its like, which end in the same cores). None aboard: X4's handler runs with the word empty (its sound).
+  After a resync players 2 to N have no last item until they put one out.
+- **Comm 0x81** is the player's own PC's (`pstk_verdict`: local with the conversation family). X4's handler `0x3570d0`
+  would start the talk on that PC alone; `ui_compslot/c_kept_comm.h` asks X4 whether the talk is possible and hands the
+  target's pilot to the Lua core, which starts the conversation as it does for a person clicked on foot. X4's no runs X4's
+  handler: its sound, no talk.
+- **The open map's keys** 0xd0 (Shift+A), 0x142 travel mode, 0x143 SETA, 0x107 remove order: the map's script handles them
+  and the calls it makes were captured already; only the ids were refused.
+- **Guidance 0x13f** (a course to the target, or its end) is the player's own PC's. X4's handler reads the soft target, which
+  is each client's own, and ends in the same two functions as the menus' SetGuidance and EndGuidance (`0x72cb00`,
+  `0x72cd10`); a course is each client's own already (guidance_local.md).
+
+- **The wing keys 0x157 / 0x158** (attack my target, resume). X4 posts an event to its player, and its script's cue hears slot
+  1's player and asks this PC's own soft target. So the key is the presser's PC's: `ui_compslot/c_kept_wing.h` keeps it for
+  the Lua core (`S.wing_key`), which sends the target it sees now as a signal of ours; every client's MD cue `WingKey` runs it
+  as the presser's own (K.SLOT_SIGNALS): the ships that follow its ship drop their orders and attack, or follow again,
+  and one pilot answers.
+
+Status, once one was used: `item_keys= flares=out/early item_ties=`, the same on every PC, then this PC's own
+`flares_aside= comm_keys=asked/refused/lost repeat_keys=sent/none aboard wing_keys=`. X4's mine launch (`0x4e9ba0`) puts the rest of a
+mine that comes in several into the release list too, near or far; no mine of 9.00 has more than one.
+**A key can be closed without a build** (`native_gate_pilot_keys_closed`, a session default: `'none'`, or X4's action ids in
+hex with commas, `'0x15d,0x81'`). The presser's PC refuses it as it refuses pause (`pstk_key_closed` in front of the
+dispatch, a PILOT_NATIVE_REFUSED row at the press); the other PCs only play what a presser sent, so PCs with different lists
+stay in step. A list that cannot be read stops the arming (`closed_keys`). PILOT_STOCK_ARMED names the list (`closed=`).
+
+Refused still: teleport 0x16c / 0x16d. For good: pause, save, load and the reduced speed mode 0x176, which slows the whole game's clock
+(`0x122c070` ends in X4's time warp factor).

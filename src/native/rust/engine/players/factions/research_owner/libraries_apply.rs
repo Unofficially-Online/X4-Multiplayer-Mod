@@ -31,6 +31,20 @@ fn exchange(a: Address, b: Address) {
     STATE.exchanges.fetch_add(1, Ordering::SeqCst);
 }
 
+/// The player whose object holds `player`'s library while slot `open`'s and player 1's are exchanged (0: none are).
+fn held_by(player: u32, open: u32) -> u32 {
+    match player {
+        1 if open != 0 => open,
+        k if k == open => 1,
+        k => k,
+    }
+}
+
+/// The player object that holds `player`'s library now: a slot's scope has the shared one in the slot's own object.
+pub(crate) fn holder(player: u32) -> Address {
+    c_api::player(held_by(player, STATE.open.get()))
+}
+
 /// Player 1 and slot k's player exchange libraries until `close(k)`; true when this call did it (rsch_open_for).
 pub fn open_for(k: u32) -> bool {
     let p1 = c_api::player(1);
@@ -86,5 +100,17 @@ pub fn view_enter(k: u32) {
 pub fn view_leave(k: u32) {
     if STATE.armed.is_set() {
         close(k);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::held_by;
+
+    /// Only the two that are exchanged stand for each other.
+    #[test]
+    fn a_library_is_found_in_a_scope() {
+        assert_eq!([1, 2, 3].map(|player| held_by(player, 0)), [1, 2, 3]);
+        assert_eq!([1, 2, 3].map(|player| held_by(player, 2)), [2, 1, 3]);
     }
 }

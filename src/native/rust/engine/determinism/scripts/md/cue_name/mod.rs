@@ -11,3 +11,9 @@ mod refusals_write;
 mod state;
 mod strings_read;
 pub(super) mod types;
+
+/// The static cue `s`'s path key, None when a level is refused (counted): for a module that names cues in Rust.
+pub fn path_key(read: types::ReadFn, vtable: usize, s: usize) -> Option<u64> {
+    let mut path = types::Path::default();
+    paths_walk::path_with(read, vtable, s, None, &mut path).then_some(path.key)
+}

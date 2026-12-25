@@ -51,15 +51,63 @@ static unsigned char *uirep_component(uint64_t runtime) {
     }
     return (unsigned char *)uirep_fn.find(map, runtime, 4);
 }
-/* 1 = resolved, 0 = gone (the same on every client), -1 = the identities differ: stop. */
+/* The object by its lasting identity (ui_replay/natives_apply.rs), 0 when no one object has it. Asked where the same
+ * object can have another runtime ID here than at the sender: with sector loading on (each PC makes the objects of its
+ * own sectors in full), and in a journal replay (test only, X4LAN_REPLAY_INPUTS=1: another build recorded it). */
+#ifdef X4_RUST_BRIDGE
+extern uint64_t x4replay_runtime_by_check(uint32_t check);
+extern uint32_t x4perf_satt_mode(void);
+#else
+static __inline uint64_t x4replay_runtime_by_check(uint32_t check) {
+    (void)check;
+    return 0;
+}
+static __inline uint32_t x4perf_satt_mode(void) {
+    return 0;
+}
+#endif
+static int adapt_replay; /* core/net/adaptive.h */
+static volatile LONG64 uirep_elsewhere; /* references found under another runtime ID than the sender's */
+static uint64_t uirep_elsewhere_test; /* tests: sector loading is on and the search answers this ID */
+/* The object with this identity under its ID on this PC; NULL when there is none. */
+static unsigned char *uirep_by_check(uint32_t check, uint64_t *runtime) {
+    const uint64_t found = uirep_elsewhere_test ? uirep_elsewhere_test : check ? x4replay_runtime_by_check(check) : 0;
+    unsigned char *component = found && uirep_check_of(found) == check ? uirep_component(found) : NULL;
+    if (component) {
+        *runtime = found;
+        InterlockedIncrement64(&uirep_elsewhere);
+    }
+    return component;
+}
+/* 1 = resolved, 0 = gone (the same on every client), -1 = the identities differ: stop.
+ * With sector loading on a runtime ID alone names nothing: it can be a stranger's on another PC. So a reference sent
+ * without an identity is gone on every PC, the sender's too, and an identity that is not here is gone, whoever has the
+ * ID (at the sender an object that has just died). */
 static int uirep_resolve(const unsigned char *data, uint64_t *runtime, unsigned char **component) {
     uint32_t check = 0;
     *runtime = uirep_get_ref(data, &check);
     *component = *runtime ? uirep_component(*runtime) : NULL;
-    if (!*component) {
+    const int apart = uirep_elsewhere_test || x4perf_satt_mode() == 2u; /* sector loading on */
+    if (apart && !check) {
+        *component = NULL;
         return 0;
     }
-    return uirep_check_of(*runtime) == check ? 1 : -1;
+    /* Sent without an identity (check 0): an object made in that very step (a dropped lockbox), which got its identity
+     * at the step's end, as on every client. */
+    if (*component && (!check || uirep_check_of(*runtime) == check)) {
+        return 1;
+    }
+    if (check && (adapt_replay || apart)) {
+        unsigned char *other = uirep_by_check(check, runtime);
+        if (other) {
+            *component = other;
+            return 1;
+        }
+    }
+    if (adapt_replay || apart) { /* a journal replay: gone on every replaying client alike */
+        *component = NULL;
+    }
+    return *component ? -1 : 0;
 }
 /* The bytes a call argument of spec letter s takes in the event, as uirep_run_native reads them. */
 static unsigned uirep_spec_bytes(char s, const unsigned char *at) {
@@ -135,6 +183,14 @@ static int uirep_run_native(unsigned slot, unsigned op, const unsigned char *dat
         case UIREP_OP_TARGET_SET:
         case UIREP_OP_TARGET_CLEAR: {
             int resolved = uirep_resolve(data, &runtime, &component);
+            /* Out of the world counts as gone: when a destroyed component leaves the ID table differs. Asked before the
+             * identity, which it has lost. */
+            {
+                unsigned char alive = 0;
+                if (resolved && (!read_local(component + 0xd1, &alive, 1) || !alive)) {
+                    resolved = 0;
+                }
+            }
             if (resolved < 0) {
                 *why = "ui_ref_mismatch";
                 return 0;
@@ -142,14 +198,6 @@ static int uirep_run_native(unsigned slot, unsigned op, const unsigned char *dat
             if (!resolved) {
                 InterlockedIncrement64(&uirep_stale);
                 break;
-            }
-            /* Out of the world counts as gone: when a destroyed component leaves the ID table differs. */
-            {
-                unsigned char alive = 0;
-                if (!read_local(component + 0xd1, &alive, 1) || !alive) {
-                    InterlockedIncrement64(&uirep_stale);
-                    break;
-                }
             }
             /* The stock functions also write the cycling hint: it stays what this client's UI left. */
             uint64_t hint = uirep_get_hint();

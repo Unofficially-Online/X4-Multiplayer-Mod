@@ -54,6 +54,7 @@ class MasterLimits:
     relay_ready_s: float = 10              # a relay that is not listening this long after its start has failed
     idle_end: int = 420                    # serve's: a relay without a step for this long is over (the load takes minutes)
     idle_left: int = 60                    # ... once it has stepped: every player has left
+    idle_alive: int = 240                  # ... while a player's launcher says its X4 lives: every PC is in one long step
     reports_per_hour: float = 12           # problem reports per IP (the automatic ones after each game, and by hand)
     reports_burst: float = 8               # a desync: 2 parts and the game's end per player, two players behind one address
     global_reports_per_hour: float = 240   # ... for the whole server

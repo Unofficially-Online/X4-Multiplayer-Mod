@@ -113,7 +113,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfslot_reseat), int (unsi
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfslot_may_post), int (unsigned k, uint8_t *ship)), "c_api.rs function pfslot_may_post: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfslot_sit_post_aboard), int (unsigned k, int position, uint8_t *ship)), "c_api.rs function pfslot_sit_post_aboard: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfslot_sit_down), int (unsigned k)), "c_api.rs function pfslot_sit_down: not the C prototype");
-_Static_assert(__builtin_types_compatible_p(__typeof__(pfslot_sit_down_at), int (unsigned k, int position)), "c_api.rs function pfslot_sit_down_at: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfslot_sit_down_at), int (unsigned k, int position, int told)), "c_api.rs function pfslot_sit_down_at: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfslot_undocked), int (void)), "c_api.rs function pfslot_undocked: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfslot_seed_arm), int (void)), "c_api.rs function pfslot_seed_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfslot_seed_player), void (uint8_t *player, uint8_t *seat_at, uint8_t *fpc)), "c_api.rs function pfslot_seed_player: not the C prototype");

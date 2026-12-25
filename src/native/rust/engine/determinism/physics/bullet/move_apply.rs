@@ -81,6 +81,9 @@ fn registered(original: Move, track: Track, object: Opaque) {
 
 /// Hold a joining client's bullets first, then sample only the frame thread's admitted calls.
 pub fn apply(object: Opaque) {
+    if crate::perf::fight_guns::bullets::list(object) {
+        return; // flown after the walk (perf/fight_guns)
+    }
     let original = bullet::function::MOVE.as_c_fn::<Move>();
     if c_api::on_hold() != 0 {
         c_api::count_held();

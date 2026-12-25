@@ -17,6 +17,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pearly_same_step), uint64
 _Static_assert(_Generic(&(pearly_same_step), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pearly_same_step: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pearly_helds), uint64_t), "c_api.rs state pearly_helds: not the C type");
 _Static_assert(_Generic(&(pearly_helds), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pearly_helds: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pearly_gones), uint64_t), "c_api.rs state pearly_gones: not the C type");
+_Static_assert(_Generic(&(pearly_gones), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pearly_gones: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pearly_why), const char *), "c_api.rs state pearly_why: not the C type");
 _Static_assert(_Generic(&(pearly_why), volatile const char **: 1, default: 0) == 0, "c_api.rs state pearly_why: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pearly_unhex), int (const char *text, size_t length, uint8_t *out, size_t capacity, unsigned *n)), "c_api.rs function pearly_unhex: not the C prototype");

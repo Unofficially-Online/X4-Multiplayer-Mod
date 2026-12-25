@@ -36,7 +36,7 @@
  *   _keep_stamps, _anis, _anis_state, _anit, _rcnt, _ecos, _trdn, _code, _engr, _omgs, _resv,
  *   _zref, _bnds                     join defaults: on in every play session with joinable slots
  *   native_gate_join_shoot_far       on with joinable slots (tools/build_play_overlay.py)
- *   native_gate_join_npca            off: NPC activations (NPCA)
+ *   native_gate_join_npca            join default: NPC activations (NPCA)
  *   native_gate_join_agcb_nav        off: navigation ships' Agent command blocks too (AGCB)
  *   native_gate_join_forced_ref      off: ROUTE carries the forced navigation reference (flight_2.h)
  *   native_gate_join_fence_ticks     off: ANIT restores a verified first fence tick alone (admit/anit.h)

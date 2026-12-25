@@ -52,8 +52,10 @@ pub fn close() {
     if STATE.open.load(Ordering::Relaxed) == 0 {
         return;
     }
-    // Before the close: a write after it is marked for the verify.
-    c_api::marking_set(1);
+    // Before the close: a write after it is marked for the verify only when verification is enabled.
+    if STATE.verify_on.load(Ordering::Relaxed) != 0 {
+        c_api::marking_set(1);
+    }
     STATE.open.swap(0, Ordering::SeqCst);
     let mut spins: u32 = 0;
     while STATE.active.load(Ordering::SeqCst) != 0 {
@@ -63,5 +65,116 @@ pub fn close() {
             x4::thread::yield_now();
         }
         spins = spins.wrapping_add(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use x4::Ordering;
+
+    use super::super::state::STATE;
+    use super::super::types::{BUCKETS, Bucket};
+
+    /// Verify default `verify_on` is 1 for synthetic tests and can be gated to 0 for production.
+    #[test]
+    fn verify_gate_defaults_on_and_toggles() {
+        assert_eq!(STATE.verify_on.load(Ordering::Relaxed), 1);
+        STATE.verify_on.store(0, Ordering::Relaxed);
+        assert_eq!(STATE.verify_on.load(Ordering::Relaxed), 0);
+        STATE.verify_on.store(1, Ordering::Relaxed);
+    }
+
+    /// Microbenchmark SRWLock-guarded vs lock-free Acquire bucket lookups over 100k probes (models `gshadow_lookup` / `gshadow_snap`).
+    #[test]
+    fn ws_b_bench_gravidar_shadow_lookup() {
+        extern crate std;
+        use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering as StdOrd};
+        use std::vec;
+        use x4::os;
+        use x4::sync::SrwLock;
+
+        /// Bucket layout matching `gshadow_bucket` for lock-free Acquire lookup measurement.
+        #[repr(C)]
+        struct BenchBucket {
+            /// Generation tag.
+            generation: AtomicU32,
+            /// Padding.
+            _pad: u32,
+            /// Head pointer.
+            head: AtomicUsize,
+        }
+
+        let lock = SrwLock::new();
+        let mut table_plain = vec![Bucket::default(); BUCKETS];
+        let table_atomic: std::vec::Vec<BenchBucket> = (0..BUCKETS)
+            .map(|_| BenchBucket { generation: AtomicU32::new(0), _pad: 0, head: AtomicUsize::new(0) })
+            .collect();
+        let current_gen = 7u32;
+        for id in 1u64..=2000 {
+            let slot = (id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 50) as usize;
+            table_plain[slot].generation = current_gen;
+            table_plain[slot].head = x4::Address::new(id as usize);
+            table_atomic[slot].head.store(id as usize, StdOrd::Release);
+            table_atomic[slot].generation.store(current_gen, StdOrd::Release);
+        }
+
+        let n = 100_000usize;
+        let freq = os::performance_frequency() as f64;
+        let mut sink_locked = 0usize;
+        let t0 = os::performance_counter();
+        for i in 0..n {
+            let id = ((i % 2000) + 1) as u64;
+            let slot = (id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 50) as usize;
+            // Original `gshadow_lookup` took SRWLockShared TWICE (once for pin, once for snap).
+            let pin = lock.with_shared(|| {
+                let b = &table_plain[slot];
+                if b.generation == current_gen { b.head.value() } else { 0 }
+            });
+            let snap = lock.with_shared(|| {
+                let b = &table_plain[slot];
+                if b.generation == current_gen { b.head.value() } else { 0 }
+            });
+            sink_locked = sink_locked.wrapping_add(pin ^ snap);
+        }
+        let t1 = os::performance_counter();
+
+        let pins_window = AtomicU32::new(0);
+        let mut sink_lf = 0usize;
+        let t2 = os::performance_counter();
+        for i in 0..n {
+            let id = ((i % 2000) + 1) as u64;
+            let slot = (id.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 50) as usize;
+            let pin = if pins_window.load(StdOrd::Relaxed) != 0 {
+                let b = &table_atomic[slot];
+                if b.generation.load(StdOrd::Acquire) == current_gen {
+                    b.head.load(StdOrd::Acquire)
+                } else {
+                    0
+                }
+            } else {
+                0
+            };
+            let b = &table_atomic[slot];
+            let snap = if b.generation.load(StdOrd::Acquire) == current_gen {
+                b.head.load(StdOrd::Acquire)
+            } else {
+                0
+            };
+            sink_lf = sink_lf.wrapping_add(pin ^ snap);
+        }
+        let t3 = os::performance_counter();
+
+        assert_ne!(sink_lf, 0);
+        assert_eq!(sink_locked, 0);
+        let locked_ns = (t1 - t0) as f64 * 1e9 / freq;
+        let lf_ns = (t3 - t2) as f64 * 1e9 / freq;
+        std::println!(
+            "WS_B_BENCH gravidar_shadow_lookup_100k: srwlock_2x={:.0}ns ({:.1}ns/op) lockfree_nopins={:.0}ns ({:.1}ns/op) ({:.2}x)",
+            locked_ns,
+            locked_ns / n as f64,
+            lf_ns,
+            lf_ns / n as f64,
+            locked_ns / lf_ns,
+        );
     }
 }

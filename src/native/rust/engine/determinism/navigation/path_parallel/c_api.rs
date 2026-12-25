@@ -189,6 +189,16 @@ x4::c_api! {
         // present mark); the Rust gate and Rust render_midstep call the same functions themselves.
         fn ppar_picture_wait() = crate::perf::background::parked_picture::before_wait();
         fn ppar_picture_presented() = crate::perf::picture::presented();
+        // X4MP_PIPE_PATH (perf/pipe_path): what core/gate's path_release and finish call.
+        fn ppar_pipe_before() = crate::perf::pipe_path::before_release();
+        fn ppar_pipe_begin(manager: *mut u8) -> c_int =
+            flag(crate::perf::pipe_path::begin(Address::new(manager as usize)));
+        fn ppar_pipe_plain(manager: *mut u8, done: *mut c_void, ms: c_ulong) -> c_int =
+            crate::perf::pipe_path::plain(Address::new(manager as usize), x4::thread::Handle::from_raw(done), ms);
+        fn ppar_pipe_rest(manager: *mut u8) -> c_int =
+            crate::perf::pipe_path::rest(Address::new(manager as usize));
+        fn ppar_pipe_joined() = crate::perf::pipe_path::joined();
+        fn ppar_pipe_stop() = crate::perf::pipe_path::stop();
         // UI helper & own_ui bridge from C ui_replay (modules.txt builds ui_replay from C by default).
         fn ppar_ui_thread_install() = crate::presentation::ui::replay::ui_replay::ui_thread::install();
         fn ppar_ui_thread_restore() = crate::presentation::ui::replay::ui_replay::ui_thread::restore();
@@ -225,6 +235,10 @@ x4::c_api! {
     imports {
         fn wait_entry() -> Address = "(unsigned char *)(void *)ppar_wait";
         fn ppass_owned() -> c_int = "ppass_owned()";
+        fn gate_finish(reason: c_uint) = "finish(reason)";
+        fn pipe_token(manager: Address) -> c_int = "path_pipe_token(manager)";
+        fn pipe_join(manager: Address, stopping: c_int) -> c_int = "path_pipe_join(manager, stopping)";
+        fn pipe_post(manager: Address) = "path_pipe_post(manager)";
         fn travel_installed() -> c_int = "travel_installed";
         fn tsnap_installed() -> c_int = "tsnap_installed";
         fn pbud_installed() -> c_int = "pbud_installed";
@@ -237,10 +251,14 @@ x4::c_api! {
         fn dock_asked(agent: Address) -> c_int = "pdock_asked(agent)";
         fn dock_steer(i: u32, value: u8) = "(void)(pdock_steer[i] = value)";
         fn dock_set(i: u32, value: u8) = "(void)(pdock_flag[i] = value)";
+        // It ran behind the group: the group's order check leaves it out in this pass.
+        fn dock_last(i: u32) = "(void)(pdock_flag[i] |= pdock_flag[i] ? PDOCK_FLAG_LAST : 0)";
+        fn dock_flag_base() -> Address = "(unsigned char *)pdock_flag";
+        fn dock_steer_base() -> Address = "(unsigned char *)pdock_steer";
         fn dock_flag(i: u32) -> u8 = "pdock_flag[i]";
         fn dock_begin(i: u32) = "(void)(pdock_seq[i] = 0, pdock_asked_sum += pdock_flag[i] == PDOCK_FLAG_ASKED)";
         fn dock_counts(count: u32, risk: u32, merged: u32) =
-            "(void)(pdock_flagged += count, pdock_at_risk += risk, pdock_merged += merged, ++pdock_passes)";
+            "(void)(pdock_last_pass_count = count, pdock_flagged += count, pdock_at_risk += risk, pdock_merged += merged, ++pdock_passes)";
         fn dock_enter(i: u32, agent: Address) = "pdock_enter(i, agent)";
         fn dock_leave(i: u32, agent: Address) = "pdock_leave(i, agent)";
         fn dock_thread(own: c_int) = "(void)(pdock_own_thread = own)";

@@ -9,7 +9,16 @@
 /* How it works.
  * The package's entries after R3/R4's: m5 (one record of every slot's module state), dh (slot 1's held keys),
  * urK_I (the UI replay's staged sections due after T), hrI (the hit claims staged for after T) and hc (the
- * consumed projectile keys). The joiner binds each leased gun to its own object by runtime ID, takes the
+ * consumed projectile keys), pe (T and the pilots' ledger through T, while pilot early is on: it runs from the
+ * session's first step, so a joiner that began its own would refuse the first record it checks), uf (the faction
+ * records run since the first step: their hash, which the receipt compares, and X4's ID for each token), cs (the number
+ * of the last call or notice started, which an answer names, and each slot's long-range scan being charged), uxK (slot
+ * K + 1's faction record of which some parts had come by T: the joiner sees only the rest), bd (T and the ships that
+ * left a dock in it: they keep the dock's speed limit one step longer, body_pose/dock_contact.h), b1 (T and what player
+ * 1's hands hold: X4's bank of the stick, keys and throttle, and the rest of the controller, hands.h), tg (T and what
+ * each player has selected, targets.h), st (T, the number the next rule of each kind gets and the own settings of slots
+ * 2..8, settings.h), fr (T and the object in whose frame each player's ship is held, frames.h).
+ * The joiner binds each leased gun to its own object by runtime ID, takes the
  * session's ID for a slot ship built after the load, and takes every slot's post and start as pending.
  * Included after presentation/ui/replay/ui_replay.h, for the UI replay's types. */
 
@@ -25,14 +34,40 @@
 
 /* Switches: none of its own; it runs with pilot_join's join inside the window (native_gate_join_in_window).
  * Stop: the pilot stop 91 (stage join_resume); the why is pjoin_resume_why (status join_resume=):
- *   state_m5, state_ui, state_hit, state_missing   the package's entries
+ *   state_m5, state_ui, state_hit, state_ledger, state_faction, state_calls, state_docks, state_hands,
+ *   state_targets, state_settings, state_frames, state_missing
  *   m5_version, modules_armed, death_at_T, slot_ship_missing, missiles_at_T, foot_at_T, post_name,
- *   post_unknown, start_kind, fire_count, fire_foreign, fire_gun, fire_controller, hit_ring   the checks
+ *   post_unknown, start_kind, fire_count, fire_foreign, fire_gun, fire_controller, hit_ring, frame_object   the checks
  *   slot_ship_unresolved                           the adoption of a slot ship */
 
 #include "players/slots/pilot_join_modules/types.h"
 static unsigned char pjoin_dh_rx[2][512]; /* dh: slot 1's held keys (pdeath_held) */
 static int pjoin_m5_seen, pjoin_dh_seen;
+static uint64_t pjoin_pe_rx[2]; /* pe: T, the pilots' ledger through T (players/input/pilot_early.h) */
+static int pjoin_pe_seen;
+typedef struct {
+    uint64_t hash;
+    uint32_t count, next;
+    uifac_mapping map[UIFAC_TOKENS];
+} pjoin_uf;
+static pjoin_uf pjoin_uf_tx, pjoin_uf_rx; /* uf: players/factions/ui_faction's hash and token table at T */
+static int pjoin_uf_seen;
+typedef struct {
+    uint32_t seq, count, next, length;
+    unsigned char buf[UIFAC_RECORD_MAX];
+} pjoin_ux;
+static pjoin_ux pjoin_ux_tx, pjoin_ux_rx[PILOT_SLOTS]; /* uxK: the record's parts so far; count 0: none */
+#define PJOIN_BD_MAX 257u
+static uint64_t pjoin_bd_tx[PJOIN_BD_MAX], pjoin_bd_rx[PJOIN_BD_MAX]; /* bd: T, then the ships' IDs */
+static unsigned pjoin_bd_count;
+static unsigned bpose_departed_at(uint64_t tick, uint64_t *ids, unsigned capacity); /* below, body_pose */
+static int bpose_departing(uint64_t id, uint64_t tick, int undock);
+typedef struct {
+    uint32_t calls, pad;
+    scl_slot_t scan[PILOT_SLOTS];
+} pjoin_cs;
+static pjoin_cs pjoin_cs_tx, pjoin_cs_rx; /* cs: md_media's last number, scan_long's slots at T */
+static int pjoin_cs_seen;
 static uint32_t pjoin_m5_foot_state(void) {
     return pjoin_m5_seen ? pjoin_m5_rx.foot_state : PFOOT_SEATED;
 }
@@ -48,6 +83,10 @@ static int pjoin_m5_refuse(const char *why) {
     return 0;
 }
 #include "players/slots/pilot_join_modules/c_shared.h"
+#include "players/slots/pilot_join_modules/hands.h" /* b1 */
+#include "players/slots/pilot_join_modules/targets.h" /* tg */
+#include "players/slots/pilot_join_modules/settings.h" /* st */
+#include "players/slots/pilot_join_modules/frames.h" /* fr */
 /* pjoin_ships_adopted (status adopted_ships=) is players/slots/pilot_join.h's (session.h). */
 
 /* ---- The saver ---- */
@@ -131,6 +170,89 @@ static int pjoin_m5_put(char *out, size_t capacity, int n, uint64_t t) {
         (n = pjoin_hex_put(out, capacity, n, &pdeath_held[0][0], sizeof(pdeath_held))) < 0) {
         return -1;
     }
+    if (pilot_early) {
+        const uint64_t pe[2] = {t, pearly_state};
+        uint32_t noted = 0;
+        if (pearly_state && !pearly_ledger_at(t, &noted)) {
+            return -1; /* the ledger is not T's: a joiner would stop at its first checked record */
+        }
+        n += snprintf(out + n, capacity - (size_t)n, "|pe=");
+        if (n <= 0 || (size_t)n >= capacity ||
+            (n = pjoin_hex_raw(out, capacity, n, (const unsigned char *)pe, sizeof(pe))) < 0) {
+            return -1;
+        }
+    }
+    memset(&pjoin_cs_tx, 0, sizeof(pjoin_cs_tx));
+    pjoin_cs_tx.calls = mdv_seq;
+    for (unsigned i = 0; i < PILOT_SLOTS; i++) {
+        pjoin_cs_tx.scan[i].charging = scl_slots[i].charging;
+        pjoin_cs_tx.scan[i].held = scl_slots[i].held;
+        pjoin_cs_tx.scan[i].start = scl_slots[i].start;
+        pjoin_cs_tx.scan[i].duration = scl_slots[i].duration;
+    }
+    n += snprintf(out + n, capacity - (size_t)n, "|cs=");
+    if (n <= 0 || (size_t)n >= capacity ||
+        (n = pjoin_hex_put(out, capacity, n, (const unsigned char *)&pjoin_cs_tx, sizeof(pjoin_cs_tx))) < 0) {
+        return -1;
+    }
+    pjoin_b1_pack(t);
+    n += snprintf(out + n, capacity - (size_t)n, "|b1=");
+    if (n <= 0 || (size_t)n >= capacity ||
+        (n = pjoin_hex_put(out, capacity, n, (const unsigned char *)&pjoin_b1_tx, sizeof(pjoin_b1_tx))) < 0) {
+        return -1;
+    }
+    pjoin_tg_pack(t);
+    n += snprintf(out + n, capacity - (size_t)n, "|tg=");
+    if (n <= 0 || (size_t)n >= capacity ||
+        (n = pjoin_hex_put(out, capacity, n, (const unsigned char *)&pjoin_tg_tx, sizeof(pjoin_tg_tx))) < 0) {
+        return -1;
+    }
+    pjoin_st_pack(t);
+    n += snprintf(out + n, capacity - (size_t)n, "|st=");
+    if (n <= 0 || (size_t)n >= capacity ||
+        (n = pjoin_hex_put(out, capacity, n, (const unsigned char *)&pjoin_st_tx, sizeof(pjoin_st_tx))) < 0) {
+        return -1;
+    }
+    pjoin_fr_pack(t);
+    n += snprintf(out + n, capacity - (size_t)n, "|fr=");
+    if (n <= 0 || (size_t)n >= capacity ||
+        (n = pjoin_hex_put(out, capacity, n, (const unsigned char *)&pjoin_fr_tx, sizeof(pjoin_fr_tx))) < 0) {
+        return -1;
+    }
+    if (uifac_armed) {
+        memset(&pjoin_uf_tx, 0, sizeof(pjoin_uf_tx));
+        pjoin_uf_tx.hash = uifac_hash;
+        pjoin_uf_tx.count = uifac_map_count;
+        pjoin_uf_tx.next = uifac_map_next;
+        memcpy(pjoin_uf_tx.map, uifac_map, sizeof(pjoin_uf_tx.map));
+        n += snprintf(out + n, capacity - (size_t)n, "|uf=");
+        if (n <= 0 || (size_t)n >= capacity ||
+            (n = pjoin_hex_put(out, capacity, n, (const unsigned char *)&pjoin_uf_tx, sizeof(pjoin_uf_tx))) <
+                    0) {
+            return -1;
+        }
+    }
+    for (unsigned k = 0; uifac_armed && k < PILOT_SLOTS; k++) {
+        const uifac_rx *x = &uifac_rx_slot[k];
+        if (x->state == UIFAC_RX_IDLE) {
+            continue;
+        }
+        if (x->state != UIFAC_RX_PARTS || x->length > sizeof(x->buf)) {
+            return -1; /* whole, but not run: no state of a finished step */
+        }
+        memset(&pjoin_ux_tx, 0, sizeof(pjoin_ux_tx));
+        pjoin_ux_tx.seq = x->seq;
+        pjoin_ux_tx.count = x->count;
+        pjoin_ux_tx.next = x->next;
+        pjoin_ux_tx.length = x->length;
+        memcpy(pjoin_ux_tx.buf, x->buf, x->length);
+        n += snprintf(out + n, capacity - (size_t)n, "|ux%u=", k);
+        if (n <= 0 || (size_t)n >= capacity ||
+            (n = pjoin_hex_put(out, capacity, n, (const unsigned char *)&pjoin_ux_tx, sizeof(pjoin_ux_tx))) <
+                    0) {
+            return -1;
+        }
+    }
     for (unsigned k = 0; k < PILOT_SLOTS; k++) {
         for (unsigned i = 0; i < UIREP_RING; i++) {
             const uirep_staged *e = &uirep_ring[k][i];
@@ -159,6 +281,16 @@ static int pjoin_m5_put(char *out, size_t capacity, int n, uint64_t t) {
             return -1;
         }
     }
+    pjoin_bd_tx[0] = t;
+    const unsigned departed = bpose_departed_at(t, pjoin_bd_tx + 1, PJOIN_BD_MAX - 1u);
+    if (departed) {
+        n += snprintf(out + n, capacity - (size_t)n, "|bd=");
+        if (n <= 0 || (size_t)n >= capacity ||
+            (n = pjoin_hex_raw(out, capacity, n, (const unsigned char *)pjoin_bd_tx, (departed + 1u) * 8u)) <
+                    0) {
+            return -1;
+        }
+    }
     if (hit_consumed_count && hit_consumed_count <= HIT_CONSUMED_CAP) {
         n += snprintf(out + n, capacity - (size_t)n, "|hc=");
         if (n <= 0 || (size_t)n >= capacity ||
@@ -175,11 +307,21 @@ static int pjoin_m5_put(char *out, size_t capacity, int n, uint64_t t) {
 static void pjoin_m5_reset(void) {
     memset(&pjoin_m5_rx, 0, sizeof(pjoin_m5_rx));
     memset(pjoin_dh_rx, 0, sizeof(pjoin_dh_rx));
-    pjoin_m5_seen = pjoin_dh_seen = 0;
+    memset(pjoin_pe_rx, 0, sizeof(pjoin_pe_rx));
+    memset(&pjoin_uf_rx, 0, sizeof(pjoin_uf_rx));
+    memset(&pjoin_cs_rx, 0, sizeof(pjoin_cs_rx));
+    memset(pjoin_ux_rx, 0, sizeof(pjoin_ux_rx));
+    memset(&pjoin_b1_rx, 0, sizeof(pjoin_b1_rx));
+    memset(&pjoin_tg_rx, 0, sizeof(pjoin_tg_rx));
+    memset(&pjoin_st_rx, 0, sizeof(pjoin_st_rx));
+    memset(&pjoin_fr_rx, 0, sizeof(pjoin_fr_rx));
+    pjoin_m5_seen = pjoin_dh_seen = pjoin_pe_seen = pjoin_uf_seen = pjoin_cs_seen = pjoin_b1_seen = 0;
+    pjoin_tg_seen = pjoin_st_seen = pjoin_fr_seen = 0;
     memset(pjoin_ui_ring, 0, sizeof(pjoin_ui_ring));
     memset(pjoin_hit_tick, 0, sizeof(pjoin_hit_tick));
     memset(pjoin_hit_count, 0, sizeof(pjoin_hit_count));
     pjoin_hit_consumed_count = 0;
+    pjoin_bd_count = 0;
 }
 /* The joiner's parse, one entry: 1 taken, 0 refused (pjoin_resume_why), -1 not an R5 name. */
 static int pjoin_m5_get(const char *name, size_t length, const char *value, size_t chars) {
@@ -200,12 +342,88 @@ static int pjoin_m5_get(const char *name, size_t length, const char *value, size
         pjoin_dh_seen = 1;
         return 1;
     }
+    if (length == 2 && !memcmp(name, "pe", 2)) {
+        if (pjoin_pe_seen ||
+            !pjoin_hex_get(value, chars, (unsigned char *)pjoin_pe_rx, sizeof(pjoin_pe_rx))) {
+            return pjoin_m5_refuse("state_ledger");
+        }
+        pjoin_pe_seen = 1;
+        return 1;
+    }
+    if (length == 2 && !memcmp(name, "cs", 2)) {
+        if (pjoin_cs_seen ||
+            !pjoin_hex_get(value, chars, (unsigned char *)&pjoin_cs_rx, sizeof(pjoin_cs_rx))) {
+            return pjoin_m5_refuse("state_calls");
+        }
+        pjoin_cs_seen = 1;
+        return 1;
+    }
+    if (length == 2 && !memcmp(name, "b1", 2)) {
+        if (pjoin_b1_seen ||
+            !pjoin_hex_get(value, chars, (unsigned char *)&pjoin_b1_rx, sizeof(pjoin_b1_rx))) {
+            return pjoin_m5_refuse("state_hands");
+        }
+        pjoin_b1_seen = 1;
+        return 1;
+    }
+    if (length == 2 && !memcmp(name, "tg", 2)) {
+        if (pjoin_tg_seen ||
+            !pjoin_hex_get(value, chars, (unsigned char *)&pjoin_tg_rx, sizeof(pjoin_tg_rx))) {
+            return pjoin_m5_refuse("state_targets");
+        }
+        pjoin_tg_seen = 1;
+        return 1;
+    }
+    if (length == 2 && !memcmp(name, "st", 2)) {
+        if (pjoin_st_seen ||
+            !pjoin_hex_get(value, chars, (unsigned char *)&pjoin_st_rx, sizeof(pjoin_st_rx)) ||
+            !pjoin_st_sound(&pjoin_st_rx)) {
+            return pjoin_m5_refuse("state_settings");
+        }
+        pjoin_st_seen = 1;
+        return 1;
+    }
+    if (length == 2 && !memcmp(name, "fr", 2)) {
+        if (pjoin_fr_seen ||
+            !pjoin_hex_get(value, chars, (unsigned char *)&pjoin_fr_rx, sizeof(pjoin_fr_rx))) {
+            return pjoin_m5_refuse("state_frames");
+        }
+        pjoin_fr_seen = 1;
+        return 1;
+    }
+    if (length == 2 && !memcmp(name, "uf", 2)) {
+        if (pjoin_uf_seen ||
+            !pjoin_hex_get(value, chars, (unsigned char *)&pjoin_uf_rx, sizeof(pjoin_uf_rx)) ||
+            pjoin_uf_rx.count > UIFAC_TOKENS || pjoin_uf_rx.next >= UIFAC_TOKENS) {
+            return pjoin_m5_refuse("state_faction");
+        }
+        pjoin_uf_seen = 1;
+        return 1;
+    }
+    if (length == 2 && !memcmp(name, "bd", 2)) {
+        if (pjoin_bd_count || chars < 32 || chars % 16 || chars / 16 > PJOIN_BD_MAX ||
+            !pjoin_hex_get(value, chars, (unsigned char *)pjoin_bd_rx, chars / 2)) {
+            return pjoin_m5_refuse("state_docks");
+        }
+        pjoin_bd_count = (unsigned)(chars / 16) - 1u;
+        return 1;
+    }
     if (length == 2 && !memcmp(name, "hc", 2)) {
         if (pjoin_hit_consumed_count || !chars || chars % 16 || chars / 16 > HIT_CONSUMED_CAP ||
             !pjoin_hex_get(value, chars, (unsigned char *)pjoin_hit_consumed, chars / 2)) {
             return pjoin_m5_refuse("state_hit");
         }
         pjoin_hit_consumed_count = (unsigned)(chars / 16);
+        return 1;
+    }
+    if (length == 3 && name[0] == 'u' && name[1] == 'x') {
+        k = (unsigned)(name[2] - '0');
+        pjoin_ux *x = k < PILOT_SLOTS ? &pjoin_ux_rx[k] : NULL;
+        if (!x || x->count || !pjoin_hex_get(value, chars, (unsigned char *)x, sizeof(*x)) ||
+            x->count > UIFAC_PARTS_MAX || !x->next || x->next >= x->count || x->seq > 255u ||
+            x->length > sizeof(x->buf) || x->length > x->next * UIFAC_PART_DATA) {
+            return pjoin_m5_refuse("state_faction");
+        }
         return 1;
     }
     if (length > 2 && name[0] == 'u' && name[1] == 'r') {
@@ -238,8 +456,30 @@ static int pjoin_m5_get(const char *name, size_t length, const char *value, size
     return -1;
 }
 static int pjoin_m5_complete(uint64_t t) {
-    if (!pjoin_m5_seen || !pjoin_dh_seen) {
+    if (!pjoin_m5_seen || !pjoin_dh_seen || !pjoin_cs_seen || !pjoin_b1_seen || !pjoin_tg_seen ||
+        !pjoin_st_seen || !pjoin_fr_seen) {
         return pjoin_m5_refuse("state_missing");
+    }
+    if (pjoin_pe_seen != (pilot_early != 0) || (pjoin_pe_seen && pjoin_pe_rx[0] != t)) {
+        return pjoin_m5_refuse("state_ledger");
+    }
+    if (pjoin_bd_count && pjoin_bd_rx[0] != t) {
+        return pjoin_m5_refuse("state_docks");
+    }
+    if (pjoin_b1_rx.tick && pjoin_b1_rx.tick != t) { /* 0: the saver could not read player 1's (hands.h) */
+        return pjoin_m5_refuse("state_hands");
+    }
+    if (pjoin_tg_rx.tick && pjoin_tg_rx.tick != t) { /* 0: as b1 (targets.h) */
+        return pjoin_m5_refuse("state_targets");
+    }
+    if (pjoin_st_rx.tick && pjoin_st_rx.tick != t) { /* 0: as b1 (settings.h) */
+        return pjoin_m5_refuse("state_settings");
+    }
+    if (pjoin_fr_rx.tick && pjoin_fr_rx.tick != t) { /* 0: as b1 (frames.h) */
+        return pjoin_m5_refuse("state_frames");
+    }
+    if (pjoin_uf_seen != (uifac_armed != 0)) {
+        return pjoin_m5_refuse("state_faction");
     }
     for (unsigned k = 0; k < PILOT_SLOTS; k++) {
         for (unsigned i = 0; i < UIREP_RING; i++) {
@@ -352,11 +592,14 @@ static int pjoin_m5_check(void) {
             f->guns[g].flag = x->flag[g];
         }
     }
-    for (unsigned i = 0; i < HIT_RING; i++) {
+    for (unsigned i = 0; i < HIT_RING && !join_hits_forgotten(); i++) {
         if (pjoin_hit_count[i] && hit_stage_tick[i] == pjoin_hit_tick[i] &&
             pjoin_hit_count[i] + hit_stage_count[i] > HIT_STAGED_MAX) {
             return pjoin_m5_refuse("hit_ring");
         }
+    }
+    if (!pjoin_fr_check()) {
+        return pjoin_m5_refuse("frame_object");
     }
     /* every slot's post as the session has it at T: the pending first seats here (R1, the handover seats) */
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
@@ -417,6 +660,53 @@ static void pjoin_m5_apply(void) {
                 }
             }
         }
+    }
+    if (pjoin_pe_seen && pjoin_pe_rx[1]) { /* before the first pilot pass here notes T+1 */
+        pearly_row *r = &pearly_rows[pjoin_pe_rx[0] % PEARLY_ROWS];
+        pearly_state = pjoin_pe_rx[1];
+        r->tick = pjoin_pe_rx[0];
+        r->hash = (uint32_t)(pjoin_pe_rx[1] ^ (pjoin_pe_rx[1] >> 32));
+    }
+    for (unsigned i = 0; i < pjoin_bd_count; i++) {
+        (void)bpose_departing(pjoin_bd_rx[1 + i], pjoin_bd_rx[0], 1);
+    }
+    pjoin_b1_apply();
+    pjoin_tg_apply();
+    pjoin_st_apply();
+    pjoin_fr_apply();
+    join_pilots_rows(pjoin_tables_t); /* once more: as this client flies on with them */
+    mdv_seq = pjoin_cs_rx.calls;
+    memcpy(scl_slots, pjoin_cs_rx.scan, sizeof(pjoin_cs_rx.scan));
+    if (pjoin_uf_seen) {
+        uifac_hash = pjoin_uf_rx.hash;
+        uifac_map_count = pjoin_uf_rx.count;
+        uifac_map_next = pjoin_uf_rx.next;
+        memcpy(uifac_map, pjoin_uf_rx.map, sizeof(pjoin_uf_rx.map));
+        /* A slot that was played before: the new player's tokens begin behind its last one, or a record would
+         * find the old player's rule under the same number. */
+        for (unsigned i = 0; i < pjoin_uf_rx.count; i++) {
+            const uint32_t token = pjoin_uf_rx.map[i].token, number = token & 0xffffu;
+            if (uifac_is_token((int32_t)token) && ((token >> 16) & 0xffu) == stats.slot &&
+                number > uifac_token_seq) {
+                uifac_token_seq = number;
+            }
+        }
+        for (unsigned k = 0; k < PILOT_SLOTS; k++) {
+            const pjoin_ux *from = &pjoin_ux_rx[k];
+            uifac_rx *x = &uifac_rx_slot[k];
+            if (!from->count) {
+                continue;
+            }
+            x->state = UIFAC_RX_PARTS;
+            x->seq = (unsigned char)from->seq;
+            x->count = (unsigned char)from->count;
+            x->next = (unsigned char)from->next;
+            x->length = from->length;
+            memcpy(x->buf, from->buf, from->length);
+        }
+    }
+    if (join_hits_forgotten()) {
+        return; /* the hits are the last thing carried */
     }
     for (unsigned i = 0; i < HIT_RING; i++) {
         if (!pjoin_hit_count[i]) {

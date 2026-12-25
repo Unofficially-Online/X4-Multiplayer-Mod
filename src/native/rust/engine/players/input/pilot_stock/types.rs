@@ -48,6 +48,8 @@ pub const STEER_ASSIST: u8 = 4;
 pub const REPLAY_STATE_COUNT: usize = 26;
 /// Replayable range ids (PSTK_REPLAY_RANGES).
 pub const REPLAY_RANGE_COUNT: usize = 7;
+/// The largest value the SETA key's event carries: X4's reason, told by the player's own PC (PSTK_SETA_REASONS).
+pub const SETA_REASONS: u32 = 31;
 /// X4's STOP action: a released slot's last event (PSTK_ACTION_STOP).
 pub const ACTION_STOP: u16 = 0x7b;
 /// The stall bound: wall milliseconds between two captures that mark a stall (PSTK_HITCH_MS).

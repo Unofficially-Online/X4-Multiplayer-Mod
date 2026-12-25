@@ -80,6 +80,8 @@ pub mod call {
     pub const MT_WP_FILTER: u32 = 91;
     /// First of three BuildLanes 0x8b38b0 0x966d90 waypoint map emplace calls (C's RC_MT_WP_EMPLACE_CALL).
     pub const MT_WP_EMPLACE: u32 = 96;
+    /// The 0x3dde10 call of the repair drones' behaviour: where on the ship the part to be mended is (C's RC_REPAIR_BOX_CALL).
+    pub const REPAIR_BOX: u32 = 103;
 }
 
 /// Camera mode using the latched views (C's RC_VIEW).
@@ -166,6 +168,9 @@ pub const XS_TARGET_CALL: u32 = 35;
 pub const XS_EXTERNAL_CALL: u32 = 20;
 /// Stub of vfunc876's GetCachedDistanceSqToCamera 0x7e541e -> 0x3e40a0 (C's RC_XS_DISTANCE_CALL).
 pub const XS_DISTANCE_CALL: u32 = 21;
+/// Stub of vfunc876's GetCachedDistanceSqTo 0x7e5391 -> 0x3e1d00 from X4's player; the next one (100) is 0x7e5404, from
+/// the ship he steers from elsewhere (C's RC_XS_PLAYER_CALL).
+pub const XS_PLAYER_CALL: u32 = 99;
 /// The camera probe's first stub (the Crystal pass's distance 0x73f6a3; C's RC_PROBE_CALL); sites follow it.
 pub const PROBE_CALL: u32 = 22;
 /// The camera probe's sites, stubs PROBE_CALL.. (C's RC_PROBE_SITES).
@@ -243,9 +248,9 @@ pub const SHADOW2: usize = 2048;
 /// Second pair of stand-in cameras (RC_CAMERAS2).
 pub const CAMERAS2: usize = 12288;
 /// Call sites checked for ownership (RC_CALLS).
-pub const CALLS: u32 = 99;
+pub const CALLS: u32 = 104;
 /// Jump sites checked for ownership (RC_JUMPS).
-pub const JUMPS: u32 = 10;
+pub const JUMPS: u32 = 12;
 
 /// The gate's stop reasons for region camera ownership failures.
 pub mod stop {
@@ -275,7 +280,7 @@ pub const CALL_STRIDE: u32 = 0x20;
 /// Space per jump stub.
 pub const JUMP_STRIDE: u32 = 0x80;
 /// Number of ranges verified by the pin checker.
-pub const PIN_COUNT: usize = 187;
+pub const PIN_COUNT: usize = 189;
 
 /// Size in bytes of the shared data page.
 pub const PAGE_SIZE: usize = 0x16000;

@@ -31,6 +31,8 @@ pub struct State {
     pub watch: Watch,
     /// The drain in progress (the calculator writes, the gate thread reads after the drain).
     pub drain: Drain,
+    /// Route obstacle canonicalization counts.
+    pub obs: Obstacles,
     /// The calculator queues' locks, counts and deques (set at the install; the tests set their own).
     pub queues: Queues,
     /// The test delay: ms slept at a job's entry (interlocked), and how many jobs slept.
@@ -97,6 +99,15 @@ pub struct Drain {
     pub steer_us_max: AtomicI64,
 }
 
+/// Route obstacle canonicalization counts.
+#[repr(C)]
+pub struct Obstacles {
+    /// Route obstacle vectors with >= 2 elements inspected for canonical ordering.
+    pub sorted: AtomicI64,
+    /// Route obstacle vectors whose elements were actually reordered in place.
+    pub reordered: AtomicI64,
+}
+
 /// The one instance.
 pub static STATE: State = State {
     installed: Flag::new(false),
@@ -130,6 +141,7 @@ pub static STATE: State = State {
         route_us_max: AtomicI64::new(0),
         steer_us_max: AtomicI64::new(0),
     },
+    obs: Obstacles { sorted: AtomicI64::new(0), reordered: AtomicI64::new(0) },
     queues: Queues::new(),
     delay_ms: AtomicI32::new(0),
     delayed: AtomicI64::new(0),

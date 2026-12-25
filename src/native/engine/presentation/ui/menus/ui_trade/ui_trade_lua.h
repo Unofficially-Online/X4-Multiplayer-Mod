@@ -14,6 +14,7 @@
  *   gate.ui_trade_scope_end()     the same cores, after that call; else UIREP_STOP_REASON
  *   gate.ui_trade_money(slot)     the probe and the replay core, a read
  *   gate.ui_trade_account(slot)   the replay core, once per pool slot before money moves
+ *   gate.ui_trade_company(slot, id)  the replay core, a joiner's join state: the companies the session's PCs kept
  *   gate.ui_trade_frame()         the replay core, every frame: UI_TRADE_FRAME
  *   gate.ui_trade_status()        the replay core, every status tick: UI_TRADE_STATUS */
 
@@ -142,6 +143,15 @@ static int lua_ui_trade_account(lua_State *L) {
         return 2;
     }
     p_lua_pushnumber(L, r);
+    return 1;
+}
+/* gate.ui_trade_company(slot, id): a joiner's slot keeps the company the session's PCs kept for it: 1, or 0 when refused. */
+static int lua_ui_trade_company(lua_State *L) {
+    double slot = p_lua_tonumber(L, 1);
+    const char *id = p_lua_tolstring(L, 2, NULL);
+    int kept = accept_ui() && uitrade_wanted() && isfinite(slot) && floor(slot) == slot && slot >= 1 &&
+               slot <= PILOT_SLOTS && id && uitrade_company_keep((unsigned)slot, id);
+    p_lua_pushnumber(L, kept);
     return 1;
 }
 /* gate.ui_trade_frame() and gate.ui_trade_status(): readable rows, nil when off. */

@@ -15,6 +15,7 @@ pub fn restore() {
     if sites_state() == Sites::Ours && patch(false) {
         STATE.installed.set(false);
         STATE.restored.set(true);
+        STATE.verify_on.store(1, Ordering::Relaxed);
         STATE.patched.swap(0, Ordering::SeqCst);
         stage_set(c"restored");
     }

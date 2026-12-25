@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 
-from . import armclock, hoststarts, lobby, session
+from . import armclock, hoststarts, loadingchoice, lobby, session
 
 PLAYERS_MIN = 2
 PLAYERS_MAX = 8
@@ -48,7 +48,7 @@ RETRY_KINDS = ('HOST', 'JOIN', 'JOINCODE', 'JOINGAME', 'JOINLAN')   # a failed o
 # session, an invite code); JOIN<k> is a kit server's start picker (lobby.py, steamplay.py).
 SIMPLE_REQUESTS = ('BROWSE', 'START', 'READY', 'CANCEL', 'COPY', 'LEAVE', 'JOIN', 'HOST', 'FIREWALL', 'SINGLEPLAYER',
                    'STEAMRESTART', 'OPENLOG', 'OPENSAVES', 'CHANGESAVESDIR', 'RESETSAVESDIR', 'COPYREPORT',
-                   'REPORTNOTICE', 'RESTART', 'OPENHOSTREPORTS', 'GETMODS', 'MPPROFILE')
+                   'REPORTNOTICE', 'RESTART', 'OPENHOSTREPORTS', 'GETMODS', 'MPPROFILE', 'OPENUPDATE', 'CHECKUPDATE')
 # MPPROFILE: the Steam-started X4's 'Restart in the multiplayer profile' (host-norestart): X4 starts again once, on the
 # Multiplayer page of its multiplayer profile, with no request: hosting and joining need no restart from there.
 # MODS|<folder>,<folder>: the Host form's mods (mods.py): the ones ticked, kept for the next games; MODS| none.
@@ -65,6 +65,7 @@ MOD_FOLDER = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.\- ]{0,79}')
 # unless the player turns it off, since 0.27.0); REPORTNOTICE: the player has read the page's line about it (no line is
 # shown any more: kept for older pages). HOSTREPORT|<0/1>: the page's "Send problem data to the host" (hostreports.py: on
 # unless the player turns it off); OPENHOSTREPORTS: the host's folder of the players' records (Explorer).
+# LOADING|<0/1>: the Host form's "Dynamic Sector Loading" for the games made or continued here (loadingchoice.py).
 # REPORTNAME|<0/1>: the page's "Include username in reports" (on unless the player turns it off: attaches the player's
 # display / Steam username to problem reports and preserves usernames in reported logs).
 REPORT_KINDS = ('manual', 'error', 'ended', 'desync', 'session')
@@ -422,7 +423,7 @@ def parse_request(text):
         if len(note.encode('utf-8')) > 3 * REPORT_NOTE_MAX_BYTES:
             return None
         return Request('REPORT', on=names.strip() == '1', about=about.strip(), text=note.strip())
-    if kind in ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT'):
+    if kind in ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT', 'LOADING'):
         if fields.strip() not in ('0', '1'):
             return None
         return Request(kind, on=fields.strip() == '1')
@@ -550,7 +551,7 @@ def request_text(request):
         return f'STEAMPLAY|{1 if request.on else 0}'
     if request.kind == 'REPORT':
         return f'REPORT|{1 if request.on else 0}|{request.about}|{request.text}'
-    if request.kind in ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT'):
+    if request.kind in ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT', 'LOADING'):
         return f'{request.kind}|{1 if request.on else 0}'
     return request.kind
 
@@ -1210,7 +1211,7 @@ class Job:
         except Cancelled:
             pass
         except JobFailed as failure:
-            self.flow.log(f'netplay: {type(self).__name__} failed at {self.step_text!r}: {" ".join(failure.lines)[:300]}')
+            self.flow.log(f'netplay: {type(self).__name__} failed at {self.step_text!r}: {" ".join(failure.lines)}')
             self.failing(failure.lines)
             self.flow.failed(self, failure.lines)
         except SystemExit as error:   # the launcher's own refusals (netkit, session) carry the reason as text
@@ -1734,12 +1735,22 @@ class Flow:
         self.state = State()
         if drop_in_on():   # the page's drop-in choices (native_gate_lobby.lua drop_in_on); none while off (0.27.0)
             self.state.stick(drop_in=True)
-        from . import netkit
+        from . import netkit, updatecheck
         version_text = netkit.version_label(getattr(config, 'kit', None), getattr(config, 'release', ''))
         if version_text:
             self.state.stick(mod_version=version_text)
         if getattr(config, 'release', ''):
             self.state.stick(release=str(config.release))
+        current_version = netkit.kit_version(getattr(config, 'kit', None))
+        self.update_checker = None
+        if current_version and updatecheck.parse_version(current_version) is not None:
+            self.update_checker = updatecheck.UpdateChecker(
+                current_version,
+                on_update=self._on_update_check,
+                fetcher=getattr(config, 'update_fetcher', None),
+                log=self.log,
+            )
+            self.state.stick(update_check=self.update_checker.snapshot())
         self.lock = threading.RLock()
         self.job = None
         self.starts = queue.Queue()
@@ -1786,8 +1797,11 @@ class Flow:
         self.idle()
         self.show_player_name()
         self.show_chat_keys()
+        self.show_loading()
         self.show_my_cards()
         threading.Thread(target=self.show_saved_games, name='netplay-saved-games', daemon=True).start()
+        if self.update_checker is not None:
+            self.update_checker.start(force=False)
 
     # the players' own custom starts (customstarts.py; switch X4LS_CUSTOM_CARDS): the page's "My custom starts" (state
     # my_cards: this profile's editor saves, the chosen one, the host's rules), CARD|<name> and CARDRULES|<rule>|<budget>
@@ -1875,6 +1889,19 @@ class Flow:
             self.log(f'netplay: the chat keys could not be kept: {error}')
             return
         self.show_chat_keys()
+
+    # the Host form's Dynamic Sector Loading (loadingchoice.py): state 'loading' and LOADING|<0/1>
+    def show_loading(self):
+        self.state.stick(loading=loadingchoice.page_view())
+
+    def set_loading(self, on):
+        """Keep the choice for the games made or continued here from now on, and show it."""
+        try:
+            loadingchoice.choose(on)
+        except OSError as error:
+            self.log(f'netplay: the Dynamic Sector Loading choice could not be kept: {error}')
+            return
+        self.show_loading()
 
     # the game's mods (mods.py, docs/MODS.md): the Host form's Mods rows (state host_mods), the host's choice (MODS), a
     # joiner's missing Workshop items and the page's "Get this game's mods" (state mods_get, GETMODS: workshop.py)
@@ -2308,7 +2335,7 @@ class Flow:
         with self.lock:
             if request.kind in RETRY_KINDS:
                 self.retry_text = text.strip()
-            if request.kind in ('CARD', 'CARDRULES'):   # a test's page picks: the held first request waits for them
+            if request.kind in ('CARD', 'CARDRULES', 'LOADING'):   # a test's page picks: the held first request waits for them
                 self.page_pick_at = time.monotonic()
             self.dispatch(request)
         return request
@@ -2329,6 +2356,12 @@ class Flow:
             return
         if request.kind == 'CARDRULES':   # the host's rules for the players' own starts: the next game hosted here
             self.set_card_rules(request.text, request.slot, request.relations)
+            return
+        if request.kind == 'LOADING':   # a Resync goes on with what its game began with
+            if job is not None and not job.replaceable:
+                self.log('netplay: LOADING while a game is being hosted or joined: Cancel first')
+                return
+            self.set_loading(request.on)
             return
         if request.kind == 'MODS':   # the Host form's mods: kept for the next game hosted here
             self.set_host_mods([name for name in request.text.split(',') if name])
@@ -2387,6 +2420,12 @@ class Flow:
             return
         if request.kind == 'OPENHOSTREPORTS':
             self.open_host_reports()
+            return
+        if request.kind == 'OPENUPDATE':
+            self.open_update()
+            return
+        if request.kind == 'CHECKUPDATE':
+            self.check_update(force=True)
             return
         if request.kind == 'RESYNC':   # the host's Resync / Cancel: the running session's restart after a desync
             watch = self.session_info.get('rejoin_watch')
@@ -2457,6 +2496,7 @@ class Flow:
         if request.kind == 'BROWSE':
             self.clear_rejoin()
             self.show_my_cards()
+            self.check_update(force=False)
             self.state.set('browsing', ('Looking for games...',))
             job = BrowseJob(self, request)
             # the page's start view (its first BROWSE, Refresh): the saved games are read again too, so that a game
@@ -2661,6 +2701,42 @@ class Flow:
             where = self.log_path()
             self.note(f'The log folder did not open. The log: {where}' if where else 'The log folder did not open.')
 
+    def _on_update_check(self, snap):
+        """Publish the latest update-check snapshot into sticky lobby state."""
+        if isinstance(snap, dict):
+            self.state.stick(update_check=dict(snap))
+
+    def check_update(self, force=False):
+        """Trigger a non-blocking background update check (cached unless force=True)."""
+        checker = getattr(self, 'update_checker', None)
+        if checker is not None:
+            checker.start(force=force)
+
+    def open_update(self):
+        """OPENUPDATE: open the validated GitHub release download URL in the user's default browser."""
+        from . import updatecheck
+        checker = getattr(self, 'update_checker', None)
+        snap = checker.snapshot() if checker is not None else {}
+        url = updatecheck.validate_release_url(snap.get('url') or '') or updatecheck.RELEASES_URL
+        safe = updatecheck.validate_release_url(url)
+        if not safe:
+            self.log('netplay: OPENUPDATE refused: invalid release URL')
+            return
+        opener = getattr(self.backend, 'open_url', None)
+        try:
+            if callable(opener):
+                opener(safe)
+                opened = True
+            else:
+                opened = updatecheck.open_release_url(safe)
+        except Exception as error:   # noqa: BLE001 - never crash on browser open failure
+            self.log(f'netplay: OPENUPDATE failed: {error}')
+            opened = False
+        if opened:
+            self.log(f'netplay: OPENUPDATE opened {safe}')
+        else:
+            self.note('Could not open the download page in your browser.')
+
     @staticmethod
     def _open_in_file_manager(path, select=False):
         path = Path(path)
@@ -2757,12 +2833,13 @@ class Flow:
             self.note(f'That folder cannot be used ({error.strerror or error}). Pick another folder.')
             return
         old_folder = self.saved_games_folder()
-        moved = 0
+        moved, left = 0, []
         if old_folder is not None:
             try:
-                moved = _saves.relocate_saves(old_folder, target, log=self.log)
+                moved = _saves.relocate_saves(old_folder, target, log=self.log, left=left)
             except OSError as error:
                 self.log(f'netplay: moving saves to {target} failed: {error}')
+                left.append(str(old_folder))
         setter = getattr(self.backend, 'set_saves_folder', None)
         try:
             if callable(setter):
@@ -2777,6 +2854,8 @@ class Flow:
         self.show_saved_games()
         extra = f' (moved {moved} save folder(s) from the previous drive)' if moved else ''
         self.note(f'Saves folder set to {target}{extra}.')
+        if left:   # they are not in the list any more: say where they are
+            self.note(f'Some saved games could not be moved and are still in {old_folder}.')
 
     def reset_saves_folder(self):
         """RESETSAVESDIR: clear custom saves_dir back to the default .local/runs folder."""
@@ -2982,8 +3061,13 @@ class Flow:
         self.log(f'netplay: resync hold: round {round_no}: the first {resynchold.HOLD_STEPS} steps are watched')
 
     def resync_hold_said(self, verdict, text):
-        """The hold check's verdict: state field resync_hold and one line under the page's lines."""
+        """The hold check's verdict: state field resync_hold and one line under the page's lines. Held: the page's resync
+        line says 'Back in sync' from now on (until 24 Dec it did before the first step, also in a game that never ran one)."""
         hold = self.resync_hold
+        now = self.state.view()[3].get('resync')
+        if verdict == 'held' and isinstance(now, dict) and now.get('phase') == 'back':
+            from . import rejoin
+            self.state.stick(resync={**now, 'text': rejoin.TEXT['back']})
         self.state.stick(resync_hold={**(hold.fields() if hold is not None else {'state': verdict}), 'text': text})
         self.note(text)
 
@@ -4086,6 +4170,11 @@ class Backend:
     def installed_dlcs(self):
         """{DLC id: version} of the official DLCs this PC's X4 runs with (game.installed_dlcs), or None when unknown: a
         joiner then skips the DLC check."""
+        return None
+
+    def active_dlcs(self, files=None):
+        """{DLC id: version} of the official DLCs currently loaded in this PC's running X4 view for `files`, or None
+        when X4 is not running `files` yet (or unknown)."""
         return None
 
     def installed_mods(self):

@@ -3,6 +3,62 @@
  * patching 0x706cc0 leaves pfslot_pins' byte check intact while consulting cvo_blocks_stand(1)
  * so another player's active or suspended conversation does not block Slot 1 from standing up. */
 
+/* ---- A conversation that only one PC has ---- */
+
+/* With sector loading on, a person near one player speaks on that player's PC only. A key asked of each PC's own
+ * conversation would stand the player up on one PC and keep it seated on the other. So the PC of the player who
+ * presses decides, when it records the key, and every PC carries out what was recorded. */
+static int cvo_talk_local_test = -1; /* tests: sector loading on (1) or off (0) */
+static volatile LONG64 cvo_keys_kept, cvo_talks_passed;
+static int cvo_talk_local(void) {
+    return cvo_talk_local_test >= 0 ? cvo_talk_local_test : x4perf_satt_mode() == 2u;
+}
+/* This PC's conversation, active or suspended, keeps `slot` where it is. Idle or unreadable manager never does;
+ * another slot's owned conversation (including state 6 menus) does not keep `slot`. */
+static int cvo_talk_keeps(unsigned slot) {
+    int state = CVO_IDLE, current = 0;
+    const int ok = cvo_state ? cvo_state(&state, &current) : uimis_conv_state(&state, &current);
+    if (!ok || state == CVO_IDLE) {
+        return 0;
+    }
+    return !(cvo_armed && slot && cvo_owner && cvo_owner != slot);
+}
+/* The presser's PC, before it records slot's key to get up or, on foot, the undock key (to its ship): 1 when its
+ * conversation keeps the player there (the key is not recorded). Always 0 with sector loading off, where every PC asks
+ * when it carries the key out. */
+static int cvo_key_kept(unsigned slot, unsigned id) {
+    const int on_foot = slot == 1 ? pfoot_walking() && !pfoot_seated_off_controls()
+                                  : slot >= 2 && slot <= PILOT_SLOTS && pslots[slot].seated &&
+                                            pslots[slot].walking;
+    if ((id != PFOOT_GET_UP && !(id == 0xd3u && on_foot)) || !cvo_talk_local() || !cvo_talk_keeps(slot)) {
+        return 0;
+    }
+    InterlockedIncrement64(&cvo_keys_kept);
+    return 1;
+}
+/* X4's own key handler (0x71bac0: GET_UP, and UNDOCK on foot in 0x71b190) asks this PC's manager too, for player 1.
+ * Around that one call the manager reads idle with sector loading on; the state it had comes back unless the call
+ * itself changed it. */
+static LONG cvo_talk_aside(LONG volatile **at) {
+    unsigned char *manager = NULL;
+    LONG state = CVO_IDLE;
+    *at = NULL;
+    if (!cvo_talk_local() || !(manager = uimis_manager(UIMIS_CONVERSATION_MANAGER)) ||
+        !read_local(manager + UIMIS_CONV_STATE, &state, 4) || state == CVO_IDLE) {
+        return CVO_IDLE;
+    }
+    *at = (LONG volatile *)(void *)(manager + UIMIS_CONV_STATE);
+    InterlockedIncrement64(&cvo_talks_passed);
+    return InterlockedExchange(*at, CVO_IDLE);
+}
+static void cvo_talk_back(LONG volatile *at, LONG state) {
+    if (at) {
+        InterlockedCompareExchange(at, state, CVO_IDLE);
+    }
+}
+
+/* ---- Player 1's get-up event ---- */
+
 static cvo_get_up_fn cvo_stand_original;
 static cvo_may_stand_fn cvo_stand_may_fn; /* optional test override */
 static cvo_stand_up_fn cvo_stand_up_fn_ptr; /* optional test override */

@@ -8,7 +8,8 @@ import unittest
 
 from lupa.luajit21 import LuaRuntime
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / 'src')]
+from lockstep.launcher import report
 import test_native_gate_scope_flags as flags
 
 MOCKS = '''
@@ -83,6 +84,17 @@ class DesyncRecordTests(unittest.TestCase):
         self.assertIn('DESYNC_RING first=1951 kind=event ok=1 rows=9 evicted=0 cut=0 bytes=900', rows)
         self.assertIn('DESYNC_RING first=1951 kind=view refused=not_armed', rows)
         self.assertIn('DESYNC_DAMAGE_RING first=1951 ok=1 rows=3 torn=0 file=x4lan-damage-ring.txt', rows)
+
+    def test_the_scripts_timers_are_written_with_the_rings(self):
+        rows, dumps = self.lua('cfg.native_gate_desync_rings = true')
+        self.assertEqual(dumps, ['timer|C:/x4/example/x4lan-timer-ring.txt'])
+        self.assertIn('DESYNC_RING first=1951 kind=timer ok=1 rows=9 evicted=0 cut=0 bytes=900', rows)
+        _rows, dumps = self.lua("cfg.native_gate_desync_rings = true; gate.platform = function() return 'linux' end")
+        self.assertEqual(dumps, [])
+
+    def test_the_report_takes_every_ring_the_probe_writes(self):
+        kinds = re.findall(r"'(event|view|script|timer)'\}", PROBE)
+        self.assertEqual({f'x4lan-{kind}-ring.txt' for kind in kinds} | {'x4lan-damage-ring.txt'}, set(report.RING_FILES))
 
     def test_rings_not_armed_write_nothing(self):
         rows, dumps = self.lua('')

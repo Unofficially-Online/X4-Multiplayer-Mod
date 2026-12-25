@@ -591,7 +591,7 @@ x4::c_api! {
         fn stock_reedge_space() =
             "(void)((pstk_capturing && pstk_capture_slot == 1 && pstk_local_active == 1) ? pstk_record_event(PSTK_SPACE, 8, 1u) : 0)";
         fn set_replay_phase(v: c_int) = "(void)InterlockedExchange(&pstk_replay_phase, v)";
-        fn stock_status(out: *mut c_char, capacity: usize) -> c_int = "pstk_status(out, capacity)";
+        fn stock_status(out: *mut c_char, capacity: usize) -> c_int = "pkey_stock_status(out, capacity)";
         fn stock_local_drain() = "pstk_local_drain()";
         fn stock_settings_hold() = "pstk_settings_hold(pnat_base)";
         fn stock_frame_c(tick: u64, why: *mut CText) -> c_int = "pstk_frame(tick, why)";
@@ -843,8 +843,9 @@ x4::c_api! {
         fn set_view_floating(a: Address) = "(void)(pview_fn.floating = (unsigned char (*)(void))a)";
         fn set_view_own_portable() = "(void)(pview_fn.portable = world_identity_portable)";
         fn set_stock_handler_addresses() =
-            "for (unsigned i = 0; i < PSTK_HANDLERS; i++) { pstk_handler_ptrs[i] = X4P(pstk_handlers[i]); }";
+            "for (unsigned i = 0; i < PSTK_HANDLERS; i++) { pstk_handler_ptrs[i] = X4P(pstk_handlers[i]); } pkey_use_image();";
         fn slots_use_image() = "pslot_use_image()";
+        fn item_key_pins() -> c_int = "pkey_pins()";
         fn slots_pins() -> c_int = "pslot_pins()";
         fn construct_pins() -> c_int = "vps_pins()";
         fn players_pins() -> c_int = "vpl_pins()";

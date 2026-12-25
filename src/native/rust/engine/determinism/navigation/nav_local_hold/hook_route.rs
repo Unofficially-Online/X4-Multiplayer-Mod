@@ -35,6 +35,9 @@ pub fn route(nav: *mut c_void, a2: *mut c_void, a3: *mut c_void, a4: *mut c_void
     let me = thread_id();
     let ui = me == gate::frame_thread() || crate::presentation::render::render_rng::on_slot_thread();
     let controller = Address::new(nav as usize);
+    if ui {
+        super::super::path_parallel::writes_probe::refresh(controller);
+    }
     if ui && STATE.hold.on.load(Ordering::SeqCst) != 0 {
         let scope = phase();
         if scope != Scope::NONE {

@@ -77,7 +77,8 @@ def save_text(ops, missions, owners=(), active=None):
               '<vars>', '<value name="$X4LAN_Owners" type="list" value="10"/>', '<value name="$X4LAN_OwnerSlots" type="list" value="11"/>',
               '</vars>', '</md>', '<missions>']
     for cue in missions:
-        lines.append(f'<mission id="{cue}"{" active=\"1\"" if cue == active else ""} name="x" faction="player" type="fight">')
+        now = ' active="1"' if cue == active else ''
+        lines.append(f'<mission id="{cue}"{now} name="x" faction="player" type="fight">')
         lines += [f'<objective step="1" target="[0x{TARGET:x}]"/>', '</mission>']
     lines += ['</missions>', '<aidirector>', '</aidirector>', '<operations>', '<boarding>', '<active>']
     for op, faction, attackers, closed in ops:

@@ -11,6 +11,20 @@ static void pstk_hold_record(unsigned slot, pstk_record *r) {
     r->has_ledger = 0;
     r->flags &= (unsigned char)~PSTK_FLAG_HITCH;
 }
+/* The SETA key's events with a value are no key: the player's own PC says that X4 ends its SETA. Noted here, for
+ * a dead slot too, and taken out: no handler sees them. */
+static void pstk_seta_told(unsigned slot, pstk_record *r) {
+    unsigned kept = 0;
+    for (unsigned i = 0; i < r->count; i++) {
+        const pstk_event x = r->events[i];
+        if (x.kind == PSTK_ACTION && x.id == PSTK_ACTION_SETA && x.value) {
+            seta_told(slot, (int)x.value);
+        } else {
+            r->events[kept++] = x;
+        }
+    }
+    r->count = kept;
+}
 /* Replay of this tick's record (every client, path_release, before the pass). */
 static int pstk_frame(uint64_t tick, const char **why) {
     pstk_frame_tick = tick;
@@ -22,6 +36,7 @@ static int pstk_frame(uint64_t tick, const char **why) {
         return 0;
     }
     if (tick < pstk_first_apply || tick > pilot_stop) {
+        seta_end_votes();
         return 1;
     }
     pstk_staged *e = &pstk_ring[0][tick % PSTK_RING];
@@ -79,6 +94,7 @@ static int pstk_frame(uint64_t tick, const char **why) {
             return 0;
         } else {
             pstk_last_record[0] = r;
+            pstk_seta_told(1, &r);
         }
         if (!pnat_input || !pnat_fn.time(&now)) {
             *why = "stock_time";
@@ -108,7 +124,12 @@ static int pstk_frame(uint64_t tick, const char **why) {
                 } else if (x->kind == PSTK_SPACE) {
                     pstk_space_replay((unsigned char)x->value, now);
                 } else {
+                    LONG volatile *talk = NULL;
+                    const LONG state = x->kind == PSTK_ACTION && (x->id == PFOOT_GET_UP || x->id == 0xd3u)
+                                               ? cvo_talk_aside(&talk)
+                                               : 0;
                     pstk_replay_walk(map + 0x40 * x->kind, x->kind, x->id, x->value);
+                    cvo_talk_back(talk, state);
                     pstk_hold(1, x);
                     if (pdeath_armed) {
                         pdeath_note(x);
@@ -193,6 +214,7 @@ static int pstk_frame(uint64_t tick, const char **why) {
                 return 0;
             }
             pstk_last_record[k - 1] = q;
+            pstk_seta_told(k, &q);
         }
         for (unsigned i = 0; i < q.count; i++) {
             pstk_event *x = &q.events[i];
@@ -219,6 +241,7 @@ static int pstk_frame(uint64_t tick, const char **why) {
         pstk_pick_replay(k, tick, dead ? NULL : &q);
         InterlockedIncrement64(&pstk_records);
     }
+    seta_end_votes(); /* sector loading on: here, as every PC passes here every step */
     return 1;
 }
 

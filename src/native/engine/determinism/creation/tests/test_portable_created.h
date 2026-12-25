@@ -415,7 +415,8 @@ static void test_pc_find_order(void) {
     for (unsigned c = 0; c < 2; c++) {
         test_pc_find_run(c, got[c], &set[c]);
     }
-    const unsigned off0[6] = {0, 1, 2, 4, 3, 5}, off1[6] = {0, 1, 3, 4, 2, 5};
+    /* Without a key: by runtime ID (label 2 the lowest on client 0, label 5 on client 1). */
+    const unsigned off0[6] = {0, 1, 2, 3, 4, 5}, off1[6] = {0, 1, 5, 4, 3, 2};
     assert(!memcmp(got[0], off0, sizeof(off0)) && !memcmp(got[1], off1, sizeof(off1)) && set[0] == set[1]);
     assert(find_order_unmapped == 8 && !find_order_created && find_order_ring[0].unmapped == 4 &&
            find_order_ring[0].ids[2] == 0);
@@ -424,8 +425,8 @@ static void test_pc_find_order(void) {
     for (unsigned c = 0; c < 2; c++) {
         test_pc_find_run(c, got[c], &set[c]);
     }
-    const unsigned on[6] = {0, 1, 3, 2, 4, 5};
-    assert(!memcmp(got[0], on, sizeof(on)) && !memcmp(got[1], on, sizeof(on)) && set[0] == set[1]);
+    const unsigned on0[6] = {0, 1, 3, 2, 4, 5}, on1[6] = {0, 1, 3, 2, 5, 4};
+    assert(!memcmp(got[0], on0, sizeof(on0)) && !memcmp(got[1], on1, sizeof(on1)) && set[0] == set[1]);
     assert(find_order_unmapped == 4 && find_order_created == 4 && find_order_ring[1].unmapped == 2 &&
            find_order_ring[1].count == 6);
     assert(find_order_ring[1].ids[0] == 0x10 && find_order_ring[1].ids[1] == 0x30 &&

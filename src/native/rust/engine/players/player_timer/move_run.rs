@@ -4,11 +4,11 @@
 use x4::c::{Opaque, c_uint};
 use x4::data::player::FLEET_REBUILD_DUE;
 use x4::data::thread_state::{GAME_TIME, INITIALIZED};
-use x4::{Address, Ordering, image, os, tls};
+use x4::{Address, Ordering, image, os, perf_hooks, tls};
 
-use super::c_api;
 use super::state::{CALLS, STATE};
 use super::types::{FIRST, HazardFn, MoveFn, OBJECTS, STAND_IN_TAG};
+use super::{c_api, fleet_pass};
 
 /// X4's autopilot failure deadline in the player (read beside the first deadline for the status).
 const AUTOPILOT_DUE: usize = x4::data::player::AUTOPILOT_FAILURE_DUE;
@@ -54,20 +54,41 @@ fn admitted_frame() -> bool {
         && os::thread_id() == c_api::ui_thread()
 }
 
-/// The Move X4 calls through the entry: X4's vfunc674 (or a test's stand-in) with this thread's TLS block.
-pub fn entry(object: Opaque) {
-    let original = STATE
+/// Sector loading's mode that is on.
+const SECTOR_LOADING: u32 = 2;
+
+/// X4's vfunc674, or a test's stand-in.
+fn original_move() -> MoveFn {
+    STATE
         .original_override
         .get()
         .or_else(|| image::address(x4::data::player::proposed::function::MOVE.rva).as_c_fn::<MoveFn>())
-        .expect("U::Player::vfunc674");
-    run(original, object, tls::x4_block());
+        .expect("U::Player::vfunc674")
 }
 
-/// The player's Move, then (in an admitted frame on the UI thread, with pilot_foot_body's list set) each of
-/// the slots' parked players' Moves, driven first when the thread's time is readable.
+/// The Move X4 calls through the entry, with this thread's TLS block.
+pub fn entry(object: Opaque) {
+    run(original_move(), object, tls::x4_block());
+}
+
+/// Sector loading on: X4 reaches its own player's Move only on the PCs whose world that player is in, so the parked
+/// players' Moves cannot hang on it. They run here, once a step on every PC (pilot_slots' updates, frame thread, no
+/// scope open); pilot_foot_body names the players of this PC's world.
+pub fn parked_moves() {
+    if STATE.installed.is_set() && perf_hooks::satt_mode() == SECTOR_LOADING {
+        run_parked(original_move(), Opaque::NULL, tls::x4_block());
+    }
+}
+
+/// The player's Move, then the parked ones behind it.
 pub fn run(original: MoveFn, object: Opaque, tls_block: Address) {
     run_one(original, object, tls_block);
+    run_parked(original, object, tls_block);
+}
+
+/// In an admitted frame on the UI thread, with pilot_foot_body's list set: the Move of each slot's player X4 does not
+/// reach, behind `object` or (none) at the slots' updates, driven first when the thread's time is readable.
+fn run_parked(original: MoveFn, object: Opaque, tls_block: Address) {
     let Some(parked) = STATE.hooks.slot_parked.get() else {
         return;
     };
@@ -138,6 +159,10 @@ fn run_one(original: MoveFn, object: Opaque, tls_block: Address) {
                 STATE.counts.first.set(c_api::stats_issued());
             }
         }
+    }
+    if fleet_pass::holds(c_api::stats_issued()) {
+        due = now + fleet_pass::HOLD;
+        due_at.store_plain::<f64>(due);
     }
     keyed_move(original, object, player, hazard);
     if let Some(after) = due_at.read::<f64>()

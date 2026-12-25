@@ -105,7 +105,8 @@ static int rc_arm(int group) {
         InterlockedExchange(&rc_shape_count, -1);
         rc_shape_aligned = rc_shape_unmapped = rc_shape_near = rc_shape_far = rc_shape_native = 0;
         rc_mining_calls = rc_mining_near_count = rc_mining_foreign = rc_xs_near = rc_xs_far = rc_xs_targets =
-                rc_probe_crystal_far = 0;
+                rc_xs_players = rc_probe_crystal_far = 0;
+        rc_repair_boxes = rc_repair_apart = rc_repair_x4 = rc_repair_ours = 0;
         rc_stop = RC_STOP_REASON;
         memset((void *)rc_probe_counts, 0, sizeof(rc_probe_counts));
         memset(rc_jump_done, 0, sizeof(rc_jump_done));

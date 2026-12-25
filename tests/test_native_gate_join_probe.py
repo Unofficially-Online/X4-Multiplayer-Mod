@@ -179,6 +179,31 @@ class JoinProbeState(unittest.TestCase):
         self.assertEqual(lua.eval('reports'), 0)
         self.assertEqual(lua.eval('state.active'), 0)
 
+    def test_a_used_ready_file_starts_nothing_at_the_start_menu(self):
+        """An early joiner waits for its ready file. The file of a join that played (`used`, the launcher's mark) is taken by
+        the loaded game's interface and by none at the start menu: that one is of a player who left by X4's own exit (24 Dec:
+        it would load the left game again)."""
+        join_text = ("{joiner={package='./extensions/x4_lan_lab/native/join.x4join',sha='early',"
+                     "ready='./extensions/x4_lan_lab/native/join-ready.lua',mode='report'},absent={3}}")
+        for menu, mark, taken in ((True, '', True), (True, ',used=true', False), (False, ',used=true', True), (True, None, False)):
+            with self.subTest(menu=menu, mark=mark):
+                lua = self.runtime('p3', join_text, 200, f"""
+is_menu={'true' if menu else 'false'}
+loadfile=function(path)
+ if path~='./extensions/x4_lan_lab/native/join-ready.lua' then return nil end
+ {'return nil' if mark is None else f"return function() return {{save=string.rep('1',64),package=string.rep('2',64){mark}}} end"}
+end
+""", join_base=str(T))
+                asked = []
+                lua.globals().asked = lambda: asked.append(1)
+                lua.execute('local own=X4LAN_AGAIN_ARM_AT;X4LAN_AGAIN_ARM_AT=function() asked();return own() end')
+                lua.execute('update();update()')
+                rows = self.lines(lua)
+                self.assertTrue(any('JOIN_EARLY_WAIT' in line for line in rows))
+                self.assertEqual(any('JOIN_EARLY_READY save=' + '1' * 64 in line for line in rows), taken, rows[-5:])
+                self.assertEqual(sum('JOIN_EARLY_USED' in line for line in rows), int(menu and mark == ',used=true'))
+                self.assertEqual(bool(asked), menu and mark == ',used=true')   # the launcher's menu word is asked for
+
     def test_collide_busy_needs_a_matching_gate(self):
         for option, expected in [('nil', None), ('false', None), ('true', 1)]:
             with self.subTest(option=option):
@@ -194,6 +219,60 @@ g.join_collide_busy=function(v) collide_busy=v;return v end
         for option in ('true', "'unknown'"):
             with self.subTest(option=option), self.assertRaisesRegex(LuaError, 'join collide busy refused'):
                 self.session(f'X4LAN_CONFIG.native_gate_join_collide_busy={option}')
+
+    def test_a_joiner_writes_its_first_hit_rows_at_once(self):
+        """A joiner that parts stops within a few steps: rows held for the 20th step were lost in every red join (24 Dec)."""
+        extra = f"""
+X4LAN_CONFIG.native_gate_serial_pathing=true;X4LAN_CONFIG.native_gate_pilot_inputs=true
+X4LAN_CONFIG.native_gate_pilot_slots={{'{SAVED[0]}','{SAVED[1]}','{SAVED[2]}'}}
+X4LAN_CONFIG.native_gate_pilot_source='wire';X4LAN_CONFIG.native_gate_pilot_delay=3
+X4LAN_CONFIG.native_gate_bullet_rng=true;X4LAN_CONFIG.native_gate_bullet_cadence='every';X4LAN_CONFIG.native_gate_hit_claims=true
+local g=package.loadlib('gate')();hit_rows={{}}
+g.pilot_inputs=function() return 1 end
+g.pilot_inputs_status=function() return 'armed=1 source=wire failures=0' end
+g.pilot_inputs_frame=function() return 'PILOT_1:1:0:0000000000000000' end
+g.pilot_absent=function() return 1 end
+g.pilot_absent_state=function() return '4:0' end
+g.pilot_absent_restore=function() return 1 end
+g.pilot_apply=function() return 1 end
+g.pilot_capture=function() return '01'..string.rep('1',54) end
+g.bullet_cadence=function() return 1 end
+g.bullet_cadence_status=function() return 'mode=every' end
+g.hit_claims=function() return 1 end
+g.hit_claims_admit=function() return 1 end
+g.hit_claims_resolve=function(tick) return 'HITS_1:'..tick..':0:0000000000000000' end
+g.hit_claims_proposal=function() return nil end
+g.hit_claims_status=function(what)
+ if what~='rows' then return 'armed=1 policy=shooter' end
+ return table.remove(hit_rows,1)
+end
+"""
+        _, text = self.session(extra)
+        guest = self.joiner(text, extra, before=f"hit_rows={{'shot step={T+1} key=aa\\nhit step={T+1} key=bb'}}")
+        rows = [l for l in self.lines(guest) if 'HIT_LOG ' in l]
+        self.assertEqual([l[l.index('HIT_LOG '):] for l in rows], [f'HIT_LOG shot step={T+1} key=aa', f'HIT_LOG hit step={T+1} key=bb'])
+
+    def test_a_joiner_checks_as_much_as_a_session_whose_players_were_apart_before(self):
+        """Sector loading on, nobody apart now: the session's short step check stays short, so the joiner's is short from its first step."""
+        for apart in (' apart=1', ''):
+            with self.subTest(apart=apart):
+                extra = f"""
+X4LAN_CONFIG.native_gate_nav_octree='agreed'
+local g=package.loadlib('gate')();payloads={{}}
+g.split_attention_state=function() return 2,0,1 end
+g.nav_octree=function() return 1 end
+g.nav_octree_status=function() return 'mode=agreed view_ask=1{apart}' end
+g.nav_octree_row=function() return nil end
+g.nav_octree_report=function() return nil end
+g.nav_octree_agree=function(tick,n,text) payloads[#payloads+1]=text;return 'OCT_1|'..tick end
+"""
+                _, text = self.session(extra.replace(' apart=1', ''))
+                guest = self.joiner(text, extra)
+                self.assertEqual([l for l in self.lines(guest) if 'NATIVE_GATE ERROR' in l], [])
+                self.assertEqual(any('SPLIT_ATTENTION_DIGEST_ACTIVE' in l and l.endswith('from=join') for l in self.lines(guest)), bool(apart))
+                self.assertEqual(guest.eval(f'hashed[{T+1}]').startswith('SPLIT_ATTENTION_1|'), bool(apart))
+                guest.execute(f"state.inputs={{'','',''}};world.tick={T+2};state.issued={T+2};update()")
+                self.assertEqual(guest.eval('payloads[#payloads]'), 'apart' if apart else ',,')
 
     def test_fence_tick_replay_requires_anit_and_a_matching_gate(self):
         for option, expected in [('nil', None), ('false', None), ('true', 1)]:
@@ -632,6 +711,106 @@ X4LAN_CONFIG.native_gate_world_hash_spread=%d
         self.assertEqual(list(unaware.globals().added.values()), ['3:inv_tst=2'])
         with self.assertRaises(LuaError):
             before.execute("X4LAN_JOIN_CORE.providers.grants.restore('3:kit')")              # another form
+
+    # A session's saves (autosave, a person's save) and a join. Their preparation takes runtime IDs, so a joiner makes the
+    # saves the session makes, at the same ticks.
+    SAVES = """
+X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=%s
+local g=package.loadlib('gate')();arms={};notices={}
+require('ffi').C.GetCurrentGameTime=function() return 7+(state.issued-1)/60 end
+g.save_arm=function(at) arms[#arms+1]=at..'@'..state.issued;armed_at=at;return 1 end
+g.save_result=function(at) return 'done|'..(at or armed_at)..'|1234|'..string.rep('ab',32)..'|2500|-' end
+"""
+
+    def saves(self, J, last, every='nil', joiner_every='nil', acts=None, announce=35):
+        """A session that saves for a joiner at step J and that joiner, both up to step `last`: their armings after J
+        ('T@tick') and the session. acts: {tick: Lua run before that tick's frame, on every client that runs it}."""
+        acts = acts or {}
+        at = {J-announce: join.record_blob(join.encode_record(op=join.OP_SAVE_AT, slot=3, tick=J, mask=3, nonce=7))}
+
+        def run(lua, first, end, state=None):
+            for tick in range(first, end+1):
+                lua.execute(f"world.tick={tick};state.issued={tick};state.inputs={{'','','{at.get(tick, '')}'}};{acts.get(tick, '')}")
+                lua.execute('update()')
+                if tick == J: state = lua.eval('X4LAN_JOIN_CORE.state_text()')
+            self.assertEqual([l for l in self.lines(lua) if 'NATIVE_GATE ERROR' in l], [])
+            return state
+        session, _ = self.session(self.SAVES % every, last=T+1,
+                                  loaded='X4LAN_NATIVE_GATE_DEFAULTS={pending={},notice=function(text) notices[#notices+1]=text end}')
+        text = run(session, T+2, last)
+        joiner = self.runtime('p3', "{joiner={package='./extensions/x4_lan_lab/native/join.x4join',sha=string.rep('d',64),mode='report'},absent={3}}",
+                              200, self.SAVES % joiner_every, join_base=str(J), text=_lua_string(text))
+        joiner.execute(f'state.report_tick={J}')
+        run(joiner, J+1, last)
+        after = [a for a in session.globals().arms.values() if int(a.split('@')[1]) > J]
+        self.assertEqual(list(joiner.globals().arms.values()), after)
+        return after, session, text
+
+    @staticmethod
+    def asks(file, name, at):
+        """A request as X4 gives it: the script ran at step `at`, its time is player.age, whole seconds (7 s at step 1)."""
+        return (f"events['X4LAN_Saves.Request'](nil,'1|{file}|{name}');"
+                f"events['X4LAN_Saves.RequestTime'](nil,{7+(at-1)//60})")
+
+    def test_a_joiner_saves_at_the_autosave_interval_of_now(self):
+        # Somebody turned the autosave on after the start (off in a game with open slots): a joiner's settings know nothing of it.
+        after, _, text = self.saves(200, 640, every=300)
+        self.assertEqual(after, ['300@270', '600@570'])
+        self.assertIn('|300|-|0|0\n', text[text.index('\nperiodic_save='):])
+        after, _, _ = self.saves(200, 640, every='nil', joiner_every=300)       # ...or off
+        self.assertEqual(after, [])
+
+    def test_a_change_of_the_autosave_that_is_due_reaches_a_joiner(self):
+        # asked at 90 (its time names step 61), due 2 s and 60 steps later, at 241; the save of the joiner at 200
+        after, session, _ = self.saves(200, 420, every=300, joiner_every=300, acts={90: self.asks('autosave', 'off', 90)})
+        self.assertEqual(after, [])
+        self.assertTrue([l for l in self.lines(session) if 'PERIODIC_SAVE every=off at=241' in l])
+
+    def test_an_autosave_at_a_joins_save_is_made_behind_it(self):
+        for J in (270, 298, 300, 302):
+            with self.subTest(J=J):
+                after, session, _ = self.saves(J, 640, every=300)
+                self.assertEqual(after, [f'{J+32}@{J+2}', '600@570'])
+                self.assertEqual(len(session.globals().arms), 2)
+        after, session, _ = self.saves(303, 640, every=300)                       # done before the join's save: nothing moves
+        self.assertEqual(after, ['600@570'])
+        self.assertEqual(list(session.globals().arms.values()), ['300@270', '600@570'])
+
+    def test_a_persons_save_on_its_way_is_made_by_a_joiner_too(self):
+        # asked at 100, its time names step 61: 2 s and 60 steps later T = 241, prepared from 216 on
+        for J, made in ((140, '241@216'), (200, '241@216'), (214, '241@216'), (215, '242@217'), (230, '257@232'), (243, '270@245')):
+            with self.subTest(J=J):
+                after, session, _ = self.saves(J, 340, acts={100: self.asks('save', 'Mine', 100)})
+                self.assertEqual(after, [made])
+                self.assertEqual(len(session.globals().arms), 1)
+
+    def test_a_save_asked_around_a_joins_save_is_asked_again_behind_it(self):
+        # The script that tells the Lua ran at step `ran`, heard at `heard`; J = 200. A joiner hears it only when it ran after J.
+        # Its time names step 181 for all of them, so the session and the joiner decide alike, whoever hears it when.
+        again = []
+        for ran, heard in ((185, 187), (199, 201), (200, 200), (200, 201), (205, 207), (240, 242)):
+            with self.subTest(ran=ran, heard=heard):
+                here = 'true' if ran > 200 else 'JOIN_BASE==nil'
+                after, session, _ = self.saves(200, 340, acts={heard: f"if {here} then {self.asks('save', 'Mine', ran)} end"})
+                self.assertEqual(after, [])
+                rows = [l for l in self.lines(session) if 'PLAYER_SAVE dropped name=Mine slot=1 why=join save_tick=200' in l]
+                self.assertEqual(len(rows), 1)
+                again.append([l for l in self.lines(session) if 'PLAYER_SAVE again asked slot=1' in l])
+        self.assertEqual([len(x) for x in again], [1]*6)                        # and the client that asked asks again, by itself
+        self.assertIn('at=272', again[0][0])
+        # Its time names a step before the last second, or one after J: a save like any other.
+        after, _, _ = self.saves(200, 340, acts={150: self.asks('save', 'Mine', 119)})
+        self.assertEqual(after, ['241@216'])
+        after, _, _ = self.saves(200, 440, acts={243: self.asks('save', 'Mine', 241)})
+        self.assertEqual(after, ['421@396'])
+
+    def test_a_save_heard_before_the_join_was_announced_counts_for_nobody_either(self):
+        # J = 220 is announced at 185. A client that hears the request before that and one that hears it after: both drop it.
+        for heard in (183, 187):
+            with self.subTest(heard=heard):
+                after, session, _ = self.saves(220, 360, acts={heard: "if JOIN_BASE==nil then "+self.asks('save', 'Mine', 182)+" end"})
+                self.assertEqual(after, [])
+                self.assertEqual(list(session.globals().arms.values()), [])
 
     def test_adapters_without_a_provider_are_refused(self):
         stub = 'X4LAN_NATIVE_PLAYER_ORDERS={bind=function() end,apply=function() end,proposal=function() end};'

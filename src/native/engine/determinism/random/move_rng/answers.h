@@ -75,6 +75,73 @@ static int bclk_load_rule(uint64_t npc, uint32_t motion, double now, double *sta
     return 1;
 }
 
+/* ---- Notes a join brought ---- */
+
+/* X4 hands out a clip's number anew at every load, so the notes a join brought stand under the session's
+ * numbers and the joiner asks by its own. The first ask about a number without a running note takes the
+ * person's brought note that still runs and is as long as X4 says this clip is. Without one of that length it
+ * takes the person's last clip of the session if that still runs (an interrupted clip's note stays beside it):
+ * the save can hold the clip before the session's, even one already over, and the person's script waits for the
+ * end, not for the clip. The animation then ends at the session's step.
+ * A brought note that ran at the step before still counts: it ends in this one, here as in the session.
+ * Otherwise the ask goes on as before. Only a joiner has brought notes. */
+#define BCLK_CARRY_SLACK (1.0 / 2048.0)
+
+static int bclk_carry(void *self, uint64_t character, uint64_t motion, double now) {
+    if (!bclk_carried_left) {
+        return 0;
+    }
+    const uint32_t key = bclk_motion_key(motion);
+    bclk_entry_t *e = bclk_find(bclk_npc, key), *found = NULL, *last = NULL;
+    const int spent = e && e->over_tick && stats.issued > e->over_tick;
+    if (e && !e->carried && !spent) {
+        return 0; /* this PC's own note runs */
+    }
+    const double elapsed = bclk_x4(2, self, character, motion), left = bclk_x4(1, self, character, motion);
+    const double length = elapsed >= 0.0 && left > 0.0 ? elapsed + left : -1.0; /* -1: over, or not known */
+    int own = 0, last_runs = 0;
+    const double before = now - gate_step_dt();
+    bclk_carried_left = 0;
+    for (unsigned i = 0; i < BCLK_ENTRIES; i++) {
+        bclk_entry_t *c = &bclk_entries[i];
+        if (!c->used) {
+            continue;
+        }
+        const int person = c->id == bclk_npc || (bclk_alt && c->id == bclk_alt);
+        const int runs =
+            !c->over_tick && c->whole > 0.0 && (c->carried ? before : now) < c->start + c->whole;
+        if (!c->carried) {
+            own |= person && runs;
+            continue;
+        }
+        if (person && (!last || c->start > last->start)) {
+            last = c;
+            last_runs = runs;
+        }
+        if (!runs) {
+            continue;
+        }
+        bclk_carried_left = 1;
+        if (person && fabs(c->whole - length) <= BCLK_CARRY_SLACK && (!found || c == e)) {
+            found = c;
+        }
+    }
+    if (!found && last_runs && !own && (!e || e->carried)) {
+        found = last;
+    }
+    if (!found) {
+        return 0;
+    }
+    bclk_entry_t copy = *found;
+    found->used = 0;
+    copy.id = bclk_npc;
+    copy.motion = key;
+    copy.carried = 0;
+    *bclk_entry(bclk_npc, key, 1) = copy;
+    InterlockedIncrement64(&bclk_carried_taken);
+    return 1;
+}
+
 static void bclk_observe(void *self, uint64_t character, uint64_t motion) {
     double now = 0;
     if (!InterlockedCompareExchange(&bclk_observe_on, 0, 0) ||
@@ -83,6 +150,9 @@ static void bclk_observe(void *self, uint64_t character, uint64_t motion) {
         return;
     }
     bclk_load_first(now);
+    if (bclk_carry(self, character, motion, now)) {
+        return;
+    }
     bclk_entry_t *e = bclk_find(bclk_npc, bclk_motion_key(motion));
     if (e && !e->observed) {
         return; /* a noted play (running, spent or without a control yet): as before */
@@ -254,7 +324,8 @@ static int bclk_arm(int rows, int clock) {
         memset(bclk_entries, 0, sizeof(bclk_entries));
         memset(bclk_chars, 0, sizeof(bclk_chars));
         bclk_plays = bclk_noted = bclk_answers = bclk_outside = bclk_ambiguous = bclk_observed =
-                bclk_refined = bclk_runtime_plays = bclk_rekeyed = 0;
+                bclk_refined = bclk_runtime_plays = bclk_rekeyed = bclk_carried_taken = 0;
+        bclk_carried_left = 0;
         memset(bclk_pending, 0, sizeof(bclk_pending));
         bclk_pending_taken = bclk_pending_expired = 0;
         bclk_load_reset();

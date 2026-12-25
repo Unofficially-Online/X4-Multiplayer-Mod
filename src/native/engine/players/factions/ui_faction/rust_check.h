@@ -31,6 +31,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_pins_checked), int)
 _Static_assert(_Generic(&(uifac_pins_checked), volatile int *: 1, default: 0) == 0, "c_api.rs state uifac_pins_checked: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_rx_slot), uifac_rx[8]), "c_api.rs state uifac_rx_slot: not the C type");
 _Static_assert(_Generic(&(uifac_rx_slot), volatile uifac_rx (*)[8]: 1, default: 0) == 0, "c_api.rs state uifac_rx_slot: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uifac_token_seq), unsigned), "c_api.rs state uifac_token_seq: not the C type");
+_Static_assert(_Generic(&(uifac_token_seq), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state uifac_token_seq: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_view_open), int), "c_api.rs state uifac_view_open: not the C type");
 _Static_assert(_Generic(&(uifac_view_open), volatile int *: 1, default: 0) == 0, "c_api.rs state uifac_view_open: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uifac_view_saved), void *), "c_api.rs state uifac_view_saved: not the C type");

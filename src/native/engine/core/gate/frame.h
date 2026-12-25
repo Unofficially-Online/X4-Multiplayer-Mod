@@ -38,6 +38,94 @@ static void gate_original_once(tick_fn original, void *frame, unsigned char load
 }
 #endif
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (paths_release) */
+/* path_release's join, in the parts that X4MP_PIPE_PATH (Rust perf/pipe_path) makes at two places. */
+/* The pass's completion token, taken by a wait that answered `waited`, put back for X4's own join; 0: the gate
+ * stopped (23 / 24). */
+static int path_join_token(HANDLE done, DWORD waited) {
+    if (waited != WAIT_OBJECT_0) {
+        finish(23);
+        return 0;
+    }
+    LONG prior = -1;
+    if (!ReleaseSemaphore(done, 1, &prior) || prior != 0) {
+        finish(24);
+        return 0;
+    }
+    ++path_joins;
+    InterlockedExchange(&path_pass_open, 0);
+    return 1;
+}
+/* The overlapped Gravidar pass, before anything else of the frame: then its settles. 1: it was joined here. */
+static int path_join_radar(LONG grav_mode) {
+    if (!gravidar_pending && !(grav_mode == GRAVIDAR_OVERLAP_BEFORE && stats.active)) {
+        return 0;
+    }
+    if (!gravidar_join(*(void **)(X4P(0x6cf1650)), STEP_WAIT_MS(1000))) {
+        InterlockedIncrement64(&gravidar_failures);
+        finish(62);
+    }
+    if (stats.active && gwide_permuted && !gwide_settle()) {
+        finish(GWIDE_STOP_REASON);
+    }
+    if (stats.active && ai_sched_armed && !ai_sched_settle()) {
+        InterlockedIncrement64(&ai_sched_failures);
+        finish(84);
+    }
+    return 1;
+}
+/* The work after a join; `stamps`: the stamps' walk is still to do. post_at[0] is the caller's. */
+static void path_join_post(unsigned char *manager, int stamps, LARGE_INTEGER *post_at) {
+    /* Before anything flushes events: wait for late batch command-list splices. */
+    if (InterlockedCompareExchange(&tsnap_active, 0, 0) && stats.active && !tsnap_after_join(manager)) {
+        InterlockedIncrement64(&tsnap_failures);
+        finish(89);
+    }
+    QueryPerformanceCounter(&post_at[1]);
+    QueryPerformanceCounter(&post_at[2]);
+    /* Late splices drained: the parked slot back and at most one tempzone grant, before the stamping. */
+    if (stats.active && !tz_after_join()) {
+        InterlockedIncrement64(&tz_failures);
+        finish(TZ_STOP_REASON);
+    }
+    QueryPerformanceCounter(&post_at[3]);
+    /* The pass is joined; its batch lists stay unchanged until the next release. */
+    if (stamps && (path_det_mask & PATH_DET_REFRESH_BIT) && stats.active && !pstamp_frame(manager)) {
+        InterlockedIncrement64(&path_det_failures);
+        finish(79);
+    }
+    QueryPerformanceCounter(&post_at[4]);
+    QueryPerformanceCounter(&post_at[5]);
+    /* SPLINE_PHASE: the routes the pass's spline updates requested, while nothing else moves the world. */
+    if (stats.active && !scw_phase_drain(1)) {
+        finish(SCW_STOP_REASON);
+    }
+    QueryPerformanceCounter(&post_at[TRAVEL_POST_PARTS]);
+}
+/* What the Rust station calls (path_parallel's imports). The token its wait for the layout took, put back. */
+static __attribute__((unused)) int path_pipe_token(unsigned char *manager) {
+    gravidar_hold_end();
+    return path_join_token(*(HANDLE *)(manager + 0x10), WAIT_OBJECT_0);
+}
+/* The pass joined at the bank swap, or by a stop (`stopping`: no second stop, the stop's reason stays). */
+static __attribute__((unused)) int path_pipe_join(unsigned char *manager, int stopping) {
+    HANDLE done = *(HANDLE *)(manager + 0x10);
+    DWORD waited = WaitForSingleObject(done, STEP_WAIT_MS(5000));
+    gravidar_hold_end(); /* the radar's shadow window: the pass was its reader */
+    if (!stopping) {
+        return path_join_token(done, waited);
+    }
+    if (waited != WAIT_OBJECT_0) {
+        return 0;
+    }
+    ReleaseSemaphore(done, 1, NULL);
+    InterlockedExchange(&path_pass_open, 0);
+    return 1;
+}
+/* The gate's work after that join; the stamps' walk was made at the release. */
+static __attribute__((unused)) void path_pipe_post(unsigned char *manager) {
+    LARGE_INTEGER post_at[TRAVEL_POST_PARTS + 1];
+    path_join_post(manager, 0, post_at);
+}
 /* X4's release of the pathing pass (native_gate_serial_pathing): the step's pre-pass work, the release, then
  * the pass waited for before the universe and AI updates can race its reads. The one completion token taken
  * is put back for X4's own join. */
@@ -182,6 +270,9 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
     pstamp_before_release(); /* determinism/navigation/path_stamp.h */
     if (valid && (path_options & 1)) {
         InterlockedExchange(&path_pass_open, 1);
+        if (stats.active) {
+            ppar_pipe_before(); /* X4MP_PIPE_PATH: this pass's commands and posts are kept */
+        }
     }
     QueryPerformanceCounter(&join_released);
     pre_at[TRAVEL_PRE_PARTS] = join_released;
@@ -210,77 +301,81 @@ static BOOL WINAPI path_release(HANDLE semaphore, LONG count, LPLONG previous) {
         gravidar_hold_end();
         return result;
     }
-    ppar_picture_wait(); /* X4MP_PICTURE=4: the picture's job on the background pool, inside this wait (as Rust's) */
     HANDLE done = *(HANDLE *)(manager + 0x10);
-    DWORD waited = pstamp_wait(manager, X4P(PATH_DET_NAV_VTABLE), done,
-                               STEP_WAIT_MS(5000)); /* the stamps' list is made in the wait */
-    QueryPerformanceCounter(&join_joined);
-    gravidar_hold_end(); /* 'after' (determinism/scripts/radar/gravidar.h): the Gravidar pass starts now */
-    if (waited != WAIT_OBJECT_0) {
-        finish(23);
-        return result;
-    }
-    LONG prior = -1;
-    if (!ReleaseSemaphore(done, 1, &prior) || prior != 0) {
-        finish(24);
-        return result;
-    }
-    ++path_joins;
-    InterlockedExchange(&path_pass_open, 0);
-    if ((path_det_mask & PATH_DET_REFRESH_BIT) && stats.active) {
-        pstamp_joined(manager, X4P(PATH_DET_NAV_VTABLE)); /* the plain stamps, beside the radar pass */
-    }
-    /* The overlapped Gravidar pass, before anything else of the frame: then its settles. */
-    if (gravidar_pending || (grav_mode == GRAVIDAR_OVERLAP_BEFORE && stats.active)) {
-        if (!gravidar_join(*(void **)(X4P(0x6cf1650)), STEP_WAIT_MS(1000))) {
-            InterlockedIncrement64(&gravidar_failures);
-            finish(62);
+    LARGE_INTEGER post_at[TRAVEL_POST_PARTS + 1]; /* travel_post_timing: where the post work goes */
+    /* X4MP_PIPE_PATH=2: only the pass's batch layout is awaited here; the pass itself at the bank swap. No picture
+     * job and no midstep frame beside the pass. X4MP_V3_SCRIPTS: X4's AI scripts run beside it right here, then it
+     * is joined. */
+    const int piped = ppar_pipe_begin(manager);
+    int stamps = 1, joined = 0;
+    if (piped) {
+        if (grav_mode != GRAVIDAR_OVERLAP_SHADOW) {
+            gravidar_hold_end();
+        } /* the shadow window stays open to the pass's join: its refreshes read the units as at the publish */
+        int made = ppar_pipe_plain(manager, done, STEP_WAIT_MS(5000));
+        if (!made) {
+            return result;
         }
-        if (stats.active && gwide_permuted && !gwide_settle()) {
-            finish(GWIDE_STOP_REASON);
+        path_join_radar(grav_mode);
+        if (made == 1) {
+            const int went = stats.active ? ppar_pipe_rest(manager) : 1;
+            if (!went) {
+                return result;
+            }
+            joined = went == 2;
+            QueryPerformanceCounter(&join_joined);
+            for (int i = 0; i <= (int)TRAVEL_POST_PARTS; ++i) {
+                post_at[i] = join_joined;
+            }
+            stamps = 0;
+        } else {
+            QueryPerformanceCounter(&join_joined); /* the pass was over: the ordinary work after a join */
         }
-        if (stats.active && ai_sched_armed && !ai_sched_settle()) {
-            InterlockedIncrement64(&ai_sched_failures);
-            finish(84);
-        }
+    } else {
+        ppar_picture_wait(); /* X4MP_PICTURE=4: the picture's job on the background pool, inside this wait (as Rust's) */
+        DWORD waited = pstamp_wait(manager, X4P(PATH_DET_NAV_VTABLE), done,
+                                   STEP_WAIT_MS(5000)); /* the stamps' list is made in the wait */
         QueryPerformanceCounter(&join_joined);
+        gravidar_hold_end(); /* 'after' (determinism/scripts/radar/gravidar.h): the Gravidar pass starts now */
+        if (!path_join_token(done, waited)) {
+            return result;
+        }
+        ppar_pipe_joined(); /* X4MP_PIPE_PATH=1: the kept posts and commands, where the pass's own went */
+        if ((path_det_mask & PATH_DET_REFRESH_BIT) && stats.active) {
+            pstamp_joined(manager, X4P(PATH_DET_NAV_VTABLE)); /* the plain stamps, beside the radar pass */
+        }
+        if (path_join_radar(grav_mode)) {
+            QueryPerformanceCounter(&join_joined);
+        }
     }
-    LARGE_INTEGER post_at[TRAVEL_POST_PARTS + 1];
-    post_at[0] = join_joined; /* travel_post_timing: where the post work goes */
-    /* Before anything flushes events: wait for late batch command-list splices. */
-    if (InterlockedCompareExchange(&tsnap_active, 0, 0) && stats.active && !tsnap_after_join(manager)) {
-        InterlockedIncrement64(&tsnap_failures);
-        finish(89);
+    if (stamps) {
+        post_at[0] = join_joined;
+        path_join_post(manager, 1, post_at);
     }
-    QueryPerformanceCounter(&post_at[1]);
-    QueryPerformanceCounter(&post_at[2]);
-    /* Late splices drained: the parked slot back and at most one tempzone grant, before the stamping. */
-    if (stats.active && !tz_after_join()) {
-        InterlockedIncrement64(&tz_failures);
-        finish(TZ_STOP_REASON);
-    }
-    QueryPerformanceCounter(&post_at[3]);
-    /* The pass is joined; its batch lists stay unchanged until the next release. */
-    if ((path_det_mask & PATH_DET_REFRESH_BIT) && stats.active && !pstamp_frame(manager)) {
-        InterlockedIncrement64(&path_det_failures);
-        finish(79);
-    }
-    QueryPerformanceCounter(&post_at[4]);
-    QueryPerformanceCounter(&post_at[5]);
-    /* SPLINE_PHASE: the routes the pass's spline updates requested, while nothing else moves the world. */
-    if (stats.active && !scw_phase_drain(1)) {
-        finish(SCW_STOP_REASON);
-    }
-    QueryPerformanceCounter(&join_left);
-    post_at[TRAVEL_POST_PARTS] = join_left;
+    join_left = post_at[TRAVEL_POST_PARTS];
     travel_post_timing(post_at);
     travel_join_timing((uint64_t)join_entered.QuadPart, (uint64_t)join_released.QuadPart,
                        (uint64_t)join_joined.QuadPart, (uint64_t)join_left.QuadPart);
     travel_pre_timing(pre_at);
     /* A midstep frame (render_midstep.h): after the join, before slot 3, nothing else running. */
-    rmid_after_join();
+    if (stamps || joined) {
+        rmid_after_join();
+    }
     mt_late_finish(0); /* X4MP_TRAFFIC_NOWAIT=1 (determinism/physics/mass_traffic.h): last tick's passes */
     uif_step_note(); /* presentation/ui/ui_frames.h: slot 3 (the step's own map update) starts now */
     return result;
+}
+#else /* the Rust gate has its own release: no pass is joined at the swap for it */
+static __attribute__((unused)) int path_pipe_token(unsigned char *manager) {
+    (void)manager;
+    return 0;
+}
+static __attribute__((unused)) int path_pipe_join(unsigned char *manager, int stopping) {
+    (void)manager;
+    (void)stopping;
+    return 0;
+}
+static __attribute__((unused)) void path_pipe_post(unsigned char *manager) {
+    (void)manager;
 }
 #endif

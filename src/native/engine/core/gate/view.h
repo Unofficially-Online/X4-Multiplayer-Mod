@@ -48,6 +48,12 @@ static void fp_registry_unpatch_copy(const void *source, void *copy, size_t byte
     }
 }
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (originals_restore, sections_read) */
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+int x4perf_camera_guard_overlaps(const void *source, size_t bytes);
+void x4perf_camera_guard_unpatch_copy(const void *source, void *copy, size_t bytes);
+int x4perf_pipe_events_overlaps(const void *source, size_t bytes);
+void x4perf_pipe_events_unpatch_copy(const void *source, void *copy, size_t bytes);
+#endif
 static int fp_patch_overlaps(const void *source, size_t bytes) {
     return foreign_overlaps(source, bytes) || osolv_overlaps(source, bytes) ||
            nsolv_overlaps(source, bytes) || xrcp_overlaps(source, bytes) || pcol_overlaps(source, bytes) ||
@@ -63,6 +69,9 @@ static int fp_patch_overlaps(const void *source, size_t bytes) {
            phyc_overlaps(source, bytes) || rwalk_overlaps(source, bytes) || txf_overlaps(source, bytes) ||
            dring_overlaps(source, bytes) || arng_overlaps(source, bytes) || lkey_overlaps(source, bytes) ||
            cpf_overlaps(source, bytes) || animld_overlaps(source, bytes) ||
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+           x4perf_camera_guard_overlaps(source, bytes) || x4perf_pipe_events_overlaps(source, bytes) ||
+#endif
            fp_registry_overlaps(source, bytes);
 }
 /* [lo, hi): the RVAs of base's executable sections, from its headers; 0 when it has none. */
@@ -178,6 +187,10 @@ static void fp_patch_view(const void *source, void *copy, size_t bytes) {
     lkey_unpatch_copy(source, copy, bytes);
     cpf_unpatch_copy(source, copy, bytes);
     animld_unpatch_copy(source, copy, bytes);
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+    x4perf_camera_guard_unpatch_copy(source, copy, bytes);
+    x4perf_pipe_events_unpatch_copy(source, copy, bytes);
+#endif
     fp_registry_unpatch_copy(source, copy, bytes);
 }
 #endif

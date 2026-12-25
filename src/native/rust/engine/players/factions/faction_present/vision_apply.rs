@@ -13,6 +13,7 @@ use super::c_api;
 use super::state::STATE;
 use super::tree_read::word;
 use super::types::*;
+use crate::perf::v3_faction_picture::{Asked, asked};
 
 /// The objects some company's source saw: runtime IDs, 0 an empty place (radar threads write).
 static SEEN_IDS: [AtomicU64; SEEN_SLOTS] = [const { AtomicU64::new(0) }; SEEN_SLOTS];
@@ -508,6 +509,7 @@ fn view_company() -> usize {
 /// The live-view test (fpres_live; presentation only): own companies' frames: live = the local company's
 /// assets, what its sources saw now, or what X4 sees where it has a source; elsewhere X4's shared answer.
 pub fn live(object: Opaque) -> u8 {
+    asked(Asked::Live);
     let company = if on() && !object.is_null() { view_company() } else { 0 };
     if company == 0 {
         STATE.view_shared.fetch_add(1, Ordering::SeqCst);

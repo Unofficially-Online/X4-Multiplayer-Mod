@@ -33,3 +33,7 @@ pin member_offset_whole  0xe9d680  len=0x14d  status=proposed  -- U::Path::Rando
 
 class msvc_string
 const capacity  0x18  status=proposed  -- MSVC std::string's capacity (+24): the text sits inline while it is below 16, else a pointer at +0 (macro_arena's id hash reads both)
+
+class resource_area
+function construct  0x77eac0  pin=0  status=proposed  -- U::ResourceArea::ResourceArea(area, yield_def, sector, randomize_yield, transform); draws from TLS[+0x318] via random.u64 when randomize_yield != 0 (634655: 0x77ebe0)
+pin construct_head  0x77eac0  len=0x10  in=construct  status=proposed  -- 16-byte RIP-free entry prologue of U::ResourceArea::ResourceArea (identical on 9.00 and 634655)

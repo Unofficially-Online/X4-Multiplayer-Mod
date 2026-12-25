@@ -1,12 +1,19 @@
 /* Guest HUD room scanners. X4 starts its scanners in the first player's room. When the guest
  * moves, collect the rooms visible from the guest's room and update only the listeners added here.
- * The scope and RNG save are shared with pilot_present. A failed pin disables only this pass. */
+ * The scope and RNG save are shared with pilot_present. A failed pin disables only this pass.
+ *
+ * Player 1 has X4's own scanners, told by X4 when that player walks or its ship docks. A ship flown by player
+ * k docks in slot k's scope, so X4 tells the dock's rooms to player k: a player 1 riding along was not told,
+ * found nothing to click on that station and nobody to talk to, until its own ship flew off and docked again.
+ * So the same pass runs on player 1's PC, outside any scope: it adds only what X4 did not (status added).
+ * X4MP_FIRST_ROOMS=0 (that PC's own) switches it off. */
 #include "x4/ui/room_scanner.h"
 
 #define PHR_EVERY 30u /* scope passes between two collects of the same room */
 #define PHR_ROOMS 64u
 #define PHR_HOLD 64u
 static int phr_on; /* with phz_on, when the pins hold */
+static int phr_first = -1; /* player 1's PC: 1 on, 0 off, -1 not asked yet */
 static void *(*phr_lookup)(uint64_t id); /* the ID map (psctx_lookup; a test's) */
 static unsigned char *phr_anchor; /* slot k's room at the last collect */
 static uint64_t phr_anchor_id;
@@ -60,6 +67,7 @@ static __attribute__((unused)) int phr_room_listened(unsigned char *component) {
 }
 static void phr_fail(void) {
     phr_on = 0;
+    phr_first = 0;
     InterlockedIncrement64(&phr_faults);
 }
 
@@ -146,13 +154,10 @@ static void phr_add_rooms(unsigned char *player, double time, unsigned char *roo
         }
     }
 }
-/* Every UI frame in this client's own presentation scope (pres_ui_move), after the zone pass. */
-static void phr_scope_pass(void) {
+/* The rooms near the player X4's HUD shows, for each of its room scanners. */
+static void phr_pass(void) {
     unsigned char *manager = NULL, *player = NULL, *room = NULL, *rooms[PHR_ROOMS], *scanners[PHZ_SCANNERS];
     int nrooms = 0, nscanners = 0, fault = 0;
-    if (!phr_on || !phz_on || !phz_manager_at || !InterlockedCompareExchange(&pres_open, 0, 0)) {
-        return;
-    }
     const LONG64 pass = InterlockedIncrement64(&phr_passes);
     if (!read_local(phz_manager_at, &manager, 8) || !manager ||
         !read_local(manager + PHZ_MANAGER_PLAYER, &player, 8) || !player || player != pslot_p1) {
@@ -207,7 +212,33 @@ static void phr_scope_pass(void) {
     }
     phr_add_rooms(player, time, room, rooms, nrooms, scanners, nscanners);
 }
+/* Every UI frame in this client's own presentation scope (pres_ui_move), after the zone pass. */
+static void phr_scope_pass(void) {
+    if (!phr_on || !phz_on || !phz_manager_at || !InterlockedCompareExchange(&pres_open, 0, 0)) {
+        return;
+    }
+    phr_pass();
+}
+/* Every UI frame on player 1's PC. No presentation is installed there, so the UI entry is own_predict_hud's
+ * (ophud_ui_move), not pres_ui_move. phr_lookup says that the pins hold. */
+static void phr_first_pass(void) {
+    if (!phr_first || !phr_lookup || !phz_asked || !phz_manager_at || stats.slot != 1 || !stats.active ||
+        pstk_scope_slot || InterlockedCompareExchange(&pres_open, 0, 0)) {
+        return;
+    }
+    if (phr_first < 0) {
+        char text[4];
+        const DWORD got = GetEnvironmentVariableA("X4MP_FIRST_ROOMS", text, sizeof(text));
+        phr_first = !(got == 1 && text[0] == '0');
+        if (!phr_first) {
+            return;
+        }
+    }
+    hud_join(); /* as a scope's start: the last UI move is over before its scanners are touched */
+    phr_pass();
+}
 static void phr_reset(void) {
+    phr_first = -1;
     phr_passes = phr_collects = phr_added_n = phr_removed_n = phr_refused = phr_faults = phr_full = 0;
     phr_last_scanners = 0;
     phr_last_room = 0;
@@ -218,10 +249,10 @@ static void phr_reset(void) {
     phr_nheld = 0;
 }
 static int phr_status(char *out, size_t capacity) {
-    int n = snprintf(out, capacity, " hud_rooms=%d/%lld/%lld/%lld/%lld/%lld/%u/%lld", phr_on,
-                     (long long)phr_passes, (long long)phr_collects, (long long)phr_added_n,
-                     (long long)phr_removed_n, (long long)phr_refused, phr_last_scanners,
-                     (long long)phr_faults);
+    int n = snprintf(out, capacity, " hud_rooms=%d/%lld/%lld/%lld/%lld/%lld/%u/%lld",
+                     phr_on || phr_first == 1, (long long)phr_passes, (long long)phr_collects,
+                     (long long)phr_added_n, (long long)phr_removed_n, (long long)phr_refused,
+                     phr_last_scanners, (long long)phr_faults);
     if (n > 0 && (size_t)n < capacity && phr_full) {
         n += snprintf(out + n, capacity - (size_t)n, "/full%lld", (long long)phr_full);
     }

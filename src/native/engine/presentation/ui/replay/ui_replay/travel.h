@@ -74,6 +74,9 @@ static void uirep_activity_capture(unsigned op, int activity, unsigned char flag
         uirep_note_refusal(uirep_op_name(op), "activity");
         return;
     }
+    if (op == UIREP_OP_ACTIVITY_START && activity == UIREP_ACTIVITY_SETA && seta_start_kept()) {
+        return; /* sector loading on: X4 refuses the start for something in this PC's world */
+    }
     unsigned char data[2] = {(unsigned char)activity, flag != 0};
     uirep_push(op, data, 2);
 }

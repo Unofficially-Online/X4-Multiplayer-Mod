@@ -104,19 +104,36 @@ fn fields_of(group: Address) -> Option<Fields> {
     })
 }
 
-/// Turns the fields into what X4's getter would leave at the reading time: value = maximum, time = 0 when full.
-fn canonical_apply(fields: &mut Fields) {
-    let shield = Shield {
-        value: f64::from_bits(fields.value),
-        changed: f64::from_bits(fields.changed),
-        maximum: f64::from_bits(fields.maximum),
-        delay: f64::from_bits(fields.delay),
-        rate: f32::from_bits(fields.rate),
-        factor: f32::from_bits(fields.factor),
-        generators: fields.generators,
-        modifiers: fields.modifiers.map(f32::from_bits),
-    };
-    if let Some(full) = full_at(&shield, STATE.reading_now.get()) {
+impl Fields {
+    /// The maximum when the shield is full at `now`.
+    fn full_at(&self, now: f64) -> Option<f64> {
+        let shield = Shield {
+            value: f64::from_bits(self.value),
+            changed: f64::from_bits(self.changed),
+            maximum: f64::from_bits(self.maximum),
+            delay: f64::from_bits(self.delay),
+            rate: f32::from_bits(self.rate),
+            factor: f32::from_bits(self.factor),
+            generators: self.generators,
+            modifiers: self.modifiers.map(f32::from_bits),
+        };
+        full_at(&shield, now)
+    }
+}
+
+/// The shield of `object` as X4's getter would leave it at `now`, its value and the time of its last change: the same on
+/// every PC, whoever looked at it. None without a shield, or when it cannot be read.
+pub(crate) fn value_at(object: Address, now: f64) -> Option<(f64, f64)> {
+    let group =
+        object.offset(destructible::SHIELD_GROUP).read::<Address>().filter(|group| !group.is_null())?;
+    let fields = fields_of(group)?;
+    let stored = (f64::from_bits(fields.value), f64::from_bits(fields.changed));
+    Some(fields.full_at(now).map_or(stored, |full| (full, 0.0)))
+}
+
+/// Turns the fields into what X4's getter would leave at `now`: value = maximum, time = 0 when full.
+fn canonical_apply(fields: &mut Fields, now: f64) {
+    if let Some(full) = fields.full_at(now) {
         let bits = full.to_bits();
         // A rewrite (an already canonical full shield is not one).
         if bits != fields.value || fields.changed != 0 {
@@ -130,6 +147,12 @@ fn canonical_apply(fields: &mut Fields) {
 /// The object's shield as text into the caller's 192-byte `out`: "none" without a group; false when unreadable
 /// (out untouched). C faults on a NULL `out` when it writes; so does this.
 pub fn shield_state(object: Address, out: Option<&mut [u8]>) -> bool {
+    text_at(object, out, None)
+}
+
+/// The shield's text, stored or (with `now`) canonical. The reading time is an argument, not state: the census may
+/// read beside the frame thread (perf/pipe_checks), whose actor sample reads shields at the same time.
+fn text_at(object: Address, out: Option<&mut [u8]>, now: Option<f64>) -> bool {
     let mut group = Address::NULL;
     if !sample_address(object.offset(destructible::SHIELD_GROUP), &mut group) {
         return false;
@@ -139,8 +162,8 @@ pub fn shield_state(object: Address, out: Option<&mut [u8]>) -> bool {
         return true;
     }
     let Some(mut fields) = fields_of(group) else { return false };
-    if STATE.canonical_reading.is_set() {
-        canonical_apply(&mut fields);
+    if let Some(now) = now {
+        canonical_apply(&mut fields, now);
     }
     let mut text = Text::new(out.expect("shield_state out"));
     text.hex(fields.value, 16);
@@ -173,9 +196,5 @@ pub fn shield_state_at(object: Address, out: Option<&mut [u8]>, now: Option<f64>
             return false;
         }
     }
-    STATE.reading_now.set(now);
-    STATE.canonical_reading.set(true);
-    let ok = shield_state(object, out);
-    STATE.canonical_reading.set(false);
-    ok
+    text_at(object, out, Some(now))
 }

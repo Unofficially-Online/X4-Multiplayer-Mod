@@ -8,7 +8,9 @@ Protocol 1, one request per connection: an ASCII line, then raw bytes.
   host -> joiner  OK|<size>|<sha256>\\n and then the bytes from <offset> to <size>, or NO|<reason>\\n
 Names: j<T>.xml.gz and j<T>.x4join, and only what the host offered: a join's two files once the relay's SAVED notice named
 them and they matched their hashes (hotjoin.HostJoins). A wrong mac, a nonce seen before, an unknown name or an offset past
-the end is NO; so is a source address the session does not allow. A fetch resumes a partial download (<dest>.part) from its
+the end is NO; so is a source address the session does not allow. A join whose files failed the host's or the server's
+check is NO|refused|<why> for each of its names (refuse_join): the joiner ends at once (JoinRefused) instead of waiting
+for an offer that never comes; a joiner of 0.29.0.3 or older ends at that answer too. A fetch resumes a partial download (<dest>.part) from its
 length and keeps the file only when the size and SHA-256 match the host's, which must match the hash the caller expects
 (the relay's NGJOINSTATE names the package's).
 
@@ -21,7 +23,7 @@ bytes cross. A host without the .gz (an older launcher, a server that only store
 Session record (optional, same protocol): session.json, the session's shape as the host runs it ({"window": k or null,
 "clients": n, "tick_hz": hz}): a hot joiner reads it before it asks for the join and takes the host's measured window
 (x4ls join without --window), which its config must match or the admission refuses it (session_shape). A host without it
-(an older launcher) is NO|name: the joiner keeps its own."""
+(an older launcher) is NO|name: the joiner keeps its own. "switches": the host's simulation switches (hostswitches.py)."""
 import hashlib
 import hmac
 from pathlib import Path
@@ -48,6 +50,24 @@ NONCES_MAX = 4096
 
 class FetchError(Exception):
     pass
+
+
+class JoinRefused(FetchError):
+    """The host or the server checked this join's files and will never offer them."""
+    def __init__(self, why):
+        super().__init__(f'the join was refused: its copy of the running game did not pass the check ({why})')
+        self.why = why
+
+
+REFUSAL = re.compile(r'[a-z0-9_:.-]{1,64}')   # a word of the check, never a path or a player's text
+
+
+def refusal_word(error):
+    """Why a join's files are refused, as one word for the joiner: the package check's own, else what kind of fault."""
+    text = str(error)
+    if type(error).__name__ == 'JoinError' and REFUSAL.fullmatch(text):
+        return text
+    return {ValueError: 'other_file', FileNotFoundError: 'no_file'}.get(type(error), 'not_read')
 
 
 def mac(token, slot, nonce, name, offset):
@@ -80,6 +100,7 @@ class FileService:
         self.token, self.allow = token, frozenset({'127.0.0.1', *allow})
         self.slots = frozenset(slots)   # the slots a joiner may name (the session's open slots); empty: any 2..8
         self.offered, self.nonces, self.lock = {}, set(), threading.Lock()
+        self.refusals = {}   # 'j<T>' -> why its files are never offered (refuse_join)
         self.served, self.refused, self.active = [], [], 0
         self.server, self.thread, self.port = None, None, 0
         if not listen:
@@ -107,7 +128,16 @@ class FileService:
         size = path.stat().st_size
         with self.lock:
             self.offered[name] = (path, size, digest)
+            self.refusals.pop(name.partition('.')[0], None)
         return size, digest
+
+    def refuse_join(self, tick, why):
+        """The files of the join saved at `tick` failed their check: nothing of them is offered any more (its compressed
+        package may be on its way already), and who asks for one of them is told why."""
+        with self.lock:
+            self.refusals[f'j{tick}'] = why if REFUSAL.fullmatch(why) else 'not_read'
+            for name in [name for name in self.offered if name.partition('.')[0] == f'j{tick}']:
+                del self.offered[name]
 
     def start(self):
         if self.server is None:
@@ -190,8 +220,11 @@ class FileService:
                         self.nonces.clear()   # bounded; a replay of a cleared nonce still needs the token's mac
                     self.nonces.add(nonce)
                 entry = self.offered.get(name)
+                refused = self.refusals.get(name.partition('.')[0])
             if replay:
                 return self.refuse(conn, address, 'nonce')
+            if refused is not None:
+                return self.refuse(conn, address, f'refused|{refused}')
             if entry is None:
                 return self.refuse(conn, address, 'name')
             path, size, digest = entry
@@ -201,7 +234,7 @@ class FileService:
             with open(path, 'rb') as source:
                 source.seek(offset)
                 sent = offset
-                while sent < size:
+                while sent < size and name.partition('.')[0] not in self.refusals:   # refused meanwhile: asked again, told
                     block = source.read(min(CHUNK, size - sent))
                     if not block:
                         break
@@ -232,6 +265,11 @@ def gzip_file(source, dest):
     return dest
 
 
+def refusal(fields):
+    """NO|refused|<why> as the joiner's error."""
+    return JoinRefused(fields[2] if len(fields) > 2 and REFUSAL.fullmatch(fields[2]) else 'not_read')
+
+
 def offered(host, port, token, slot, name, timeout=TIMEOUT_S):
     """True when the host offers name now, False when not (yet); raises FetchError on any other answer."""
     if not NAME.fullmatch(name):
@@ -249,6 +287,8 @@ def offered(host, port, token, slot, name, timeout=TIMEOUT_S):
     except OSError as error:
         raise FetchError(f'{name}: {error}') from None
     f = head.decode('ascii', 'replace').rstrip('\n').split('|')
+    if f[:2] == ['NO', 'refused']:
+        raise refusal(f)
     if f[0] == 'NO' and len(f) > 1 and f[1] in ('offset', 'name', 'busy'):
         return f[1] == 'offset'
     raise FetchError(f'{name}: unexpected answer {head[:80]!r}')
@@ -308,6 +348,8 @@ def fetch(host, port, token, slot, name, dest, expect_sha=None, retries=5, progr
                 f = head.decode('ascii', 'replace').rstrip('\n').split('|')
                 if f[0] == 'NO':
                     reason = f[1] if len(f) > 1 else '?'
+                    if reason == 'refused':
+                        raise refusal(f)
                     if reason == 'name' and time.monotonic() < offer_deadline:
                         attempt -= 1          # not offered yet: wait for the host, without using up a retry
                         time.sleep(2)
@@ -359,12 +401,14 @@ def fetch(host, port, token, slot, name, dest, expect_sha=None, retries=5, progr
     raise last or FetchError(f'{name}: no attempt left')
 
 
-def write_session(path, window, clients, tick_hz, adaptive=False):
+def write_session(path, window, clients, tick_hz, adaptive=False, switches=None):
     """The host's session record (the module text) at path, for FileService.offer(SESSION_NAME, path)."""
     import json
     data = {'window': window, 'clients': clients, 'tick_hz': tick_hz}
     if adaptive:
         data['adaptive'] = True
+    if switches is not None:
+        data['switches'] = dict(switches)
     Path(path).write_text(json.dumps(data, sort_keys=True) + '\n', encoding='utf-8')
     return Path(path)
 

@@ -447,6 +447,7 @@ static int pslot_ship_dying(const pslot_slot *s) {
 }
 static int pslot_controller_has(unsigned char *ship, int cls, const void *which);
 static void pslot_update_slots(double now) {
+    pt_parked_moves(); /* sector loading on: the Moves of the players whose body is not in the tree */
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
         pslot_slot *s = &pslots[k];
         if (!s->seated || s->walking || s->docked || !s->controller) {

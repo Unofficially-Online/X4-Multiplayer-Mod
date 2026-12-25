@@ -3,6 +3,12 @@
 
 /// Vtable of the steering model's DockPathBehaviour.
 pub const DOCKP_VTABLE: u32 = 0x2c4d850;
+/// A new node for X4's map from a shooter to a time (map) -> node ...
+pub const NOTICED_NODE: u32 = 0xb31e0;
+/// ... a shooter's place in it (map, out {node, new}, root, unused, &shooter) ...
+pub const NOTICED_PLACE: u32 = 0x34_5640;
+/// ... and the balance after a new one (node).
+pub const NOTICED_LEVEL: u32 = 0xb32e0;
 /// DockPathBehaviour ends after the shared path fields, before the undock extension.
 pub const DOCKP_BYTES: usize = 0xc0;
 
@@ -63,6 +69,8 @@ pub const BULLET_LAST: usize = x4::data::bullet::LAST_TEST_TIME;
 pub const BULLET_NEXT: usize = x4::data::bullet::NEXT_TEST_TIME;
 /// Flight start time used to pair bullets.
 pub const BULLET_START: usize = x4::data::bullet::START_TIME;
+/// A burning shot's last damage tick; -1 before the first.
+pub const BULLET_CLOCK: usize = x4::data::bullet::LAST_DAMAGE_TIME;
 /// Raw view word included in the bullet diagnostic.
 pub const BULLET_VIEW: usize = x4::data::component::VIEW_ATTENTION;
 /// The bullet's three position words.
@@ -111,6 +119,8 @@ pub const SPLM_BLOCK: usize = x4::data::spline_flight_control_model::proposed::D
 pub const COMPOSITE_BYTES: usize = x4::data::composite_spline::proposed::SIZE as usize;
 /// Size of a rebuilt event with no payload.
 pub const EVQT_BYTES: usize = size_of::<[u64; 3]>();
+/// Size of a rebuilt TurretDeactivatedEvent: the turret's runtime ID behind it.
+pub const EVQT_TURRET_BYTES: usize = size_of::<[u64; 4]>();
 
 /// The spline in a linear model, after the model's own state.
 pub const MODEL_SPLINE: usize = x4::data::flight_control_model::proposed::SPLINE;

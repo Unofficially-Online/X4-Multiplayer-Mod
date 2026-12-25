@@ -247,10 +247,12 @@ x4::c_api! {
             function: original, descriptor: loader, object, out, key, args: [a, b, d],
         });
         #[hook]
-        fn cplay_lookup(object: Opaque, out: *mut Opaque, key: u64, a: u64, b: u64, d: u64) -> Opaque =
+        fn cplay_lookup(object: Opaque, out: *mut Opaque, key: u64, a: u64, b: u64, d: u64) -> Opaque = {
+            crate::perf::pipe_anim::door();
             cplay_lookup_with(
                 address(facts::LOOKUP).as_c_fn::<Lookup>(), core::ptr::null(), object, out, key, a, b, d,
-            );
+            )
+        };
         fn cplay_apart_seed(caller: u64, kind: c_uint) -> u64 = draws_api::seed(caller, kind);
         fn cplay_overlay_with(
             original: Option<extern "C" fn(Opaque, u64, u64, u64, u64, u64, u64, u64, u64) -> u64>,

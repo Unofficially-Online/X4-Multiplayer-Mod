@@ -26,6 +26,8 @@ volatile long *x4cnote_state_crash_note_first_count(void);
 #define crash_note_first_count (*x4cnote_state_crash_note_first_count())
 volatile long *x4cnote_state_crash_note_outside_count(void);
 #define crash_note_outside_count (*x4cnote_state_crash_note_outside_count())
+volatile long *x4cnote_state_crash_note_gate_count(void);
+#define crash_note_gate_count (*x4cnote_state_crash_note_gate_count())
 volatile long *x4cnote_state_crash_note_after_count(void);
 #define crash_note_after_count (*x4cnote_state_crash_note_after_count())
 void **x4cnote_state_crash_note_vectored(void);

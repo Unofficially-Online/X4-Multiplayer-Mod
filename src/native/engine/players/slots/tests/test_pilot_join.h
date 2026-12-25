@@ -195,6 +195,406 @@ static void *test_pjoin_find(void *map, uint64_t runtime, unsigned kind) {
     (void)kind;
     return test_pjoin_ship && runtime == test_pjoin_ship_id ? test_pjoin_ship : NULL;
 }
+
+/* What player 1's hands hold (b1): X4's bank of the stick, the keys and the throttle, and the WHOLE controller, word for
+ * word. A word the joiner does not get stands in pjoin_b1_left with its reason, or is an address. */
+static uint64_t test_hands_words[2][PJOIN_B1_CONTROLLER / 8u];
+static int test_hands_left(uint32_t at) {
+    for (unsigned i = 0; i < PJOIN_B1_LEFT; i++) {
+        if (at >= pjoin_b1_left[i].from && at < pjoin_b1_left[i].to) {
+            assert(pjoin_b1_left[i].why && strlen(pjoin_b1_left[i].why) > 20);
+            return 1;
+        }
+    }
+    return 0;
+}
+static void test_hands_bank(int session) {
+    for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
+        const vpl_region *r = &vpl_regions[i];
+        for (unsigned b = 0; r->base == VPL_BASE_IMAGE && b < r->size; b++) {
+            X4B(pnat_base, r->offset)[b] = session ? (unsigned char)(1u + (r->offset + b) % 251u) : 0;
+        }
+    }
+    memset(X4B(pnat_base, PFOOT_BANK), session ? 7 : 0, PFOOT_BANK_SIZE);
+}
+static void test_hands_fill(uint64_t *words, uint64_t top, unsigned char *ship) {
+    for (uint32_t at = 0; at < PJOIN_B1_CONTROLLER; at += 8) {
+        words[at / 8] = top | at; /* no address: at or above 2^47 */
+    }
+    memcpy(&words[0x28 / 8], &ship, 8);
+}
+/* tg: what each player has selected. The package holds player 1's (the caller's `rx`), slot 3's goes directly. */
+static uint64_t test_target_word(const unsigned char *player, uint32_t at) {
+    uint64_t w = 0;
+    memcpy(&w, player + at, 8);
+    return w;
+}
+static void test_target_set(unsigned char *player, uint64_t id, uint64_t link) {
+    const uint64_t place = 0x400000003f800000ull;
+    memset(player + 0x6dc0, 0, 0x90);
+    memcpy(player + 0x6dc8, &link, 8);
+    memcpy(player + PRES_TARGET, &id, 8);
+    memcpy(player + 0x6e30, &place, 8);
+    memset(player + 0x6e20, 0, 8);
+    memcpy(player + 0x6e21, &link, 5); /* behind the flag, as the memory came: with it the word looks like an address */
+    player[0x6e20] = id != 0;
+    memset(player + 0x6e40, (int)(id & 0x7fu), 8); /* behind the holder: not carried */
+}
+static void test_pilot_join_slot_target(void) {
+    static _Alignas(16) unsigned char session[0x7000], joiner[0x7000];
+    unsigned char *const saved = pslots[3].player;
+    const pjoin_tg rx = pjoin_tg_rx;
+    const int seen = pjoin_tg_seen;
+    test_target_set(session, 0x52d52u, 0x3d481490u); /* addresses below 4 GB, as under Wine */
+    test_target_set(joiner, 0, 0x2c112208u);
+    pslots[3].player = session;
+    pjoin_tg_pack(40);
+    assert(pjoin_tg_tx.tick == 40 && (pjoin_tg_tx.players & 6u) == 4u && !(pjoin_tg_tx.players >> 3));
+    memcpy(&pjoin_tg_rx, &pjoin_tg_tx, sizeof(pjoin_tg_rx));
+    pjoin_tg_seen = 1;
+    pslots[3].player = joiner;
+    pjoin_tg_apply();
+    assert(test_target_word(joiner, PRES_TARGET) == 0x52d52u &&
+           test_target_word(joiner, 0x6e20) == (0x2c112208ull << 8 | 1u) && /* the flag alone */
+           test_target_word(joiner, 0x6dc8) == 0x2c112208u && !test_target_word(joiner, 0x6e40) &&
+           test_target_word(joiner, 0x6e30) == test_target_word(session, 0x6e30));
+    pslots[3].player = NULL; /* a slot the session has, not built here: nothing to write to */
+    pjoin_tg_apply();
+    pslots[3].player = saved;
+    memcpy(&pjoin_tg_rx, &rx, sizeof(pjoin_tg_rx));
+    pjoin_tg_seen = seen;
+}
+/* st: stand-ins of X4's rule managers, its lists of themes and wares (one set per side) and the slots' tables. */
+#define TEST_ST_KEY(i) (0x1000000000ull * ((i) + 1u))
+static _Alignas(16) unsigned char test_st_rules[2][UIFAC_KINDS][0x40], test_st_theme[2][4][0x100],
+        test_st_ware[2][2][0x40], test_st_node[2][2][0x40], test_st_list[2][0x40], test_st_themes[2][0x40];
+static void test_st_put(unsigned char *at, const void *v) {
+    memcpy(at, &v, 8);
+}
+static void *test_st_paint(unsigned side, unsigned i) {
+    return test_st_theme[side][i] + PJOIN_ST_NODE;
+}
+static void test_st_push_back(void *vector, void *const *ware) {
+    uint64_t size = 0;
+    memcpy(&size, (unsigned char *)vector + 0x28, 8);
+    assert(size < 4);
+    memcpy((unsigned char *)vector + 8 * size++, ware, 8);
+    memcpy((unsigned char *)vector + 0x28, &size, 8);
+}
+/* X4's lists as side `side` has them: themes 0 < 1 < 2 with 1 on top and 3 under 2, two wares. */
+static void test_st_side(unsigned char *base, unsigned side, unsigned char *player, const int32_t counter[3]) {
+    static const char *const ids[2] = {"spaceweed", "spacefuel"};
+    static const uint64_t keys[2] = {0x4a17f483d5f3a896ull, 0x26e826a72677d15ull}; /* X4's hash of them */
+    const uint64_t length = 9, room = 15;
+    assert(VirtualAlloc(X4B(base, X4_RVA_WARE_DB_DATABASE), 8, MEM_COMMIT, PAGE_READWRITE));
+    for (unsigned kind = 1; kind < UIFAC_KINDS; kind++) {
+        assert(VirtualAlloc(X4B(base, uifac_manager_rva[kind]), 8, MEM_COMMIT, PAGE_READWRITE));
+        memcpy(test_st_rules[side][kind], &counter[kind - 1], 4);
+        test_st_put(X4B(base, uifac_manager_rva[kind]), test_st_rules[side][kind]);
+    }
+    unsigned char(*t)[0x100] = test_st_theme[side], *end = test_st_themes[side];
+    memset(t, 0, sizeof(test_st_theme[side]));
+    for (unsigned i = 0; i < 4; i++) {
+        const uint64_t key = TEST_ST_KEY(i);
+        memcpy(t[i] + UIFAC_N_KEY, &key, 8);
+    }
+    test_st_put(end + UIFAC_N_LEFT, t[1]);
+    test_st_put(t[1], end);
+    test_st_put(t[1] + UIFAC_N_LEFT, t[0]);
+    test_st_put(t[1] + UIFAC_N_RIGHT, t[2]);
+    test_st_put(t[0], t[1]);
+    test_st_put(t[2], t[1]);
+    test_st_put(t[2] + UIFAC_N_RIGHT, t[3]);
+    test_st_put(t[3], t[2]);
+    test_st_put(player + pss_regions[PSS_R_THEMES].offset, test_st_paint(side, 0));
+    const unsigned low = keys[0] < keys[1] ? 0 : 1;
+    for (unsigned i = 0; i < 2; i++) {
+        unsigned char *ware = test_st_ware[side][i], *node = test_st_node[side][i];
+        memcpy(ware + 0x10, ids[i], 10);
+        memcpy(ware + 0x20, &length, 8);
+        memcpy(ware + 0x28, &room, 8);
+        memcpy(node + UIFAC_N_KEY, &keys[i], 8);
+        test_st_put(node + UIFAC_N_VALUE, ware);
+        test_st_put(node + UIFAC_N_RIGHT, i == low ? test_st_node[side][!low] : NULL);
+    }
+    test_st_put(test_st_list[side] + X4_OFF_WARE_DB_DATABASE_MAP + UIFAC_N_LEFT, test_st_node[side][low]);
+    test_st_put(X4B(base, X4_RVA_WARE_DB_DATABASE), test_st_list[side]);
+}
+/* Slot k's table on side `side`: a paint theme, both waits or none, wares. */
+static void test_st_table(unsigned k, unsigned side, unsigned paint, unsigned waits, unsigned wares) {
+    const uint64_t four = 4;
+    pss_slot_t *s = &pss_slots[k];
+    memset(s->values, 0, sizeof(s->values));
+    memcpy(s->values + PSS_AT_WARES + 0x20, &four, 8);
+    test_st_put(s->values + PSS_AT_PAINT, test_st_paint(side, paint));
+    test_st_put(s->values + PSS_AT_PAINT + 8, test_st_paint(side, paint));
+    s->values[PSS_AT_LEVEL] = (unsigned char)(paint + 1);
+    s->values[PSS_AT_WAITS] = s->values[PSS_AT_WAITS + 1] = s->values[PSS_AT_RESERVE] = (unsigned char)waits;
+    for (unsigned i = 0; i < wares; i++) {
+        void *ware = test_st_ware[side][i];
+        test_st_push_back(s->values + PSS_AT_WARES, &ware);
+    }
+    s->filled = 1;
+}
+static void test_st_session(unsigned char *base, unsigned char *player) {
+    static const int32_t counter[3] = {7, 1, 5};
+    test_st_side(base, 0, player, counter);
+    test_st_table(2, 0, 3, 1, 2);
+    test_st_table(3, 0, 1, 0, 0);
+    pss_slots[4].filled = 0;
+}
+static void test_st_joiner(unsigned char *base, unsigned char *player) {
+    static const int32_t counter[3] = {2, 1, 2};
+    test_st_side(base, 1, player, counter);
+    test_st_table(2, 1, 0, 0, 0); /* filled from player 1's settings at T */
+    pss_slots[3].filled = 0;      /* not filled yet */
+    test_st_table(4, 1, 0, 0, 1); /* filled here, not in the session */
+    pss_slots[4].used = 1;
+}
+static void test_st_check(void) {
+    const unsigned char *two = pss_slots[2].values, *three = pss_slots[3].values;
+    void *const three_on = test_st_paint(1, 3), *const one_on = test_st_paint(1, 1);
+    void *const wares[2] = {test_st_ware[1][0], test_st_ware[1][1]};
+    uint64_t size[2];
+    memcpy(&size[0], two + PSS_AT_WARES + 0x28, 8);
+    memcpy(&size[1], three + PSS_AT_WARES + 0x28, 8);
+    for (unsigned kind = 1; kind < UIFAC_KINDS; kind++) {
+        assert(!memcmp(test_st_rules[0][kind], test_st_rules[1][kind], 4));
+    }
+    assert(!memcmp(two + PSS_AT_PAINT, &three_on, 8) && !memcmp(two + PSS_AT_PAINT + 8, &three_on, 8) &&
+           two[PSS_AT_LEVEL] == 4 && two[PSS_AT_WAITS] == 1 && two[PSS_AT_WAITS + 1] == 1 &&
+           two[PSS_AT_RESERVE] == 1 && size[0] == 2 && !memcmp(two + PSS_AT_WARES, wares, 16));
+    assert(pss_slots[3].filled && !memcmp(three + PSS_AT_PAINT, &one_on, 8) && three[PSS_AT_LEVEL] == 2 &&
+           !three[PSS_AT_WAITS] && !size[1] && three[PSS_AT_WARES + 0x20] == 4);
+    assert(!pss_slots[4].filled && !pss_slots[4].used); /* the next pass fills it, as in the session */
+    /* what is not there: a theme and a ware this PC does not know, a package with a range beyond its list */
+    assert(!pjoin_st_theme(test_st_paint(1, 0), TEST_ST_KEY(3) + 1) && !pjoin_st_theme(NULL, TEST_ST_KEY(1)) &&
+           !pjoin_st_ware(1) && pjoin_st_sound(&pjoin_st_rx));
+    pjoin_st bad = pjoin_st_rx;
+    bad.slot[1].first = bad.wares;
+    assert(!pjoin_st_sound(&bad));
+}
+/* The object in whose frame a ship is held: a component with its runtime ID, its count and its state. */
+#define TEST_FRAME_ID 0x51f2au
+static void test_frame_object(unsigned char *object, uint32_t state) {
+    const uint64_t id = TEST_FRAME_ID;
+    const uint32_t count[2] = {3, state};
+    memset(object, 0, 0x80);
+    memcpy(object + 8, &id, 8);
+    memcpy(object + 0x40, count, 8);
+}
+static uint32_t test_frame_u32(const unsigned char *object, unsigned at) {
+    uint32_t v;
+    memcpy(&v, object + at, 4);
+    return v;
+}
+/* Every player's ship, not the first one's only: slot 3's controller takes the object as X4 does, with its place and
+ * motion; one the session holds in none gives the joiner's back; a joiner without the object refuses the join. */
+static void test_pilot_join_slot_frame(void) {
+    static _Alignas(16) unsigned char ship[0x40], other[0x40], held[0x80], stale[0x80];
+    uint64_t *const session = test_hands_words[0], *const joiner = test_hands_words[1];
+    unsigned char *const saved = pslots[3].controller, *const first = pnat_controller;
+    unsigned char *at = held;
+    const uint64_t ship_id = 0x92dc1u, other_id = 0x92dc2u;
+    const pjoin_fr rx = pjoin_fr_rx;
+    const int seen = pjoin_fr_seen;
+    const pilot_find_fn find = pdeath_find;
+    memcpy(ship + 8, &ship_id, 8);
+    memcpy(other + 8, &other_id, 8);
+    test_frame_object(held, 1);
+    test_frame_object(stale, 2);
+    test_hands_fill(session, 0x9000000000000000ull, ship);
+    memcpy(&session[PJOIN_FR_OBJECT / 8], &at, 8);
+    session[PJOIN_FR_FLAG / 8] = 0x1234567801ull;
+    pnat_controller = NULL;
+    pslots[3].controller = (unsigned char *)session;
+    pjoin_fr_pack(40);
+    assert(pjoin_fr_tx.tick == 40 && pjoin_fr_tx.slots[2].ship == ship_id &&
+           pjoin_fr_tx.slots[2].object == TEST_FRAME_ID && pjoin_fr_tx.slots[2].flag == 1 &&
+           !pjoin_fr_tx.slots[0].ship && !pjoin_fr_tx.slots[0].object);
+    memcpy(&pjoin_fr_rx, &pjoin_fr_tx, sizeof(pjoin_fr_rx));
+    pjoin_fr_seen = 1;
+    pdeath_find = NULL;
+    assert(!pjoin_fr_check());
+    test_pjoin_ship = held;
+    test_pjoin_ship_id = TEST_FRAME_ID;
+    pdeath_find = test_pjoin_find;
+    assert(pjoin_fr_check());
+    pslots[3].controller = (unsigned char *)joiner;
+    test_hands_fill(joiner, 0xa000000000000000ull, other); /* another ship: left alone */
+    pjoin_fr_apply();
+    assert(joiner[PJOIN_FR_OBJECT / 8] == (0xa000000000000000ull | PJOIN_FR_OBJECT) &&
+           test_frame_u32(held, 0x40) == 3);
+    test_hands_fill(joiner, 0xa000000000000000ull, ship);
+    joiner[PJOIN_FR_OBJECT / 8] = 0;
+    joiner[PJOIN_FR_FLAG / 8] = 0x5876543200ull;
+    for (unsigned twice = 0; twice < 2; twice++) { /* the count is taken once */
+        pjoin_fr_apply();
+        assert(!memcmp(&joiner[PJOIN_FR_OBJECT / 8], &at, 8) && joiner[PJOIN_FR_FLAG / 8] == 0x5876543201ull &&
+               !memcmp(&joiner[PJOIN_FR_FROM / 8], &session[PJOIN_FR_FROM / 8], PJOIN_FR_WORDS * 8u) &&
+               test_frame_u32(held, 0x40) == 4 && test_frame_u32(held, 0x44) == 2);
+    }
+    pslots[3].controller = (unsigned char *)session; /* held in none at T */
+    session[PJOIN_FR_OBJECT / 8] = 0;
+    pjoin_fr_pack(41);
+    memcpy(&pjoin_fr_rx, &pjoin_fr_tx, sizeof(pjoin_fr_rx));
+    assert(pjoin_fr_check());
+    pslots[3].controller = (unsigned char *)joiner;
+    at = stale;
+    memcpy(&joiner[PJOIN_FR_OBJECT / 8], &at, 8);
+    pjoin_fr_apply();
+    assert(!joiner[PJOIN_FR_OBJECT / 8] && joiner[PJOIN_FR_FLAG / 8] == 0x5876543200ull &&
+           test_frame_u32(stale, 0x40) == 2);
+    session[PJOIN_FR_OBJECT / 8] = 0x1234567890ull; /* an object the saver cannot read: no joiner has it */
+    pslots[3].controller = (unsigned char *)session;
+    pjoin_fr_pack(42);
+    memcpy(&pjoin_fr_rx, &pjoin_fr_tx, sizeof(pjoin_fr_rx));
+    assert(pjoin_fr_rx.slots[2].object == PJOIN_FR_NAMELESS && !pjoin_fr_check());
+    pslots[3].controller = saved;
+    pnat_controller = first;
+    pdeath_find = find;
+    test_pjoin_ship = NULL;
+    memcpy(&pjoin_fr_rx, &rx, sizeof(pjoin_fr_rx));
+    pjoin_fr_seen = seen;
+}
+static void test_pilot_join_hands(char *text, size_t capacity) {
+    static _Alignas(16) unsigned char ship[0x40], player[2][0x7000], universe[0x400], frame[0x80];
+    const unsigned char *const held = frame;
+    const pilot_find_fn find = pdeath_find;
+    unsigned char *const saved_base = pnat_base, *const saved_controller = pnat_controller;
+    const int foot_armed = pfoot_armed, foot_state = pfoot_state;
+    const uint64_t ship_id = 0x92dabu, heap = 0x1234567890ull;
+    const pss_fns saved_fns = pss_fn;
+    const int settings_armed = pss_armed;
+    pss_slot_t tables[PILOT_SLOTS + 1];
+    memcpy(tables, pss_slots, sizeof(tables));
+    uint64_t *const session = test_hands_words[0], *const joiner = test_hands_words[1];
+    unsigned char *const base = VirtualAlloc(NULL, 0x6d00000u, MEM_RESERVE, PAGE_NOACCESS);
+    unsigned char *at = universe;
+    unsigned carried = 0, own = 0;
+    assert(base);
+    for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
+        const vpl_region *r = &vpl_regions[i];
+        assert(r->base != VPL_BASE_IMAGE ||
+               VirtualAlloc(X4B(base, r->offset), r->size, MEM_COMMIT, PAGE_READWRITE));
+    }
+    assert(VirtualAlloc(X4B(base, VPL_UNIVERSE), 8, MEM_COMMIT, PAGE_READWRITE) &&
+           VirtualAlloc(X4B(base, PFOOT_BANK), PFOOT_BANK_SIZE, MEM_COMMIT, PAGE_READWRITE));
+    memcpy(X4B(base, VPL_UNIVERSE), &at, 8);
+    memcpy(ship + 8, &ship_id, 8);
+    pnat_base = base;
+    pfoot_armed = 1;
+    pfoot_state = PFOOT_WALKING;
+    /* the two lists of the controller's parts: every byte in exactly one */
+    for (uint32_t w = 0; w < PJOIN_B1_CONTROLLER; w += 8) {
+        unsigned in = (unsigned)test_hands_left(w);
+        for (unsigned p = 0; p < PJOIN_B1_PARTS; p++) {
+            in += w >= pjoin_b1_parts[p][0] && w < pjoin_b1_parts[p][1];
+        }
+        assert(in == 1);
+        carried += !test_hands_left(w);
+    }
+    assert(carried == PJOIN_B1_WORDS);
+    /* the session at T */
+    test_hands_bank(1);
+    test_hands_fill(session, 0x9000000000000000ull, ship);
+    test_frame_object(frame, 1); /* at a dock: the ship's numbers are relative to this object */
+    memcpy(&session[0x19390 / 8], &held, 8);
+    session[0x19400 / 8] |= 1u;
+    test_pjoin_ship = frame;
+    test_pjoin_ship_id = TEST_FRAME_ID;
+    pdeath_find = test_pjoin_find;
+    memset(player[0] + PJOIN_B1_ASSIST, 1, 16);
+    test_target_set(player[0], 0x93624u, heap);
+    at = player[0];
+    memcpy(universe + VPS_SINGLETON, &at, 8);
+    pnat_controller = (unsigned char *)session;
+    pss_armed = 1;
+    pss_fn.push_back = test_st_push_back;
+    for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
+        pss_slots[k].filled = 0;
+    }
+    test_st_session(base, player[0]);
+    pstk_scope_slot = 2; /* inside a slot's scope X4's globals are that slot's: nothing goes over */
+    assert(pjoin_tables_state(text, capacity, 40) > 0 && strstr(text, "|b1=0|") &&
+           strstr(text, "|tg=0|st=0|fr=0"));
+    pstk_scope_slot = 0;
+    assert(pjoin_tables_state(text, capacity, 40) > 0 && strstr(text, "|b1=2800000000000000ab2d09"));
+    /* the joiner: the load left every one of them otherwise */
+    for (unsigned other = 0; other < 2; other++) {
+        const uint64_t id = ship_id + other;
+        test_hands_bank(0);
+        test_hands_fill(joiner, 0xa000000000000000ull, ship);
+        joiner[0x19400 / 8] = heap;
+        memset(player[1], 0, sizeof(player[1]));
+        test_target_set(player[1], 0, heap + 0x100);
+        test_st_joiner(base, player[1]);
+        at = player[1];
+        memcpy(universe + VPS_SINGLETON, &at, 8);
+        memcpy(ship + 8, &id, 8);
+        pnat_controller = (unsigned char *)joiner;
+        pjoin_resume_why = "-";
+        assert(pjoin_tables_parse(text) && pjoin_fr_check());
+#ifndef X4MP_RUST_JOIN_WORLD /* the solver, as PCSV carries it */
+        assert(join_solver_fill(&join_solver_scratch, (const unsigned char *)session + JOIN_PCSV_AT));
+        join_solver_absolute(&join_solver_scratch, (unsigned char *)joiner + JOIN_PCSV_AT, JOIN_PACKAGE_VERSION);
+        memcpy((unsigned char *)joiner + JOIN_PCSV_AT, join_solver_buffer, JOIN_SOLVER_BYTES);
+#endif
+        pjoin_m5_apply();
+        for (uint32_t w = 0; w < PJOIN_B1_CONTROLLER; w += 8) {
+            const uint64_t was = w == 0x28                ? (uint64_t)(uintptr_t)ship
+                                 : w == 0x19400           ? (other ? heap : (heap & ~0xffull) | 1u)
+                                 : w == 0x19390 && !other ? (uint64_t)(uintptr_t)frame
+                                                          : 0xa000000000000000ull | w;
+            if (w >= JOIN_PCSV_AT && w < JOIN_PCSV_AT + JOIN_SOLVER_BYTES) {
+#ifndef X4MP_RUST_JOIN_WORLD
+                assert(joiner[w / 8] == session[w / 8]);
+#endif
+            } else if (test_hands_left(w) || w == 0x19390 || w == 0x19400 || other) {
+                assert(joiner[w / 8] == was); /* named, an address on one of the sides, or another ship */
+                own++;
+            } else {
+                assert(joiner[w / 8] == session[w / 8]);
+            }
+        }
+        for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
+            const vpl_region *r = &vpl_regions[i];
+            for (unsigned b = 0; r->base == VPL_BASE_IMAGE && b < r->size; b++) {
+                const int goes = (r->cls == VPL_SIM || r->cls == VPL_DEVICE) && !r->pointer &&
+                                 strcmp(r->name, "steering_saved");
+                assert(X4B(base, r->offset)[b] == (goes ? (unsigned char)(1u + (r->offset + b) % 251u) : 0));
+            }
+        }
+        for (unsigned i = 0; i < PFOOT_BANK_SIZE; i++) {
+            assert(X4B(base, PFOOT_BANK)[i] == (pjoin_b1_walk_byte(i) ? 7 : 0));
+        }
+        assert(player[1][PJOIN_B1_ASSIST] == 1 && player[1][PJOIN_B1_ASSIST + 7] == 1 &&
+               !player[1][PJOIN_B1_ASSIST + 8] && !player[1][PJOIN_B1_ASSIST - 1]);
+        assert(test_target_word(player[1], PRES_TARGET) == 0x93624u && player[1][0x6e20] == 1 &&
+               test_target_word(player[1], 0x6dc8) == heap + 0x100 && !test_target_word(player[1], 0x6e40) &&
+               test_target_word(player[1], 0x6e30) == test_target_word(player[0], 0x6e30));
+        test_st_check();
+        assert(test_frame_u32(frame, 0x40) == 4 && test_frame_u32(frame, 0x44) == 2); /* taken once, by one ship */
+    }
+    pdeath_find = find;
+    test_pjoin_ship = NULL;
+    memcpy(pss_slots, tables, sizeof(tables));
+    pss_fn = saved_fns;
+    pss_armed = settings_armed;
+    test_pilot_join_slot_target();
+    test_pilot_join_slot_frame();
+    assert(own > 0);
+    /* the stick itself: yaw and pitch held between two inputs are what a load loses */
+    assert(X4B(base, 0x2f4b720u)[0] && X4B(base, 0x2f4b720u)[4]);
+    assert(pjoin_b1_rx.tick == 40 && !pjoin_tables_parse("v1/t28|b1=0"));
+    pnat_controller = saved_controller;
+    pnat_base = saved_base;
+    pfoot_armed = foot_armed;
+    pfoot_state = foot_state;
+    pjoin_resume_why = "-";
+    VirtualFree(base, 0, MEM_RELEASE);
+}
+
 static void test_pilot_join_modules(void) {
     static char text[1u << 18];
     static pfire_missile_slot missiles[PILOT_SLOTS];
@@ -267,6 +667,23 @@ static void test_pilot_join_modules(void) {
     assert(hit_stage_count[44 % HIT_RING] == 2 && hit_stage_ring[44 % HIT_RING][0].slot == 2 &&
            hit_stage_ring[44 % HIT_RING][1].slot == 3 && !hit_stage_count[39 % HIT_RING]);
     assert(hit_consumed_count == 2 && hit_consumed[0] == 0x1111 && hit_consumed[1] == 0x2222);
+    /* The names forgotten at T on every client (session/join/join/hits.h): the carried hits and used-up names stay out,
+     * the joiner's own claim of 44 stays. */
+    {
+        const int hold = join_shape_hold_on, armed = hitn_armed;
+        memset(hit_stage_count, 0, sizeof(hit_stage_count));
+        hit_consumed_count = 0;
+        hit_stage_count[44 % HIT_RING] = 1;
+        hit_stage_ring[44 % HIT_RING][0].slot = 3;
+        join_shape_hold_on = hitn_armed = 1;
+        pjoin_resume_why = "-";
+        assert(strstr(text, "|hr44=") && strstr(text, "|hc=") && pjoin_tables_parse(text));
+        pjoin_m5_apply();
+        assert(hit_stage_count[44 % HIT_RING] == 1 && hit_stage_ring[44 % HIT_RING][0].slot == 3 &&
+               !hit_consumed_count);
+        join_shape_hold_on = hold;
+        hitn_armed = armed;
+    }
     /* A slot whose ship on the session is not the one this client resolved (a respawn before T): the joiner takes the
      * session's runtime ID when a live object has it, and refuses when none has. */
     {
@@ -433,6 +850,173 @@ static void test_pilot_join_modules(void) {
         assert(!pjoin_tables_parse(text) && !strcmp(pjoin_resume_why, "state_store"));
         m5[1] = 'm';
     }
+    /* The pilots' ledger runs from the session's first step: a joiner goes on from the session's at T, so both have the
+     * same hash at every later step. Begun anew, as before 24 Dec, it differs at T+1 and the first record checked ends
+     * the join (early_ledger). */
+    {
+        static pearly_row rows[PEARLY_ROWS];
+        const int early = pilot_early;
+        const uint64_t state = pearly_state;
+        uint32_t session_at_t = 0, session_after = 0, mine = 0;
+        memcpy(rows, pearly_rows, sizeof(rows));
+        pilot_early = 1;
+        memset(pearly_rows, 0, sizeof(pearly_rows));
+        pearly_state = 0;
+        for (uint64_t tick = 1; tick <= 40; tick++) {
+            pearly_note(tick);
+        }
+        assert(pearly_ledger_at(40, &session_at_t));
+        assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && strstr(text, "|pe=2800000000000000"));
+        pearly_note(41);
+        assert(pearly_ledger_at(41, &session_after));
+        assert(pjoin_tables_state(text + (1u << 17), 1u << 17, 42) <= 0); /* not T's: no package */
+        /* begun anew */
+        memset(pearly_rows, 0, sizeof(pearly_rows));
+        pearly_state = 0;
+        pearly_note(41);
+        assert(pearly_ledger_at(41, &mine) && mine != session_after);
+        /* gone on from T */
+        memset(pearly_rows, 0, sizeof(pearly_rows));
+        pearly_state = 0;
+        pjoin_resume_why = "-";
+        assert(pjoin_tables_parse(text));
+        pjoin_m5_apply();
+        assert(pearly_ledger_at(40, &mine) && mine == session_at_t);
+        pearly_note(41);
+        assert(pearly_ledger_at(41, &mine) && mine == session_after);
+        /* a joiner without pilot early refuses the entry, and one with it a package without */
+        pilot_early = 0;
+        assert(!pjoin_tables_parse(text) && !strcmp(pjoin_resume_why, "state_ledger"));
+        assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && !strstr(text, "|pe="));
+        pilot_early = 1;
+        assert(!pjoin_tables_parse(text) && !strcmp(pjoin_resume_why, "state_ledger"));
+        pilot_early = early;
+        pearly_state = state;
+        memcpy(pearly_rows, rows, sizeof(rows));
+    }
+    /* The number of the last call started (an answer names a call by it) and a long-range scan being charged. */
+    {
+        const unsigned calls = mdv_seq;
+        scl_slot_t scan[PILOT_SLOTS];
+        memcpy(scan, scl_slots, sizeof(scan));
+        memset(scl_slots, 0, sizeof(scan));
+        mdv_seq = 7;
+        scl_slots[1].charging = scl_slots[1].held = 1;
+        scl_slots[1].start = 12.5;
+        scl_slots[1].duration = 1.5f;
+        assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && strstr(text, "|cs=07000000"));
+        mdv_seq = 0;
+        memset(scl_slots, 0, sizeof(scan));
+        pjoin_resume_why = "-";
+        assert(pjoin_tables_parse(text));
+        pjoin_m5_apply();
+        assert(mdv_seq == 7 && scl_slots[1].charging && scl_slots[1].held && scl_slots[1].start == 12.5 &&
+               scl_slots[1].duration == 1.5f && !scl_slots[0].charging);
+        mdv_seq = calls;
+        memcpy(scl_slots, scan, sizeof(scan));
+    }
+    /* The ships that left a dock in T keep its speed limit through T+1 on the joiner too. */
+    {
+        assert(bpose_departing(0x51, 40, 1) && bpose_departing(0x52, 40, 1));
+        assert(pjoin_tables_state(text, sizeof(text), 40) > 0 &&
+               strstr(text, "|bd=280000000000000051000000000000005200000000000000"));
+        assert(pjoin_tables_state(text, sizeof(text), 38) <= 0 || !strstr(text, "|bd="));
+        assert(pjoin_tables_state(text, sizeof(text), 40) > 0);
+        assert(bpose_departing(0x99, 42, 1) && !bpose_departing(0x51, 41, 0)); /* the lists have moved on */
+        assert(pjoin_tables_parse(text) && pjoin_bd_count == 2);
+        pjoin_m5_apply();
+        assert(bpose_departing(0x51, 41, 0) && bpose_departing(0x52, 41, 0) &&
+               !bpose_departing(0x53, 41, 0) && !bpose_departing(0x51, 42, 0));
+        (void)bpose_departing(0x99, 42, 1); /* nothing of step 40 is left for what follows */
+        assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && !strstr(text, "|bd="));
+    }
+    /* The faction records run since the first step: the receipt compares their hash at every step, and a later record may
+     * name a rule by the token its create answered. */
+    {
+        static uifac_mapping map[UIFAC_TOKENS];
+        const int armed = uifac_armed;
+        const uint64_t hash = uifac_hash;
+        const unsigned count = uifac_map_count, next = uifac_map_next;
+        memcpy(map, uifac_map, sizeof(map));
+        uifac_armed = 1;
+        uifac_hash = 0x1122334455667788ull;
+        memset(uifac_map, 0, sizeof(map));
+        uifac_map[0].token = 0x7f000001u;
+        uifac_map[0].id = 12;
+        uifac_map[0].kind = 1;
+        uifac_map_count = uifac_map_next = 1;
+        assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && strstr(text, "|uf=8877665544332211"));
+        uifac_hash = 0;
+        memset(uifac_map, 0, sizeof(map));
+        uifac_map_count = uifac_map_next = 0;
+        pjoin_resume_why = "-";
+        assert(pjoin_tables_parse(text));
+        pjoin_m5_apply();
+        assert(uifac_hash == 0x1122334455667788ull && uifac_map_count == 1 && uifac_map_next == 1 &&
+               uifac_map[0].token == 0x7f000001u && uifac_map[0].id == 12 && uifac_map[0].kind == 1);
+        /* a slot played before: its new player's tokens go on behind the old ones, another slot's do not count */
+        {
+            const uint32_t number = uifac_token_seq;
+            const unsigned slot = stats.slot;
+            stats.slot = 2;
+            uifac_map[0].token = UIFAC_TOKEN | 2u << 16 | 5u;
+            uifac_map[1].token = UIFAC_TOKEN | 3u << 16 | 9u;
+            uifac_map[1].kind = 1;
+            uifac_map_count = uifac_map_next = 2;
+            assert(pjoin_tables_state(text, sizeof(text), 40) > 0);
+            uifac_token_seq = 0;
+            assert(pjoin_tables_parse(text));
+            pjoin_m5_apply();
+            assert(uifac_token_seq == 5);
+            stats.slot = 4;
+            uifac_token_seq = 0;
+            pjoin_m5_apply();
+            assert(uifac_token_seq == 0);
+            stats.slot = slot;
+            uifac_token_seq = number;
+        }
+        /* a record of three parts, two of them in by T: the third makes it whole on the joiner too */
+        {
+            static uifac_rx kept[PILOT_SLOTS];
+            memcpy(kept, uifac_rx_slot, sizeof(kept));
+            memset(uifac_rx_slot, 0, sizeof(kept));
+            uifac_rx_slot[1].state = UIFAC_RX_PARTS;
+            uifac_rx_slot[1].seq = 200;
+            uifac_rx_slot[1].count = 3;
+            uifac_rx_slot[1].next = 2;
+            uifac_rx_slot[1].length = 2 * UIFAC_PART_DATA;
+            memset(uifac_rx_slot[1].buf, 0xa5, 2 * UIFAC_PART_DATA);
+            assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && strstr(text, "|ux1=c8000000") &&
+                   !strstr(text, "|ux0=") && !strstr(text, "|ux2="));
+            memset(uifac_rx_slot, 0, sizeof(kept));
+            assert(pjoin_tables_parse(text));
+            pjoin_m5_apply();
+            assert(uifac_rx_slot[1].state == UIFAC_RX_PARTS && uifac_rx_slot[1].seq == 200 &&
+                   uifac_rx_slot[1].count == 3 && uifac_rx_slot[1].next == 2 &&
+                   uifac_rx_slot[1].length == 2 * UIFAC_PART_DATA && uifac_rx_slot[1].buf[0] == 0xa5 &&
+                   uifac_rx_slot[1].buf[2 * UIFAC_PART_DATA - 1] == 0xa5 &&
+                   uifac_rx_slot[0].state == UIFAC_RX_IDLE);
+            uifac_rx_slot[1].next = 3; /* no part is left to come: never a record of a finished step */
+            assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && !pjoin_tables_parse(text) &&
+                   !strcmp(pjoin_resume_why, "state_faction"));
+            uifac_rx_slot[1].state = UIFAC_RX_READY;
+            assert(pjoin_tables_state(text, sizeof(text), 40) <= 0);
+            memset(uifac_rx_slot, 0, sizeof(kept));
+            assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && !strstr(text, "|ux"));
+            pjoin_resume_why = "-";
+            assert(pjoin_tables_parse(text));
+            memcpy(uifac_rx_slot, kept, sizeof(kept));
+        }
+        uifac_armed = 0;
+        assert(!pjoin_tables_parse(text) && !strcmp(pjoin_resume_why, "state_faction"));
+        assert(pjoin_tables_state(text, sizeof(text), 40) > 0 && !strstr(text, "|uf="));
+        uifac_armed = armed;
+        uifac_hash = hash;
+        uifac_map_count = count;
+        uifac_map_next = next;
+        memcpy(uifac_map, map, sizeof(map));
+    }
+    test_pilot_join_hands(text, sizeof(text));
     memset(uirep_ring, 0, sizeof(uirep_ring));
     uirep_q_alias_count = 0;
     memset(uirep_q_aliases, 0, sizeof(uirep_q_aliases));
@@ -452,7 +1036,7 @@ static void test_pilot_join_modules(void) {
     pdeath_dead = saved_dead;
     pfoot_state = saved_foot;
     pjoin_resume_why = "-";
-    printf("pilot join: R5, the modules' state at T round-trips (UI sections and hit claims after T, order aliases, deaths, consumed keys), refusals named PASS\n");
+    printf("pilot join: R5, the modules' state at T round-trips (UI sections and hit claims after T, order aliases, deaths, consumed keys, the pilots' ledger, the faction records, calls and scans), refusals named PASS\n");
 }
 
 /* Three rebuilt objects, two with a session key and one whose key initially has no ATTN row. */

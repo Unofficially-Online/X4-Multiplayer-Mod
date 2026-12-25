@@ -164,7 +164,7 @@ pub fn atan2(y: f64, x: f64) -> f64 {
 const QNAN_BIT: u64 = 0x0008_0000_0000_0000;
 const DEFAULT_NAN: u64 = 0xfff8_0000_0000_0000;
 /// Round to nearest, FTZ/DAZ off, all exceptions masked.
-const CSR_DEFAULT: u32 = 0x1f80;
+pub const CSR_DEFAULT: u32 = 0x1f80;
 /// Everything but the six sticky exception flags.
 const CSR_CONTROL: u32 = 0xffc0;
 

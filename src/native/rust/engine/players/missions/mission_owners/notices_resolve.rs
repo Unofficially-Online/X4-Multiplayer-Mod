@@ -90,6 +90,34 @@ fn component_value(cue_at: Address, kind_at: usize, value_at: usize) -> Option<u
     sample_u64(cue_at.offset(value_at)).filter(|&id| id != 0)
 }
 
+/// The types of a value that holds a list.
+const LISTS: [u32; 2] = [0x56, 0x57];
+/// Where a list keeps its values: the first, then the end.
+const LIST_VALUES: usize = 0x18;
+/// Where a value keeps what it holds, after its type.
+const VALUE_HELD: usize = 8;
+
+/// The object the event of this cue is about, by its ID: the event's object, else its parameter, else the first value of
+/// a parameter that is a list; None when that is no object.
+pub(crate) fn event_place(cue_at: Address) -> Option<u64> {
+    if !owners_find::is_cue_at(cue_at) {
+        return None;
+    }
+    let own = component_value(cue_at, cue::EVENT_OBJECT_KIND, cue::EVENT_OBJECT)
+        .or_else(|| component_value(cue_at, cue::EVENT_PARAM_KIND, cue::proposed::EVENT_PARAM));
+    if own.is_some() {
+        return own;
+    }
+    sample_u32(cue_at.offset(cue::EVENT_PARAM_KIND)).filter(|kind| LISTS.contains(kind))?;
+    let list = Address::new(sample_u64(cue_at.offset(cue::proposed::EVENT_PARAM))? as usize);
+    let values = list.offset(LIST_VALUES);
+    let (first, end) = (sample_u64(values)?, sample_u64(values.offset(VALUE_HELD))?);
+    if first == 0 || first >= end {
+        return None;
+    }
+    component_value(Address::new(first as usize), 0, VALUE_HELD)
+}
+
 /// The slot whose notice this frame is, 0 none: by the event's object, else its parameter, else an open scope of
 /// slots 2..N (the scope says whose deed an event about nobody is) (mpp_notice_slot).
 pub fn notice_slot(cue_at: Address) -> u32 {

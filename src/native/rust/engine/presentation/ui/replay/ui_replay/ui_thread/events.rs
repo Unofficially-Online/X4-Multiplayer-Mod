@@ -19,6 +19,7 @@ pub(super) fn restore() -> bool {
 }
 
 /// Run one of own_ui's listener-table calls under the shared recursive lock while any job is in flight.
+#[allow(dead_code)] // no caller at present
 pub(crate) fn guarded<T: Copy + Default>(body: impl FnOnce() -> T) -> (T, bool) {
     events_lock::guarded(body)
 }

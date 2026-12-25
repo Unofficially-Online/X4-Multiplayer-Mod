@@ -28,7 +28,7 @@
 #include "players/input/pilot_early/types.h"
 static pearly_row pearly_rows[PEARLY_ROWS];
 static uint64_t pearly_state, pearly_staged, pearly_ui, pearly_checked, pearly_unchecked, pearly_same_step,
-        pearly_helds;
+        pearly_helds, pearly_gones;
 static const char *pearly_why = "-";
 #include "players/input/pilot_early/c_shared.h"
 
@@ -62,7 +62,7 @@ static int pearly_configure(int on) {
     pilot_early = on != 0;
     memset(pearly_rows, 0, sizeof(pearly_rows));
     pearly_state = pearly_staged = pearly_ui = pearly_checked = pearly_unchecked = pearly_same_step =
-            pearly_helds = 0;
+            pearly_helds = pearly_gones = 0;
     pearly_why = "-";
     return 1;
 }
@@ -75,9 +75,11 @@ static int pearly_ready(void) {
 
 /* ---- The ledger ---- */
 
+/* None once a held stop dropped a pass here (core/gate/split_hold_pilot.h): the running hash lacks that step for
+ * good, and comparing it (early_ledger) would end the game the hold keeps. */
 static int pearly_ledger_at(uint64_t tick, uint32_t *out) {
     const pearly_row *r = &pearly_rows[tick % PEARLY_ROWS];
-    if (!pilot_early || !tick || r->tick != tick) {
+    if (!pilot_early || !tick || r->tick != tick || gate_split.dropped) {
         return 0;
     }
     *out = r->hash;
@@ -130,7 +132,17 @@ static int pearly_fail(const char **why, const char *name) {
     *why = name;
     return 0;
 }
-/* The pilot pass, before this tick's replays: the stock and UI sections of the inputs this step admitted. */
+/* The relay's word that the player of a joined slot is gone (ABORT, tools/dev/native_gate_join.py): it stands in
+ * the first row that is not the slot's own, and that row has no record. This step already needs one of it, so the
+ * word counts from here; the probe takes it again later in the step and finds it done. */
+static void pearly_gone(unsigned slot, const unsigned char *p, unsigned size, uint64_t tick) {
+    if (size == PEARLY_ABORT_BYTES && p[0] == PEARLY_JOIN_VERSION && p[1] == PEARLY_JOIN_ABORT &&
+        p[2] == slot && adapt_source_set && pilot_abort_apply(slot, tick, wire_lookahead)) {
+        ++pearly_gones;
+    }
+}
+/* The pilot pass, before this tick's replays: the stock and UI sections of the inputs this step admitted, and the
+ * word that a slot is gone. */
 static int pearly_stage(uint64_t tick, const char **why) {
     if (!pilot_early || !wire_adaptive || !tick) {
         return 1;
@@ -160,6 +172,9 @@ static int pearly_stage(uint64_t tick, const char **why) {
             }
             const unsigned char *p = b + at;
             at += size;
+            if (kind == PEARLY_SECTION_JOIN) {
+                pearly_gone(i + 1, p, size, tick);
+            }
             if (kind != 0x53 && kind != 0x55) {
                 continue;
             }
@@ -206,11 +221,11 @@ static int pearly_stage(uint64_t tick, const char **why) {
 static int pearly_status(char *out, size_t capacity) {
     int n = snprintf(
             out, capacity,
-            "on=%d delay=%u lookahead=%u staged=%llu ui=%llu same_step=%llu checked=%llu unchecked=%llu follows=%d held=%llu why=%s",
+            "on=%d delay=%u lookahead=%u staged=%llu ui=%llu same_step=%llu checked=%llu unchecked=%llu follows=%d held=%llu gone=%llu why=%s",
             pilot_early, pilot_delay, wire_lookahead, (unsigned long long)pearly_staged,
             (unsigned long long)pearly_ui, (unsigned long long)pearly_same_step,
             (unsigned long long)pearly_checked, (unsigned long long)pearly_unchecked, pilot_delay_of != NULL,
-            (unsigned long long)pearly_helds, pearly_why);
+            (unsigned long long)pearly_helds, (unsigned long long)pearly_gones, pearly_why);
     return n > 0 && (size_t)n < capacity ? n : 0;
 }
 #else

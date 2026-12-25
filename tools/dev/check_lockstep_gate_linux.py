@@ -392,7 +392,7 @@ def engine_scenario(build, name, peers, clients, lookahead, ticks, extras, game0
         seen = []
         for text in outputs:
             engine = re.search(r'ENGINE_RUNTIME_IDS entry_restored=(\d) left=0 hash=([0-9a-f]+) assign_restored=(\d)', text)
-            stop = re.findall(r'RUNTIME_IDS tick=90 mode=set base=65536 installed=\d restored=\d stage=set failures=0 frame=\d+ head_before=(\d+) cut=(\d+) skipped=(\d+) next=([0-9a-f]+) allocs=(\d+) head=(\d+) tail=(\d+) .*? dropped=(\d+) digest=([0-9a-f]+)', text)
+            stop = re.findall(r'RUNTIME_IDS tick=90 mode=set base=524288 installed=\d restored=\d stage=set failures=0 frame=\d+ head_before=(\d+) cut=(\d+) skipped=(\d+) next=([0-9a-f]+) allocs=(\d+) head=(\d+) tail=(\d+) .*? dropped=(\d+) digest=([0-9a-f]+)', text)
             if not engine or engine[1] != '1' or not stop or int(stop[-1][7]) < 16:
                 raise AssertionError(f'{name}: runtime IDs wrong: {engine and engine.group(0)} {re.findall(r"RUNTIME_IDS tick=90 .*", text)[:1]}')
             # The table saw every allocation of the load through AssignNewID's entry, and gave the entry back.

@@ -8,8 +8,9 @@ use super::site_patch::{arm, keyed_arm};
 use super::status_write::write_status;
 use super::types::{ALTS, MAX_HELPERS, ORDER_FORWARD, ORDER_REVERSE, ORDER_SIZE};
 
-/// The status method's buffer (C's `char out[2048]`).
-const OUT: usize = 2048;
+/// The status method's buffer (C's `char out[4096]`, twice that: `PERF_ENGINE` leaves out a section that does not fit,
+/// and the counters of all stations together pass 4096).
+const OUT: usize = 8192;
 /// gate.path_keyed's largest number.
 const KEYED_LIMIT: f64 = 100_000.0;
 /// The largest step `from` may name.
@@ -79,8 +80,23 @@ pub fn path_keyed(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.path_parallel_status(): the PATH_PARALLEL row, or nil. gate.path_parallel_status('background'): the
-/// background stage's and the picture's row instead (perf/rows; armed at this module's install).
+/// Selector for `gate.path_parallel_status([kind])`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatusKind {
+    /// Default `PATH_PARALLEL` status row.
+    Default,
+    /// Core `BACKGROUND` status row (`perf/rows::write`).
+    Background,
+    /// Extended `PERF_ENGINE` status row (`perf/rows::write_perf_engine`).
+    Perf,
+    /// Dedicated 200-tick `STEP_BREAKDOWN` row (`perf/step_breakdown::status_fields`).
+    Step,
+}
+
+/// gate.path_parallel_status(): the PATH_PARALLEL row, or nil.
+/// - `'background'`: core background stage, picture, window, bank_writer, and `sb_*` row (`perf/rows::write`)
+/// - `'perf'`: dedicated `PERF_ENGINE` row (`ui_thread`, `pres_hooks`, `own_ui`, `perf_engine`, `m2b_*`, `m3b_*`, `oos_*`, `brm_*`)
+/// - `'step'`: dedicated `STEP_BREAKDOWN` row (`tick=... total_us=... bcache_us=... path_us=... move_us=... render_us=... ui_us=... wait_us=... other_us=...`)
 pub fn path_parallel_status(lua: &mut Lua) -> i32 {
     // gate.path_parallel_status('phase', 0 | 4) (test only, the probe's phase plan): true when applied.
     if lua.text(1) == Some(b"phase".as_slice()) {
@@ -89,14 +105,25 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
         lua.push_flag(ok);
         return 1;
     }
-    let background = lua.text(1) == Some(b"background".as_slice());
+    // gate.path_parallel_status('rows') (the probe, X4MP_V3_CUTS part 4): 1 when this step's status rows are made behind it.
+    if lua.text(1) == Some(b"rows".as_slice()) {
+        lua.push_flag(c_api::accept_ui() != 0 && crate::perf::v3_cuts::rows_later());
+        return 1;
+    }
+    let kind = match lua.text(1) {
+        Some(b"background") => StatusKind::Background,
+        Some(b"perf") => StatusKind::Perf,
+        Some(b"step") => StatusKind::Step,
+        _ => StatusKind::Default,
+    };
     let mut out = [0u8; OUT];
     lua.push_status_row(c"path_parallel_status", &mut out, |row| {
         if c_api::accept_ui() != 0 {
-            if background {
-                crate::perf::rows::write(row);
-            } else {
-                write_status(row);
+            match kind {
+                StatusKind::Background => crate::perf::rows::write(row),
+                StatusKind::Perf => crate::perf::rows::write_perf_engine(row),
+                StatusKind::Step => crate::perf::step_breakdown::status_fields(row),
+                StatusKind::Default => write_status(row),
             }
             row.end()
         } else {

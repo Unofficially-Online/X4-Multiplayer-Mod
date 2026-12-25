@@ -60,6 +60,11 @@ fi
 if [ -n "$target" ] && [ -f "$target" ] && grep -q 'install-crossover.command' "$target"; then rm -f "$target"; fi
 rm -f "$record"
 rmdir "$HOME/Library/Application Support/$APP_NAME" 2>/dev/null
-if [ "$purge" -eq 1 ]; then rm -rf "$HOME/Library/Logs/$APP_NAME"; fi
-printf 'X4 Online is removed.%s\n' "$([ "$purge" -eq 1 ] || printf ' Logs kept in ~/Library/Logs/X4 Online.')"
+if [ "$purge" -eq 1 ]; then
+    printf 'Removing logs (--purge): %s\n' "$HOME/Library/Logs/$APP_NAME"
+    rm -rf "$HOME/Library/Logs/$APP_NAME"
+    printf 'X4 Online is removed (including logs in ~/Library/Logs/X4 Online). Multiplayer saves and settings in the bottle (repo/.local) were kept.\n'
+else
+    printf 'X4 Online is removed. Logs kept in ~/Library/Logs/X4 Online; multiplayer saves and settings kept in the bottle (repo/.local).\n'
+fi
 exit 0

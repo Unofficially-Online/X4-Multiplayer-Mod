@@ -58,7 +58,7 @@ class LoadKeysWiringTests(unittest.TestCase):
         self.assertIn('if (lkey_installed && !lkey_check()) {\n            finish(LKEY_STOP_REASON);', tick)
         self.assertIn('    lstr_restore();\n    lkey_restore();\n', stop)
         view = text(ENGINE / 'core/gate/view.h')
-        self.assertRegex(view, r'\|\|\s+lkey_overlaps\(source, bytes\)(?:\s+\|\|\s+\w+_overlaps\(source, bytes\))*;')
+        self.assertRegex(view, r'\|\|\s+lkey_overlaps\(source, bytes\)\s+\|\|')
         self.assertIn('lkey_unpatch_copy(source, copy, bytes);', view)
         rust = text(ROOT / 'src/native/rust/engine/core/gate/c_api.rs')
         self.assertIn('(|s, n| lkey_overlaps_c(s, n), |s, c, n| lkey_unpatch_c(s, c, n))', rust)

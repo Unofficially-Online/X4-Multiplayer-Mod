@@ -232,19 +232,30 @@ static void join_evq_census(double now, uint32_t *sources, uint32_t *events, uin
 #define JOIN_EVQT_POST 0x99a3f0u /* U::EventSource::PostEvent(source, event, double time, char immediate) */
 #define JOIN_EVQT_REMOVE 0x99a870u /* (source, int type, double before; -1: all) */
 #define JOIN_EVQT_MAX 400000u
-/* The classes the joiner rebuilds: no payload, posted at a time of their own, and a load schedules its own.
- * Every load posts a KillCheckEvent to each wreck an hour after its own time while the save keeps the earlier
- * ones, so a joiner's wreck would have one more. */
+/* The classes the joiner rebuilds: posted at a time of their own, without a payload but the last one's. A load
+ * schedules its own of the first four: it posts a KillCheckEvent to each wreck an hour after its own time while
+ * the save keeps the earlier ones, so a joiner's wreck would have one more. The last one is in no save. */
 /* in Rust: session/join/join_world/events_capture.rs */
 static const uint32_t join_evqt_rebuilt[] = {
         0x2baf650u /* UpdateEngineParametersEvent 0x20f */, 0x2ac1710u /* UpdateBuildEvent 0x20d */,
-        0x2ac17b8u /* UpdateTradeOffersEvent 0x215 */, 0x2a36518u /* KillCheckEvent 0xec */};
+        0x2ac17b8u /* UpdateTradeOffersEvent 0x215 */, 0x2a36518u /* KillCheckEvent 0xec */,
+        0x2ba69f8u /* TurretDeactivatedEvent 0x1ff */};
 /* A resource area's KillCheckEvent has a source that is no object; the save holds it whole and both loads
  * keep it, so the joiner's is left. A source is an object when its runtime ID looks up to itself. */
 #define JOIN_EVQT_KILLCHECK 0x2a36518u
 /* U::NPCCreatedEvent, posted to the universe's one event source for every NPC, the NPC's runtime ID inside */
 #define JOIN_NPC_CREATED_EVENT 0x2baa930u
 #define JOIN_NPC_CREATED_NPC 0x18u
+/* U::TurretDeactivatedEvent, posted to a ship for the moment one of its turrets will have folded in, the
+ * turret's runtime ID inside. The ship then plays the animation of the turret's place. */
+#define JOIN_TURRET_OFF_EVENT 0x2ba69f8u
+#define JOIN_TURRET_OFF_TURRET 0x18u
+/* in Rust: session/join/join_world/events_capture.rs */
+/* Where an event of a class holds the runtime ID that goes along as a PAYLOAD record, 0 for none. */
+static uint32_t join_evqt_inner(uint32_t cls) {
+    return cls == JOIN_NPC_CREATED_EVENT ? JOIN_NPC_CREATED_NPC
+                                         : cls == JOIN_TURRET_OFF_EVENT ? JOIN_TURRET_OFF_TURRET : 0u;
+}
 /* in Rust: session/join/join_world/events_capture.rs */
 static int join_evqt_source_is_object(unsigned char *source) {
     uint64_t runtime = 0;
@@ -415,13 +426,15 @@ static void join_capture_evqt(join_tables *t) {
                 return;
             }
 #ifndef JOIN_OWN_PLATFORM
-            /* PAYLOAD: an NPC created event's NPC, as its own record (the source is every NPC's) */
-            uint64_t npc = 0;
-            if (r.cls == JOIN_NPC_CREATED_EVENT && join_read(ev + JOIN_NPC_CREATED_NPC, &npc, 8) && npc) {
-                const uint64_t npc_key = join_key(npc, &klass);
+            /* PAYLOAD: an NPC created event's NPC (the source is every NPC's) or a folded turret, as its own
+             * record */
+            const uint32_t inner = join_evqt_inner(r.cls);
+            uint64_t named = 0;
+            if (inner && join_read(ev + inner, &named, 8) && named) {
+                const uint64_t named_key = join_key(named, &klass);
                 join_evqt_rec p = r;
-                p.portable = npc_key ? npc_key : npc;
-                p.flags = JOIN_EVQT_PAYLOAD | (npc_key ? 0u : JOIN_EVQT_RUNTIME);
+                p.portable = named_key ? named_key : named;
+                p.flags = JOIN_EVQT_PAYLOAD | (named_key ? 0u : JOIN_EVQT_RUNTIME);
                 if (t->nevqt >= JOIN_EVQT_MAX || !JOIN_PUSH(t->evqt, t->nevqt, cap, p)) {
                     ++join_cap.evq_fault;
                     return;

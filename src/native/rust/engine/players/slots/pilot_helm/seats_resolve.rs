@@ -7,7 +7,7 @@ use x4::{Address, CText, Ordering};
 
 use super::signals_write::queue;
 use super::state::STATE;
-use super::types::Signal;
+use super::types::{Seat, Signal};
 use super::{c_api, fail, npcs_find, slot_served};
 use x4::data;
 
@@ -35,7 +35,7 @@ pub fn seat(slot: u32) {
         return;
     }
     let found = catch(Filter::AccessViolation, || {
-        let npc = npcs_find::in_seat(slot);
+        let npc = npcs_find::in_seat(c_api::slot_ship(slot), c_api::slot_room(slot));
         if npc.is_null() { npcs_find::at_work(c_api::slot_ship(slot)) } else { npc }
     });
     let Ok(npc) = found else {
@@ -49,17 +49,30 @@ pub fn seat(slot: u32) {
     queue(slot, npc, Signal::LEAVE);
 }
 
-/// Who holds the pilot seat a slot wants to sit down in.
-enum SeatHolder {
-    /// An NPC in the seat, and whether X4's click refuses to send it away.
-    Npc(Address, bool),
-    /// Nobody in the seat; an aipilot entity at work (NULL none).
-    Away(Address),
+/// The pilot's seat of `ship` in this PC's world now, as X4's click would find it; unknown when unarmed or
+/// unreadable. Reads only (phelm_ask).
+pub fn ask(ship: Address, room: Address) -> Seat {
+    if c_api::armed() == 0 || ship.is_null() {
+        return Seat::UNKNOWN;
+    }
+    catch(Filter::AccessViolation, || {
+        if npcs_find::in_seat(ship, room).is_null() {
+            Seat::FREE
+        } else if npcs_find::click_refused(ship) {
+            Seat::REFUSES
+        } else {
+            Seat::TAKEN
+        }
+    })
+    .unwrap_or(Seat::UNKNOWN)
 }
 
 /// In slot `slot`'s scope, a sit-down due: true sit down now, false stay on foot (the NPC leaves first, or X4's
-/// click refuses) (phelm_sit).
-pub fn sit(slot: u32) -> bool {
+/// click refuses) (phelm_sit). With sector loading on the ship's NPC walks on each PC by itself, so two PCs can have
+/// it in its seat and on its way: `told` is then the seat as the PC of the player who clicked had it, and every PC
+/// goes by that; an NPC still there on another PC is told to leave, as at a seat just made. Unknown: this PC's own
+/// world, the same on every PC with sector loading off.
+pub fn sit(slot: u32, told: Seat) -> bool {
     if !slot_served(slot) {
         return true;
     }
@@ -67,36 +80,43 @@ pub fn sit(slot: u32) -> bool {
     if !scope_open(slot) {
         return fail(CText::of(c"helm_scope"));
     }
+    // This PC's seat, and who leaves it: the NPC in the seat, else an aipilot entity at work (NULL none).
     let found = catch(Filter::AccessViolation, || {
-        let npc = npcs_find::in_seat(slot);
+        let ship = c_api::slot_ship(slot);
+        let npc = npcs_find::in_seat(ship, c_api::slot_room(slot));
         if npc.is_null() {
-            SeatHolder::Away(npcs_find::at_work(c_api::slot_ship(slot)))
+            (Seat::FREE, npcs_find::at_work(ship))
+        } else if npcs_find::click_refused(ship) {
+            (Seat::REFUSES, npc)
         } else {
-            SeatHolder::Npc(npc, npcs_find::click_refused(c_api::slot_ship(slot)))
+            (Seat::TAKEN, npc)
         }
     });
-    let Ok(holder) = found else {
+    let Ok((here, leaves)) = found else {
         return fail(CText::of(c"helm_fault"));
     };
-    match holder {
-        SeatHolder::Npc(_, true) => {
-            helm.refused.fetch_add(1, Ordering::SeqCst);
-            false
-        }
-        SeatHolder::Npc(npc, false) => {
-            queue(slot, npc, Signal::LEAVE);
-            helm.waited.fetch_add(1, Ordering::SeqCst);
-            false
-        }
-        SeatHolder::Away(away) => {
-            if away.is_null() {
-                helm.kept.fetch_add(1, Ordering::SeqCst);
-            } else {
-                queue(slot, away, Signal::LEAVE);
-            }
-            true
+    let seat = if told == Seat::UNKNOWN { here } else { told };
+    if told != Seat::UNKNOWN {
+        STATE.told.fetch_add(1, Ordering::SeqCst);
+        if told != here {
+            STATE.apart.fetch_add(1, Ordering::SeqCst);
         }
     }
+    if seat == Seat::REFUSES {
+        helm.refused.fetch_add(1, Ordering::SeqCst);
+        return false;
+    }
+    if !leaves.is_null() {
+        queue(slot, leaves, Signal::LEAVE);
+    }
+    if seat == Seat::TAKEN {
+        helm.waited.fetch_add(1, Ordering::SeqCst);
+        return false;
+    }
+    if leaves.is_null() {
+        helm.kept.fetch_add(1, Ordering::SeqCst);
+    }
+    true
 }
 
 /// Whether the player of slot `slot` holds X4's pilot control position (false when either is unreadable or the

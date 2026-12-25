@@ -23,6 +23,8 @@ pub struct State {
     pub same_step: Cell<u64>,
     /// Steps held for want of the proposal's tick (pearly_helds).
     pub helds: Cell<u64>,
+    /// ABORT records taken at a step's start (pearly_gones).
+    pub gones: Cell<u64>,
     /// The last refusal's name ("-" none; pearly_why).
     pub why: Cell<CText>,
 }
@@ -37,5 +39,6 @@ pub static STATE: State = State {
     unchecked: Cell::new(0),
     same_step: Cell::new(0),
     helds: Cell::new(0),
+    gones: Cell::new(0),
     why: Cell::new(CText::of(c"-")),
 };

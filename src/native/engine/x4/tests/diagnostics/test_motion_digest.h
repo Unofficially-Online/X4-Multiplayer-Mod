@@ -285,6 +285,47 @@ static void test_motion_digest_docked(const unsigned *slots, const unsigned *shi
            strstr(text, " aux="));
     tmd_test_far_platform();
 }
+/* Ship A hangs on a tug (determinism/flight/solver_init/tow_state.h); it flew in the step `flew`. */
+static void tmd_towed(double flew, float heading, float spin) {
+    unsigned char *c = tmd_ctrl[TMD_A];
+    void *vt = X4P(MDG_TOW_VTABLE);
+    memset(c, 0, sizeof(tmd_ctrl[TMD_A]));
+    memcpy(c, &vt, 8);
+    memcpy(c + 0x40, &heading, 4);
+    memcpy(c + 0x60, &flew, 8);
+    memcpy(c + 0x94, &spin, 4);
+}
+/* A towed ship's heading and spin are state in the steps it flies; what a tug below attention 7 leaves in
+ * the controller is not. */
+static void test_motion_digest_towed(const unsigned *slots, const unsigned *ships) {
+    /* flew at, heading, spin; seen: another digest than the first line's */
+    static const struct {
+        double flew;
+        float heading, spin;
+        int seen;
+    } line[] = {{20.0, 0.5f, 0.1f, 0},  {20.0, 0.5f, 0.1f, 0},  {20.0, 0.5013f, 0.1f, 1},
+                {20.0, 0.5f, 0.1f, 0},  {20.0, 0.5f, 0.101f, 1}, {19.0, 0.5f, 0.1f, 1},
+                {19.0, 0.7f, 0.9f, 1}};
+    char first[96] = "", now[sizeof(line) / sizeof(*line)][96];
+    const double step = 20.0;
+    const LONG64 before = tow_step_time;
+    LONG64 bits;
+    memcpy(&bits, &step, 8);
+    tow_step_time = bits;
+    for (unsigned i = 0; i < sizeof(line) / sizeof(*line); i++) {
+        tmd_slots_only(slots, ships, 2);
+        tmd_reset();
+        tmd_world(0);
+        tmd_towed(line[i].flew, line[i].heading, line[i].spin);
+        tmd_part(70, now[i]);
+        if (!i) {
+            memcpy(first, now[i], sizeof(first));
+        }
+        assert((strcmp(first, now[i]) != 0) == line[i].seen);
+    }
+    assert(!strcmp(now[5], now[6])); /* not flown: a marker, whatever the controller holds */
+    tow_step_time = before;
+}
 /* Exact order in the ring, including distinct payloads tied by (key,hash), and wrap in mid-block. */
 static void tmd_index_rows(void) {
     static mdg_row input[MDG_SPACE_SHIPS], expected[MDG_SPACE_SHIPS];
@@ -636,6 +677,7 @@ static void test_motion_digest(void) {
     tmd_test_join(s12, p12);
 
     test_motion_digest_docked(s12, p12);
+    test_motion_digest_towed(s12, p12);
     tmd_test_watch();
     tmd_slots_only(s12, p12, 2);
 

@@ -10,6 +10,7 @@ use super::rows_write::{row_write, traced_verify};
 use super::state::STATE;
 use super::types::{DOMAIN, EffectArgs, EffectFn, RowValues, which};
 use super::words_set::{live_verify, word_enter_with, word_leave};
+use crate::perf::fight_move;
 
 /// The call's return address as an image offset; 0 outside the image (C's prng_site_of).
 fn site_of(back: usize) -> u32 {
@@ -24,6 +25,9 @@ pub fn effect_apply(back: usize, args: EffectArgs) -> u64 {
         Some(test) => test,
         None => c_api::effect_trampoline(),
     };
+    if fight_move::batch::participating() {
+        return effect_in_batch(original, back, args);
+    }
     let live = live_verify();
     let scope = if live { c_api::view_scope() } else { scope_none() };
     if !live && !gate::on_frame_thread() {
@@ -73,6 +77,28 @@ pub fn effect_apply(back: usize, args: EffectArgs) -> u64 {
         draws: steps,
     });
     result
+}
+
+/// A ship's effect inside the threaded walk (perf::fight_move): in the order of the walk, on a word of its own made
+/// from the ship's, which comes back: what the effect draws is no part of the ship's stream.
+fn effect_in_batch(original: EffectFn, back: usize, args: EffectArgs) -> u64 {
+    fight_move::effect_in_order(|| {
+        let word = c_api::thread_word();
+        let saved = word.map_or(0, |word| word.get());
+        let seed =
+            lockstep_seed(DOMAIN, gate::tick(), u64::from(site_of(back)), owner_find(args.owner()), saved, 1);
+        if let Some(word) = word {
+            word.set(seed);
+        }
+        guard::finally(
+            || args.call(original),
+            || {
+                if let Some(word) = word {
+                    word.set(saved);
+                }
+            },
+        )
+    })
 }
 
 /// What a swapped call carries into its finally.

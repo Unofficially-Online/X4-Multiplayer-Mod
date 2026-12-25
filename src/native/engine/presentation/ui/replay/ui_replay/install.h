@@ -92,6 +92,7 @@ static int uirep_write(unsigned rva, const unsigned char *expected, const unsign
 }
 static void uirep_uninstall(void) {
     ppar_ui_thread_restore();
+    x4step_move_reset();
     for (unsigned i = UIREP_SITES; i-- > 0;) {
         if (!(uirep_families & UIREP_FAMILY_TARGET) || !uirep_page ||
             memcmp(X4B(pnat_base, uirep_sites[i].rva), uirep_site_patched[i], 5)) {
@@ -317,6 +318,7 @@ static void pss_restore(void);
 static void rsch_restore(void); /* players/factions/research_owner.h */
 #ifndef X4MP_RUST_UI_REPLAY /* Rust: passes_run.rs, replays_arm.rs */
 static void uirep_restore(void) {
+    x4step_move_reset();
     if (!uirep_armed) {
         return;
     }
@@ -383,6 +385,12 @@ static int uirep_arm_using(unsigned families) {
     uirep_armed = 1;
     return 1;
 }
+#ifdef X4_RUST_BRIDGE
+extern void x4pcopy_arm(void); /* perf/pipe_copy: its stubs go in before the load makes the game's Lua state */
+#else
+static void x4pcopy_arm(void) {
+}
+#endif
 static int uirep_arm(unsigned families) {
     if (uirep_armed) {
         return uirep_arm_using(families);
@@ -399,6 +407,10 @@ static int uirep_arm(unsigned families) {
         return uirep_refuse(pin_why);
     }
     uirep_use_image();
-    return uirep_arm_using(families);
+    if (!uirep_arm_using(families)) {
+        return 0;
+    }
+    x4pcopy_arm();
+    return 1;
 }
 #endif /* X4MP_RUST_UI_REPLAY */

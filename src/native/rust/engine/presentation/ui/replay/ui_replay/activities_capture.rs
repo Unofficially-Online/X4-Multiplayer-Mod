@@ -93,6 +93,9 @@ fn activity_capture(code: u32, activity: i32, flag: u8) {
         refusals_note::note(refusals_note::op_name(code), CText::of(c"activity"));
         return;
     }
+    if code == op::ACTIVITY_START && activity == ACTIVITY_SETA && c_api::seta_start_kept() {
+        return; // sector loading on: X4 refuses the start for something in this PC's world
+    }
     events_push::push(code, &[activity as u8, u8::from(flag != 0)]);
 }
 

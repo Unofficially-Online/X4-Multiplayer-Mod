@@ -19,8 +19,12 @@ SLOT = 'save_009'
 
 
 def digest(path):
+    """SHA-256 of a file, read in pieces: hashlib.file_digest came with Python 3.11, a Linux player may have 3.10."""
+    sha = hashlib.sha256()
     with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
+        while piece := f.read(1 << 20):
+            sha.update(piece)
+    return sha.hexdigest()
 
 
 class SnapshotSlot:

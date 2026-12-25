@@ -19,6 +19,8 @@ int *x4rid_state_rid_again_on(void);
 #define rid_again_on (*x4rid_state_rid_again_on())
 uint32_t *x4rid_state_rid_low_given(void);
 #define rid_low_given (*x4rid_state_rid_low_given())
+uint32_t *x4rid_state_rid_low_room(void);
+#define rid_low_room (*x4rid_state_rid_low_room())
 uint32_t *x4rid_state_rid_again_used(void);
 #define rid_again_used (*x4rid_state_rid_again_used())
 uint32_t *x4rid_state_rid_again_blocks(void);

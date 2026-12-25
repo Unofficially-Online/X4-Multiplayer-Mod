@@ -102,6 +102,7 @@ static int nmesh_status(char *out, size_t cap) {
     status_append_hex64(&row, nmesh_receipt);
     status_u64(&row, "unkeyed", nmesh_unkeyed);
     status_u64(&row, "gone", nmesh_gone);
+    status_u64(&row, "slots_quiet", nmesh_slots_quiet);
     status_u64(&row, "released", nmesh_released);
     status_i64(&row, "rows", nmesh_rows);
     status_int(&row, "restored", nmesh_restored);

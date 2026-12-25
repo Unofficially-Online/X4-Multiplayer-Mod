@@ -71,3 +71,44 @@ sites inside functions whose RVA another gate module's code names. Sorted by cal
 `mov ecx, size` with nothing else writing rcx before the allocation; the allocation stub also checks the requested size
 at run time. The checker's other rules belonged to the earlier fill at the constructor call: two sites ran on the
 container rather than the new node, and 21 wrote the block inline first.
+
+## 2026-12-24: towed ships (solver_init/tow_state.h)
+A counted session with the players apart and sector loading off parted at step 24,006. MEASURED from its rows: ship A
+steered round ship B, a load under tow; B's place was equal to the bit at 23,985 and its heading was not. B and its tug
+had come to attention 7 in one step, 22,780.
+
+READING (9.00): `TowingMovementController` (vtable 0x2b96cc8) answers from its tug while the tug is not active at its
+attention (0x3e6a10: below 7). Its pose getter 0x8c1630 (slot 6) and velocity getter 0x8c1960 (slot 7) then write the
+answer into the controller, +0x20..+0x5f and +0x80..+0x9f, for whatever time the asker names; the clock +0x60 stays. The
+step 0x8c1ab0 (slot 33) does nothing until the tug is active, and then goes on from the stored pose, velocity and spin;
+the change of space 0x8c2420 (slot 34) does so at any attention. Nothing pulls the heading back and nothing damps the
+spin, so what the last question left stays for good; the place is made by the rope and comes out the same. Who asks last
+is each client's own: the picture, the map, the publishing.
+
+The cure: both getters run on a copy of the controller. Where X4 starts from the stored state it is set from the tug
+first, at that step's time, with that time in the clock: at slot 33 when the tug is active and the clock is older than
+the last step, and at slot 34 when the tug is not active or the clock is older. The box question 0xe28bd0 (slot 31) reads
+the stored state too and gets a copy made at the time it asks for.
+
+All 59 movement controllers were looked through for getters that write: towing (both), StopAndAlignController's pose
+(0xe298d0, once, when its target is gone: the published place), MassTrafficMovementController's cached lane (its passes
+are joined, mass_traffic.md) and the player's own controller.
+
+The step check never saw it: the motion digest read nothing of a towing controller and called it one of an unknown
+kind. It now reads the pose, the velocity and the spin of every load that flew in the step (its clock is the step's
+time) and keeps the marker for the others.
+
+Switches: X4MP_TOW_STATE=0 is X4 as it was; X4MP_TOW_ASK=N asks once more for 0.1 s ago after every question, on client
+N (with the cure off this parts the two clients at the first load that comes to attention 7). The
+SOLVER_INIT row: tow, tow_starts, tow_spaces, tow_boxes, tow_differ (X4's getters asked at the same time and space gave
+another state; must stay 0), tow_asked, tow_kept (questions that would have changed the state).
+
+Between the tug's rise to attention 7 and the load's next step, and for a load below attention 5 (no step at all), X4
+answers from the stored state. As X4 was, that state was a moment old, the last question's; with the cure it is as old
+as the load's last step or change of space (found by the second reader). A question therefore gets a copy made from the
+tug as long as the load's clock is older than the last whole step's time. The gate's tick notes that time from X4's game
+clock (tow_tick). Both sides use it, the questions and the two calls that write: a thread's own previous time (TLS+0x328)
+is none on a job thread, and in the first step after a load it is the time the thread was at before the load, each
+client's own, so after a Resync or a rejoin one client would have set a load under way anew and another not. Row:
+tow_early (such questions), tow_clock (a load's steps whose thread's previous time was not the one noted: none but in the
+first step after a load).

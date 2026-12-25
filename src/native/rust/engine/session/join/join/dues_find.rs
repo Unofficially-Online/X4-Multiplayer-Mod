@@ -27,11 +27,44 @@ fn records_of(value: u64) -> impl Iterator<Item = &'static EvqtRecord> {
     records[first_at(records, value)..].iter().take_while(move |r| r.portable == value)
 }
 
-/// C's join_evqt_session_due: whether the session's EVQT names the source `portable` with the class `class` (not a
-/// PAYLOAD record) due at `now`.
+/// C's join_evqt_source_due: whether an event of the source `value` (its portable ID; with `runtime` the session's
+/// runtime ID) of `class` (None: any but the rebuilt ones) was due at `now` on the session; PAYLOAD records apart.
+fn source_due(value: u64, runtime: bool, class: Option<u32>, now: f64) -> bool {
+    // a portable ID and a runtime ID of two objects can be the same number: the record's flag must agree
+    records_of(value).any(|r| {
+        class.map_or_else(|| !c_api::evqt_rebuilt(r.cls), |c| r.cls == c)
+            && r.flags & EVQT_PAYLOAD == 0
+            && (r.flags & EVQT_RUNTIME != 0) == runtime
+            && f64::from_bits(r.time) <= now + DUE_SLACK
+    })
+}
+
+/// C's join_evqt_session_due: whether the session's EVQT names the source `portable` with the class `class` due at
+/// `now`.
 pub fn session_due(portable: u64, class: u32, now: f64) -> bool {
-    records_of(portable)
-        .any(|r| r.cls == class && r.flags & EVQT_PAYLOAD == 0 && f64::from_bits(r.time) <= now + DUE_SLACK)
+    source_due(portable, false, Some(class), now)
+}
+
+/// The same for a source without a portable ID, by the session's runtime ID `saved`; never a class the admission
+/// rebuilds from the same records (that event would be there twice).
+pub fn runtime_due(saved: u64, class: u32, now: f64) -> bool {
+    !c_api::evqt_rebuilt(class) && source_due(saved, true, Some(class), now)
+}
+
+/// C's join_evqt_runtime_dues: how many due events the session names by a runtime ID and the repost has to bring back.
+pub fn runtime_dues(now: f64) -> u32 {
+    let due = |r: &&EvqtRecord| {
+        r.flags & EVQT_RUNTIME != 0
+            && r.flags & EVQT_PAYLOAD == 0
+            && f64::from_bits(r.time) <= now + DUE_SLACK
+            && !c_api::evqt_rebuilt(r.cls)
+    };
+    c_api::rx_evqt().iter().filter(due).count() as u32
+}
+
+/// C's join_evqt_runtime_named: whether the session names the runtime ID `saved` in any event due at `now`.
+pub fn runtime_named(saved: u64, now: f64) -> bool {
+    saved != 0 && source_due(saved, true, None, now)
 }
 
 /// Whether `record` is a PAYLOAD record of an NPC created event due at `now`.

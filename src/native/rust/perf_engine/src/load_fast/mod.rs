@@ -23,10 +23,12 @@ pub use nav_octree_par::{
     OctreeLoadPlan, OctreePublishError, PlanSummary, publish_canonical,
 };
 pub use patch_hook::{
-    ERROR_FILE_NOT_FOUND, FILE_ATTRIBUTE_DIRECTORY, INVALID_FILE_ATTRIBUTES, LIVE_PATCH_SLOTS,
-    LivePatchStatus, arm_patch_hook, clear_live_catalog, dispatch_file_attributes, extract_ext_rel_path,
-    find_iat_slot, find_iat_slot_in_slice, populate_from_extensions_dir, populate_live_catalog,
-    restore_patch_hook,
+    ERROR_FILE_NOT_FOUND, FILE_ATTRIBUTE_DIRECTORY, GET_FILE_EX_INFO_STANDARD, HOOK_BIT_ATTR_EX_W,
+    HOOK_BIT_ATTR_W, HOOK_BIT_CREATE_W, INVALID_FILE_ATTRIBUTES, INVALID_HANDLE_VALUE, LIVE_PATCH_SLOTS,
+    LivePatchStatus, MAX_WALK_DIRS, OPEN_EXISTING, Win32FileAttrData, arm_patch_hook, clear_live_catalog,
+    dispatch_create_file_read, dispatch_file_attributes, dispatch_file_attributes_ex, extract_ext_rel_path,
+    find_iat_slot, find_iat_slot_in_slice, is_dynamic_ext_path, live_authoritative,
+    populate_from_extensions_dir, populate_live_catalog, populate_live_catalog_meta, restore_patch_hook,
 };
 pub use patch_index::{DEFAULT_PATCH_SLOTS, PatchIndex, PatchStats, hash_norm_path, hash_norm_path_pair};
 pub use tail_parse::{
@@ -235,6 +237,8 @@ pub fn fields(row: &mut Row<'_>) {
     }
     row.u64("lf_mode", u64::from(mode_cached()));
     row.u64("lf_patch_armed", u64::from(hook_status.armed));
+    row.u64("lf_patch_auth", u64::from(hook_status.authoritative));
+    row.u64("lf_patch_hooks", u64::from(hook_status.hooks_mask));
     row.u64("lf_patch_entries", u64::from(hook_status.entries));
     row.u64("lf_patch_hits", PATCH_HITS.load(Relaxed));
     row.u64("lf_patch_misses", PATCH_MISSES.load(Relaxed));

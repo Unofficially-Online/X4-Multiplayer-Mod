@@ -52,6 +52,18 @@ static int mdg_is_space(uint32_t type) {
 /* Every live child of a component's two containers, in X4's order (the caller sorts): visit(child)
  * returning 0 stops the walk. -1 unreadable, else the number of children visited. */
 typedef int (*mdg_visit_fn)(unsigned char *child, void *context);
+/* X4MP_PIPE_CHECKS part 8 (core/gate/owned_turns.h): the children MDG_AHEAD places on are asked into the cache while
+ * this one is read (its head, its life byte, its controller's place): a hint to the CPU, never a read of our own. */
+#define MDG_AHEAD 5u
+static int mdg_ahead;
+static void mdg_child_ahead(const uint64_t *chunk, size_t k, size_t batch) {
+    if (k + MDG_AHEAD < batch && chunk[k + MDG_AHEAD]) {
+        const char *child = (const char *)(uintptr_t)chunk[k + MDG_AHEAD];
+        __builtin_prefetch(child);
+        __builtin_prefetch(child + 0xc0);
+        __builtin_prefetch(child + 0x200);
+    }
+}
 static int mdg_children(const unsigned char *component, mdg_visit_fn visit, void *context) {
     int n = 0;
     for (unsigned b = 0; b < 2; b++) {
@@ -86,6 +98,9 @@ static int mdg_children(const unsigned char *component, mdg_visit_fn visit, void
                 const size_t batch = avail > 64u ? 64u : avail;
                 if (batch > 1u && mdg_read((const void *)(uintptr_t)e, chunk, batch * 8u)) {
                     for (size_t k = 0; k < batch; k++) {
+                        if (mdg_ahead) {
+                            mdg_child_ahead(chunk, k, batch);
+                        }
                         if (!chunk[k]) {
                             continue;
                         }
@@ -136,6 +151,28 @@ static void mdg_nav_motion(unsigned char *controller, mdg_row *r) {
     }
 }
 
+/* A towed ship: pose +0x20, velocity +0x80, spin +0x90, when it flew in the step (its clock +0x60 is the time
+ * determinism/flight/solver_init/tow_state.h noted). Else its state is only what X4 will not use: a marker. */
+#define MDG_TOW_VTABLE 0x2b96cc8u
+static volatile LONG64 tow_step_time;
+static void mdg_tow_motion(unsigned char *controller, mdg_row *r) {
+    uint32_t words[16 + 8];
+    LONG64 clock = 0;
+    const LONG64 step = InterlockedCompareExchange64(&tow_step_time, 0, 0);
+    if (!mdg_read(controller + 0x60, &clock, 8) || !mdg_read(controller + 0x20, words, 4 * 16) ||
+        !mdg_read(controller + 0x80, words + 16, 2 * 16)) {
+        r->flags |= MDG_FLAG_UNREAD;
+        return;
+    }
+    if (!step || clock != step) {
+        r->flags |= MDG_FLAG_UNKNOWN;
+        return;
+    }
+    for (unsigned i = 0; i < 6; i++) {
+        memcpy(r->words + 3 * i, words + 4 * i, 12);
+    }
+}
+
 /* The census's motion forms (lockstep_world_hash.h world_hash_motion), current bank only. */
 static void mdg_motion(unsigned char *object, mdg_row *r) {
     unsigned char *controller = NULL;
@@ -160,6 +197,10 @@ static void mdg_motion(unsigned char *object, mdg_row *r) {
     r->ctl = (uint32_t)(X4R(vtable));
     if (r->ctl == MDG_NAV_VTABLE) {
         mdg_nav_motion(controller, r);
+        return;
+    }
+    if (r->ctl == MDG_TOW_VTABLE) {
+        mdg_tow_motion(controller, r);
         return;
     }
     if (r->ctl == DOCK_CONTROLLER_VTABLE || r->ctl == UNDOCK_CONTROLLER_VTABLE) {

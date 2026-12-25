@@ -123,6 +123,17 @@ that step. Its refresh raised everything around players 2..N; each object asked 
 2..N away from player 1, satellites took no hits from repair lasers for minutes. The refresh is now held, and owed,
 until the scenes' zone slot is ours.
 
+## Player one on foot far from their ship, after a load (24 Dec)
+
+A game saved while player one stood on foot in another place than their own ship, in another zone, could not be
+continued: "player identity MD results: result_count:0/6" at step 30, on every PC alike, and a resync in that state
+ended the same way. While playing, the view point follows the player there (`view_follow`). In the first steps after a
+load it could not: the lookup of player one's place read the players' own record, which is only filled when the players
+are set up. So the view point was the far ship, the place they stood in fell to level 4 at step 2, X4 no longer moved
+it nor player one in it (`PLAYER_TIMER calls=` stood still), and the six set-up events of step 20 got no answer. Until
+the players are set up, player one's place is now read from X4's own player, who is player one on every PC then.
+Seen in two reports of release 0.28.18.1; the saves themselves are whole.
+
 ## Writing code across two 16-byte blocks
 
 Bytes that span two aligned blocks are written by two compare-and-swaps, and another thread can run the code in

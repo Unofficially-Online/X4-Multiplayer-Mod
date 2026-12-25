@@ -215,12 +215,20 @@ static int noct_hex_byte(const char *h, unsigned char *v) {
 /* Admission of tick A, every client with the identical blobs: payloads are the slots' octree
  * sections, comma separated ('' for none). silent: bit k-1 for a slot whose blob is not its own
  * client's (a stand-in carries nothing; header). An index every other slot covers is agreed and shows
- * at the join of A. The receipt joins the declared state. MoveWorker. */
+ * at the join of A. The receipt joins the declared state. payloads "apart": the players are in different
+ * sectors, and each PC shows its octrees by itself from here on. MoveWorker. */
 static int noct_agree_text(uint64_t tick, unsigned clients, const char *payloads, unsigned silent, char *out,
                            size_t cap) {
     if (noct_mode != NOCT_AGREED || !noct_installed || !noct_lock_ready || !payloads || clients < 1 ||
         clients > GATE_CLIENTS_MAX) {
         return 0;
+    }
+    if (!strcmp(payloads, "apart")) {
+        EnterCriticalSection(&noct_lock);
+        noct_go_apart();
+        LeaveCriticalSection(&noct_lock);
+        const int length = snprintf(out, cap, "OCT_1|apart");
+        return length > 0 && (size_t)length < cap ? length : 0;
     }
     silent &= clients >= 32 ? ~0u : (1u << clients) - 1u;
     if (silent == (clients >= 32 ? ~0u : (1u << clients) - 1u)) {

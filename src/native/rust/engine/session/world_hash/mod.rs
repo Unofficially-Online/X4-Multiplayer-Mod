@@ -15,7 +15,7 @@ mod motion_read;
 mod nav_hash_compute;
 mod nav_pins_verify;
 mod objects_find;
-mod objects_read;
+pub mod objects_read;
 mod records_write;
 mod roots_hash;
 mod rows_compare;
@@ -28,5 +28,7 @@ mod texts_write;
 mod types;
 mod watches_set;
 
+/// The spread census's parts for the lane beside the frame thread (`perf::pipe_checks::census`).
+pub(crate) use captures_compute::{shield_time, spread_open, spread_part};
 /// The census row shared with the created-object capture pass.
 pub use types::Item;

@@ -48,3 +48,15 @@ Windows only: the Linux weapon's field is not placed yet, its shots stay native.
 
 The status lists the frame's first keyed shots (weapon key and shot index), so two clients' rows of a tick name the
 weapon that shot on one of them only.
+
+## 24 Dec: the shots of the frame that ends a load
+
+A battle save has guns that are ready at once. The frame that ends a load (boot phase 2, before step 1) moves the
+weapons once, and those guns shoot there, on every client, before the first admitted frame. These shots ran on the
+thread's own word: `native=2` at step 1 of every client of a battle. Their time jitter, and with it their start time and
+spread, was each PC's own: one shot started 0.0036 s after step 1 on one PC and 0.1560 s after it on the other
+(crash note `BULLET_UNTESTED`), so the PCs tested a different number of shots for a hit in the steps 1 and 2. No hit was
+ever seen to differ, but nothing excluded one.
+
+They are keyed now like all others, with tick 0. The rule is the script RNG's for the same frame: boot mode, phase 2, no
+admitted tick, the simulation thread. A joiner's guns still make no shot there. `native=` in the row must be 0.

@@ -100,7 +100,8 @@ class StockClient:
               return string.format('01%02x%04x',SLOT,state.issued)..string.rep('0',48) end,
             pilot_device=function(kind,pad,invert) calls[#calls+1]='device:'..kind..'/'..pad;return 1,1 end,
             pilot_native_refusals=function() return nil end,
-            pilot_stock=function(capture,slots)
+            pilot_stock=function(capture,slots,own,closed)
+              calls[#calls+1]='closed:'..tostring(closed)
               calls[#calls+1]='stock:'..capture..'/'..tostring(slots)
               if STOCK_REFUSAL then return 0,STOCK_REFUSAL end
               return 1 end,
@@ -249,6 +250,14 @@ class StockProbeTests(unittest.TestCase):
         self.assertEqual(client.errors(), [])
         self.assertEqual(client.values('injected'), [f'{WINDOW[0]+10}/state/13/1'])
         self.assertTrue(any('PILOT_STOCK_ARMED slot=1 capture=1 slots=1 script=demo' in line for line in client.values('logs')))
+
+    def test_the_closed_keys_go_to_the_gate_as_the_session_names_them(self):
+        for closed, sent in ((None, 'none'), (False, 'none'), ('none', 'none'), ('0x15d,0x81', '0x15d,0x81')):
+            with self.subTest(closed=closed):
+                client = StockClient(1, **({} if closed is None else dict(native_gate_pilot_keys_closed=closed)))
+                self.assertEqual(client.errors(), [])
+                self.assertIn('closed:'+sent, client.values('calls'))
+                self.assertTrue(any(line.endswith(' closed='+sent) and 'PILOT_STOCK_ARMED' in line for line in client.values('logs')))
 
     def test_every_stock_slot_rides_its_own_section_from_its_own_client(self):
         # Slots 'all': both clients capture their own slot (no device), every client stages both
@@ -454,6 +463,45 @@ class StockProbeTests(unittest.TestCase):
         self.assertIn('native_gate_pilot_death_stay must be true or false',
                       stock_failures(stock_config(**both, native_gate_pilot_death_suit='true', native_gate_pilot_death_stay="'yes'")))
 
+    def test_a_joiner_raises_the_second_suit_event_of_a_slot_too(self):
+        # A slot in its suit gets SuitAir (slot 1: SuitOne) at once and again 60 ticks later; the cue of each takes a
+        # runtime ID, so a joiner whose save lies between the two raises the second one as the session does.
+        start = PROBE.index("local death={delay=nil,start=0")
+        block = PROBE[start:PROBE.index('-- Scripted fire of some slots only', start)]
+
+        def client():
+            lua = LuaRuntime(unpack_returned_tuples=True)
+            lua.execute("""
+              cfg={slot='p2',native_gate_pilot_slots={'a','b','c'}};ui_events={};events=nil;ships={101,102,103}
+              pilot_view={death_last={}};ticklog={write=function() end,status=function() end,due=function() return false end,save_near=function() end}
+              log=function() end;ConvertStringToLuaID=function(s) return 'lua:'..s end;RegisterEvent=function() end
+              AddUITriggeredEvent=function(_,control,param) ui_events[#ui_events+1]=control..'/'..tostring(param.slotname)..'/'..tostring(param.object)..'/'..param.tick end
+              gate={pilot_ship=function(k) return ships[k] end,pilot_death_in_suit=function() return 0 end,pilot_death_status=function() end,
+                pilot_death_frame=function() local e=events;events=nil;return e end}
+            """)
+            lua.execute('do ' + block)
+            lua.execute("pilot_view.death_arm(0,1000,true)")
+            return lua
+
+        def raised(lua, first, last):
+            lua.execute('ui_events={}')
+            for tick in range(first, last+1):
+                lua.execute(f'pilot_view.death_frame({tick})')
+            return list(lua.globals().ui_events.values())
+        session, joiner = client(), client()
+        session.execute("events='suit1:1,suited:2'")
+        self.assertEqual(raised(session, 3000, 3000), ['SuitOne/nil/nil/3000', 'SuitAir/2/lua:102/3000'])
+        self.assertEqual(raised(session, 3001, 3040), [])
+        joiner.globals().text = session.eval('pilot_view.death_state()')     # the save at 3040
+        joiner.execute('ships={201,202,203};pilot_view.death_restore(text)')       # the joiner's own number for the same suit
+        self.assertEqual(joiner.eval('pilot_view.death_state()'), joiner.globals().text)
+        self.assertEqual(raised(session, 3041, 3100), ['SuitOne/nil/nil/3060', 'SuitAir/2/lua:102/3060'])
+        self.assertEqual(raised(joiner, 3041, 3100), ['SuitOne/nil/nil/3060', 'SuitAir/2/lua:202/3060'])
+        later = client()                                                           # a save after both: nothing is left to raise
+        later.globals().text = session.eval('pilot_view.death_state()')
+        later.execute('pilot_view.death_restore(text)')
+        self.assertEqual(raised(later, 3101, 3200), [])
+
     def test_suit_die_event_and_air_watchdog_gating(self):
         # X4LAN_PilotRespawn.SuitDie<slot> schedules gate.pilot_death_suit_die(slot, tick + 15, method);
         # Air watchdog only fires on tick % 30 == 0 when at least one slot is in a spacesuit.
@@ -556,6 +604,7 @@ class StockProbeTests(unittest.TestCase):
             ('slots without slot 1', (1, 2), dict(native_gate_pilot_stock_slots=[2]), 'pilot stock slots must hold slot 1'),
             ('slots out of range', (1, 2), dict(native_gate_pilot_stock_slots=[1, 3]), 'pilot stock slots invalid'),
             ('slots twice', (1, 2), dict(native_gate_pilot_stock_slots=[1, 1]), 'pilot stock slots invalid'),
+            ('closed keys not a text', (1, 2), dict(native_gate_pilot_keys_closed=True), 'native_gate_pilot_keys_closed must be none or'),
             ('slots not a list', (1, 2), dict(native_gate_pilot_stock_slots='some'), 'pilot stock slots must be all or a list'),
             ('prediction on client 2 of slots all', (2,), dict(slots_all=True, native_gate_pilot_predict=[False, 'observe']), refused),
         )

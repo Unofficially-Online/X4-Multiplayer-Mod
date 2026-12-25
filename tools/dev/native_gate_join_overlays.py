@@ -349,6 +349,9 @@ def ids_sets(sets):
 #                                  (agent.h). 16 Dec census at T+1: R7qgl selectors opposite, 1,892 moving nav ships'
 #                                  motion apart (80 % in the players' zone, 19 % elsewhere); R7jml (late) and R7fye
 #                                  (early) selectors equal, T+1 equal. R7e (14 Dec, on, opposite): probe banks equal T..T+1
+#   native_gate_join_npca          the running people's activation (24 Dec, a red late join on a busy save: the session's nine people
+#                                  aboard player 1's ship drew in 147 of 480 steps, the joiner's in 7: without the animation
+#                                  state a person's Move skips its idle timer, its draws and its greeting test)
 # Off by default: SHPW (negative), PEND (no gain measured).
 JOIN_DEFAULT_ON = ('native_gate_join_rcnt', 'native_gate_join_trdn', 'native_gate_join_passes_admit', 'native_gate_join_pctl',
                    'native_gate_join_ecos', 'native_gate_join_jobg', 'native_gate_join_engr',
@@ -362,7 +365,8 @@ JOIN_DEFAULT_ON = ('native_gate_join_rcnt', 'native_gate_join_trdn', 'native_gat
                    'native_gate_join_anis', 'native_gate_join_anis_state', 'native_gate_join_hold_bullets',
                    'native_gate_join_keep_stamps', 'native_gate_join_attn_leave', 'native_gate_join_shape_hold',
                    'native_gate_join_attn_arrive', 'native_gate_join_bootev_session', 'native_gate_join_hold_all_events',
-                   'native_gate_join_anit', 'native_gate_join_agcb_nav', 'native_gate_join_probe_roles')
+                   'native_gate_join_anit', 'native_gate_join_agcb_nav', 'native_gate_join_probe_roles',
+                   'native_gate_join_npca')
 
 
 def default_sets(sets):

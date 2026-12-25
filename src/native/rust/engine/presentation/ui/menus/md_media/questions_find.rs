@@ -5,6 +5,7 @@ use x4::data::{interaction_descriptor, notification};
 
 use super::c_api;
 use super::pictures_find::{live, shown_here, valid};
+use super::questions_name;
 use super::state::STATE;
 use super::types::Picture;
 use super::x4_needs;
@@ -26,18 +27,18 @@ pub fn interaction_id(picture: &Picture) -> i32 {
     id
 }
 
-/// The sequence number of the live notification whose question has this interaction ID here; 0 not one of ours
+/// The number (questions_name) of the live notification whose question has this interaction ID here; 0 not one of ours
 /// (C: mdv_interaction_seq).
 pub fn interaction_seq(id: i32) -> u32 {
     if !live() || id <= 0 {
         return 0;
     }
-    for picture in &STATE.pictures {
+    for (at, picture) in STATE.pictures.iter().enumerate() {
         if picture.used.get() != 0
             && let Some(e) = valid(picture)
             && interaction_id(e) == id
         {
-            return e.seq.get();
+            return questions_name::number(at);
         }
     }
     0
@@ -61,10 +62,7 @@ pub fn actor(seq: u32) -> u64 {
     if !live() || seq == 0 {
         return 0;
     }
-    STATE
-        .pictures
-        .iter()
-        .find(|e| e.used.get() != 0 && e.seq.get() == seq)
+    questions_name::find(seq)
         .and_then(valid)
         .filter(|e| interaction_id(e) != 0)
         .and_then(|e| x4_needs::actor(e.note.get()))

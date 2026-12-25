@@ -249,6 +249,150 @@ static int join_attk_read(unsigned char *object, join_attk_rec *r) {
     return 1;
 }
 
+/* A ship's evasion: how far an aim at it is off, raised while it is fired at, running down with time. A load
+ * starts it over. U::Ship and the six classes deriving from it, by primary vtable RVA, sorted. */
+/* in Rust: session/join/join_world/views_weapons.rs */
+static const uint32_t join_evade_vt[] = {0x2b789b0u, 0x2b7d738u, 0x2b7feb8u, 0x2b82440u,
+                                         0x2b84a98u, 0x2b99a88u, 0x2b9bff8u};
+#define JOIN_EVADE_VALUE 0xafcu
+#define JOIN_EVADE_AT 0xb00u /* when it last ran down; -1 before the first aim at the ship */
+/* A ship's evasion as an ATTK row of its kind, the portable ID left to the caller; 0 when it is no ship. */
+static int join_evade_read(unsigned char *object, join_attk_rec *r) {
+    uintptr_t vt = 0;
+    uint32_t value = 0;
+    memset(r, 0, sizeof(*r));
+    if (!object || !join_read(object, &vt, 8) || vt < (uintptr_t)image || X4R(vt) >= JOIN_FLIGHT_IMAGE) {
+        return 0;
+    }
+    unsigned k = 0;
+    while (k < 7u && join_evade_vt[k] != (uint32_t)X4R(vt)) {
+        ++k;
+    }
+    if (k == 7u || !join_read(object + JOIN_EVADE_AT, &r->times[0], 8) ||
+        !join_read(object + JOIN_EVADE_VALUE, &value, 4)) {
+        r->times[0] = 0;
+        return 0;
+    }
+    r->times[1] = value;
+    r->pad = JOIN_ATTK_EVASION;
+    return 1;
+}
+
+/* What a gun's controller chose and no save holds. The guns of a small or medium ship fire at any of a list of
+ * targets, often one big ship and every turret, shield and engine on it, and keep the one they chose while it can
+ * be hit; a load forgets it, and the gun takes the first of the list that can be hit. A big ship's gun aims at a
+ * point beside its target's middle, found when the target is set; a load leaves 0, the middle. */
+#define JOIN_GUN_CHOSEN 0xc0u /* the target chosen last, a counted pointer (several targets) */
+#define JOIN_GUN_AIM 0xa0u    /* the aim point, four floats (large target) */
+/* in Rust: session/join/join_world/state.rs */
+/* Status: guns=chosen targets written:without a gun or a target here:aim points written:without a gun here:
+ * chosen targets without a key (the saver). */
+static uint64_t join_gun_target, join_gun_target_missing, join_gun_aim, join_gun_aim_missing,
+        join_gun_unkeyed;
+/* in Rust: session/join/join_world/views_weapons.rs */
+/* A gun's choice as an ATTK row of its kind, the gun's portable ID left to the caller, and where the controller
+ * keeps it; 0 when the gun has no such controller, 2 when the chosen target has no key. */
+static int join_gun_read(unsigned char *weapon, join_attk_rec *r, unsigned char **slot) {
+    unsigned char *ctl = NULL, *chosen = NULL;
+    uint64_t runtime = 0;
+    unsigned klass;
+    memset(r, 0, sizeof(*r));
+    *slot = NULL;
+    if (!join_shoot_rva(weapon, join_shoot_weapon_vt, 5u) || !join_read(weapon + JOIN_SHOOT_CTL, &ctl, 8) ||
+        !ctl) {
+        return 0;
+    }
+    if (join_shoot_rva(ctl, &join_shoot_ctl_vt[3], 1u)) { /* U::MultipleShootController */
+        if (!join_read(ctl + JOIN_GUN_CHOSEN, &chosen, 8)) {
+            return 0;
+        }
+        if (chosen && join_read(chosen + 8, &runtime, 8) && runtime) {
+            r->attacker = join_key(runtime, &klass);
+        }
+        r->pad = JOIN_ATTK_TARGET;
+        *slot = ctl + JOIN_GUN_CHOSEN;
+        return chosen && !r->attacker ? 2 : 1;
+    }
+    if (join_shoot_rva(ctl, &join_shoot_ctl_vt[1], 1u) && /* U::LargeTargetShootController */
+        join_read(ctl + JOIN_GUN_AIM, r->times, 16)) {
+        r->pad = JOIN_ATTK_AIM;
+        *slot = ctl + JOIN_GUN_AIM;
+        return 1;
+    }
+    return 0;
+}
+
+/* Who shot at a player lately. A gun that has the player's ship in its line of fire raises the ship's evasion, but
+ * one shooter only once in a while: the player's object keeps a list, from the shooter's runtime ID to the game time
+ * until which it does not count again. No save has the list, so a joiner counted shooters again that the session had
+ * just counted, and from there on every gun that aims at the ship aimed elsewhere (gk4, 24 Dec: 8 steps after T).
+ * The list is an XLib map with nodes as those of the event queue. */
+#define JOIN_PLAYER_VT 0x2b329a8u
+#define JOIN_NOTICED 0x73c0u      /* the map: +8 its root, +0x20 its first node, +0x28 its count */
+#define JOIN_NOTICED_KEY 0x20u    /* a node's shooter; the time (double) behind it */
+#define JOIN_NOTICED_CLEANED 0x40u /* when X4 last took the past ones out (double), -1.0 in a new player */
+#define JOIN_NOTICED_MAX 4096u    /* the most nodes one walk takes */
+#define JOIN_NOTICED_NODE 0xb31e0u  /* (map): a new node */
+#define JOIN_NOTICED_PLACE 0x345640u /* (map, out {node, new}, root, unused, &shooter): the shooter's node */
+#define JOIN_NOTICED_LEVEL 0xb32e0u /* (node): the balance after a new one */
+/* in Rust: session/join/join_world/state.rs */
+/* Status: noticed=shooters written:without a player or a shooter here:shooters without a key (the saver). */
+static uint64_t join_noticed_written, join_noticed_missing, join_noticed_unkeyed;
+/* in Rust: native_calls.rs */
+/* A shooter that is not in the list yet, put in as X4 does (0x7e6a50). */
+static void join_noticed_add_native(unsigned char *map, uint64_t shooter, uint64_t until) {
+    struct {
+        unsigned char *node;
+        unsigned char fresh;
+    } at = {NULL, 0};
+    unsigned char *root;
+    memcpy(&root, map + 8, 8);
+    if (!root) {
+        const uint64_t one = 1;
+        const uint32_t black = 1;
+        unsigned char *node = ((unsigned char *(*)(void *))(void *)(X4P(JOIN_NOTICED_NODE)))(map);
+        memcpy(map + 8, &node, 8);
+        memcpy(map + 0x20, &node, 8);
+        memcpy(node, &map, 8);
+        memcpy(node + JOIN_NOTICED_KEY, &shooter, 8);
+        memcpy(node + JOIN_NOTICED_KEY + 8, &until, 8);
+        memcpy(map + 0x28, &one, 8);
+        memcpy(node + 0x18, &black, 4);
+        return;
+    }
+    ((void *(*)(void *, void *, void *, void *, const uint64_t *))(void *)(X4P(JOIN_NOTICED_PLACE)))(
+            map, &at, root, NULL, &shooter);
+    memcpy(at.node + JOIN_NOTICED_KEY + 8, &until, 8);
+    if (at.fresh) {
+        uint64_t count;
+        memcpy(at.node + JOIN_NOTICED_KEY, &shooter, 8);
+        memcpy(&count, map + 0x28, 8);
+        ++count;
+        memcpy(map + 0x28, &count, 8);
+        ((void (*)(void *))(void *)(X4P(JOIN_NOTICED_LEVEL)))(at.node);
+    }
+}
+typedef void (*join_noticed_add_fn)(unsigned char *, uint64_t, uint64_t);
+/* in Rust: session/join/join_world/state.rs */
+static join_noticed_add_fn join_noticed_add = join_noticed_add_native; /* tests replace it */
+/* in Rust: session/join/join_world/views_weapons.rs */
+/* The list of a player's object, NULL when it is no player. */
+static unsigned char *join_noticed_map(unsigned char *object) {
+    uintptr_t vt = 0;
+    return object && join_read(object, &vt, 8) && vt == (uintptr_t)X4P(JOIN_PLAYER_VT) ? object + JOIN_NOTICED
+                                                                                       : NULL;
+}
+/* The first node of a list and how many a walk takes. */
+static unsigned char *join_noticed_first(unsigned char *map, uint64_t *count) {
+    unsigned char *node = NULL;
+    *count = 0;
+    if (!map || !join_read(map + 0x28, count, 8) || !*count || !join_read(map + 0x20, &node, 8)) {
+        return NULL;
+    }
+    *count = *count < JOIN_NOTICED_MAX ? *count : JOIN_NOTICED_MAX;
+    return node;
+}
+
 /* ---- LIVEF: the live publication bit ---- */
 
 /* in Rust: session/join/join_world/views_weapons.rs */
@@ -462,23 +606,75 @@ static void join_capture_navc(join_tables *t) {
     }
 }
 
-/* ---- The ATTK and SHOOT captures: only times the save cannot hold ---- */
+/* ---- The ATTK and SHOOT captures: only what the save cannot hold ---- */
 
 /* in Rust: session/join/join_world/views_weapons.rs */
 static int join_attk_cmp(const void *a, const void *b) {
-    uint64_t x = ((const join_attk_rec *)a)->portable, y = ((const join_attk_rec *)b)->portable;
-    return x < y ? -1 : x > y;
+    const join_attk_rec *p = a, *q = b;
+    if (p->portable != q->portable) {
+        return p->portable < q->portable ? -1 : 1;
+    }
+    if (p->pad != q->pad) {
+        return p->pad < q->pad ? -1 : 1;
+    }
+    return p->attacker < q->attacker ? -1 : p->attacker > q->attacker;
+}
+/* The shooters in a player's list, one row each; 0: no memory. */
+static int join_capture_noticed(join_tables *t, uint32_t *cap, uint64_t player, unsigned char *object) {
+    uint64_t count, entry[2];
+    unsigned char *node = join_noticed_first(join_noticed_map(object), &count);
+    for (; count && node; count--, node = join_evq_next(node)) {
+        unsigned klass;
+        if (!join_read(node + JOIN_NOTICED_KEY, entry, 16)) {
+            break;
+        }
+        join_attk_rec r;
+        memset(&r, 0, sizeof(r));
+        r.portable = entry[0] ? join_key(entry[0], &klass) : 0;
+        r.attacker = player;
+        r.times[0] = entry[1];
+        r.pad = JOIN_ATTK_NOTICED;
+        if (!r.portable || !entry[1]) {
+            ++join_noticed_unkeyed;
+        } else if (!JOIN_PUSH(t->attk, t->nattk, *cap, r)) {
+            return 0;
+        }
+    }
+    return 1;
 }
 static void join_capture_attk(join_tables *t) {
     uint32_t cap = 0;
+    join_gun_unkeyed = join_noticed_unkeyed = 0;
     for (uint32_t i = 0; i < t->nids; i++) {
-        join_attk_rec r;
-        if (!t->ids[i].portable || !join_attk_read(join_object(t->ids[i].runtime), &r) ||
-            (join_save_exact(r.times[0]) && join_save_exact(r.times[1]) && join_save_exact(r.times[2]))) {
+        if (!t->ids[i].portable) {
             continue;
         }
-        r.portable = t->ids[i].portable;
-        if (!JOIN_PUSH(t->attk, t->nattk, cap, r)) {
+        unsigned char *object = join_object(t->ids[i].runtime);
+        join_attk_rec r;
+        if (join_attk_read(object, &r) &&
+            !(join_save_exact(r.times[0]) && join_save_exact(r.times[1]) && join_save_exact(r.times[2]))) {
+            r.portable = t->ids[i].portable;
+            if (!JOIN_PUSH(t->attk, t->nattk, cap, r)) {
+                return;
+            }
+        }
+        if (join_evade_read(object, &r) && r.times[0] != 0xbff0000000000000ull /* -1: nobody aimed at it */) {
+            r.portable = t->ids[i].portable;
+            if (!JOIN_PUSH(t->attk, t->nattk, cap, r)) {
+                return;
+            }
+        }
+        unsigned char *slot;
+        const int gun = join_gun_read(object, &r, &slot);
+        if (gun == 2) {
+            ++join_gun_unkeyed;
+        } else if (gun) {
+            r.portable = t->ids[i].portable;
+            if (!JOIN_PUSH(t->attk, t->nattk, cap, r)) {
+                return;
+            }
+        }
+        if (!join_capture_noticed(t, &cap, t->ids[i].portable, object)) {
             return;
         }
     }

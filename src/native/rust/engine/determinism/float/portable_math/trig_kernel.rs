@@ -2,6 +2,8 @@
 //! midpoint. Large arguments, subnormals, nonfinite values and ambiguous rounding use the original library.
 //! The opt-in X4MP_PM_EXHAUSTIVE test checks the entire binary32 domain against all three entries.
 
+use x4::lanes::Two;
+
 /// IEEE-754 binary32 representation of +1.0.
 const ONE_BITS: u32 = 0x3f80_0000;
 /// Exact f32 magnitude boundary below which shared::trigonometry::cos returns 1.0 without FP ops
@@ -16,10 +18,13 @@ const PRIMARY_MAX: u32 = 0x3f49_0fdb;
 const REDUCE_MAX: u32 = 146 << 23;
 
 /// First 33 significant bits of pi/2. With k < 2^19, k * HIGH is exact in binary64.
+#[allow(clippy::excessive_precision)] // the digits as fdlibm gives them
 const HIGH: f64 = 1.57079632673412561417e+00;
 /// Next 33 significant bits of pi/2. With k < 2^19, k * LOW1 is exact in binary64.
+#[allow(clippy::excessive_precision)] // the digits as fdlibm gives them
 const LOW1: f64 = 6.07710050630396597660e-11;
 /// Residual tail of pi/2 after HIGH + LOW1 (error < 8.5e-32 * k).
+#[allow(clippy::excessive_precision)] // the digits as fdlibm gives them
 const LOW2: f64 = 2.02226624879595063154e-21;
 /// Binary64 spacing at this value is one. The low two bits yield the quadrant after rounding.
 const SHIFT: f64 = 6_755_399_441_055_744.0;
@@ -73,7 +78,7 @@ pub fn compute<const N: usize>(bits: u32, cosine: bool) -> Option<[u32; N]> {
     if magnitude == 0 {
         return Some(exact_small::<N>(bits, cosine));
     }
-    if magnitude < (1 << 23) || magnitude >= REDUCE_MAX {
+    if !((1 << 23)..REDUCE_MAX).contains(&magnitude) {
         return None;
     }
     if magnitude < TINY_COS || (N == 1 && !cosine && magnitude < TINY_SIN) {
@@ -108,6 +113,48 @@ pub fn compute<const N: usize>(bits: u32, cosine: bool) -> Option<[u32; N]> {
         *out = rounded(y)? ^ flip ^ if !cosine && i == 0 { sign } else { 0 };
     }
     Some(result)
+}
+
+/// Sine and cosine of two angles, `[sin a, cos a, sin b, cos b]`: `compute::<2>`'s reduction and polynomials with an
+/// angle in each lane. An answer that stands is the library's rounding of the same value, as `compute`'s is, so the
+/// bits are equal. None: an angle `compute` refuses, an ambiguous rounding, or two angles so small that `compute`
+/// answers without a floating-point instruction (the inexact flag; with one ordinary angle both ways raise it).
+#[inline]
+pub fn compute_two(a: u32, b: u32) -> Option<[u32; 4]> {
+    let (of_a, of_b) = (a & i32::MAX as u32, b & i32::MAX as u32);
+    let (small, large) = (of_a.min(of_b), of_a.max(of_b));
+    if !(TINY_COS..REDUCE_MAX).contains(&large) || (1..1 << 23).contains(&small) {
+        return None;
+    }
+    let magnitude = |bits: u32| f64::from(f32::from_bits(core::hint::black_box(bits)));
+    let both = Two::both;
+    let x = Two::new(magnitude(of_a), magnitude(of_b));
+    let scaled = both(SHIFT) + x * both(core::f64::consts::FRAC_2_PI);
+    let k = scaled - both(SHIFT);
+    let r = ((x - k * both(HIGH)) - k * both(LOW1)) - k * both(LOW2);
+    let z = r * r;
+    let w = z * z;
+    let sine = {
+        let a = both(-1.0 / 6.0) + w * (both(-1.0 / 5040.0) - w * both(1.0 / 39_916_800.0));
+        let b = both(1.0 / 120.0) + w * (both(1.0 / 362_880.0) + w * both(1.0 / 6_227_020_800.0));
+        r + (r * z) * (a + z * b)
+    };
+    let cosine = {
+        let inner = both(-1.0 / 3_628_800.0) - w * both(1.0 / 87_178_291_200.0);
+        let a = both(-0.5) + w * (both(-1.0 / 720.0) + w * inner);
+        let b = both(1.0 / 24.0) + w * (both(1.0 / 40_320.0) + w * both(1.0 / 479_001_600.0));
+        both(1.0) + z * (a + z * b)
+    };
+    let lane = |bits: u32, quadrant: u64, sine: f64, cosine: f64| {
+        let q = quadrant as u32 & 3;
+        let (for_sine, for_cosine) = if q & 1 == 0 { (sine, cosine) } else { (cosine, sine) };
+        let (flip, flip_next) = ((q & 2) << 30, ((q + 1) & 2) << 30);
+        Some([rounded(for_sine)? ^ flip ^ (bits & (1 << 31)), rounded(for_cosine)? ^ flip_next])
+    };
+    let [of_first, of_second] = scaled.bits();
+    let [sin_a, cos_a] = lane(a, of_first, sine.first(), cosine.first())?;
+    let [sin_b, cos_b] = lane(b, of_second, sine.second(), cosine.second())?;
+    Some([sin_a, cos_a, sin_b, cos_b])
 }
 
 #[cfg(test)]
@@ -222,6 +269,73 @@ mod tests {
         set_mxcsr(saved);
     }
 
+    /// Two angles side by side against one after the other: 1 answered (bits and MXCSR equal), 0 left to the kernel.
+    fn check_two(a: u32, b: u32) -> u64 {
+        set_mxcsr(DEFAULT_MXCSR);
+        let Some(got) = compute_two(a, b) else { return 0 };
+        let csr = mxcsr();
+        set_mxcsr(DEFAULT_MXCSR);
+        let ([sin_a, cos_a], [sin_b, cos_b]) = (pair(a), pair(b));
+        assert_eq!(got, [sin_a, cos_a, sin_b, cos_b], "two angles, 0x{a:08x} and 0x{b:08x}");
+        assert_eq!(csr, mxcsr(), "two angles' MXCSR, 0x{a:08x} and 0x{b:08x}");
+        1
+    }
+
+    /// The kernel's pair, or the library's where the kernel leaves it.
+    fn pair(bits: u32) -> [u32; 2] {
+        let before = mxcsr();
+        compute::<2>(bits, false).unwrap_or_else(|| {
+            set_mxcsr(before);
+            let (s, c) = trigonometry::sincos(f64::from(core::hint::black_box(f32::from_bits(bits))));
+            [(s as f32).to_bits(), (c as f32).to_bits()]
+        })
+    }
+
+    /// Every pair of the edges and a few million mixed ones.
+    #[test]
+    fn two_angles_side_by_side_match_one_after_the_other() {
+        let saved = mxcsr();
+        let edges: Vec<u32> = [
+            0,
+            1,
+            1 << 23,
+            TINY_COS,
+            TINY_SIN,
+            PRIMARY_MAX,
+            core::f32::consts::FRAC_PI_2.to_bits(),
+            core::f32::consts::PI.to_bits(),
+            core::f32::consts::TAU.to_bits(),
+            (3.0 * core::f32::consts::FRAC_PI_2).to_bits(),
+            REDUCE_MAX,
+            0x7f80_0000,
+        ]
+        .iter()
+        .flat_map(|&base: &u32| (-3i32..=3).map(move |d| base.wrapping_add_signed(d)))
+        .flat_map(|bits| [bits, bits ^ (1 << 31)])
+        .collect();
+        for &a in &edges {
+            for &b in &edges {
+                check_two(a, b);
+            }
+        }
+        // Angles as the game asks them: up to a few turns, both signs.
+        let (mut x, mut answered) = (0x9e37_79b9_7f4a_7c15u64, 0);
+        const MIXED: u64 = 2_000_000;
+        for _ in 0..MIXED {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            let angle = |half: u64| ((half as u32 as i32) as f32 / i32::MAX as f32 * 7.0).to_bits();
+            answered += check_two(angle(x), angle(x >> 32));
+        }
+        set_mxcsr(saved);
+        assert!(answered > MIXED / 1000 * 999, "{answered}");
+        assert_eq!(
+            (compute_two(0, 1 << 31), compute_two(1, PRIMARY_MAX), compute_two(0, REDUCE_MAX)),
+            (None, None, None)
+        );
+    }
+
     #[test]
     fn trig_kernel_exhaustive_2_32() {
         if std::env::var_os("X4MP_PM_EXHAUSTIVE").is_none() {
@@ -239,6 +353,11 @@ mod tests {
                 let mut misses = 0u64;
                 for raw in start..end {
                     let (h, m) = check_bits(raw as u32);
+                    // Each input in either lane, beside a partner that varies.
+                    let mixed = (raw as u32).wrapping_mul(0x9e37_79b9) >> 5;
+                    let other = (0x3900_0000 + mixed) | (raw as u32) << 31;
+                    check_two(raw as u32, other);
+                    check_two(other, raw as u32);
                     hits += h;
                     misses += m;
                 }

@@ -79,8 +79,9 @@ static const char *created_stage = "idle";
 static created_note_t *created_load;
 static volatile LONG created_load_armed, created_load_recording;
 static volatile LONG64 created_load_noted, created_load_overflow;
-static uint64_t created_load_candidates, created_load_foreign, created_load_assigned;
+static uint64_t created_load_candidates, created_load_foreign, created_load_assigned, created_load_unkeyed;
 static unsigned created_load_threads;
+static uint32_t created_load_unkeyed_by[4][2]; /* the first four classes of created_load_unkeyed: class, objects */
 static int created_load_done, created_load_skipped;
 
 #include "determinism/creation/world_created/ids.h"

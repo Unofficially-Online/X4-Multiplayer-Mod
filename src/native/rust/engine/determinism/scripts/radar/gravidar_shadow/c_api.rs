@@ -152,8 +152,10 @@ x4::c_api! {
         fn entry_hook() -> usize = "(uintptr_t)gshadow_entry_hook";
         fn marking_exchange(value: c_long) -> c_long = "InterlockedExchange(&gshadow_marking, value)";
         fn table_restart() =
-            "(AcquireSRWLockExclusive(&gshadow_lock), (void)(++gshadow_gen || (gshadow_gen = 1)),
-             gshadow_chunk_now = NULL, gshadow_entries = gshadow_ids = 0, ReleaseSRWLockExclusive(&gshadow_lock))";
+            "(AcquireSRWLockExclusive(&gshadow_lock),
+              (void)(++gshadow_gen || (memset(gshadow_table, 0, GSHADOW_BUCKETS * sizeof(gshadow_bucket)), gshadow_gen = 1)),
+              gshadow_chunk_now = NULL, gshadow_entries = gshadow_ids = 0, gshadow_pins_window = 0,
+              ReleaseSRWLockExclusive(&gshadow_lock))";
         fn view_cas4(rva: c_uint, expected: &[u8; 4], value: &[u8; 4]) -> c_int =
             "view_cas_bytes(rva, *expected, *value, 4)";
         fn view_cas5(rva: c_uint, expected: &[u8; 5], value: &[u8; 5]) -> c_int =

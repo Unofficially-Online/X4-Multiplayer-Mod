@@ -123,6 +123,7 @@ pub fn status(row: &mut Row<'_>) {
         row.append_text(":").append_uint((heads >> 32) as u32);
         row.append_text("->").append_uint(heads as u32);
     }
+    row.append_text("/room:").append_uint(STATE.low_room.get());
     row.key("caller_late");
     row.append_uint(STATE.caller_late_count.get());
     row.append_text("/");

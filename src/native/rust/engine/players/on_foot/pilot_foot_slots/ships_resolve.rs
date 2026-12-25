@@ -80,14 +80,27 @@ fn alive(ship: Address) -> bool {
     ship.offset(component::LIFECYCLE).read::<u8>() == Some(0)
 }
 
-/// One faction owns both ships: a test's answer as it gives it, else X4's owners (pfslot_owner_test or
-/// uitrade_owner, called as C calls it).
-fn same_owner(ship: Address, seat_ship: Address) -> i32 {
+/// The company slot k plays for (pfslot_company): its own ship's owner, else the one it last had (the ship was sold,
+/// taken or is a wreck). In a game of one company that is X4's player faction even when none is remembered.
+fn company(k: u32) -> Address {
+    let kept = c_api::slot_faction(k);
+    if !kept.is_null() && c_api::company_named(kept) != 0 {
+        kept
+    } else if c_api::own_companies() == 0 {
+        c_api::player_faction_now()
+    } else {
+        Address::NULL
+    }
+}
+
+/// The ship belongs to slot k's company: a test's answer as it gives it, else X4's owner (pfslot_same_company).
+/// Never asked of the slot's own ship: one that is lost would shut every other ship to the slot.
+fn same_company(k: u32, ship: Address) -> i32 {
     if STATE.owner_test.get().is_some() {
-        return c_api::owner_test(ship, seat_ship);
+        return c_api::owner_test(ship, c_api::slot_ship(k));
     }
     let owner = c_api::trade_owner(ship);
-    i32::from(!owner.is_null() && c_api::trade_owner(ship) == c_api::trade_owner(seat_ship))
+    i32::from(!owner.is_null() && owner == company(k))
 }
 
 /// A zero control position cannot identify a pilot, even when both reads returned zero.
@@ -141,8 +154,7 @@ pub fn at_controls(j: u32, ship: Address) -> bool {
 /// Why slot k may not sit down at that ship's controls: None it may, else the term the click's row names
 /// (pfslot_sit_term).
 pub fn sit_term(k: u32, ship: Address) -> Option<&'static CStr> {
-    let seat_ship = c_api::slot_ship(k);
-    let id = if ship.is_null() || seat_ship.is_null() { None } else { runtime_id(ship) };
+    let id = if ship.is_null() { None } else { runtime_id(ship) };
     if id.unwrap_or(0) == 0 {
         return Some(c"no_ship");
     }
@@ -153,7 +165,7 @@ pub fn sit_term(k: u32, ship: Address) -> Option<&'static CStr> {
     if entry != Some(c_api::take_function()) {
         return Some(c"take");
     }
-    if same_owner(ship, seat_ship) == 0 {
+    if same_company(k, ship) == 0 {
         return Some(c"owner");
     }
     if at_controls(1, ship) {
@@ -188,7 +200,7 @@ pub fn may_post(k: u32, ship: Address) -> i32 {
     if !alive(ship) {
         return 0;
     }
-    same_owner(ship, seat_ship)
+    same_company(k, ship)
 }
 
 #[cfg(test)]

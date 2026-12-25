@@ -29,10 +29,10 @@ use super::types::{
     ACTION_STOP, BYTES_MAX, DOMAIN, EVENT, EVENTS_MAX, Event, FLAG_ACTIVE, FLAG_AIM, FLAG_CURSOR, FLAG_FIRE,
     FLAG_FIRE2, FLAG_HITCH, FLAG_PICK, FLAG_VIEW, FLAGS_KNOWN, HEAD, HELD, HITCH_MS, KIND_ACTION, KIND_RANGE,
     KIND_SPACE, KIND_STATE, LOCAL, LOCAL_KEYS, Local, LocalKey, PICK, PICK_EVENTS_MAX, PickState, REFUSE,
-    REPLAY, REPLAY_RANGE_COUNT, REPLAY_STATE_COUNT, RING, Record, STEER_ASSIST, STEER_MANUAL, SlotFrame,
-    Staged, VERSION,
+    REPLAY, REPLAY_RANGE_COUNT, REPLAY_STATE_COUNT, RING, Record, SETA_REASONS, STEER_ASSIST, STEER_MANUAL,
+    SlotFrame, Staged, VERSION,
 };
-use super::verdict_decide::{listed, slot_record_ok, verdict, verdict_slot};
+use super::verdict_decide::{ACTION_SETA, listed, slot_record_ok, verdict, verdict_slot};
 
 /// pilot_inputs' PILOT_SLOTS: player slots 1..N.
 pub const PILOT_SLOTS: usize = 8;
@@ -70,6 +70,8 @@ pub const FAMILY_TRAVEL: c_uint = 1;
 pub const FAMILY_MISSILES: c_uint = 64;
 /// The UI replay's flight family (UIREP_FAMILY_FLIGHT).
 pub const FAMILY_FLIGHT: c_uint = 512;
+/// The UI replay's order queue family (UIREP_FAMILY_QUEUE).
+pub const FAMILY_QUEUE: c_uint = 128;
 
 /// pilot_early is armed: a record may end with its ledger.
 pub fn pilot_early() -> bool {
@@ -114,6 +116,16 @@ pub fn seta_armed() -> bool {
 /// The long-range scan for every slot is armed (scan_long).
 pub fn scan_long_armed() -> bool {
     scan_long_armed_c() != 0
+}
+
+/// The comm key starts the talk through the UI replay (ui_compslot, its conversation family).
+pub fn comm_on() -> bool {
+    comm_on_c() != 0
+}
+
+/// The wing keys send their order through the UI replay (ui_compslot, its events family).
+pub fn wing_on() -> bool {
+    wing_on_c() != 0
 }
 
 /// Slots 2..N aim with pilot_aim.
@@ -683,6 +695,8 @@ x4::c_api! {
         fn scan_on_c() -> c_int = "scm_scan_on != 0";
         fn seta_armed_c() -> c_int = "seta_armed != 0";
         fn scan_long_armed_c() -> c_int = "scl_armed != 0";
+        fn comm_on_c() -> c_int = "uics_comm_on()";
+        fn wing_on_c() -> c_int = "uics_wing_on()";
         fn aim_armed_c() -> c_int = "paim_armed != 0";
         fn native_live_c() -> c_int = "pnat_is_live()";
         fn stock_live_c() -> c_int = "pnat_is_live() && pnat_mode == PNAT_MODE_STOCK";
@@ -752,6 +766,8 @@ x4::c_api! {
         PSTK_PICK_EVENTS_MAX = PICK_EVENTS_MAX;
         PSTK_DOMAIN = DOMAIN;
         PSTK_ACTION_STOP = ACTION_STOP;
+        PSTK_ACTION_SETA = ACTION_SETA;
+        PSTK_SETA_REASONS = SETA_REASONS;
         PSTK_HITCH_MS = HITCH_MS;
         PSTK_LOCAL_KEYS = LOCAL_KEYS;
         PSTK_HELD = HELD;
@@ -776,6 +792,7 @@ x4::c_api! {
         UIREP_FAMILY_AUTOPILOT = FAMILY_AUTOPILOT;
         UIREP_FAMILY_TRAVEL = FAMILY_TRAVEL;
         UIREP_FAMILY_MISSILES = FAMILY_MISSILES;
+        UIREP_FAMILY_QUEUE = FAMILY_QUEUE;
         UIREP_FAMILY_FLIGHT = FAMILY_FLIGHT;
     }
     layouts {
@@ -796,6 +813,7 @@ x4::c_api! {
         "players/input/pilot_stock/c_kept_handlers.h";
         "players/input/pilot_stock/c_kept_aim_sample.h";
         "players/input/pilot_stock/c_kept_capture.h";
+        "players/input/pilot_stock/c_kept_item_keys.h";
         "players/input/pilot_stock/c_kept_dispatch.h";
         "players/input/pilot_stock/c_kept_dispatch_run.h";
         "players/input/pilot_stock/c_kept_space.h";

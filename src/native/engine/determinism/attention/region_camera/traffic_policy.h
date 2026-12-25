@@ -451,4 +451,48 @@ static rc_mt_emplace_result_t *rc_mt_wp_emplace1(void *tree, rc_mt_emplace_resul
 static rc_mt_emplace_result_t *rc_mt_wp_emplace2(void *tree, rc_mt_emplace_result_t *out, void *hint, const void *wp) {
     return rc_mt_wp_emplace(RC_MT_WP_EMPLACE_CALL + 2u, tree, out, hint, wp);
 }
+/* When a repair begins, the drones' behaviour (0x8985b0) keeps one box for each part to be mended, in the ship's frame,
+ * and the drones' lanes later end at a point sought inside it. The part's place on the ship came from the picture's
+ * copy, the one 0x3dde10 of the mass traffic without a rule of ours. Here it is the same answer as calls 75..90.
+ * rc_repair_apart: how often X4's was more than 1 cm from it. rc_repair_x4 and rc_repair_ours: sums over both answers,
+ * in any order of the calls; X4's may differ between two PCs, ours must not. */
+static volatile LONG64 rc_repair_boxes, rc_repair_apart, rc_repair_x4, rc_repair_ours;
+/* The part's portable key and the twelve floats of a place (no fourth column) as one word. */
+static uint64_t rc_place_hash(uint64_t key, const float place[16]) {
+    uint64_t h = key ^ 0xcbf29ce484222325ull;
+    for (unsigned i = 0; i < 16; i++) {
+        if ((i & 3u) != 3u) {
+            uint32_t bits;
+            memcpy(&bits, &place[i], 4);
+            h = (h ^ bits) * 0x100000001b3ull;
+        }
+    }
+    return h;
+}
+static void *rc_repair_box(void *part, float *out, void *ship, unsigned char flag) {
+    if (!rc_policy || rc_world_gone() || !part || !out || !ship || part == ship) {
+        return rc_traffic_rel(RC_REPAIR_BOX_CALL, part, out, ship, flag);
+    }
+    __declspec(align(16)) float x4[16];
+    memcpy(x4, out, sizeof(x4));
+    (rc_traffic_rel_native ? rc_traffic_rel_native
+                           : (rc_traffic_rel_fn)(void *)(X4P(rc_calls[RC_REPAIR_BOX_CALL].target)))(
+            part, x4, ship, flag);
+    void *const answer = rc_traffic_rel(RC_REPAIR_BOX_CALL, part, out, ship, flag);
+    const uint64_t runtime = *(volatile uint64_t *)((unsigned char *)part + 8);
+    unsigned klass;
+    const uint64_t key = runtime ? world_identity_key(runtime, &klass) : 0;
+    const float dx = x4[0] - out[0], dy = x4[1] - out[1], dz = x4[2] - out[2];
+    InterlockedIncrement64(&rc_repair_boxes);
+    if (!(dx * dx + dy * dy + dz * dz <= 1.0e-4f)) {
+        InterlockedIncrement64(&rc_repair_apart);
+    }
+    InterlockedExchangeAdd64(&rc_repair_x4, (LONG64)rc_place_hash(key, x4));
+    InterlockedExchangeAdd64(&rc_repair_ours, (LONG64)rc_place_hash(key, out));
+    if (rc_pick_rows_ticks) {
+        rc_pick_note_pos(0x123u, part, RC_OBJ_R12, 0, x4);
+        rc_pick_note_pos(0x124u, part, RC_OBJ_R12, 0, out);
+    }
+    return answer;
+}
 #endif

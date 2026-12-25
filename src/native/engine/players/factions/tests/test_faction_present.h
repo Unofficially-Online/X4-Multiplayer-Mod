@@ -383,6 +383,22 @@ static void test_faction_present(void) {
     tfp_slot_faction[2] = tfp_faction(0);
     assert(!fpres_needs_scope(2)); /* coop: slot 2 shares player 1's faction */
     tfp_slot_faction[2] = tfp_faction(1);
+    /* A player's company by its id, for a joiner whose slot's ship was sold before it came (gate.ui_trade_company): the
+     * slot keeps it without a ship; no other faction, no company this game does not hold, no slot out of range. */
+    {
+        const int count_was = (int)pilot_slot_count;
+        const uint64_t runtime_was = pilot_slots[1].runtime;
+        pilot_slot_count = 3;
+        pilot_slots[1].runtime = 0;
+        assert(fpres_company("player") == tfp_faction(0) && fpres_company("x4lan_player2") == tfp_faction(1));
+        assert(!fpres_company("argon") && !fpres_company("x4lan_player7") && !fpres_company(""));
+        assert(!uitrade_company_keep(2, "argon") && !uitrade_company_keep(0, "player") &&
+               !uitrade_company_keep(4, "player") && !uitrade_slot_faction(2));
+        assert(uitrade_company_keep(2, "x4lan_player2") == 1 && uitrade_slot_faction(2) == tfp_faction(1));
+        assert(!uitrade_company_keep(2, "x4lan_player7") && uitrade_slot_faction(2) == tfp_faction(1));
+        pilot_slots[1].runtime = runtime_was;
+        pilot_slot_count = count_was;
+    }
     assert(!fpres_enter(1) && !fpres_open && !fpres_refused && !memcmp(before, tfp_arena, sizeof(before)));
     /* Slot 2 with its own faction: "player" finds it, it is g_PlayerFaction, the simulation's one is kept for the
      * modules that ask (the faction family, the player settings, the research owner). */

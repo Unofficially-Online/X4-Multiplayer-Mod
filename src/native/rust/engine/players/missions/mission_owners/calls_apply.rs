@@ -75,6 +75,31 @@ pub fn call_leave(k: u32) -> bool {
     true
 }
 
+/// `body` with X4's words about its player set to player `k`'s: inside slot k's scope, or for player 1 outside every
+/// scope and with this client's presentation paused. None: refused, or the scope did not close.
+pub(crate) fn as_player<R>(k: u32, body: impl FnOnce() -> R) -> Option<R> {
+    if k != 1 {
+        if !call_enter(k) {
+            return None;
+        }
+        let result = body();
+        return call_leave(k).then_some(result);
+    }
+    if c_api::scope_slot() != 0 {
+        return None;
+    }
+    let open = c_api::presentation_open() != 0;
+    if open && (c_api::slot_frame_thread() == 0 || c_api::presentation_pause() == 0) {
+        return None;
+    }
+    let result = body();
+    if open {
+        count(&STATE.counts.pres_paused);
+        resume();
+    }
+    Some(result)
+}
+
 /// The presentation duty must survive a successful entry and unwind immediately on refusal.
 #[cfg(test)]
 mod tests {

@@ -9,7 +9,8 @@ static int uics_slot_performs(uint32_t klass) {
 }
 static const uics_verdict_row uics_verdicts[] = {
         {UICS_CLASS_AIRLOCK, UICS_SLOT_ONE | UICS_SLOT_OTHERS, "CycleAirlockAction"},
-        {UICS_CLASS_CONTROL, UICS_SLOT_ONE, "ControlPositionAction"},
+        {UICS_CLASS_CONTROL, UICS_SLOT_ONE | UICS_SLOT_OTHERS,
+         "ControlPositionAction"}, /* a slot 2..N: a seat in another ship than its own (c_kept_seat.h) */
         {UICS_CLASS_TRANSPORT, UICS_SLOT_ONE | UICS_SLOT_OTHERS,
          "TransportPlayerToTargetAction"}, /* a slot 2..N: a place only (uics_run) */
         {UICS_CLASS_HACK, UICS_SLOT_ONE | UICS_SLOT_OTHERS,

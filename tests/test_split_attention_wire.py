@@ -6,7 +6,7 @@ Covers:
    - `X4GT` (2-phase jump-gate shard transfer, 104 B fixed + N * 16 B children + 4 B IEEE CRC32)
    - `X4GA` (2-phase jump-gate handoff ACK, 36 B fixed with IEEE CRC32)
    - `X4EC` (Cross-shard economy digest, 20 B header + N * 12 B wares + 4 B IEEE CRC32)
-2. Default-OFF safety (`X4LS_SPLIT_ATTENTION` unset -> 0 behavior change, summary unchanged, packets ignored).
+2. Unset = the gate's own default (relay and gate must agree); off -> 0 behavior change, summary unchanged, packets ignored.
 3. Validation & spoofing guards (bad magic/version/length/CRC32, unauth peer, forged SERVER_SLOT, slot spoofing).
 4. Live UDP relay Ring-Highway Loop stress test (10-sector ring across 2 shards):
    - Opposite-direction high-speed pass-bys verifying anti-flap dwell hysteresis prevents bubble thrashing.
@@ -190,16 +190,24 @@ class TestSplitAttentionWire(unittest.TestCase):
 
     TOKEN = "fedcba9876543210fedcba9876543210"
 
-    def test_switch_defaults_off_and_preserves_legacy_behavior(self) -> None:
+    def test_unset_hands_no_frames_on_and_sector_loading_stays_on(self) -> None:
+        # The gate has Dynamic Sector Loading on by default and sends no ship frames in that mode: the relay has nothing
+        # to hand on, and what an older release sends must not reach the others' worlds.
+        rust = Path(__file__).resolve().parents[1] / "src/native/rust"
+        gate = (rust / "perf_engine/src/split_attention/mod.rs").read_text(encoding="utf-8")
+        self.assertIn("if len == 0 { MODE_ACTIVE }", gate)
+        remerge = (rust / "engine/perf/bubble_remerge/mod.rs").read_text(encoding="utf-8")
+        self.assertRegex(remerge, r"const fn ship_frames\(mode: u32\) -> bool \{\s*mode == MODE_OBSERVE\s*\}")
         self.assertFalse(relay.split_attention_enabled({}))
         self.assertFalse(relay.split_attention_enabled({relay.SPLIT_ATTENTION_SWITCH: ""}))
+        self.assertFalse(relay.split_attention_enabled({"X4MP_SPLIT_ATTENTION": "0"}))
+        self.assertTrue(relay.split_attention_enabled({"X4MP_SPLIT_ATTENTION": "2"}))
         self.assertFalse(relay.split_attention_enabled({relay.SPLIT_ATTENTION_SWITCH: "0"}))
         self.assertFalse(relay.split_attention_enabled({relay.SPLIT_ATTENTION_SWITCH: "false"}))
         for truthy in ("1", "true", "TRUE", "yes", "on"):
             self.assertTrue(relay.split_attention_enabled({relay.SPLIT_ATTENTION_SWITCH: truthy}))
 
-        with mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(relay.SPLIT_ATTENTION_SWITCH, None)
+        with mock.patch.dict(os.environ, {relay.SPLIT_ATTENTION_SWITCH: "0"}, clear=False):
             barrier = relay.Barrier(self.TOKEN, ticks=20, hold_tick=0, hold_seconds=0, lookahead=2, observe=True)
             self.assertIsNone(barrier.split_attention)
             a1, a2 = ("127.0.0.1", 43001), ("127.0.0.1", 43002)

@@ -42,22 +42,75 @@ pub fn frame(tick: u64) -> u32 {
     STATE.owner.get()
 }
 
+/// The conversation is `slot`'s and nothing started yet: C asks the manager last.
+fn own_again(slot: u32) -> bool {
+    STATE.owner.get() == slot && STATE.owner_left_idle.get() == 0 && manager_idle()
+}
+
+/// Nobody has the conversation, a script neither.
+fn unowned() -> bool {
+    STATE.owner.get() == 0 && manager_idle()
+}
+
+/// The answer to a question for the conversation, on this PC. With dynamic sector loading a talk with a person whom
+/// only one PC has runs there alone, so a click asks every PC first (players/missions/ui_missions asks_run). Stricter
+/// than `take_for`: between a take and X4's start a PC that took nothing would say yes and this one, by `own_again`, too.
+pub fn free() -> bool {
+    STATE.armed.get() != 0 && unowned()
+}
+
+/// The slot whose click for the conversation was applied after `step`, whatever became of it; 0 nobody's.
+pub fn clicked_since(step: u64) -> u32 {
+    if STATE.armed.get() != 0 && STATE.click_tick.get() > step { STATE.click.get() } else { 0 }
+}
+
+/// The apply of `slot`'s click for the conversation: with a person this PC does not have (gone) nothing more. True when
+/// the answers said that not every PC has the person.
+pub fn click(slot: u32, tick: u64) -> bool {
+    STATE.click.set(slot);
+    STATE.click_tick.set(tick);
+    let alone = STATE.next_alone.get() == slot;
+    STATE.next_alone.set(0);
+    alone
+}
+
+/// The answers to `slot`'s question said that not every PC has the person of the talk that begins next; 0: a new
+/// question.
+pub fn next_alone(slot: u32) {
+    STATE.next_alone.set(slot);
+}
+
+/// The conversation is `slot`'s, with a person whom not every PC has: it changes nothing all of them share.
+pub fn alone(slot: u32) -> bool {
+    STATE.armed.get() != 0 && STATE.owner.get() == slot && STATE.alone.get() != 0
+}
+
+/// Arming: a new session has seen no click and no talk.
+pub fn clicks_reset() {
+    STATE.click.set(0);
+    STATE.next_alone.set(0);
+    STATE.click_tick.set(0);
+    STATE.alone.set(0);
+}
+
 /// The apply of slot's replayed start (hold GRACE) or answer (ANSWER_GRACE): true the conversation is slot's,
 /// false busy; the same on every client (cvo_take_for).
 pub fn take_for(slot: u32, tick: u64, grace: u32) -> bool {
     if STATE.armed.get() == 0 || slot < 1 || slot > c_api::player_slots() {
         return false;
     }
-    // Its own again, nothing started yet: C asks the manager last.
-    if STATE.owner.get() == slot && STATE.owner_left_idle.get() == 0 && manager_idle() {
+    let alone = click(slot, tick);
+    let again = own_again(slot);
+    if !again && !unowned() {
+        bump(&STATE.busy);
+        return false;
+    }
+    STATE.alone.set(i32::from(alone));
+    if again {
         STATE.owner_tick.set(tick);
         STATE.owner_grace.set(grace);
         bump(&STATE.again);
         return true;
-    }
-    if STATE.owner.get() != 0 || !manager_idle() {
-        bump(&STATE.busy);
-        return false;
     }
     STATE.owner.set(slot);
     STATE.owner_tick.set(tick);
@@ -76,7 +129,13 @@ fn current_state() -> Option<i32> {
 }
 
 /// Pure decision for whether `slot` owns the active conversation at `state` (choices=5, speech=3..=5).
-fn owns_conversation_state(armed: bool, owner: u32, slot: u32, state: Option<i32>, choices_only: bool) -> bool {
+fn owns_conversation_state(
+    armed: bool,
+    owner: u32,
+    slot: u32,
+    state: Option<i32>,
+    choices_only: bool,
+) -> bool {
     if !armed || slot == 0 {
         return false;
     }
@@ -120,10 +179,15 @@ fn blocks_stand_decision(armed: bool, owner: u32, slot: u32, readable: bool, sta
     true
 }
 
-/// Whether an active or suspended conversation blocks `slot` from standing up or teleporting to its ship
-/// (cvo_blocks_stand). Idle or unreadable manager never blocks; when armed and another slot owns the
-/// conversation (including state 6 suspended menus), `slot` is not blocked.
+/// Whether a conversation blocks `slot` from standing up or teleporting to its ship when its key is carried
+/// out, on every PC (cvo_blocks_stand). Idle or unreadable manager never blocks; when armed and another slot
+/// owns the conversation (including state 6 suspended menus), `slot` is not blocked. With sector loading on no
+/// PC asks its own conversation here: the presser's PC did when it recorded the key
+/// (conversation_owner/c_kept_stand.h).
 pub fn blocks_stand(slot: u32) -> bool {
+    if c_api::talk_local() != 0 {
+        return false;
+    }
     let mut state: c_int = IDLE;
     let mut current: c_int = 0;
     let readable = match STATE.state_reader.get() {

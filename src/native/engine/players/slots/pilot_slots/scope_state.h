@@ -12,6 +12,7 @@ static const char *pslot_leave_last;
 static uint64_t pslot_leave_parent_id, pslot_leave_at_id;
 static unsigned pslot_leave_slot;
 static volatile LONG64 pslot_leave_fails;
+static volatile LONG64 pslot_leave_seatless; /* leaves of a P_k without a seat: none of the seat's checks */
 #define PSLOT_LEAVE_NAMES 24u
 static struct {
     const char *why, *check;

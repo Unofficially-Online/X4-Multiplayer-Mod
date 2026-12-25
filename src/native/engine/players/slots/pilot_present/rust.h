@@ -221,4 +221,8 @@ void x4pres_pres_before_sound(void);
 static inline void pres_before_sound(void) {
     x4pres_pres_before_sound();
 }
+int x4pres_pres_sound_keep(void *manager);
+static inline int pres_sound_keep(void *manager) {
+    return x4pres_pres_sound_keep(manager);
+}
 #endif /* X4_RUST_SHELL_PILOT_PRESENT_H */

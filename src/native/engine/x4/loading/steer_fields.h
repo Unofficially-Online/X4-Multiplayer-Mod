@@ -58,7 +58,7 @@ static uint64_t lstr_fields(const unsigned char *behaviour, uint32_t *vtable, in
         unsigned char bytes[0x100];
         const join_steer_class *k = &join_steer_classes[c];
         const unsigned n = join_steer_bytes(k->r, k->n);
-        if (n <= sizeof(bytes) && join_steer_read(behaviour, k->r, k->n, bytes)) {
+        if (n <= sizeof(bytes) && join_steer_state(behaviour, k, bytes)) {
             for (unsigned i = 0; i < n; i++) {
                 h = lockstep_mix(h ^ bytes[i] ^ ((uint64_t)i << 8));
             }
@@ -120,6 +120,7 @@ static const lstr_clock_class lstr_clock_classes[] = {
          1,
          0,
          {0x18, 0}}, /* EvasiveSpiralSteeringBehaviour (its base constructor 0xed8550: 0xed8596) */
+        {0x2c4d108u, 1, 0, {0x18, 0}}, /* EvasiveRollSteeringBehaviour (that base constructor itself) */
         {0x2c4dab0u, 1, 0, {0x20, 0}}}; /* GainDistanceBehaviour (0xed22e0: 0xed23ef) */
 #define LSTR_CLOCK_CLASSES ((unsigned)(sizeof(lstr_clock_classes) / sizeof(*lstr_clock_classes)))
 static const lstr_clock_class *lstr_clock_class_of(uint32_t vtable) {

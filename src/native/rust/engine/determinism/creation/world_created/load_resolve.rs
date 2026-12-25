@@ -3,14 +3,15 @@
 use x4::Ordering;
 
 use super::c_api::{self, Finder};
-use super::frame_resolve::{classify, resolve};
+use super::frame_resolve::{classify, resolve, type_of};
 use super::live_find::find_runtime;
 use super::reads_guard::read_bytes;
 use super::state::STATE;
 use super::types::{KIND_COMPONENT, LOAD_MAX, LOAD_NOTES, LOAD_THREADS, THREAD_MOVEWORKER};
 
 /// A load note that would become a created ID: present, a Component not excluded, neither imported nor named (C's
-/// created_load_candidate).
+/// created_load_candidate), nor an object the session has without an ID (counted): on a joining PC a region cell's zone
+/// of the join save, made on X4's region thread. A key here would stand in this PC's step check alone.
 fn load_candidate(finder: &Finder, runtime: u64) -> bool {
     // Reject imported/already-named IDs before calling UniverseIDMap::Find and guarded object reads:
     // world_identity is already sealed before created_load_resolve runs, so lookup is lock-free.
@@ -27,7 +28,20 @@ fn load_candidate(finder: &Finder, runtime: u64) -> bool {
     }
     let vtable = usize::from_le_bytes(head[0..8].try_into().expect("vtable"));
     let id = u64::from_le_bytes(head[8..16].try_into().expect("runtime"));
-    id == runtime && classify(vtable) == KIND_COMPONENT
+    if id != runtime || classify(vtable) != KIND_COMPONENT {
+        return false;
+    }
+    if c_api::session_unkeyed(runtime) != 0 {
+        let class = type_of(vtable);
+        let mut by = STATE.load_unkeyed_by.get();
+        if let Some(entry) = by.iter_mut().find(|entry| entry.1 == 0 || entry.0 == class) {
+            *entry = (class, entry.1 + 1);
+        }
+        STATE.load_unkeyed_by.set(by);
+        STATE.load_unkeyed.set(STATE.load_unkeyed.get() + 1);
+        return false;
+    }
+    true
 }
 
 /// The seal: the load-created objects of the dominant thread get IDs (tick 0). True also when the set is skipped;
@@ -56,6 +70,8 @@ pub fn load_resolve_with(finder: Option<&Finder>) -> bool {
     let mut threads = 0usize;
     STATE.load_threads.set(0);
     STATE.load_candidates.set(0);
+    STATE.load_unkeyed.set(0);
+    STATE.load_unkeyed_by.set([(0, 0); 4]);
     for note in &notes[..count] {
         note.reserved.set(0);
         if !load_candidate(finder, note.runtime.get()) {

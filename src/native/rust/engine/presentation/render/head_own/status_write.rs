@@ -88,7 +88,7 @@ pub fn heads_now() -> (HeadsText, bool) {
 }
 
 /// "installed=.. on=.. mode=on|observe|off asked=.. made=.. skipped=.. dropped=.. kept=.. plain=.. swept=..
-/// head=.. foreign=.. own=.. why=.." (hown_status; its caller answers status_end).
+/// dice=.. head=.. foreign=.. own=.. why=.." (hown_status; its caller answers status_end).
 pub fn status(row: &mut Row, heads: &HeadsText) {
     let mode = STATE.mode.get();
     row.int("installed", STATE.installed.raw());
@@ -110,6 +110,7 @@ pub fn status(row: &mut Row, heads: &HeadsText) {
     row.i64("kept", STATE.kept.load(Ordering::Relaxed));
     row.i64("plain", STATE.plain.load(Ordering::Relaxed));
     row.i64("swept", STATE.swept.load(Ordering::Relaxed));
+    row.i64("dice", STATE.dice.load(Ordering::Relaxed));
     row.text("head", heads.as_str());
     row.i64("foreign", STATE.foreign.load(Ordering::Relaxed));
     row.uint("own", own());

@@ -55,6 +55,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pt_calls), volatile int64
 _Static_assert(_Generic(&(pt_calls), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pt_calls: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pt_move), void (void *object)), "c_api.rs function pt_move: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pt_run), void (void (*original)(void *), void *object, const uint8_t *tls)), "c_api.rs function pt_run: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pt_parked_moves), void (void)), "c_api.rs function pt_parked_moves: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pt_arm), int (void)), "c_api.rs function pt_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pt_check), int (void)), "c_api.rs function pt_check: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pt_owned), int (void)), "c_api.rs function pt_owned: not the C prototype");

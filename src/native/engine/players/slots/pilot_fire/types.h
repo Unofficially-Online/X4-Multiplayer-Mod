@@ -28,6 +28,18 @@
 #define PFIRE_LAUNCHER_VTABLE 0x2b02988u  /* U::MissileLauncher */
 #define PFIRE_SHOOT_AT 0x81ac60u
 #define PFIRE_SOFT_TARGET 0x6dd0u
+/* Both triggers (pfire_both_on). What a gun's groups say: it is in the ship's active primary group, in its active
+ * secondary group, or in both; the same two bits are the triggers of a step. */
+#define PFIRE_PRIMARY 1u
+#define PFIRE_SECONDARY 2u
+/* the slot is in the long-range scan mode: its secondary trigger charges the scan */
+#define PFIRE_SCANNING 4u
+/* A launcher's flag while it shoots: at the target (the controller <shoot_at> installs, stopped when the target
+ * changes), or straight ahead (Mindless, the trigger set). */
+#define PFIRE_AT_TARGET 1u
+#define PFIRE_AHEAD 2u
+#define PFIRE_AMMO 0x2e0u /* the launcher's missile macro */
+#define PFIRE_UNGUIDED_SLOT 0x1f18u /* U::MissileLauncher slot 995: 1 for a missile that is not guided */
 #define PFIRE_STOP_REASON 112u
 #define PFIRE_DOMAIN 0x5046495245315631ULL /* "PFIRE1V1" */
 enum {
@@ -72,6 +84,7 @@ typedef struct {
     unsigned char *object, *controller;
     uint64_t runtime;
     unsigned char flag, foreign;
+    unsigned char groups; /* made anew at every step (pfire_follow), never sent to a joiner */
 } pfire_gun;
 typedef struct {
     unsigned count, leased, empty;
@@ -84,6 +97,12 @@ typedef struct {
     uint64_t target;
     pfire_gun launchers[PFIRE_GUNS];
 } pfire_missile_slot;
+/* What one player's secondary trigger did, counted per player (status 2nd<k>=). Steps: held; none (nothing in the
+ * group). Gun steps: guns (held by it), fired (such a gun in a shot). Launchers, by either trigger: started, launching
+ * (in a shot), no_target (a guided missile without a target: not started). */
+typedef struct {
+    uint64_t held, none, guns, fired, started, launching, no_target;
+} pfire_second_counts;
 typedef void (*pfire_shoot_at_fn)(void *, void *, void *, unsigned char, float, unsigned char);
 /* Why a slot's ship had no gun to lease (pfire_why, the status's e<k>=). */
 typedef struct {

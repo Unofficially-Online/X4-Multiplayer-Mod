@@ -79,6 +79,7 @@
 #include "players/input/pilot_stock/c_kept_aim_sample.h"
 #include "players/input/pilot_stock/c_kept_capture.h"
 #include "players/input/pilot_stock/settings.h"
+#include "players/input/pilot_stock/c_kept_item_keys.h"
 #include "players/input/pilot_stock/c_kept_dispatch.h"
 #include "players/input/pilot_stock/focus_keys.h"
 #include "players/input/pilot_stock/c_kept_dispatch_run.h"

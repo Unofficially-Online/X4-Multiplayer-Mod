@@ -39,13 +39,13 @@ static struct {
     const char *upnames[4];
     thb_value upvalues[4];
     unsigned ups;
-    int load_fails, chunk_fails, call_fails, cpcall_fails, refs;
+    int load_fails, chunk_fails, call_fails, call_faults, cpcall_fails, refs;
     double results[12];
     void *element, *presentation;
     unsigned loads, chunk_runs, calls, cpcalls;
-    thb_table registry, tables[8];
+    thb_table registry, tables[16];
     unsigned ntables;
-    thb_udata udata[8];
+    thb_udata udata[16];
     unsigned nudata;
     lua_State *states[2];
     unsigned gettops; /* the stand-in states a call may name; gettop calls */
@@ -167,6 +167,9 @@ static int thb_pcall(lua_State *L, int args, int results, int handler) {
     }
     assert(tag == 2 && results == HBOX_RESULTS);
     ++thb.calls;
+    if (thb.call_faults) {
+        RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, NULL);
+    }
     if (thb.call_fails) {
         thb_value e = {THB_STR, NULL, 0, "x4lan_hud_boxes:9: bad argument", 0, NULL};
         thb_push(e);
@@ -216,7 +219,7 @@ static double thb_tonumber(lua_State *L, int index) {
 }
 static void *thb_newuserdata(lua_State *L, size_t size) {
     (void)L;
-    assert(size == sizeof(uint64_t) && thb.nudata < 8);
+    assert(size == sizeof(uint64_t) && thb.nudata < 16);
     thb_udata *u = &thb.udata[thb.nudata++];
     u->data = 0;
     u->meta = NULL;
@@ -228,7 +231,7 @@ static void thb_createtable(lua_State *L, int narr, int nrec) {
     (void)L;
     (void)narr;
     (void)nrec;
-    assert(thb.ntables < 8);
+    assert(thb.ntables < 16);
     thb_table *t = &thb.tables[thb.ntables++];
     memset(t, 0, sizeof(*t));
     thb_value v = {THB_TABLE, t, 0, NULL, 0, NULL};
@@ -577,6 +580,15 @@ static void test_hud_boxes(void) {
     hbox_frame();
     assert(thb_update_faults == 1 && hbox_off && !strcmp(hbox_why, "commit"));
     thb_update_fault = 0;
+    /* An access violation inside X4LAN_BOXES is caught, stack restored, and hud_boxes stops cleanly. */
+    hbox_restore();
+    assert(hbox_arm(chunk, strlen(chunk), &why));
+    hbox_note(L2);
+    assert(hbox_L == L2 && !hbox_off);
+    thb.call_faults = 1;
+    hbox_frame();
+    assert(hbox_off && !strcmp(hbox_why, "call_fault") && thb.top == 0);
+    thb.call_faults = 0;
     /* X4's code not as pinned: off, without a call. */
     hbox_restore();
     assert(hbox_arm(chunk, strlen(chunk), &why));

@@ -28,12 +28,25 @@ GATE = '''
   X4LAN_SHA256.digest=function(data) digests[#digests+1]=data;return string.rep('b',64) end
 '''
 
+# after GATE: the lane's call on top of it
+GATE_BESIDE = """
+  beside_gate=function(gate)
+    local plain=gate.motion_digest
+    handed={}
+    gate.motion_digest=function(tick,beside)
+      if beside==1 then handed[#handed+1]=tick;return 1 end
+      return plain(tick)
+    end
+    gate.path_parallel_status=function(what) if what=='background' then return 'bg=on pchk_mode=2 pchk_parts=PARTS' end end
+  end
+"""
+
 
 class MotionPartTests(unittest.TestCase):
     setUp = probe_tests.SnapshotProbeTests.setUp
 
     def run_ticks(self, last, config):
-        self.lua.execute(config + GATE + 'state.boot_phase=3;state.issued=1;is_menu=false')
+        self.lua.execute(config + GATE + 'if beside_gate then beside_gate(gate) end;state.boot_phase=3;state.issued=1;is_menu=false')
         self.lua.execute(SOURCE)
         self.lua.execute(f'for tick=1,{last} do state.issued=tick;update() end')
         return [line for call in self.lua.globals().logs.values() for line in call.split('\n')]
@@ -49,6 +62,39 @@ class MotionPartTests(unittest.TestCase):
         self.assertTrue(all(re.search(r' sample=[0-9a-f]{16} motion=[0-9a-f]{16} hash=', p) for p in parts), parts)
         self.assertTrue(any('MOTION_DIGEST tick=600 armed=1 us=9' in line for line in lines))
         self.assertFalse(any('MOTION_DIGEST tick=599' in line for line in lines))
+
+    def test_the_part_beside_the_frame_thread_is_the_same_part(self):
+        """X4MP_PIPE_CHECKS part 32 (ticklog.beside): handed over among the step's rows, taken at its own place."""
+        for parts, handed in (('32', list(range(61, 101))), ('64', [])):
+            self.setUp()
+            self.run_ticks(100, 'X4LAN_CONFIG.native_gate_motion_digest=true\n' + GATE_BESIDE.replace('PARTS', parts))
+            digests = [d for d in self.lua.globals().digests.values() if d.startswith('CLOCK_ONLY_1|')]
+            self.assertEqual(len(digests), 100)
+            for tick, d in enumerate(digests, 1):
+                self.assertTrue(d.endswith('|MOTION_1:%016x:3:%d' % (tick * 7, 5 if tick % 64 == 0 else 0)), (tick, d))
+            self.assertEqual(list(self.lua.globals().handed.values()), handed)
+
+    def test_the_part_is_handed_over_behind_the_level_pass(self):
+        """The latch of the view points moves levels, and X4 then drops the animations of docks, which the part reads (their
+        arms): a part read beside it was one PC's own (24 Dec, step 358 of a two-player game: a desync that was none)."""
+        views = """
+          X4LAN_CONFIG.native_gate_motion_digest=true;X4LAN_CONFIG.native_gate_view_points='players'
+          X4LAN_CONFIG.native_gate_region_pass='sync';X4LAN_CONFIG.native_gate_region_camera='view'
+          order={}
+        """
+        latch = GATE_BESIDE.replace('PARTS', '32').replace('handed={}', """handed={}
+    gate.view_points=function() return 1 end;gate.view_points_status=function() return 'armed=1' end
+    gate.view_points_frame=function(tick) order[tick]=(order[tick] or '')..'latch ';return 1 end
+    gate.region_pass=function() return 1 end;gate.region_pass_status=function() return 'armed=1' end
+    gate.region_camera=function() return 1 end;gate.region_camera_status=function() return 'armed=1' end
+    gate.region_camera_frame=function(tick) order[tick]=(order[tick] or '')..'camera ';return 1 end
+""").replace('if beside==1 then handed', "order[tick]=(order[tick] or '')..(beside==1 and 'hand ' or 'take ');if beside==1 then handed")
+        lines = self.run_ticks(70, views + latch)
+        self.assertTrue(any('VIEW_POINTS_ARMED' in line for line in lines), lines[-5:])
+        order = dict(self.lua.globals().order.items())
+        self.assertEqual({t: order[t].split() for t in (60, 61, 70)},
+                         {60: ['latch', 'camera', 'take'], 61: ['latch', 'camera', 'hand', 'take'],
+                          70: ['latch', 'camera', 'hand', 'take']})
 
     def test_off_leaves_the_digest_as_it_was(self):
         self.run_ticks(3, 'X4LAN_CONFIG.native_gate_motion_digest=false\n')

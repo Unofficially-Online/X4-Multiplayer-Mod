@@ -7,14 +7,16 @@ use x4::lockstep::mix;
 
 use super::c_api::{
     KEY_SAVED, created_add, created_failed_bump, created_generation_bump, created_ready, imported_bump,
-    jobe_hold, map_klass, map_portable, mapped_created_bump, mapped_saved_bump, rx_admitted, rx_loaded,
-    rx_njobe, rx_version, set_full_bump, unmapped_at, unmapped_bump, unmapped_claim,
+    jobe_hold, map_klass, map_portable, mapped_created_bump, mapped_saved_bump, named_at, named_claim,
+    named_found_bump, named_saved_at, named_saved_set, rx_admitted, rx_game_bits, rx_loaded, rx_njobe,
+    rx_version, set_full_bump, unmapped_at, unmapped_bump, unmapped_claim,
 };
+use super::dues_find;
 use super::ids_map;
 use super::state::STATE;
 
-/// The insert-only set's slots (C's JOIN_UNMAPPED_SET, a power of two).
-pub const UNMAPPED_SET: u32 = 4096;
+/// The insert-only set's slots (C's JOIN_UNMAPPED_SET, a power of two). A busy save has 5,000 to 7,000 such objects.
+pub const UNMAPPED_SET: u32 = 65536;
 
 /// The package version whose JOBE records the hold reads (13).
 const JOBS_VERSION: u32 = 13;
@@ -69,6 +71,46 @@ pub fn unmapped_has(runtime: u64) -> bool {
     false
 }
 
+/// C's join_named_note: a source without a portable ID (a shot, an effect) that the package names by the session's
+/// runtime ID (`saved`, its ID in the join save) in an event due at T: both IDs kept for the repost's question.
+pub fn named_note(runtime: u64, saved: u64) {
+    if runtime == 0 || !dues_find::runtime_named(saved, f64::from_bits(rx_game_bits())) {
+        return;
+    }
+    let mut s = unmapped_slot(runtime);
+    for _ in 0..UNMAPPED_SET / 2 {
+        let prior = named_claim(s, runtime);
+        if prior == 0 || prior as u64 == runtime {
+            named_saved_set(s, saved);
+            if prior == 0 {
+                named_found_bump();
+            }
+            return;
+        }
+        s = (s + 1) & (UNMAPPED_SET - 1);
+    }
+    set_full_bump();
+}
+
+/// C's join_named_saved: the session's runtime ID of a noted source, 0 for any other.
+pub fn named_saved(runtime: u64) -> u64 {
+    if runtime == 0 {
+        return 0;
+    }
+    let mut s = unmapped_slot(runtime);
+    for _ in 0..UNMAPPED_SET / 2 {
+        let held = named_at(s);
+        if held == 0 {
+            return 0;
+        }
+        if held == runtime {
+            return named_saved_at(s);
+        }
+        s = (s + 1) & (UNMAPPED_SET - 1);
+    }
+    0
+}
+
 /// Whether the job hold applies (C's join_boot_job_hold with a version-13 package that has JOBE records).
 fn jobs_held() -> bool {
     STATE.boot_job_hold.get() != 0 && rx_version() >= JOBS_VERSION && rx_njobe() != 0
@@ -96,6 +138,7 @@ pub fn import(saved: u64, runtime: u64, portable: &mut u64) -> c_int {
     let Some(s) = ids_map::find(saved) else {
         unmapped_bump();
         unmapped_note(runtime);
+        named_note(runtime, saved);
         return 2;
     };
     if map_klass(s) == KEY_SAVED {

@@ -3,7 +3,8 @@
  * every client, so another player's turns, boost and travel drive moved this player's view and map.
  * Here X4 makes a head only for this client's own player and drops only the head of the controller that ends;
  * each gate tick a head made for another player is swept off. Only this client's player can reset the
- * external camera or write speed blur when the corresponding site passes its checks. Display only.
+ * external camera or write speed blur when the corresponding site passes its checks. Display only: what a head
+ * draws from the thread's dice is taken back (24 Dec).
  * Turn on: native_gate_head_own (on in every session; 'observe' only counts). Stop 263 when a hook is lost.
  * History: docs/native/history/head_own.md */
 
@@ -47,10 +48,11 @@ static int hown_installed, hown_mode;
 static const char *hown_why = "-";
 /* Counters of the status row: any thread X4 runs the hooks on, interlocked. */
 static volatile LONG64 hown_asked, hown_made, hown_skipped, hown_dropped, hown_kept, hown_plain, hown_foreign,
-        hown_swept;
+        hown_swept, hown_dice;
 /* X4's functions and globals, set at arming; tests set their own. */
 static hown_make_fn hown_make_original; /* the trampoline (tests: theirs) */
 static hown_unlink_fn hown_unlink; /* X4's 0x9828a0 (tests: theirs) */
+static uint64_t *(*hown_word_test)(void); /* tests: a word in place of the thread's */
 #include "presentation/render/head_own/c_shared.h"
 static uintptr_t hown_head_vtable; /* the CockpitHead class's vtable (status rows; tests: theirs) */
 static unsigned hown_own_test; /* tests: this client's own slot */
@@ -93,7 +95,14 @@ static __attribute__((noinline)) void hown_make(void *controller) {
         }
     }
     InterlockedIncrement64(&hown_made);
+    /* the head draws its sway's phases from the thread's dice, on this client alone: the simulation's word comes back */
+    uint64_t *word = hown_mode != HOWN_ON ? NULL : hown_word_test ? hown_word_test() : actor_all_tls_rng();
+    const uint64_t before = word ? *word : 0;
     hown_make_original(controller);
+    if (word && *word != before) {
+        *word = before;
+        InterlockedIncrement64(&hown_dice);
+    }
 }
 /* The camera's head links, walked with X4's own calls: the one made for `controller` (NULL: none), and the
  * first one. */
@@ -549,6 +558,7 @@ static int hown_status(char *out, size_t capacity) {
     status_i64(&row, "kept", hown_kept);
     status_i64(&row, "plain", hown_plain);
     status_i64(&row, "swept", hown_swept);
+    status_i64(&row, "dice", hown_dice);
     status_text(&row, "head", heads);
     status_i64(&row, "foreign", hown_foreign);
     status_uint(&row, "own", hown_own());

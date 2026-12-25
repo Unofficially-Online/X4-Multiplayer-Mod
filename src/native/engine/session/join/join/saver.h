@@ -127,18 +127,36 @@ static int join_orders_pending(char *why, size_t cap) {
     return 1;
 }
 
+/* The first player (1..) whose missile launchers shoot after this step, 0 none. */
+static unsigned join_launchers_shooting(void) {
+    for (unsigned i = 0; i < PILOT_SLOTS; i++) {
+        if (pfire_missiles[i].shooting) {
+            return i + 1;
+        }
+    }
+    return 0;
+}
+
 /* After step T (main thread, the MoveWorker joined): save, capture, start the package's writer; later
  * boundaries take the writer's result, hold the shapes and restore what the load publishes late. Never stops
  * the session. */
 
 static void join_pord_drain(uint64_t completed); /* PORD drain: session/join/join/path_orders.h */
 static int join_collide_pending(uint64_t completed, char *why, size_t cap); /* CBUSY: path_orders.h */
+#ifdef X4_RUST_BRIDGE
+extern void x4v3r_join_forget(void); /* perf/v3_register */
+#else /* a C build has no register: nothing to forget */
+static void x4v3r_join_forget(void) {
+}
+#endif
 static void join_boundary(uint64_t completed) {
     join_writer_poll();
     /* PORD drain: every session client applies the queued Path orders at the boundary after T, before the
      * save (below). */
     if (join_avdc_at && completed == join_avdc_at) {
         join_pord_drain(completed);
+        /* X4MP_V3_REGISTER: every ship awake after T, as on the joiner. T from SAVE_AT, under no switch. */
+        x4v3r_join_forget();
     }
     /* Every client of a later SAVE_AT participates, including an earlier joiner now playing. */
     join_avdc_boundary(completed);
@@ -148,6 +166,7 @@ static void join_boundary(uint64_t completed) {
         (completed == join_rx.t.gate.tick + 1u || completed == join_rx.t.gate.tick + 2u)) {
         join_avdc_joiner_t1(completed, completed == join_rx.t.gate.tick + 1u ? "t1" : "t2");
     }
+    join_crowd_back(completed, stats.game); /* crowd_hold.h: before a later join takes them out again */
     /* A session client: step T refreshes all shapes, step T+1 none. A joiner that plays is one too, for a
      * later join's T. */
     const int shape_session =
@@ -165,11 +184,24 @@ static void join_boundary(uint64_t completed) {
             }
         } else if (completed == join_shape_at) {
             join_shape_hold(completed, stats.game, 0);
+            join_contacts_forget(completed);
+            join_sensors_forget(completed);
+            join_hits_forget(completed);
+            join_crowd_out(completed);
+            join_pilots_rows(completed);
+            join_avoidance_forget(completed);
+            join_parts_order(completed);
         }
     }
     if (join_shape_joiner && join_rx.based && completed == join_rx.t.gate.tick + 1) {
+        join_contacts_show(completed);
+        join_moved_rows(completed);
+        join_pairs_rows(completed);
         join_shape_reset(completed);
     } else if (join_shape_at && completed == join_shape_at + 1) {
+        join_contacts_show(completed);
+        join_moved_rows(completed);
+        join_pairs_rows(completed);
         join_shape_reset(completed);
         join_shape_at = 0;
     }
@@ -201,6 +233,7 @@ static void join_boundary(uint64_t completed) {
         }
         return;
     }
+    join_questions_ask(completed); /* path_questions.h: before every test below */
     LARGE_INTEGER t0, t1, t2, f;
     QueryPerformanceFrequency(&f);
     QueryPerformanceCounter(&t0);
@@ -235,16 +268,17 @@ static void join_boundary(uint64_t completed) {
         join_fail_cap(JOIN_WHY_BUSY, "engine_save_pending");
         return;
     }
-    /* SETA (session/seta.h) is no part of a package: a joiner starts at rest, so the session must be at rest
-     * too. */
+    /* SETA (session/seta.h) is no part of a package, but for the votes that wait: a joiner starts at rest, so the
+     * session must be at rest too. */
     if (seta_armed && !seta_at_rest()) {
         join_tables_free(&t);
         join_fail_cap(JOIN_WHY_BUSY, "seta");
         return;
     }
+    t.flags |= seta_book << JOIN_FLAG_SETA_SHIFT; /* the joiner cannot read them off its world */
     {
         char why[48];
-        if (join_orders_pending(why, sizeof(why))) {
+        if (join_orders_pending(why, sizeof(why)) && join_busy_alike(completed, why)) {
             join_tables_free(&t);
             join_fail_cap(JOIN_WHY_BUSY, why);
             return;
@@ -272,10 +306,23 @@ static void join_boundary(uint64_t completed) {
             return;
         }
     }
+    /* A player's missile launcher shoots (players/slots/pilot_fire/missiles.h): its controller is in no package and a
+     * joiner refuses it (missiles_at_T), so the save waits for the trigger. */
+    {
+        unsigned slot = join_launchers_shooting();
+        if (slot) {
+            char why[48];
+            snprintf(why, sizeof(why), "launchers:%u", slot);
+            join_question_asks = 0; /* the reasons below keep all their asks */
+            join_tables_free(&t);
+            join_fail_cap(JOIN_WHY_BUSY, why);
+            return;
+        }
+    }
     /* CBUSY (native_gate_join_collide_busy, path_orders.h): a collision at T, asked again later */
     {
         char why[48];
-        if (join_collide_pending(completed, why, sizeof(why))) {
+        if (join_collide_pending(completed, why, sizeof(why)) && join_busy_alike(completed, why)) {
             join_tables_free(&t);
             join_fail_cap(JOIN_WHY_BUSY, why);
             return;
@@ -288,7 +335,36 @@ static void join_boundary(uint64_t completed) {
         if (jobs) {
             char why[48];
             snprintf(why, sizeof(why), "steer_jobs:%u", jobs);
-            ++join_sjob_busy;
+            if (join_busy_alike(completed, why)) {
+                ++join_sjob_busy;
+                join_tables_free(&t);
+                join_fail_cap(JOIN_WHY_BUSY, why);
+                return;
+            }
+        }
+    }
+    /* an asteroid that X4 put away since step T-1 (pool_hold.h): asked again later */
+    {
+        char why[48];
+        if (join_pool_pending(why, sizeof(why))) {
+            join_tables_free(&t);
+            join_fail_cap(JOIN_WHY_BUSY, why);
+            return;
+        }
+    }
+    /* a nav mesh the session has asked for and not built yet (mesh_requests.h): asked again later */
+    {
+        char why[48];
+        if (join_mesh_pending(why, sizeof(why)) && join_busy_alike(completed, why)) {
+            join_tables_free(&t);
+            join_fail_cap(JOIN_WHY_BUSY, why);
+            return;
+        }
+    }
+    /* a ship's open route question, or a walker (path_questions.h): asked again later */
+    {
+        char why[48];
+        if (join_questions_pending(why, sizeof(why))) {
             join_tables_free(&t);
             join_fail_cap(JOIN_WHY_BUSY, why);
             return;

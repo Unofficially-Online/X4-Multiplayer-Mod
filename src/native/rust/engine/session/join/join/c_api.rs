@@ -2229,6 +2229,41 @@ pub fn unmapped_at(s: u32) -> u64 {
     unmapped_at_c(s)
 }
 
+/// InterlockedCompareExchange64(&join_rx.named_ids[s], runtime, 0): the slot's prior value.
+pub fn named_claim(s: u32, runtime: u64) -> i64 {
+    named_claim_c(s, runtime)
+}
+
+/// The noted sources' slot `s`: the joiner's runtime ID (join_rx.named_ids[s], a plain load).
+pub fn named_at(s: u32) -> u64 {
+    named_at_c(s)
+}
+
+/// The noted sources' slot `s`: the session's runtime ID (join_rx.named_saved[s]).
+pub fn named_saved_at(s: u32) -> u64 {
+    named_saved_at_c(s)
+}
+
+/// join_rx.named_saved[s] = saved.
+pub fn named_saved_set(s: u32, saved: u64) {
+    named_saved_set_c(s, saved);
+}
+
+/// InterlockedIncrement64(&join_rx.named_found): one more named source the load made.
+pub fn named_found_bump() {
+    named_found_bump_c();
+}
+
+/// The repost begins: join_rx.named_due = due, join_rx.named_back = 0.
+pub fn named_begin(due: u32) {
+    named_begin_c(due);
+}
+
+/// ++join_rx.named_back.
+pub fn named_back_bump() {
+    named_back_bump_c();
+}
+
 /// jobs.h's join_jobe_hold.
 pub fn jobe_hold() {
     jobe_hold_c();
@@ -3131,6 +3166,14 @@ x4::c_api! {
         fn unmapped_claim_c(s: u32, runtime: u64) -> i64 =
             "InterlockedCompareExchange64(&join_rx.unmapped_ids[s], (LONG64)runtime, 0)";
         fn unmapped_at_c(s: u32) -> u64 = "(uint64_t)join_rx.unmapped_ids[s]";
+        fn named_claim_c(s: u32, runtime: u64) -> i64 =
+            "InterlockedCompareExchange64(&join_rx.named_ids[s], (LONG64)runtime, 0)";
+        fn named_at_c(s: u32) -> u64 = "(uint64_t)join_rx.named_ids[s]";
+        fn named_saved_at_c(s: u32) -> u64 = "join_rx.named_saved[s]";
+        fn named_saved_set_c(s: u32, saved: u64) = "(void)(join_rx.named_saved[s] = saved)";
+        fn named_found_bump_c() = "(void)InterlockedIncrement64(&join_rx.named_found)";
+        fn named_begin_c(due: u32) = "(void)(join_rx.named_due = due, join_rx.named_back = 0)";
+        fn named_back_bump_c() = "(void)++join_rx.named_back";
         fn jobe_hold_c() = "join_jobe_hold()";
         fn created_ready_c() -> c_int = "created_enabled() && created_live && created_by_runtime && created_by_id";
         fn created_lock_c() = "AcquireSRWLockExclusive(&created_lock)";

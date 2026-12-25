@@ -1,4 +1,5 @@
-/* Hit native, part: the patched call. Pins, the stub page, install, the per-tick check, restore, arming. */
+/* Hit native, part: the patched call. Pins, the stub page, install, the per-tick check, restore, arming; with
+ * X4MP_HIT_THROUGH also the collector's slot (through.h). */
 
 /* ---- Pins and the stub ---- */
 
@@ -73,7 +74,7 @@ static int hitn_check(void) {
     if (InterlockedCompareExchange64(&hitn_failures, 0, 0)) {
         return 0;
     }
-    if (!hitn_owned()) {
+    if (!hitn_owned() || !hitn_through_owned()) {
         hitn_stage = "site_changed";
         InterlockedIncrement64(&hitn_failures);
         return 0;
@@ -85,6 +86,9 @@ static int hitn_check(void) {
  * returning through the handler, which then passes through). */
 static void hitn_restore(void) {
     InterlockedExchange(&hitn_live, 0);
+    if (!hitn_through_restore()) {
+        hitn_stage = "restore_foreign";
+    }
     if (!hitn_installed) {
         return;
     }
@@ -106,12 +110,17 @@ static int hitn_arm(int policy) {
         return 0;
     }
     hit_reset();
-    memset(hitn_table, 0, sizeof(hitn_table));
+    hitn_table_clear();
     hitn_queue_count = 0;
     hitn_ordinal_tick = UINT64_MAX;
     memset(&hitn_owner, 0, sizeof(hitn_owner));
     hitn_owner.tick = UINT64_MAX;
+    if (!hitn_through_install()) {
+        hitn_stage = "through";
+        return 0;
+    }
     if (!hitn_install()) {
+        (void)hitn_through_restore();
         return 0;
     }
     hitn_policy = policy;

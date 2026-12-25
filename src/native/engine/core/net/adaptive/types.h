@@ -18,6 +18,9 @@ typedef struct lua_State lua_State;
 #define ADAPT_STOP_FORWARD 114u /* a tick run on forwarded copies: its permit names other inputs */
 #define ADAPT_STOP_FORWARD_TWICE 115u /* two different forwarded copies of one proposal */
 #define ADAPT_FWD_RING 64u
+#define ADAPT_PART_TEXT 1024u /* bytes of a permit's text in one part; the relay cuts there too (PART_TEXT) */
+#define ADAPT_PARTS_MAX 4u    /* parts at most: 4,096 bytes; eight full blobs make a permit of 3,938 */
+#define ADAPT_PARTS_RING 64u  /* permits in parts kept, by tick: wider than every window */
 typedef struct {
     uint64_t start;
     unsigned lag, pilot;
@@ -29,6 +32,12 @@ typedef struct {
     adapt_entry entry;
     char blobs[GATE_CLIENTS_MAX][GATE_BLOB_HEX_MAX + 1];
 } adapt_permit;
+/* One permit still coming in parts (tick 0: a free slot; have: a bit per part). */
+typedef struct {
+    uint64_t tick;
+    unsigned total, check, have;
+    char text[ADAPT_PARTS_MAX * ADAPT_PART_TEXT];
+} adapt_parts_row;
 /* Forwarding: the copies by proposal tick (have: a bit per slot), the ticks run on them (checked against
  * their permits), F. */
 typedef struct {

@@ -36,11 +36,55 @@ static int pfire_under(unsigned char *component, const unsigned char *ship) {
 
 /* ---- The guns of a group ---- */
 
-/* The guns of the ship's active primary group, in group order. */
+/* Both triggers fire as in X4: a weapon in the active primary group by the primary one, in the active secondary group by
+ * the secondary one (0x7e8bc0: any weapon class, either flag). The session's switch, and the UI replay's families that
+ * carry the secondary trigger and the groups. Off: the primary trigger fires guns, the secondary one launchers at the
+ * target, nothing else. */
+static int pfire_both(void) {
+    const unsigned need = UIREP_FAMILY_WEAPONS | UIREP_FAMILY_MISSILES;
+    return pfire_both_on && (uirep_families & need) == need;
+}
 static unsigned pfire_collect_in(unsigned char *ship, pfire_gun out[PFIRE_GUNS], unsigned groups_at,
                                  unsigned active_at, unsigned vtable);
+/* The weapons of that class in the ship's active primary group, in group order, then those only in the active secondary
+ * one; groups says which. Without both triggers: the primary group's. */
+static unsigned pfire_collect_both(unsigned char *ship, pfire_gun out[PFIRE_GUNS], unsigned vtable) {
+    pfire_gun second[PFIRE_GUNS];
+    unsigned n = pfire_collect_in(ship, out, PFIRE_GROUPS, PFIRE_ACTIVE, vtable);
+    for (unsigned i = 0; i < n; i++) {
+        out[i].groups = PFIRE_PRIMARY;
+    }
+    if (!pfire_both()) {
+        return n;
+    }
+    const unsigned seconds = pfire_collect_in(ship, second, PFIRE_GROUPS2, PFIRE_ACTIVE2, vtable);
+    for (unsigned i = 0; i < seconds; i++) {
+        unsigned at = 0;
+        while (at < n && out[at].runtime != second[i].runtime) {
+            ++at;
+        }
+        if (at < n) {
+            out[at].groups |= PFIRE_SECONDARY;
+        } else if (n < PFIRE_GUNS) {
+            out[n] = second[i];
+            out[n++].groups = PFIRE_SECONDARY;
+        }
+    }
+    return n;
+}
 static unsigned pfire_collect(unsigned char *ship, pfire_gun out[PFIRE_GUNS]) {
-    return pfire_collect_in(ship, out, PFIRE_GROUPS, PFIRE_ACTIVE, PFIRE_WEAPON_VTABLE);
+    return pfire_collect_both(ship, out, PFIRE_WEAPON_VTABLE);
+}
+/* Does this step's triggers fire a weapon of these groups. As X4's player (0x7e8bc0): in the long-range scan mode a
+ * weapon of the secondary group is silent, whatever the primary trigger does. */
+static unsigned char pfire_group_wants(unsigned char groups, unsigned char triggers) {
+    if (!pfire_both()) {
+        return triggers & PFIRE_PRIMARY;
+    }
+    if ((triggers & PFIRE_SCANNING) && (groups & PFIRE_SECONDARY)) {
+        return 0;
+    }
+    return (triggers & groups & (PFIRE_PRIMARY | PFIRE_SECONDARY)) != 0;
 }
 static unsigned pfire_collect_in(unsigned char *ship, pfire_gun out[PFIRE_GUNS], unsigned groups_at,
                                  unsigned active_at, unsigned vtable) {
@@ -71,7 +115,7 @@ static unsigned pfire_collect_in(unsigned char *ship, pfire_gun out[PFIRE_GUNS],
         out[n].object = gun;
         out[n].runtime = runtime;
         out[n].controller = NULL;
-        out[n].flag = out[n].foreign = 0;
+        out[n].flag = out[n].foreign = out[n].groups = 0;
         ++n;
     }
     return n;
@@ -256,11 +300,12 @@ static int pfire_replaced(const pilot_slot *s, pfire_gun *g, unsigned slot, unsi
 
 /* ---- Holding, ending and following the lease ---- */
 
-/* Keep a leased slot's guns ours and their triggers at want before this
+/* Keep a leased slot's guns ours and their triggers as this step's triggers want them, before this
  * tick's walk. A gun no longer found (destroyed) is dropped. */
-static int pfire_hold(const pilot_slot *s, pfire_slot *f, unsigned slot, unsigned char want) {
+static int pfire_hold(const pilot_slot *s, pfire_slot *f, unsigned slot, unsigned char triggers) {
     for (unsigned g = 0; g < f->count;) {
         pfire_gun *gun = &f->guns[g];
+        const unsigned char want = pfire_group_wants(gun->groups, triggers);
         unsigned char *controller = NULL, flag = 0;
         if (pfire_find(gun->runtime) != gun->object) {
             memmove(gun, gun + 1, (size_t)(f->count - g - 1) * sizeof(*gun));
@@ -295,6 +340,11 @@ static int pfire_hold(const pilot_slot *s, pfire_slot *f, unsigned slot, unsigne
             return 0;
         }
         gun->flag = want;
+        if (want && (gun->groups & PFIRE_SECONDARY) && (triggers & PFIRE_SECONDARY)) {
+            unsigned char firing = 0;
+            ++pfire_second[slot - 1].guns;
+            pfire_second[slot - 1].fired += read_local(gun->object + PFIRE_FIRING, &firing, 1) && firing;
+        }
         ++g;
     }
     return 1;
@@ -346,6 +396,7 @@ static int pfire_follow(pfire_slot *f, unsigned char *ship) {
             ++at;
         }
         if (at < n) {
+            gun->groups = found[at].groups;
             ++g;
             continue;
         }

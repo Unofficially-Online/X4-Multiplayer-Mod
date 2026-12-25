@@ -18,6 +18,7 @@ mod types;
 
 use x4::Ordering;
 
+pub(crate) use refresh_resolve::refresh as refresh_now;
 use state::STATE;
 
 /// One failed call (C's plain `++attention_failures` on the frame thread; the __finally's count is Interlocked).

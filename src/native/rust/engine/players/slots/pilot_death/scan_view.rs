@@ -8,7 +8,7 @@
 //! the answer comes from the leak's position in that player's own view frame (`FRAME_FROM_OUT` past `out`) with
 //! fixed 16:9 optics equal on every PC; `by=pc` remains only as a null-`out` / out-of-range fallback. In the same
 //! thread freeze, the 13-byte viewport load at `site + 0x21` is patched to fixed `1024x1024` (`mov r8d, 1024; nop`
-//! + `mov ecx, 1024; nop`), with every frozen thread's RIP verified outside both `site..site+5` and
+//! and `mov ecx, 1024; nop`), with every frozen thread's RIP verified outside both `site..site+5` and
 //! `vp_site..vp_site+13`. Both sites are restored together in `restore()`. Status: scanview=installed/by slot/by pc
 //! scanview_why=..
 use core::ffi::c_int;

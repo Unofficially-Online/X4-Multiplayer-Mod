@@ -3,7 +3,7 @@
 use x4::patch::CodePage;
 use x4::{AtomicI64, CText, Cell, Flag};
 
-use super::c_api::{MakeHead, Unlink};
+use super::c_api::{MakeHead, Unlink, WordTest};
 use super::teleport_view::SITES;
 use super::types::{MODE_OFF, PAGE_BYTES, PATCH_BYTES};
 
@@ -63,8 +63,12 @@ pub struct State {
     pub foreign: AtomicI64,
     /// Heads of other slots swept off by the per-tick sweep (interlocked).
     pub swept: AtomicI64,
+    /// Heads whose draws were taken back from the thread's word (interlocked).
+    pub dice: AtomicI64,
     /// X4's head maker: the trampoline, set at arming (tests: theirs).
     pub make_original: Cell<Option<MakeHead>>,
+    /// Tests' word in place of the thread's.
+    pub word_test: Cell<Option<WordTest>>,
     /// X4's camera unlink, set at arming (tests: theirs).
     pub unlink: Cell<Option<Unlink>>,
     /// The cockpit head class's vtable address, 0 before arming (tests: theirs).
@@ -105,7 +109,9 @@ pub static STATE: State = State {
     plain: AtomicI64::new(0),
     foreign: AtomicI64::new(0),
     swept: AtomicI64::new(0),
+    dice: AtomicI64::new(0),
     make_original: Cell::new(None),
+    word_test: Cell::new(None),
     unlink: Cell::new(None),
     head_vtable: Cell::new(0),
     own_test: Cell::new(0),

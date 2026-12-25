@@ -197,6 +197,7 @@ x4::c_api! {
         fn foot_slots_armed() -> c_int = "pfslot_armed";
         fn ui_armed() -> c_int = "uirep_armed";
         fn hits_armed() -> c_int = "hitn_armed";
+        fn hits_forgotten() -> c_int = "join_hits_forgotten()";
         fn room_attention() -> c_int = "prat_on";
         fn room_first() -> c_int = "prat_first";
         fn death_delay() -> u32 = "pdeath_delay";

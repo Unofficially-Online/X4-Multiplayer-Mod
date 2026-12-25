@@ -24,4 +24,5 @@ pub fn status(row: &mut Row<'_>) {
     row.int("restored", STATE.restored.raw());
     row.ctext("stage", STATE.stage.get());
     row.i64("failures", STATE.failures.load(Ordering::Relaxed));
+    super::fleet_pass::fields(row);
 }

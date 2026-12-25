@@ -73,7 +73,27 @@ game player 2's answers took the conversation, the manager stayed idle, and for 
 and every comm of both players was refused as busy (21 refusals). An answer's hold is now CVO_ANSWER_GRACE ticks
 (about a second); the grace rides the join state (v3).
 
-## A talk asked the camera of each PC (24 Dec)
+## With dynamic sector loading (24 Dec, 0.30.0 line)
+
+`take_for` asks this PC's X4 whether the manager is idle, which with sector loading on can differ between the PCs. The
+click now asks every PC first (`free`: nobody's, the asker's own take without a start is not free; ui_missions.md, "The
+question first"); the rule at the apply is unchanged. `conversation_owner_take(k, 2)`: slot k's click was applied and named
+a person this PC does not have.
+
+## Getting up while somebody speaks, with dynamic sector loading (24 Dec, 0.30.0 line)
+
+A conversation keeps its player in the seat, and on foot from going to the ship by the undock key. Every PC asked its own
+X4 for that when it carried the key out (`cvo_blocks_stand`, and for player 1 X4's own key handler `0x71bac0` too). With
+sector loading on a person who speaks by itself speaks only on the PC of the player near it (seen in a mission game: 76
+steps on one PC, nothing on the other), and nobody owns such a remark, so it kept every player there: a key pressed in
+that time would have stood the player up on one PC only. READING, not seen in a game.
+
+Now the PC of the player who presses asks when it records the key (`cvo_key_kept`: the key, the scripted key and the
+docked menu's button; on foot the undock key), and every PC carries out what was recorded. For player 1 X4's manager
+reads idle around X4's own handler of the two keys (`cvo_talk_aside`, `cvo_talk_back`). With sector loading off nothing changes. The CONVERSATION_OWNER row has
+`keys_kept=` and `talks_passed=` with sector loading on.
+
+## A talk asked the camera of each PC (24 Dec, 0.30.0 line)
 
 Players' reports of 21 and 22 December, six games, sector loading off: a talk on foot, and two steps later the partner
 turns on the talker's PC only. The turn is simulation, so the PCs were apart from there on. X4's set-up of a talk
@@ -88,4 +108,4 @@ turns on the talker's PC only. The turn is simulation, so the PCs were apart fro
    it for slots 2 to 8, not for player 1: on player 2's PC the partner turned to player 2's camera (turn=0/1/0 on both
    PCs, one game). Now the talker's place for every player; a talk nobody owns takes player 1's.
 
-C test: test_conversation_talk_kind.
+C test: test_conversation_talk_kind. No game yet.

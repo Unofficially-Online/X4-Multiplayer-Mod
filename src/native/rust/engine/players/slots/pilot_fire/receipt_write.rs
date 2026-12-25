@@ -29,11 +29,14 @@ const SEEN_GUNS: usize = 32;
 
 /// One previously-seen gun of a slot so standing up / unchecking / switching groups still refills it identically.
 struct SeenGun {
+    /// Its runtime ID.
     runtime: Cell<u64>,
+    /// Where it is.
     object: Cell<Address>,
 }
 
 impl SeenGun {
+    /// Nothing seen.
     const fn zero() -> Self {
         Self { runtime: Cell::new(0), object: Cell::new(Address::NULL) }
     }
@@ -41,16 +44,21 @@ impl SeenGun {
 
 /// Per-slot remembered guns (UI thread only: cleared at arming, read/updated in slot 6 receipt).
 struct SeenSlot {
+    /// Guns remembered.
     count: Cell<usize>,
+    /// The next to be forgotten when all are taken.
     cursor: Cell<usize>,
+    /// The guns.
     guns: [SeenGun; SEEN_GUNS],
 }
 
 impl SeenSlot {
+    /// Nothing seen.
     const fn zero() -> Self {
         Self { count: Cell::new(0), cursor: Cell::new(0), guns: [const { SeenGun::zero() }; SEEN_GUNS] }
     }
 
+    /// Forget all.
     fn clear(&self) {
         self.count.set(0);
         self.cursor.set(0);
@@ -60,6 +68,7 @@ impl SeenSlot {
         }
     }
 
+    /// Remember one gun, or its new place.
     fn remember(&self, runtime: u64, object: Address) {
         if runtime == 0 || object.is_null() {
             return;
@@ -84,6 +93,7 @@ impl SeenSlot {
     }
 }
 
+/// What each slot has seen.
 static REFILL_SEEN: [SeenSlot; PILOT_SLOTS] = [const { SeenSlot::zero() }; PILOT_SLOTS];
 
 /// Clears the per-slot remembered refill set at arming.

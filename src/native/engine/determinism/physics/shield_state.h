@@ -107,9 +107,13 @@ static int shield_full_at(double value, double changed, double maximum, double d
 /* ---- The state as text ---- */
 
 #ifndef SHIELD_OWN_PLATFORM
-static int shield_state(unsigned char *object, char out[192]);
-static int shield_canonical_reading;
-static double shield_canonical_now, shield_reading_now;
+/* The reading time is an argument, not a static: the census may read beside the frame thread (perf/pipe_checks), whose
+ * actor sample reads shields at the same time. NULL: the stored fields. */
+static int shield_text_at(unsigned char *object, char out[192], const double *now);
+static double shield_canonical_now;
+static int shield_state(unsigned char *object, char out[192]) {
+    return shield_text_at(object, out, NULL);
+}
 static int shield_state_at(unsigned char *object, char out[192], const double *now) {
     if (!now) {
         return shield_state(object, out);
@@ -121,13 +125,9 @@ static int shield_state_at(unsigned char *object, char out[192], const double *n
     if (group && (!sample_read(group + 0x78, &source, 8) || source != group + 0x90)) {
         return 0;
     }
-    shield_reading_now = *now;
-    shield_canonical_reading = 1;
-    const int ok = shield_state(object, out);
-    shield_canonical_reading = 0;
-    return ok;
+    return shield_text_at(object, out, now);
 }
-static int shield_state(unsigned char *object, char out[192]) {
+static int shield_text_at(unsigned char *object, char out[192], const double *now) {
     unsigned char *group, *source_group, *modifiers;
     void *source_vtable;
     uintptr_t begin, end;
@@ -151,7 +151,7 @@ static int shield_state(unsigned char *object, char out[192]) {
         (modifiers && !sample_read(modifiers + 0x18, mods, 12))) {
         return 0;
     }
-    if (shield_canonical_reading) {
+    if (now) {
         double v, c, m, d, full;
         float r, f, fm[3];
         memcpy(&v, &value, 8);
@@ -161,7 +161,7 @@ static int shield_state(unsigned char *object, char out[192]) {
         memcpy(&r, &rate, 4);
         memcpy(&f, &factor, 4);
         memcpy(fm, mods, 12);
-        if (shield_full_at(v, c, m, d, r, f, (uint64_t)((end - begin) / 8), fm, shield_reading_now, &full)) {
+        if (shield_full_at(v, c, m, d, r, f, (uint64_t)((end - begin) / 8), fm, *now, &full)) {
             uint64_t bits;
             memcpy(&bits, &full, 8);
             if (bits != value || changed) {

@@ -5,6 +5,7 @@ use x4::Row;
 
 use super::c_api;
 use super::state::STATE;
+use super::trigger_compute::both;
 use super::types::mode;
 
 /// The mode's name.
@@ -32,6 +33,7 @@ fn head(row: &mut Row) {
         .append_u64(c.follow_taken.get())
         .append_text("/")
         .append_u64(c.follow_left.get());
+    row.append_text(" both=").append_int(i32::from(both()));
     row.append_text(" missiles=").append_u64(c.missile_starts.get()).append_text("/");
     row.append_u64(c.missile_stops.get()).append_text("/").append_u64(c.missile_empty.get()).append_text("/");
     row.append_u64(c.missile_no_target.get());
@@ -72,6 +74,19 @@ pub fn status(row: &mut Row) -> bool {
                 .append_uint(u32::from(why.under.get()));
         }
         i += 1;
+    }
+    // Both triggers, per player whose secondary trigger or launchers did something.
+    let mut i = 0;
+    while !row.is_empty() && row.fits() && i < c_api::slot_count() as usize {
+        let c = &STATE.second[i];
+        i += 1;
+        if c.held.get() == 0 && c.started.get() == 0 && c.no_target.get() == 0 {
+            continue;
+        }
+        row.append_text(" 2nd").append_uint(i as u32).append_text("=").append_u64(c.held.get());
+        for count in [&c.none, &c.guns, &c.fired, &c.started, &c.launching, &c.no_target] {
+            row.append_text("/").append_u64(count.get());
+        }
     }
     if !row.is_empty() && row.has_room(1) {
         row.append_text(" ");

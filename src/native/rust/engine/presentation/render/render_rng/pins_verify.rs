@@ -3,6 +3,8 @@
 use x4::data::{camera, game_client, game_render, move_worker, random, universe_id_map};
 use x4::{Address, image, os, require};
 
+use crate::perf::pipe_hud::cameras;
+
 /// The framediet DLL, which wraps this entry (rng_split) and the camera context entries (C's
 /// L"x4lan_framediet_64.dll"); its skips would change what slot 10 draws and allocates.
 const FRAMEDIET_DLL: [u16; 23] = wide(b"x4lan_framediet_64.dll\0");
@@ -34,11 +36,12 @@ pub fn pins() -> bool {
         && require::pin_ok(&move_worker::proposed::pin::RUN_VBI_DISPATCH)
 }
 
-/// The framediet DLL is loaded, or GameClient's render bank entry or Camera's render entry is not X4's own.
+/// The framediet DLL is loaded, or GameClient's render bank entry or Camera's render entry is not X4's own (the latter
+/// also holds our UI station's walk of the player's camera while that is on, and nothing else).
 pub fn foreign_patch() -> bool {
+    let camera = image::load_value::<usize>(&camera::proposed::global::VTABLE_RENDER_ENTRY);
     os::module_loaded(&FRAMEDIET_DLL)
         || image::load_value::<usize>(&game_client::proposed::global::RENDER_BANK_ENTRY)
             != image::address(game_client::proposed::function::RENDER.rva).value()
-        || image::load_value::<usize>(&camera::proposed::global::VTABLE_RENDER_ENTRY)
-            != image::address(camera::proposed::function::RENDER.rva).value()
+        || (camera != image::address(camera::proposed::function::RENDER.rva).value() && !cameras::holds(camera))
 }

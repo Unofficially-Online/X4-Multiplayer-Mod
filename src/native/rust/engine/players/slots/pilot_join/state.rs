@@ -29,7 +29,7 @@ pub struct State {
     pub seat_flags: Cell<[u8; (SLOTS + 1) * SEAT_FLAG_BYTES]>,
     /// Each slot's three P_k words (pjoin_pk_fields[9][3], C's bytes); packed at the save.
     pub pk_fields: Cell<[u8; (SLOTS + 1) * PK_WORDS * 8]>,
-    /// Each slot's carried flag and controller words (pjoin_pctl[9][103], C's bytes); packed at the save.
+    /// Each slot's carried flag and controller words (pjoin_pctl[9][115], C's bytes); packed at the save.
     pub pctl: Cell<[u8; (SLOTS + 1) * (PCTL_WORDS + 1) * 8]>,
     /// Each slot controller's first bytes before [0] and after [1] the resume wrote them (pjoin_snap).
     pub snap: [[Cell<[u8; SNAP_BYTES]>; SLOTS + 1]; 2],

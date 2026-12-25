@@ -2,10 +2,10 @@
 use x4::Cell;
 use x4::c::Word;
 
-use super::c_api as c;
 use super::types::{
     AGREED, DEADLINE, FREE, NEVER, NOCT_FRESH, NOCT_JOIN_MARKS, NOCT_RECORDS, REQUESTED, Record,
 };
+use super::{apart_track, c_api as c};
 
 /// 1024-bit bloom filter of object IDs inserted into records, snapshots or held_id (under the octree lock).
 static ID_BLOOM: [Cell<u64>; 16] = [const { Cell::new(0) }; 16];
@@ -146,7 +146,9 @@ pub fn request(id: u64, flag: u32) {
     if c::mode() == AGREED {
         record.due = NEVER;
         place.set(record);
-        queue(key);
+        if !apart_track::on() {
+            queue(key);
+        }
     } else {
         record.due = c::frame().wrapping_add(u64::from(c::delay()));
         place.set(record);

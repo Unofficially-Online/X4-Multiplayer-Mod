@@ -7,8 +7,9 @@ use core::ffi::c_int;
 
 mod selftest;
 mod sha256;
+mod sha256_ni;
 
-pub use sha256::{Sha256Algorithm, Sha256Hash};
+pub use sha256::{Sha256Algorithm, Sha256Hash, sha256_block_counts, sha256_block_mode};
 
 /// BLAKE2b's streaming state (Monocypher's `crypto_blake2b_ctx`, C's layout: C callers hold one and pass it in;
 /// the fields are public only for c_api layout checks: Monocypher alone writes them).

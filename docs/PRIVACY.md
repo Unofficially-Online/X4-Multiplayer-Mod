@@ -1,6 +1,6 @@
 # Privacy Policy — X4 Online (X4 Multiplayer Mod)
 
-*Last updated: December 19, 2026*
+*Last updated: December 24, 2026*
 
 X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) is an unofficial, community-developed multiplayer modification for *X4: Foundations*. We collect as little data as possible — strictly what is required to connect players and display optional presence status.
 
@@ -14,12 +14,17 @@ X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) is an unofficial, community
 - On Steam builds, the mod may optionally update your local Steam client's `status` and anonymous `steam_player_group` Rich Presence fields through X4's loaded `steam_api64.dll` so friends can see that you are in a multiplayer session. No private connection details or personal data are transmitted to third-party servers.
 
 ## 3. Multiplayer Relays & Matchmaking
-- When hosting or joining an online session, the relay and optional lobby directory temporarily handle your network endpoint (IP address and UDP port), chosen in-game display name, session mode, and lockstep gameplay packets strictly in memory to connect peers, perform NAT traversal, and keep simulations synchronized.
+- When hosting or joining an online session, the relay and optional lobby directory temporarily handle your network endpoint (IP address and UDP port), chosen in-game display name, session mode, and lockstep gameplay packets in memory to connect peers, perform NAT traversal, and keep simulations synchronized. Of a game that runs over the lobby server, the server also keeps its own record (the relay's log, which can hold the players' network addresses, and sync data), for up to 30 days.
 - Peer-to-peer direct connections (when enabled) exchange endpoints directly between players in the same session to reduce latency.
 - We do **not** run third-party advertising trackers, sell user data, or build behavioral profiles.
 
 ## 4. Local Files & Diagnostic Logs
-- Disposable multiplayer profiles, save files, and diagnostic logs remain strictly on your local machine unless you voluntarily attach them to a GitHub issue or support report.
+- The disposable multiplayer profile stays on your PC. After each game, and at a desync, the app sends data about that game to the developers so that they can find faults. This is **on by default**; the Multiplayer page has a switch for each part:
+  - **Send logs automatically:** the game's logs and a description of the PC (processor, memory, graphics card, X4 build, DLCs). Your Windows user name, PC name, Steam ID, e-mail and IP addresses, join codes and the chat are taken out first. Off: nothing is sent unless you press **Send report**, which sends logs only, never a save.
+  - **Include username in reports:** your multiplayer and Steam name, and the names of the other players in the logs. Off: names are replaced by numbers in the logs.
+  - **Send save & inputs for replay tests:** the save the game started from and every player's inputs, sent as they are. A save holds the in-game character's name and every name typed in the game; the inputs hold the players' names and the chat lines. When a game runs over the lobby server, the server keeps the save and the inputs itself, unless the host had turned this switch or the first one off before making the game.
+- At a fault and at the end of a game, your logs of it also go to the host of that game (names, addresses and chat taken out, never a save), unless you turn that off on the same page. A report the host sends by hand takes them along.
+- The lobby server deletes automatic reports after 30 days at the latest. Reports sent by hand are kept longer, and the developers keep copies of reports they work on.
 
 ## 5. Contact & Removal
 - For privacy questions or data inquiries, open an issue at:

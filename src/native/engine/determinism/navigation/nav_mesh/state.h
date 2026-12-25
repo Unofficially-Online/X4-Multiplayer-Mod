@@ -97,6 +97,7 @@ static nmesh_gather_fn nmesh_gather_call;
 static nmesh_publish_fn nmesh_publish_call;
 static nmesh_tile_fn nmesh_tile_call;
 static nmesh_post_fn nmesh_post_call;
+static nmesh_slots_post_fn nmesh_slots_post_call;
 static nmesh_tile_ref_fn nmesh_tile_ref_call;
 static nmesh_tile_remove_fn nmesh_tile_remove_call;
 static nmesh_tile_add_fn nmesh_tile_add_call;

@@ -2,8 +2,8 @@
 //! and the install, build, record, agreement, snapshot and hot-join fields (`SHARED`). C reads and writes every
 //! table and field under its C name through the generated shell (c_api.rs `state`); the tables and most fields
 //! are used under the octree lock, the rows' and failures' counters and the builder view interlocked.
-use core::ffi::{c_int, c_uint, c_void};
 use crate::win_ffi::c_long;
+use core::ffi::{c_int, c_uint, c_void};
 
 use x4::data::object_nav_octree_builder as builder;
 use x4::sync::Lock;
@@ -277,6 +277,8 @@ pub struct Records {
     pub hides: Cell<u64>,
     /// Seen by C as `noct_rerequests`.
     pub rerequests: Cell<u64>,
+    /// Seen by C as `noct_view_asks`: asks of this PC's own display, which reads only.
+    pub view_asks: Cell<u64>,
     /// Seen by C as `noct_invalidations`.
     pub invalidations: Cell<u64>,
     /// Seen by C as `noct_stale`.
@@ -490,6 +492,7 @@ pub static SHARED: Shared = Shared {
         published: Cell::new(0),
         hides: Cell::new(0),
         rerequests: Cell::new(0),
+        view_asks: Cell::new(0),
         invalidations: Cell::new(0),
         stale: Cell::new(0),
         unrecorded: Cell::new(0),

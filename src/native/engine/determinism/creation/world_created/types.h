@@ -16,7 +16,7 @@
 #define CREATED_TICK_SHIFT 40u
 #define CREATED_TICK_LIMIT 0x7fffffULL
 #define CREATED_HASH_MASK 0xffffffffffULL
-#define CREATED_PENDING 131072u
+#define CREATED_PENDING 262144u
 /* live identities: a long session grows about 0.34 a tick */
 #define CREATED_LIVE 524288u
 #define CREATED_INDEX (CREATED_LIVE * 2u)

@@ -35,6 +35,7 @@ fn counters_clear() {
     for bits in [&deadlines.before, &deadlines.after, &deadlines.autopilot, &deadlines.next] {
         bits.set(0);
     }
+    super::fleet_pass::clear();
     STATE.objects.set([Address::NULL; super::types::OBJECTS]);
     STATE.object_count.set(0);
 }

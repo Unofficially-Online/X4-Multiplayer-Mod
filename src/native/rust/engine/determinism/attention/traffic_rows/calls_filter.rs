@@ -3,6 +3,7 @@ use x4::Address;
 
 use super::c_api as c;
 use super::views_apply::{ours, skip};
+use super::x4_needs;
 
 /// Count every call, but only record the ship and position when the placement will run.
 pub fn place(call: u32, ship: Address, position: Address, pose: Address, parent: Address) {
@@ -29,6 +30,21 @@ pub fn filter(traffic: Address, ship: Address, now: f64, start: f64, end: f64, l
     }
     c::note_filter(u32::from(own));
     c::filter(traffic, ship, now, start, end, lane)
+}
+
+/// Is a player near this zone, and is it awake? The simulation asks the zone itself, as X4's zone movement does, and never
+/// the picture's two copies: after a late join one of the joiner's still held its load's level, and the joiner made a
+/// station's ships one step later than the others.
+pub fn near(zone: Address, copy: i8, sim: bool, call: u32) -> i8 {
+    c::count_call(call);
+    if !sim || zone.is_null() {
+        return c::near(zone, copy, call);
+    }
+    c::count_near();
+    if x4_needs::level_copy_apart(zone) {
+        c::count_near_apart();
+    }
+    c::near(zone, 0, call)
 }
 
 /// Only the original render pass draws instances.

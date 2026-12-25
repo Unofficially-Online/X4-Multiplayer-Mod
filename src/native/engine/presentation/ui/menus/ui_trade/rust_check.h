@@ -60,6 +60,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_scope_leave), int
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_owner), void *(void *object)), "c_api.rs function uitrade_owner: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_slot_faction), void *(unsigned slot)), "c_api.rs function uitrade_slot_faction: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_balance), int (void *faction, int64_t *cents)), "c_api.rs function uitrade_balance: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_company_keep), int (unsigned slot, const char *id)), "c_api.rs function uitrade_company_keep: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_account_ensure), int (unsigned slot)), "c_api.rs function uitrade_account_ensure: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_frame_text), int (char *out, size_t capacity)), "c_api.rs function uitrade_frame_text: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uitrade_status), int (char *out, size_t capacity)), "c_api.rs function uitrade_status: not the C prototype");
@@ -72,5 +73,6 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_trade_scope), int(
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_trade_scope_end), int(lua_State *)), "c_api.rs lua lua_ui_trade_scope_end: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_trade_money), int(lua_State *)), "c_api.rs lua lua_ui_trade_money: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_trade_account), int(lua_State *)), "c_api.rs lua lua_ui_trade_account: not a Lua method");
+_Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_trade_company), int(lua_State *)), "c_api.rs lua lua_ui_trade_company: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_trade_frame), int(lua_State *)), "c_api.rs lua lua_ui_trade_frame: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_ui_trade_status), int(lua_State *)), "c_api.rs lua lua_ui_trade_status: not a Lua method");

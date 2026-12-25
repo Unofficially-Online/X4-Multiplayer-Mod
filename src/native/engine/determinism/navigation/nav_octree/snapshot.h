@@ -1,5 +1,45 @@
 /* Nav octrees, part: the input snapshot. */
 
+/* The session's shapes, each worked out once, on cores of their own (rust perf/octree_store). */
+#ifdef X4_RUST_BRIDGE
+extern int32_t x4octs_on(void);
+extern void x4octs_offer(uintptr_t parts, uint32_t count, uintptr_t bounds, uint32_t flag);
+extern uint64_t x4octs_ticket(uintptr_t parts, uint32_t count, uintptr_t bounds, uint32_t flag);
+extern uintptr_t x4octs_take(uint64_t ticket);
+extern void x4octs_give(uint64_t ticket, uintptr_t octree);
+extern void x4octs_clear(void);
+extern void x4octs_end(void);
+#else /* a C build has no store: every octree comes from X4's own builder */
+static int32_t x4octs_on(void) {
+    return 0;
+}
+static void x4octs_offer(uintptr_t parts, uint32_t count, uintptr_t bounds, uint32_t flag) {
+    (void)parts;
+    (void)count;
+    (void)bounds;
+    (void)flag;
+}
+static uint64_t x4octs_ticket(uintptr_t parts, uint32_t count, uintptr_t bounds, uint32_t flag) {
+    (void)parts;
+    (void)count;
+    (void)bounds;
+    (void)flag;
+    return 0;
+}
+static uintptr_t x4octs_take(uint64_t ticket) {
+    (void)ticket;
+    return 0;
+}
+static void x4octs_give(uint64_t ticket, uintptr_t octree) {
+    (void)ticket;
+    (void)octree;
+}
+static void x4octs_clear(void) {
+}
+static void x4octs_end(void) {
+}
+#endif
+
 /* ---- The input snapshot ---- */
 
 static unsigned noct_snap_slot(uint64_t key) {
@@ -74,6 +114,8 @@ static void noct_snap_clear(void) {
     memset(noct_snaps, 0, sizeof(noct_snaps));
     noct_snap_count = 0;
     noct_snap_fresh_count = 0;
+    noct_models_clear();
+    x4octs_clear();
 }
 /* The engine's per-thread block (TLS slot 0, as gs:[0x58] in X4); its +0x314 is the thread's bank view.
  * Unit tests point noct_view_override at a buffer of their own. */
@@ -106,6 +148,9 @@ static void noct_snap_capture(uint64_t tick) {
     n = noct_snap_fresh_count;
     memcpy(keys, noct_snap_fresh, n * sizeof(*keys));
     noct_snap_fresh_count = 0;
+    if (n) {
+        noct_models_open(tick);
+    }
     LeaveCriticalSection(&noct_lock);
     if (!n) {
         return;
@@ -115,6 +160,7 @@ static void noct_snap_capture(uint64_t tick) {
     }
     unsigned char *tls = noct_tls_block();
     for (unsigned k = 0; k < n; k++) {
+        noct_roots[k] = 0;
         EnterCriticalSection(&noct_lock);
         noct_snap *e = noct_snap_find(keys[k]);
         int pending = e && e->state == NOCT_S_PENDING;
@@ -150,7 +196,9 @@ static void noct_snap_capture(uint64_t tick) {
         }
         LARGE_INTEGER t0, t1, frequency;
         QueryPerformanceCounter(&t0);
+        InterlockedExchange(&noct_collector, (LONG)GetCurrentThreadId());
         noct_slot1_original(b);
+        InterlockedExchange(&noct_collector, 0);
         QueryPerformanceCounter(&t1);
         QueryPerformanceFrequency(&frequency);
         uint64_t us = noct_us(t0, t1, frequency);
@@ -160,6 +208,7 @@ static void noct_snap_capture(uint64_t tick) {
         unsigned char *got = NULL, *end = NULL;
         memcpy(&got, b + 0x188, 8);
         memcpy(&end, b + 0x190, 8);
+        noct_roots[k] = noct_model_of(object);
         noct_object_release(object);
         if (got != begin || end < begin || (size_t)(end - begin) % NOCT_SNAP_ENTRY) {
             noct_fail("snapshot_parts");
@@ -182,6 +231,7 @@ static void noct_snap_capture(uint64_t tick) {
             e->tick = tick;
             e->state = NOCT_S_CAPTURED;
             parts = NULL;
+            x4octs_offer((uintptr_t)e->parts, e->count, (uintptr_t)e->box, (uint32_t)(keys[k] & 1u));
             ++noct_snap_captured;
             noct_snap_us += us;
             if (us > noct_snap_max_us) {
@@ -193,6 +243,12 @@ static void noct_snap_capture(uint64_t tick) {
         }
         LeaveCriticalSection(&noct_lock);
         free(parts);
+    }
+    EnterCriticalSection(&noct_lock);
+    noct_models_settle(keys, n, tick);
+    LeaveCriticalSection(&noct_lock);
+    if (InterlockedCompareExchange64(&noct_failures, 0, 0)) {
+        return;
     }
     if (noct_snap_event) {
         SetEvent(noct_snap_event);
@@ -223,9 +279,14 @@ static void noct_slot1_with(noct_slot1_fn original, noct_append_fn append, unsig
     uint64_t key = id * 2 + (builder[0x180] & 1u);
     for (;;) {
         EnterCriticalSection(&noct_lock);
-        noct_snap *e = noct_snap_find(key);
+        const noct_snap *e = NULL;
+        const int from = noct_model_source(key, noct_snap_find(key), &e);
         int state = e ? e->state : NOCT_S_FREE;
+        if (from == NOCT_FROM_WAIT && !main) {
+            state = NOCT_S_PENDING; /* the model's choice is not made before the join's captures are all in */
+        }
         if (state == NOCT_S_CAPTURED) {
+            noct_model_count_use(key);
             memcpy(builder + X4_OFF_OBJECT_NAV_OCTREE_BUILDER_BOUNDS, e->box, sizeof(e->box));
             for (uint32_t i = 0; i < e->count; i++) {
                 unsigned char *entry = e->parts + (size_t)i * NOCT_SNAP_ENTRY, *end = NULL, *cap = NULL;
@@ -260,4 +321,50 @@ static void noct_slot1_with(noct_slot1_fn original, noct_append_fn append, unsig
 }
 static void noct_slot1(void *builder) {
     noct_slot1_with(noct_slot1_original, noct_append_original, builder);
+}
+/* The request whose octree the builder works out; 0: none. */
+static uint64_t noct_snap_request(const unsigned char *builder) {
+    unsigned char *object = NULL;
+    uint64_t id = 0;
+    if (!created_read(builder + X4_OFF_OBJECT_NAV_OCTREE_BUILDER_OBJECT, &object, 8) || !object ||
+        !created_read(object + 8, &id, 8) || !id) {
+        return 0;
+    }
+    return id * 2 + (builder[0x180] & 1u);
+}
+/* The ticket of the shape the builder's octree is worked out from; 0: none. */
+static uint64_t noct_snap_ticket(const unsigned char *builder) {
+    if (!x4octs_on() || !noct_snapshot || !noct_lock_ready || !noct_installed) {
+        return 0;
+    }
+    const uint64_t key = noct_snap_request(builder);
+    uint64_t ticket = 0;
+    if (!key) {
+        return 0;
+    }
+    EnterCriticalSection(&noct_lock);
+    const noct_snap *e = NULL;
+    const int from = noct_model_source(key, noct_snap_find(key), &e);
+    if (from != NOCT_FROM_WAIT && e && e->state == NOCT_S_CAPTURED) {
+        ticket = x4octs_ticket((uintptr_t)e->parts, e->count, (uintptr_t)e->box, (uint32_t)(key & 1u));
+    }
+    LeaveCriticalSection(&noct_lock);
+    return ticket;
+}
+/* The octree of the builder's object: a copy when its shape is worked out, else X4 works it out. */
+static void *noct_snap_octree(noct_octree_fn original, void *builder) {
+    uint64_t ticket = noct_snap_ticket(builder);
+    void *octree = ticket ? (void *)x4octs_take(ticket) : NULL;
+    if (octree) {
+        noct_tls_snapshot = 1;
+        EnterCriticalSection(&noct_lock);
+        noct_model_count_use(noct_snap_request(builder));
+        LeaveCriticalSection(&noct_lock);
+        return octree;
+    }
+    octree = original(builder);
+    if (ticket) {
+        x4octs_give(ticket, noct_tls_snapshot ? (uintptr_t)octree : 0); /* 0: from the living object */
+    }
+    return octree;
 }

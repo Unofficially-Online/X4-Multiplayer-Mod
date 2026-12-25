@@ -174,9 +174,11 @@ pub fn fire(lua: &mut Lua) -> i32 {
         0
     };
     let slots = lua.number(2);
+    let both = lua.number(3);
     let ok = kind != 0 && valid_mask(slots) && gate::accept_frame_thread() && c_api::fire_arm(kind) != 0;
     if ok {
         c_api::set_script(float::to_u32_c(slots));
+        c_api::set_both(i32::from(both == 1.0));
     }
     lua.push_flag(ok);
     1

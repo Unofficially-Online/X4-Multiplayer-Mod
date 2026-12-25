@@ -17,7 +17,7 @@ import re
 import stat
 import zlib
 
-from . import linuxplat
+from . import linuxplat, wineplat
 from .x4_builds import BUILDS
 
 # The X4.exe builds the lockstep gate accepts (x4_builds.py, generated with the gate's table): X4 9.00 Windows (Steam
@@ -476,14 +476,16 @@ def save_head(save):
 
 def save_dlcs(save):
     """{DLC id: version} of the official DLCs a save was made with: the <patch> rows of its <patches> header before the
-    <history> X4 keeps there (a DLC once used and later disabled is only in the history). None when the file is not an
-    X4 save (gzip or plain XML) or has no <patches> header in its first MB. A DLC this PC leaves out by X4LS_DLC_OFF is
+    <history> X4 keeps there (a DLC once used and later disabled is only in the history). {} when the save's <info> is
+    whole and holds no <patches>: X4 writes none for a world of the base game (24 Dec: read as 'unknown',
+    a joiner with all seven DLCs entered such a game and was in another world from step 1). None when the file is not an
+    X4 save (gzip or plain XML) or its header does not end in the first MB. A DLC this PC leaves out by X4LS_DLC_OFF is
     still the save's (16 Dec, an outside reading, issue #10: dropped here too, a joiner with Kingdom End off joined a save
     made with it and loaded another world); only Ventures (NEVER_RUN) is no DLC of a session's world."""
     head = save_head(save)
     start = head.find('<patches') if head else -1
     if start < 0:
-        return None
+        return {} if head and '</info>' in head else None
     end = min(i for i in (head.find('<history', start), head.find('</patches>', start), len(head)) if i >= 0)
     rows = {}
     for tag in re.findall(r'<patch\b[^>]*>', head[start:end]):
@@ -595,10 +597,11 @@ def x4_executables():
     found = []
     try:
         if os.name == 'nt':
-            out = subprocess.run(['powershell', '-NoProfile', '-Command',
-                                  "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.ExecutablePath }"],
-                                 capture_output=True, text=True, timeout=60,
-                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+            known = wineplat.listed({'x4.exe'})
+            if known is not None:
+                return [(pid, path) for pid, _name, path, _command in known if path]
+            out = wineplat.asked(['powershell', '-NoProfile', '-Command',
+                                  "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { '{0}|{1}' -f $_.ProcessId, $_.ExecutablePath }"]) or ''
             for line in out.splitlines():
                 pid, _, path = line.partition('|')
                 if pid.strip().isdigit() and path.strip():

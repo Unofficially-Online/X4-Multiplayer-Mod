@@ -12,6 +12,7 @@ use super::chains_refresh::{chain_refresh, class_find, sector_find, zone_find};
 use super::phantoms_arm;
 use super::state::STATE;
 use super::types::*;
+use crate::players::slots::pilot_places;
 use x4::data::Universe;
 
 /// Cumulative remote viewpoints outside the local bubble observed or filtered by split attention.
@@ -61,6 +62,13 @@ pub(crate) fn player_ship_addr(slot: u32) -> Option<Address> {
     (addr != 0).then_some(Address::new(addr))
 }
 
+/// The ship or station player `slot` was in at the last latch; None once it is gone.
+pub(crate) fn player_ship(slot: u32) -> Option<Component> {
+    let index = (slot as usize).checked_sub(1).filter(|&index| index < POINTS_MAX)?;
+    let runtime = PLAYER_SHIP_RIDS[index].load(Ordering::Relaxed);
+    if runtime == 0 { None } else { x4::registry::find(runtime) }
+}
+
 /// Return the live `Address` of the latched player ship matching runtime ID `rid`, if any.
 pub(crate) fn player_ship_addr_by_rid(rid: u64) -> Option<Address> {
     if rid == 0 {
@@ -82,12 +90,7 @@ pub(crate) fn player_slot_by_rid(rid: u64) -> u32 {
     if rid == 0 {
         return 0;
     }
-    for idx in 0..POINTS_MAX {
-        if PLAYER_SHIP_RIDS[idx].load(Ordering::Relaxed) == rid {
-            return (idx + 1) as u32;
-        }
-    }
-    0
+    PLAYER_SHIP_RIDS.iter().position(|ship| ship.load(Ordering::Relaxed) == rid).map_or(0, |idx| (idx + 1) as u32)
 }
 
 /// Per-index direct-parent zone & sector fast-path cache entry (100% bit-exact equivalent to `zone_find`).
@@ -323,7 +326,6 @@ fn split_attention_apply(tick: u64, set: &mut LatchSet) {
         let slot = u32::from(set.slots[index]);
         if slot != 0 {
             let (sec_key, sec_rid) = cached_point_sector_info(index, set.points[index], set.ids[index]);
-            slot_key.store(sec_key, Ordering::Relaxed);
             PLAYER_SECTOR_RIDS[index].store(sec_rid, Ordering::Relaxed);
             if (slot as usize) <= POINTS_MAX {
                 let sidx = (slot - 1) as usize;
@@ -331,8 +333,16 @@ fn split_attention_apply(tick: u64, set: &mut LatchSet) {
                 PLAYER_SHIP_ADDRS[sidx].store(addr, Ordering::Relaxed);
                 PLAYER_SHIP_RIDS[sidx].store(set.ids[index], Ordering::Relaxed);
             }
+            // where the player's own PC says they are: the PCs that are apart have that ship at different places
+            let told = pilot_places::told(slot);
+            let sec_key = told.map_or(sec_key, |(sector, _)| sector);
+            slot_key.store(sec_key, Ordering::Relaxed);
             let sector_id = fold_sector_id(sec_key);
-            let [x, y, z] = if mode != 0 { point_pos(set.points[index]) } else { [0.0; 3] };
+            let [x, y, z] = match told {
+                Some((_, at)) => at,
+                None if mode != 0 => point_pos(set.points[index]),
+                None => [0.0; 3],
+            };
             x4::perf_hooks::satt_update_player(slot, sector_id, x, y, z, tick);
             if slot == local_slot {
                 local_sector = sector_id;

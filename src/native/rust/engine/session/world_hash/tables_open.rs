@@ -180,18 +180,22 @@ fn created_rows_take(gone: &[u64], gone_created: u32) -> bool {
     true
 }
 
-/// Open the SHA-256 provider and the row, root and nav-less hash objects.
-fn sha_open() -> bool {
-    if let Some(old) = STATE.sha.row.get() {
-        old.destroy();
-        STATE.sha.row.set(None);
+/// Give the module's streams back: x4::crypto has 64 in all, and BCrypt's handles could be left behind.
+fn sha_close() {
+    let held = [STATE.sha.row.get(), STATE.sha.nav.get()];
+    for stream in held.into_iter().chain(STATE.sha.roots.get()).flatten() {
+        stream.destroy();
     }
+    STATE.sha.row.set(None);
+    STATE.sha.nav.set(None);
     for slot in 0..DOMAINS {
-        if let Some(old) = STATE.sha.roots.at(slot) {
-            old.destroy();
-            STATE.sha.roots.set_at(slot, None);
-        }
+        STATE.sha.roots.set_at(slot, None);
     }
+}
+
+/// Open the SHA-256 provider and the row, root and nav-less hash objects, in the place of those held.
+fn sha_open() -> bool {
+    sha_close();
     let Some(algorithm) = x4::crypto::Sha256Algorithm::open() else {
         return false;
     };
@@ -208,6 +212,10 @@ fn sha_open() -> bool {
     }
     true
 }
+
+// The native tests that build a table by hand (test_world_reader.h) take the streams the same way.
+x4::c_api_function! { [] x4whash sha_open_c() -> i32 = i32::from(sha_open()) }
+x4::c_api_function! { [] x4whash sha_close_c() = sha_close() }
 
 /// Build the table at the first capture: saved rows, a joiner's gone rows, created rows, the SHA-256 streams
 /// (C: world_hash_init); false with the stage set where it stopped.

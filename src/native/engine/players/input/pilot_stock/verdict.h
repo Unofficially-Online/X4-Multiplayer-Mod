@@ -12,6 +12,15 @@ static int pstk_listed(const uint16_t *list, unsigned count, int id) {
 
 /* ---- The verdict ---- */
 
+/* The map's keys for the autopilot (Shift+A), travel mode, SETA and the selected ship's last order: with the family
+ * that captures what the map's script calls for them. The guidance key 0x13f: a course to this player's own target,
+ * set and ended as the menus do it (a course is each client's own, determinism/creation/guidance_local.h). */
+static int pstk_map_key(int id) {
+    return ((id == 0xd0 || id == 0x13f) && (uirep_families & UIREP_FAMILY_AUTOPILOT)) ||
+           (id == 0x142 && (uirep_families & UIREP_FAMILY_TRAVEL)) ||
+           (id == 0x143 && seta_armed && (uirep_families & UIREP_FAMILY_TRAVEL)) ||
+           (id == 0x107 && (uirep_families & UIREP_FAMILY_QUEUE));
+}
 static unsigned pstk_verdict(unsigned kind, int id) {
     if (mfs_key_replayed(kind, id)) {
         return PSTK_REPLAY;
@@ -59,6 +68,26 @@ static unsigned pstk_verdict(unsigned kind, int id) {
     if (kind == PSTK_ACTION && id == 0x147 && scm_scan_on && (uirep_families & UIREP_FAMILY_FLIGHT)) {
         return PSTK_LOCAL;
     }
+    /* Flares, drones and the deploy keys (c_kept_item_keys.h): the record, into X4's handler in the slot's scope. */
+    if (pstk_item_key(kind, id) && (uirep_families & UIREP_FAMILY_FLIGHT)) {
+        return PSTK_REPLAY;
+    }
+    /* The last item again (ui_compslot/c_kept_repeat.h): this client knows which, its launch is captured. */
+    if (pstk_repeat_key(kind, id) && (uirep_families & UIREP_FAMILY_FLIGHT)) {
+        return PSTK_LOCAL;
+    }
+    /* The wing keys: this client's Lua core sends the order (ui_compslot/c_kept_wing.h). */
+    if (kind == PSTK_ACTION && (id == 0x157 || id == 0x158) && uics_wing_on()) {
+        return PSTK_LOCAL;
+    }
+    /* The comm key: X4's handler on this client, where the talk's start is captured. */
+    if (kind == PSTK_ACTION && id == 0x81 && uics_comm_on()) {
+        return PSTK_LOCAL;
+    }
+    /* The open map's own keys: its script handles them, and the calls it makes are captured. */
+    if (kind == PSTK_ACTION && pstk_map_key(id)) {
+        return PSTK_LOCAL;
+    }
     if (kind == PSTK_ACTION) {
         return pstk_listed(pstk_replay_actions, PSTK_COUNT(pstk_replay_actions), id)   ? PSTK_REPLAY
                : pstk_listed(pstk_refuse_actions, PSTK_COUNT(pstk_refuse_actions), id) ? PSTK_REFUSE
@@ -99,7 +128,8 @@ static int pstk_slot_record_ok(const pstk_record *r, unsigned slot) {
         if (r->events[i].kind == PSTK_SPACE && slot >= 2 && r->events[i].id != 8) {
             return 0; /* FIRST_PERSON: slot 1's only */
         }
-        if (r->events[i].kind == PSTK_ACTION && r->events[i].value && (slot < 2 || !pfslot_armed)) {
+        if (r->events[i].kind == PSTK_ACTION && r->events[i].value && r->events[i].id != PSTK_ACTION_SETA &&
+            (slot < 2 || !pfslot_armed)) {
             return 0; /* the seat click: slots 2..N only */
         }
         if (r->events[i].kind != PSTK_SPACE &&

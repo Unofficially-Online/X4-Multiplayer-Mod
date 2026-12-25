@@ -1,4 +1,5 @@
-//! Projectile lookup is by runtime ID. Occupancy and eviction decisions must agree across processes.
+//! Projectile lookup is by runtime ID, but the entries' places can differ between clients. So whether a shot gets one
+//! may depend on the number of shots in flight only: without a place near its home it looks on through the whole table.
 use x4::data::{bullet, component};
 use x4::{Address, image, lockstep};
 
@@ -6,11 +7,24 @@ use super::access_read;
 use super::c_api::{self, ProjectileRef};
 use super::types::*;
 
-/// Pick an empty slot before reusing the first strictly expired entry from a full probe chain.
+/// The shot has left the game: no claim can use its entry.
+fn gone(entry: ProjectileRef) -> bool {
+    access_read::find(entry.fields().runtime.get()) != entry.fields().object.get()
+}
+
+/// Pick an empty slot, else the first expired entry of a shot that is gone, else a younger one's near the home, else
+/// one further on. None only when every entry is a shot in flight.
 pub fn lookup(object: Address, runtime: u64, insert: bool, tick: u64) -> Option<ProjectileRef> {
     let home = lockstep::mix(runtime) as usize & (TABLE - 1);
     let mut victim = None;
-    for n in 0..PROBES {
+    let window = PROBES + c_api::FAR.get() as usize;
+    for n in 0..TABLE {
+        if n == window && insert && victim.is_none() {
+            victim = (0..n).map(|m| (m, c_api::entry((home + m) & (TABLE - 1)))).find(|(_, e)| gone(*e));
+        }
+        if n >= window && (!insert || victim.is_some()) {
+            break;
+        }
         let entry = c_api::entry((home + n) & (TABLE - 1));
         let fields = entry.fields();
         if fields.object.get() == object && fields.runtime.get() == runtime {
@@ -20,14 +34,18 @@ pub fn lookup(object: Address, runtime: u64, insert: bool, tick: u64) -> Option<
             if !insert {
                 return None;
             }
-            victim = Some(entry);
+            victim = Some((n, entry));
             break;
         }
-        if insert && victim.is_none() && fields.tick.get().wrapping_add(EVICT_TICKS) < tick {
-            victim = Some(entry);
+        let old = n >= window || fields.tick.get().wrapping_add(EVICT_TICKS) < tick;
+        if insert && victim.is_none() && old && gone(entry) {
+            victim = Some((n, entry));
         }
     }
-    let chosen = victim?;
+    let (place, chosen) = victim?;
+    if place >= window {
+        c_api::FAR.set((place + 1 - PROBES) as u32);
+    }
     chosen.clear();
     chosen.fields().object.set(object);
     chosen.fields().runtime.set(runtime);
@@ -65,6 +83,10 @@ fn classify(entry: ProjectileRef, object: Address, tick: u64) {
     } else {
         UNMAPPED
     };
+    // The gun has left the game: a joiner's load has none for the shot, so no client names it.
+    if access_read::find(access_read::runtime(shooter)) != shooter {
+        shooter = Address::NULL;
+    }
     let portable = if shooter.is_null() { 0 } else { c_api::portable(access_read::runtime(shooter)) };
     entry.fields().shooter.set(portable);
     entry.fields().shooter_slot.set(access_read::slot_of(shooter));

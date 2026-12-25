@@ -70,7 +70,7 @@ def _replace_dir(work, final, *, delays=_RENAME_RETRY_DELAYS, sleep=time.sleep):
     _rmtree_retry(final, delays=delays, sleep=sleep)
     _rename_retry(work, final, delays=delays, sleep=sleep)
 
-from . import linuxplat, lobby, perflog, session
+from . import hostswitches, linuxplat, lobby, perflog, session
 
 RELEASE_FILE = 'release.json'
 SESSION_JSON = 'session.json'
@@ -160,13 +160,19 @@ class KitError(SystemExit):
     help = None
 
 
-LINE_MAX_CHARS = 160   # netplay.LINE_MAX_CHARS: the page's row
-
-
 def failure_lines(title, error):
-    """The page's lines for a refusal: the title, the reason and, when the refusal has one, what the player can do."""
+    """The page's lines for a refusal: the title, the reason and, when the refusal has one, what the player can do. Whole:
+    the launcher's log keeps them (netplay.Job.main), and the page cuts its rows itself (netplay.State.set)."""
     help_text = getattr(error, 'help', None)
-    return (title, str(error)[:LINE_MAX_CHARS], *([str(help_text)[:LINE_MAX_CHARS]] if help_text else []))
+    return (title, str(error), *([str(help_text)] if help_text else []))
+
+
+def refusal_reason(error, save):
+    """What a refused Continue says: the reason first, the save's name last. The refusals of milestone.py begin with the
+    save's whole path, and the page's row and the log ended before the reason (24 Dec, two players' reports)."""
+    save = Path(save)
+    text = re.sub(re.escape(str(save.parent)) + r'[\\/]', '', str(error)) if save.parent.name else str(error)
+    return f'{text.removeprefix(save.name + ": ")} (save: {save.name})'
 
 
 def sha256_file(path):
@@ -405,12 +411,12 @@ def session_of_overlay(overlay, snapshot):
 # in the start's own ship at its place, no capture fixture: native_gate_session_start.py); a session made before is
 # not reused (its players 2..N flew fixture fighters beside a battle, slot 1 warped off its start).
 HOST_SESSION_FORM = 'n'
-BASE_TEMPLATE_ENV = 'X4MP_BASE_TEMPLATE'   # '1': opt in to Option B+ base-start template reuse
+BASE_TEMPLATE_ENV = 'X4MP_BASE_TEMPLATE'   # '0': disable Option B+ base-start template reuse (fall back to capture)
 
 
 def base_template_on(environ=None):
-    """Whether Option B+ reusable base-start template saves are enabled (default OFF on stable; X4MP_BASE_TEMPLATE=1 enables)."""
-    return ((os.environ if environ is None else environ).get(BASE_TEMPLATE_ENV) or '0').strip() == '1'
+    """Whether Option B+ reusable base-start template saves are enabled (experimental default ON; X4MP_BASE_TEMPLATE=0 disables)."""
+    return ((os.environ if environ is None else environ).get(BASE_TEMPLATE_ENV) or '1').strip() != '0'
 
 
 def _session_start_tool():
@@ -1327,7 +1333,7 @@ def make_milestone_session(kit, milestone, players, open_slots, progress, log, p
         make(opts, log=log)
     except SystemExit as error:
         shutil.rmtree(work, ignore_errors=True)
-        refusal = KitError(f'The game could not be continued from {Path(milestone).name}: {error}')
+        refusal = KitError(refusal_reason(error, milestone))
         refusal.help = getattr(error, 'help', None)
         raise refusal from None
     _replace_dir(work, final)
@@ -1916,14 +1922,18 @@ def sanitized(data):
     return out
 
 
-def upload_files(files, folder, kit=None):
+def upload_files(files, folder, kit=None, log=None, dlcs=None):
     """The host's three files for the master (or for LAN joiners), in folder: {name: path}. session.json and the recipe
     are copies without paths; the save is the session's own file. On linux-native with a release kit, recipe['gate_dll_sha']
     is normalized to the kit's release.json Windows gate_dll_sha256 (preserving gate_so_sha for native Linux joiners) so
-    Windows/Proton joiners of the same release accept the recipe."""
+    Windows/Proton joiners of the same release accept the recipe. The recipe's 'switches': this PC's simulation switches as
+    they are now, for every joiner (hostswitches.host_list; its log row goes to log). dlcs: when given ({DLC id: version}),
+    refreshes the served recipe's 'dlcs' field to reflect the host's live active DLCs."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    recipe = dict(files.recipe)
+    recipe = dict(files.recipe, switches=hostswitches.host_list(log))
+    if isinstance(dlcs, dict):
+        recipe['dlcs'] = {str(k): str(v) for k, v in sorted(dlcs.items())}
     if linuxplat.is_native_linux() and kit is not None:
         win_sha = str((getattr(kit, 'release_info', None) or {}).get('gate_dll_sha256') or '').strip().lower()
         if HEX64.fullmatch(win_sha):
@@ -2077,6 +2087,9 @@ def validate_recipe(data):
         ('snapshot_sha', isinstance(data.get('snapshot_sha'), str) and bool(HEX64.fullmatch(data['snapshot_sha']))),
         ('session', data.get('session') is None or isinstance(data.get('session'), dict)),
         ('mods', valid_mods(data.get('mods', []))),
+        ('switches', data.get('switches') is None or isinstance(data['switches'], dict)),   # each one: hostswitches.take
+        ('dlcs', data.get('dlcs') is None or (isinstance(data.get('dlcs'), dict)
+         and all(isinstance(k, str) and isinstance(v, str) for k, v in data['dlcs'].items()))),
     )
     for name, ok in checks:
         if not ok:

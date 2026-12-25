@@ -14,6 +14,10 @@
 #define JOIN_BULLET_SHOOTER 0x2a0u
 /* its linear movement controller (0xb0 bytes; of a static or beam one the first 0x60 are read) */
 #define JOIN_BULLET_LINEAR 0x2c3f7c0u
+#define JOIN_BULLET_STATIC 0x2a34b38u /* of a shot that stands still */
+#define JOIN_BULLET_SCALE 0x2c3f258u /* of a beam: the length that grows, around the beam's own controller */
+#define JOIN_BULLET_SWEEP 0x2ab0ea0u /* the beam's own: it turns the beam over its life */
+#define JOIN_BULLET_INNER 0x80u      /* the controller another stands around */
 /* the C twin's only */
 #define JOIN_CHILDREN 0xf0u /* a component's children vector {begin, end} of view 0 */
 #define JOIN_VIEW_STRIDE 0x80u
@@ -111,9 +115,10 @@ static int join_bullet_shape(const join_bullet_rec *s, uint32_t n) {
         const int same = i && r->zone == s[i - 1].zone;
         size_t length = 0;
         if (!r->zone || (i && join_bullet_cmp(&s[i - 1], r) >= 0) ||
-            r->index != (same ? s[i - 1].index + 1u : 0u) || (r->flags & ~7u) ||
+            r->index != (same ? s[i - 1].index + 1u : 0u) || (r->flags & ~15u) ||
             ((r->flags & JOIN_BULLET_NO_SHOOTER) && r->shooter) ||
-            ((r->flags & JOIN_BULLET_NO_MOTION) && r->motion_kind)) {
+            ((r->flags & JOIN_BULLET_NO_MOTION) && r->motion_kind) ||
+            ((r->flags & JOIN_BULLET_BEAM) && r->motion_kind != JOIN_BULLET_SCALE)) {
             return 0;
         }
         while (length < JOIN_BULLET_MACRO && r->macro[length]) {
@@ -339,6 +344,21 @@ static int join_bullet_macro(const unsigned char *bullet, char *out) {
     }
     return 1;
 }
+/* A beam's motion behind its first 0x60 bytes: the beam's own controller at its own offsets (+0x60 the sweep's
+ * start, +0x80 the wobble, the sweep's angle and its life), then the length's start, value, growth and end. The
+ * flag when there is such a controller. */
+static uint32_t join_bullet_beam(const unsigned char *motion, unsigned char *out) {
+    unsigned char *inner = NULL;
+    uintptr_t vtable = 0;
+    if (!join_read(motion + 0x60, out + 0x90, 8) || !join_read(motion + 0x98, out + 0x98, 8) ||
+        !join_read(motion + 0xa8, out + 0xa0, 8) || !join_read(motion + 0xb8, out + 0xa8, 8) ||
+        !join_read(motion + JOIN_BULLET_INNER, &inner, 8) || !inner || !join_read(inner, &vtable, 8) ||
+        vtable != (uintptr_t)X4P(JOIN_BULLET_SWEEP) || !join_read(inner + 0x60, out + 0x60, 8) ||
+        !join_read(inner + 0x80, out + 0x80, 12)) {
+        return 0;
+    }
+    return JOIN_BULLET_BEAM;
+}
 /* One bullet into BULLET; what cannot be read is counted in world_cap's last field and does not fail the
  * save. zone: its parent's key as BULLET names it; position: its registry slot (ID order, the same on every
  * client); index: set after the sort. */
@@ -382,6 +402,9 @@ static void join_capture_bullet(join_tables *t, unsigned char *child, uint32_t s
         r->motion_kind = (uint32_t)(X4R(vtable));
         if (join_read(motion, r->motion, bytes)) {
             (void)join_relative(r->motion, bytes, (uintptr_t)motion, NULL, 0);
+            if (r->motion_kind == JOIN_BULLET_SCALE) {
+                r->flags |= join_bullet_beam(motion, r->motion);
+            }
         } else {
             memset(r->motion, 0, sizeof(r->motion));
         }

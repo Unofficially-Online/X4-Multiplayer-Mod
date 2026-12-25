@@ -28,7 +28,7 @@ import socket
 import threading
 import time
 
-from . import game, lobby, session
+from . import game, hostswitches, lobby, session
 
 REACH_KEY = re.compile(r'[0-9a-f]{32}')   # a joiner's reach key (master/games.reach_key)
 HELLO_WAIT_S = 10          # a connection that says nothing for this long is closed
@@ -584,6 +584,8 @@ class GameHost:
             answer['file_port'] = self.file_port
         if self.prepared and not legacy:   # an older joiner ignores it
             answer['prepared'] = self.prepared
+        if not legacy:   # for a joiner that has the session already (the same playtest kit) and fetches no recipe
+            answer['switches'] = hostswitches.values()
         if self.answer(lines, answer):
             name = netplay_name(hello.get('name')) if not legacy else ''
             self.players[slot] = Player(lines, ip, local, ready=legacy, legacy=legacy, name=name)
@@ -714,7 +716,8 @@ class GameHost:
         self.session_pending = False
         if prepared is not None:
             self.prepared = prepared
-        payload = {'files_ready': dict(self.files), 'file_port': self.file_port, 'kit': self.kit}
+        payload = {'files_ready': dict(self.files), 'file_port': self.file_port, 'kit': self.kit,
+                   'switches': hostswitches.values()}
         if self.prepared:
             payload['prepared'] = self.prepared
         for player in list(self.players.values()):

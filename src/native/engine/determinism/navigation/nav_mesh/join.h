@@ -153,9 +153,12 @@ static int nmesh_join_with(unsigned char *cache, uint64_t tick, double now, unsi
                 nmesh_skip_until) { /* a hot joiner's catch-up build of a helper the session had (session/join/join.h NMESH) */
                 const int64_t k = nmesh_term_find(nmesh_skip, nmesh_nskip, term);
                 if (k >= 0 && !nmesh_skip_used[k]) {
-                    nmesh_skip_used[k] = 1;
+                    nmesh_skip_used[k] = NMESH_SKIP_BUILT;
                     ++nmesh_skipped;
                     continue;
+                }
+                if (k >= 0) {
+                    nmesh_skip_used[k] = 1; /* asked for once more in the session itself: its event goes out */
                 }
             }
             sum += term;

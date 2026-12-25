@@ -38,6 +38,7 @@ class ServeOptions:
     stall_drop: float = 15
     idle_end: int = 420        # a game whose relay releases no step for this long is over (the load takes 2 to 3 minutes)
     idle_left: int = 60        # ... once it has stepped: every player has left (a join's pause may take up to 240 s)
+    idle_alive: int = 240      # ... once it has stepped, while a player's launcher says its X4 lives: every PC is in one long step
     keep_joins: bool = False   # keep each game's join files in its folder (they are deleted when the game is over)
     # A join's pause for everyone must stay under the time a client waits for the relay (the gate stops with "relay
     # timeout" after that; vps4, 11 Nov: a pause of 127 s against a wait of 120 s ended player 1's session as the joiner
@@ -60,11 +61,26 @@ def idle_seconds(status_file, seen, now):
     return now - seen[1]
 
 
-def idle_limit(o, step, joins):
+def players_alive(status_file):
+    """Whether a launcher says that its X4 lives (the relay's status 'alive'; an older relay writes none). A read that
+    fails says nothing: on Windows one fails now and then beside the relay's write, and it must not end a living game (a
+    file that is gone for good has no step either: idle_seconds then counts to idle_end)."""
+    try:
+        status = json.loads(Path(status_file).read_text())
+    except (OSError, ValueError):
+        return True
+    return isinstance(status, dict) and bool(status.get('alive'))
+
+
+def idle_limit(o, step, joins, alive=False):
     """How long a game may go without a step before it counts as over. Before its first step it is loading; after it,
-    a game without steps has lost its players, unless a joiner is being brought in (the relay pauses everyone for that)."""
+    a game without steps has lost its players, unless a joiner is being brought in (the relay pauses everyone for that)
+    or X4s live (alive): the relay drops nobody while every PC is in the same long step. Measured 24 Dec: 60.3 and
+    65.5 s at step 34 of a busy save after a resync, and the lobby had ended the game at 60 s."""
     if not step or step <= 0:
         return o.idle_end
+    if alive:
+        return max(o.idle_left, o.idle_alive)
     joining = joins and any(state in ('requested', 'queued', 'saved', 'catching_up', 'handover') for state in joins.taken.values())
     return max(o.idle_left, 240) if joining else o.idle_left
 
@@ -115,7 +131,7 @@ class DropIn:
         self.admissions, self.run_dir, self.log = admissions, Path(run_dir), log
         self.allow_file, self.allowed = self.run_dir / 'allow.txt', {'127.0.0.1', *addresses}
         self.allow_file.write_text('')
-        (self.run_dir / 'join').mkdir()
+        (self.run_dir / 'join').mkdir(exist_ok=True)   # there from a start that broke off (master/relays.py)
         self.taken, self.asked, self.lock = {}, {}, threading.Lock()   # slot -> state; tick -> (slot, saver, package sha)
         self.relay_log = RelayLog(self.run_dir / 'relay.log')
         from .hotjoin import ReadyJoins
@@ -163,8 +179,9 @@ class DropIn:
                     self.log(f'serve: join slot {slot}: saver {saver} could not be asked ({error})')
 
     def stored(self, path):
-        """A join file arrived (an upload thread): once a tick's package and save are both here, verify and serve them."""
-        from . import hotjoin
+        """A join file arrived (an upload thread): once a tick's package and save are both here, verify and serve them.
+        True when they were refused: nobody asks for them again."""
+        from . import hotjoin, joinfiles
         tick = int(re.match(r'j(\d+)', path.name).group(1))
         package, save = path.with_name(f'j{tick}.x4join'), path.with_name(f'j{tick}.xml.gz')
         with self.lock:
@@ -179,8 +196,10 @@ class DropIn:
             self.service.offer(package.name, package, sha)
             size, _ = self.service.offer(save.name, save, loaded['header']['save_sha'])
             self.log(f'serve: join slot {slot}: serving j{tick} from saver {saver} ({(package.stat().st_size + size) >> 20} MB)')
-        except (OSError, ValueError, join.JoinError) as error:
-            self.log(f'serve: join slot {slot}: the saver\'s files are not served ({error})')
+        except Exception as error:   # noqa: BLE001 - whatever is wrong with them, the joiner waits for them and is told
+            self.service.refuse_join(tick, joinfiles.refusal_word(error))
+            self.log(f'serve: join slot {slot}: the saver\'s files are not served, the joiner is told ({error})')
+            return True
 
     def close(self, keep=False):
         """The game is over: stop serving, and drop the join files (about 200 MB per join) unless they are to be kept."""
@@ -282,7 +301,9 @@ def run(o: ServeOptions, log=print):
                         if joins:
                             joins.poll()
                         time.sleep(0.5 if not joins else 0.2)
-                        idle, limit = idle_seconds(run_dir / 'desync-status.json', seen, time.time()), idle_limit(o, seen[0], joins)
+                        status_now = run_dir / 'desync-status.json'
+                        idle = idle_seconds(status_now, seen, time.time())
+                        limit = idle_limit(o, seen[0], joins, players_alive(status_now))
                         if idle > limit:
                             ended = f'no step for {limit} s'
                             break

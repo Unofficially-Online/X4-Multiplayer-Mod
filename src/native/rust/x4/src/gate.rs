@@ -31,16 +31,56 @@ pub fn loading() -> bool {
     bridge::loading()
 }
 
-/// X4's frame thread, the MoveWorker (C's `ui_thread`).
+/// The caller's frame thread (C's `ui_thread`): the MoveWorker; on the HUD helper during its job, the helper itself, so
+/// that both answer as the frame thread (core/gate/hud_thread.h).
 #[inline]
 pub fn frame_thread() -> u32 {
+    let hud = bridge::hud_thread();
+    if hud != 0 && hud == os::thread_id() { hud } else { move_thread() }
+}
+
+/// X4's MoveWorker, whoever asks (C's `ui_thread_move`).
+#[inline]
+pub fn move_thread() -> u32 {
     bridge::ui_thread()
+}
+
+/// The caller is the HUD helper inside a lent UI move (C's `hud_here()`).
+#[inline]
+pub fn on_hud_thread() -> bool {
+    let hud = bridge::hud_thread();
+    hud != 0 && hud == os::thread_id()
+}
+
+/// Lend X4's UI move to the thread `id`; 0 takes it back. Only the MoveWorker, while no job runs.
+pub fn lend_ui(id: u32) {
+    bridge::set_hud_thread(id);
 }
 
 /// The caller runs on the frame thread (C's `GetCurrentThreadId() == ui_thread`).
 #[inline]
 pub fn on_frame_thread() -> bool {
     os::thread_id() == frame_thread()
+}
+
+/// Nobody is the frame thread until `return_frame_thread`: the frame thread lends its name out while it works beside
+/// helpers (perf::fight_move), so that every hook decides alike on all of them. The name, to be given back.
+#[inline(never)]
+pub fn lend_frame_thread() -> u32 {
+    let id = bridge::ui_thread();
+    bridge::set_ui_thread(0);
+    id
+}
+
+/// C's struct where its hooks look for perf::fight_guns (core/gate/fight_guns.h).
+pub fn fight_guns() -> crate::Address {
+    crate::Address::new(bridge::fight_guns() as usize)
+}
+
+/// The name back.
+#[inline(never)]
+pub fn return_frame_thread(id: u32) {
+    bridge::set_ui_thread(id);
 }
 
 /// C's `accept_ui()`: the caller is the frame thread, or (while a snapshot's first frames run) becomes it. The

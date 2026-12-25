@@ -37,8 +37,8 @@ class RecycleProbe(unittest.TestCase):
           gate = {{runtime_ids = function(b) calls[#calls + 1] = 'arm ' .. b return 1 end,
                    runtime_ids_limit = function(n) calls[#calls + 1] = 'limit ' .. n return 1 end,
                    runtime_ids_recycle = function(slot) calls[#calls + 1] = 'recycle ' .. slot return {recycle_ok} end,
-                   runtime_ids_recycle_agree = function(tick, n, payloads)
-                     calls[#calls + 1] = 'agree ' .. tick .. ' ' .. n .. ' ' .. payloads
+                   runtime_ids_recycle_agree = function(tick, n, payloads, apart)
+                     calls[#calls + 1] = 'agree ' .. tick .. ' ' .. n .. ' ' .. payloads .. (apart == 1 and ' apart' or '')
                      return receipt end,
                    runtime_ids_recycle_report = function(tick, budget) calls[#calls + 1] = 'report ' .. tick .. ' ' .. budget return 'cells' end,
                    runtime_ids_recycle_refused = function(tick) calls[#calls + 1] = 'refused ' .. tick end,
@@ -95,6 +95,23 @@ class RecycleProbe(unittest.TestCase):
         g.receipt = None
         with self.assertRaisesRegex(Exception, 'runtime ids recycling agreement refused'):
             adapter.apply(703, inputs, 3)
+
+    def test_with_the_players_apart_the_gate_is_told_and_every_round_writes_its_row(self):
+        lua, g = self.run_block('{slot = "p1", native_gate_runtime_ids_recycle = true}')
+        adapter = g.sections.ids.adapter
+        inputs = lua.table_from({1: '', 2: ''})
+        g.receipt = 'RIDS_1|7|0|0|0|4100|0000000000000000'
+        adapter.apply(4199, inputs, 2)
+        self.assertEqual(list(g.calls.values())[-1], 'agree 4199 2 ,')
+        self.assertEqual(list(g.rows.values()), [])
+        lua.execute('ticklog.satt_has_split = true')
+        for tick in (4200, 4201):
+            adapter.apply(tick, inputs, 2)
+        self.assertEqual(list(g.calls.values())[-1], 'agree 4201 2 , apart')
+        g.receipt = 'RIDS_1|8|0|0|0|4100|0000000000000000'
+        adapter.apply(4801, inputs, 2)
+        self.assertEqual([row.split(' on=')[0] for row in g.rows.values()],
+                         ['RUNTIME_IDS_RECYCLE tick=4200', 'RUNTIME_IDS_RECYCLE tick=4801'])
 
     def test_on_by_default_with_the_wire3_input(self):
         on = DEFAULTS[DEFAULTS.index('D.ON={'):DEFAULTS.index('D.CONFLICTS={')]

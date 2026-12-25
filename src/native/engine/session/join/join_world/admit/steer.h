@@ -179,6 +179,7 @@ static int join_admit_steer(const join_tables *s, const join_tables *mine) {
             join_world_row(&rows, "steer side=session id=%016llx why=unmapped check=ids flags=%x",
                            (unsigned long long)r->portable, r->flags);
         }
+        uint32_t own[2] = {0, 0}; /* the joiner's kinds */
         for (unsigned b = 0; b < 2; b++) {
             unsigned char *behaviour = NULL;
             uintptr_t bvt = 0;
@@ -188,6 +189,7 @@ static int join_admit_steer(const join_tables *s, const join_tables *mine) {
                 continue;
             }
             const uint32_t have = behaviour && bvt >= (uintptr_t)image ? (uint32_t)(X4R(bvt)) : 0u;
+            own[b] = have;
             if (have != r->behaviour[b] || (r->flags & (JOIN_STEER_UNCARRIED0 << b))) {
                 if (have || r->behaviour[b]) {
                     other |= 2u << b;
@@ -201,8 +203,17 @@ static int join_admit_steer(const join_tables *s, const join_tables *mine) {
                 }
                 continue;
             } /* a class the record does not carry (shape refuses it) */
-            changed |= join_steer_write(behaviour, join_steer_classes[k].r, join_steer_classes[k].n,
-                                        r->state[b]);
+            unsigned char state[JOIN_STEER_STATE];
+            memcpy(state, r->state[b], sizeof(state));
+            if (have == JOIN_STEER_AUTOPILOT) { /* its target by this PC's number */
+                unsigned char *at = state + join_steer_place(join_steer_classes[k].r, join_steer_classes[k].n,
+                                                             JOIN_STEER_AUTOPILOT_TARGET);
+                uint64_t target = 0;
+                memcpy(&target, at, 8);
+                target = target && id_ok ? ids[0] : 0;
+                memcpy(at, &target, 8);
+            }
+            changed |= join_steer_write(behaviour, join_steer_classes[k].r, join_steer_classes[k].n, state);
         }
         if (other) {
             for (unsigned b = 0; b < 2; ++b) {
@@ -213,9 +224,10 @@ static int join_admit_steer(const join_tables *s, const join_tables *mine) {
             ++join_rx.steer_other;
             join_world_row(
                     &rows,
-                    "steer side=session id=%016llx why=other what=%x flags=%x behaviours=%x/%x points=%u",
+                    "steer side=session id=%016llx why=other what=%x flags=%x behaviours=%x/%x points=%u "
+                    "joiner=%x/%x",
                     (unsigned long long)r->portable, other, r->flags, r->behaviour[0], r->behaviour[1],
-                    r->points);
+                    r->points, own[0], own[1]);
         }
         if (r->flags & JOIN_STEER_JOB) {
             ++join_rx.steer_job;

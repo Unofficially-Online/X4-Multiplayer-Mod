@@ -8,9 +8,19 @@ use x4::{Address, CText, Ordering, os, tls};
 use super::state::STATE;
 use super::types::{Group, Job, MAP, MAX_BATCHES, MAX_TASKS, Node, Rank, Slot, TOKENS, Task, Token};
 
-/// Per-token lock-free coordination for helper-overlapped batch hashing and `walk_check` (`TOKENS + 1` slots).
+/// Per-token lock-free coordination for helper-overlapped parallel list walking, batch hashing, and `walk_check` (`TOKENS + 1` slots).
 #[repr(align(64))]
 pub struct TokenAux {
+    /// Non-zero while helpers may steal `walk_lists` batches for this token.
+    pub walk_ready: AtomicU32,
+    /// Next batch index to walk (`0..walk_total`).
+    pub walk_next: AtomicU32,
+    /// Number of batches walked.
+    pub walk_done: AtomicU32,
+    /// Total batches to walk in this pass.
+    pub walk_total: AtomicU32,
+    /// Walk outcome (`1` ok, `0` error/fault).
+    pub walk_ok: AtomicU32,
     /// Non-zero while helpers may steal batch hashes for this token.
     pub hash_ready: AtomicU32,
     /// Next batch index to hash (`0..hash_total`).
@@ -37,6 +47,11 @@ impl TokenAux {
     /// Const-initialize one idle per-token coordination slot.
     const fn new() -> Self {
         Self {
+            walk_ready: AtomicU32::new(0),
+            walk_next: AtomicU32::new(0),
+            walk_done: AtomicU32::new(0),
+            walk_total: AtomicU32::new(0),
+            walk_ok: AtomicU32::new(1),
             hash_ready: AtomicU32::new(0),
             hash_next: AtomicU32::new(0),
             hash_done: AtomicU32::new(0),
@@ -69,6 +84,24 @@ pub fn token_index(t: Address) -> Option<usize> {
     }
     let idx = off / stride;
     if idx <= TOKENS { Some(idx) } else { None }
+}
+
+/// The pass's tasks (`Task`), for a reader outside this module.
+#[inline]
+pub(crate) fn tasks_table() -> Address {
+    Address::new(STATE.tables.tasks.get() as usize)
+}
+
+/// The tasks' portable keys (u64).
+#[inline]
+pub(crate) fn ids_table() -> Address {
+    Address::new(STATE.tables.ids.get() as usize)
+}
+
+/// The keys' classes (u32).
+#[inline]
+pub(crate) fn classes_table() -> Address {
+    Address::new(STATE.tables.klass.get() as usize)
 }
 
 /// Armed (an interlocked read, as C's InterlockedCompareExchange(&ppar_active, 0, 0)).

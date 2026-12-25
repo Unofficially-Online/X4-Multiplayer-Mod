@@ -159,6 +159,9 @@ static int lx_prng_installed;
 /* Multi-sector view points, ship bodies, and gate sweep (included after gate_pilot_lifecycle.h). */
 static void *lx_view_points[8];
 static unsigned lx_view_count, lx_view_latched;
+static uint64_t lx_view_player_sector_rids[8];
+static uint64_t lx_view_player_sector_keys[8];
+static volatile uint64_t lx_view_satt_would_split;
 static void lx_view_restore(void);
 static int lx_view_check(void);
 static int lx_view_installed;
@@ -451,7 +454,7 @@ static void lx_pilot_restore(void);
 static int lx_pilot_before_release(void);
 static int lx_pilot_armed, lx_pilot_installed, lx_pilot_restored;
 static unsigned lx_pilot_slot_count, lx_pilot_source, lx_pilot_delay, lx_pilot_suppress;
-static unsigned lx_pilot_absent_mask, lx_pilot_rejoin_mask;
+static unsigned lx_pilot_open_mask, lx_pilot_absent_mask, lx_pilot_rejoin_mask;
 static uint64_t lx_pilot_start, lx_pilot_stop;
 /* Stock piloting, presentation scope, weapons, and pilot_early (Slices 2D-3A/B/C). */
 static void lx_pstk_restore(void);
@@ -524,17 +527,108 @@ static void lx_oos_before_ai_move(void *director);
 static void lx_oos_ensure_installed(void);
 static int lx_oos_owned(void);
 static void lx_oos_restore(void);
+static unsigned lx_aib_mode_now(void);
+/* Lightweight 200-tick Linux STEP_BREAKDOWN telemetry (mirrors engine/perf/step_breakdown.rs). */
+enum { LX_SB_EMIT_EVERY = 200 };
+static struct {
+    uint64_t win_steps, win_total_us, win_max_us;
+    uint64_t win_path_us, win_move_us, win_ui_us, win_wait_us;
+    uint64_t step_path_us, step_move_us, step_ui_us;
+    uint64_t last_permit_qpc, last_wait_us;
+    uint64_t snap_tick, snap_steps, snap_total_us, snap_max_us;
+    uint64_t snap_path_us, snap_move_us, snap_ui_us, snap_wait_us, snap_other_us;
+} lx_sb;
+static void lx_sb_reset(void) {
+    memset(&lx_sb, 0, sizeof(lx_sb));
+}
+static inline void lx_sb_add_path_us(uint64_t us) {
+    if (us) {
+        __atomic_fetch_add(&lx_sb.step_path_us, us, __ATOMIC_RELAXED);
+    }
+}
+static inline void lx_sb_add_move_us(uint64_t us) {
+    if (us) {
+        __atomic_fetch_add(&lx_sb.step_move_us, us, __ATOMIC_RELAXED);
+    }
+}
+static inline void lx_sb_add_ui_us(uint64_t us) {
+    if (us) {
+        __atomic_fetch_add(&lx_sb.step_ui_us, us, __ATOMIC_RELAXED);
+    }
+}
+static void lx_sb_flush(uint64_t tick) {
+    uint64_t steps = lx_sb.win_steps;
+    if (!steps) {
+        return;
+    }
+    uint64_t total_us = lx_sb.win_total_us / steps;
+    uint64_t path_us = lx_sb.win_path_us / steps;
+    uint64_t move_us = lx_sb.win_move_us / steps;
+    uint64_t ui_us = lx_sb.win_ui_us / steps;
+    uint64_t wait_us = lx_sb.win_wait_us / steps;
+    uint64_t in_step = path_us + move_us + ui_us;
+    lx_sb.snap_tick = tick;
+    lx_sb.snap_steps = steps;
+    lx_sb.snap_total_us = total_us;
+    lx_sb.snap_max_us = lx_sb.win_max_us;
+    lx_sb.snap_path_us = path_us;
+    lx_sb.snap_move_us = move_us;
+    lx_sb.snap_ui_us = ui_us;
+    lx_sb.snap_wait_us = wait_us;
+    lx_sb.snap_other_us = total_us > in_step ? (total_us - in_step) : 0;
+    lx_sb.win_steps = lx_sb.win_total_us = lx_sb.win_max_us = 0;
+    lx_sb.win_path_us = lx_sb.win_move_us = lx_sb.win_ui_us = lx_sb.win_wait_us = 0;
+}
+static void lx_sb_record_step(uint64_t tick, uint64_t total_us, uint64_t wait_us) {
+    uint64_t path_us = __atomic_exchange_n(&lx_sb.step_path_us, 0, __ATOMIC_RELAXED);
+    uint64_t move_us = __atomic_exchange_n(&lx_sb.step_move_us, 0, __ATOMIC_RELAXED);
+    uint64_t ui_us = __atomic_exchange_n(&lx_sb.step_ui_us, 0, __ATOMIC_RELAXED);
+    ++lx_sb.win_steps;
+    lx_sb.win_total_us += total_us;
+    if (total_us > lx_sb.win_max_us) {
+        lx_sb.win_max_us = total_us;
+    }
+    lx_sb.win_path_us += path_us;
+    lx_sb.win_move_us += move_us;
+    lx_sb.win_ui_us += ui_us;
+    lx_sb.win_wait_us += wait_us;
+    if (tick && (tick % LX_SB_EMIT_EVERY) == 0) {
+        lx_sb_flush(tick);
+    }
+}
+static int lx_sb_format(char *out, size_t cap) {
+    if (!lx_sb.snap_steps) {
+        return 0;
+    }
+    int n = snprintf(out, cap,
+                     "tick=%llu n=%llu total_us=%llu max_us=%llu bcache_us=0 "
+                     "path_us=%llu move_us=%llu render_us=0 ui_us=%llu wait_us=%llu other_us=%llu",
+                     (unsigned long long)lx_sb.snap_tick, (unsigned long long)lx_sb.snap_steps,
+                     (unsigned long long)lx_sb.snap_total_us, (unsigned long long)lx_sb.snap_max_us,
+                     (unsigned long long)lx_sb.snap_path_us, (unsigned long long)lx_sb.snap_move_us,
+                     (unsigned long long)lx_sb.snap_ui_us, (unsigned long long)lx_sb.snap_wait_us,
+                     (unsigned long long)lx_sb.snap_other_us);
+    return n > 0 && (size_t)n < cap ? n : 0;
+}
 #ifdef X4_RUST_BRIDGE
 /* Rust gate + perf_engine + x4 Linux platform bridge (libx4mp_gate.a). */
 extern uint32_t x4perf_restore_all(void);
 extern int x4perf_format_status(char *out, size_t capacity);
 extern uint32_t x4perf_affinity_init_from_host(void);
 extern uint32_t x4perf_affinity_pin_sim_thread(void);
+extern uint32_t x4perf_affinity_pin_sim_worker_thread(void);
 extern uint32_t x4perf_affinity_pin_pres_thread(void);
 extern uint32_t x4perf_oos_stride_mode(void);
 extern double x4perf_oos_stagger_wake(double orig_wake_s, double step_dt_s, uint64_t sector_key,
                                       uint64_t entity_key, int32_t attention);
 extern uint32_t x4perf_oos_should_tick_sector(uint64_t tick, uint64_t sector_key, int32_t attention);
+extern uint32_t x4perf_satt_mode(void);
+extern void x4perf_satt_update_player(uint32_t slot, uint32_t sector_id, float x, float y, float z,
+                                      uint64_t tick);
+extern uint32_t x4perf_satt_in_local_bubble(uint32_t local_slot, uint32_t other_slot);
+extern uint32_t x4perf_satt_is_split(void);
+extern uint32_t x4perf_satt_merges_this_tick(void);
+extern int x4gate_lua_split_attention_state(void *L);
 extern uint32_t x4perf_m2_sim_store_mode(void);
 extern uint32_t x4perf_m2_sim_store_on_step(uint64_t tick, uint32_t dt_us);
 extern uint32_t x4perf_m3_any_enabled(void);
@@ -542,10 +636,12 @@ extern uint32_t x4perf_m3_on_step(uint64_t tick, uint32_t dt_us);
 extern uint32_t x4perf_m56_any_enabled(void);
 extern uint32_t x4perf_m56_on_step(uint64_t tick, uint32_t dt_us, uint64_t busy_us);
 extern int x4_linux_lua_selftest(void *L);
+extern int x4station_lua_host_switch(void *L);
 extern int x4gate_lua_steam_rich_presence(void *L);
 extern int x4gate_lua_steam_rich_presence_clear(void *L);
 static int perf_affinity_pinned;
 static int perf_sim_pinned;
+static uint32_t lx_perf_session_gen;
 #endif
 
 /* Production defaults. Only linux/test_gate_linux.c changes them, to run the same
@@ -1287,6 +1383,7 @@ static void finish(unsigned reason) {
         stats.restored = 0;
     }
     lx_oos_restore();
+    lx_sb_flush(stats.issued);
 #ifdef X4_RUST_BRIDGE
     if (!x4perf_restore_all()) {
         stats.restored = 0;
@@ -1314,6 +1411,10 @@ static struct {
     int mode;
     int64_t full, work, skippable, late;
 } check_split;
+static struct {
+    unsigned mode;
+    int64_t full, state, forced, late, full_count;
+} owned_turns;
 static int lean_mode;
 static volatile LONG64 lean_hint_bad;
 #include "diagnostics/status_builder.h"
@@ -1940,6 +2041,11 @@ static void gate_tick(void *frame, unsigned char loading) {
         ft_outside = ft_us(prior, ft_begin);
         ft_sum_outside += ft_outside;
     }
+    if (stats.active && stats.completed && boot_phase == 3 && lx_sb.last_permit_qpc) {
+        LARGE_INTEGER prev_p;
+        prev_p.QuadPart = (LONGLONG)lx_sb.last_permit_qpc;
+        lx_sb_record_step(stats.completed, ft_us(prev_p, ft_begin), lx_sb.last_wait_us);
+    }
     ft_pre = ft_us(ft_entry, ft_begin);
     ft_sum_pre += ft_pre;
     {
@@ -1995,6 +2101,10 @@ static void gate_tick(void *frame, unsigned char loading) {
         }
     }
     QueryPerformanceCounter(&ft_permit);
+    if (stats.active && stats.issued && boot_phase == 3) {
+        lx_sb.last_permit_qpc = (uint64_t)ft_permit.QuadPart;
+        lx_sb.last_wait_us = ft_wait + gate_pace_us;
+    }
     if (stats.active && trate_armed) {
         LARGE_INTEGER f;
         QueryPerformanceFrequency(&f);
@@ -2186,6 +2296,10 @@ static int start_gate(unsigned slot, unsigned port, const char *token, unsigned 
     int32_t rel = (int32_t)distance;
     memcpy((unsigned char *)&call_patched + (LX_CALL_VA + 1 - LX_CALL_WINDOW), &rel, 4);
     memset(&stats, 0, sizeof(stats));
+    lx_sb_reset();
+#ifdef X4_RUST_BRIDGE
+    __atomic_add_fetch(&lx_perf_session_gen, 1u, __ATOMIC_RELAXED);
+#endif
     stats.slot = slot;
     strcpy(secret, token);
     strcpy(digest, initial_digest);
@@ -2928,6 +3042,72 @@ static int lua_perf_status(lua_State *L) {
     return 1;
 }
 #endif
+/* Unified telemetry accessor matching Windows gate.path_parallel_status('perf'|'step'|'background'):
+ * emits PERF_ENGINE ('pe=on ...') and STEP_BREAKDOWN ('tick=...') rows for native_gate_probe.lua. */
+static int lua_path_parallel_status(lua_State *L) {
+    size_t kind_len = 0;
+    const char *kind = p_lua_tolstring(L, 1, &kind_len);
+    if (kind && kind_len == 4u && memcmp(kind, "step", 4u) == 0) {
+        char out[320];
+        int n = lx_sb_format(out, sizeof(out));
+        if (n > 0) {
+            p_lua_pushlstring(L, out, (size_t)n);
+        } else {
+            p_lua_pushnil(L);
+        }
+        return 1;
+    }
+    if (kind && kind_len == 4u && memcmp(kind, "perf", 4u) == 0) {
+        char out[2048];
+        int pos = snprintf(out, sizeof(out), "pe=on");
+#ifdef X4_RUST_BRIDGE
+        char rust_row[1400];
+        rust_row[0] = 0;
+        int rn = x4perf_format_status(rust_row, sizeof(rust_row));
+        if (rn > 0 && pos > 0 && (size_t)pos + 2u < sizeof(out)) {
+            size_t rlen = (size_t)rn < sizeof(rust_row) ? (size_t)rn : sizeof(rust_row) - 1u;
+            int add = snprintf(out + pos, sizeof(out) - (size_t)pos, " %.*s", (int)rlen, rust_row);
+            if (add > 0 && (size_t)(pos + add) < sizeof(out)) {
+                pos += add;
+            }
+        }
+#endif
+        lx_aib_read_env();
+        if (pos > 0 && (size_t)pos + 160u < sizeof(out)) {
+            int add = snprintf(
+                    out + pos, sizeof(out) - (size_t)pos,
+                    " lx_oos_hooks=%d/%d/%d lx_oos_ref=%u aib_mode=%u aib_bgt=%u aib_due=%llu aib_def=%llu "
+                    "aib_peak=%llu fc=%d/%llu/%llu/%llu satt_ws=%llu",
+                    lx_oos_sector_installed, lx_oos_wake_installed, lx_oos_aimove_installed, lx_oos_refused,
+                    lx_aib_mode, lx_aib_budget, (unsigned long long)lx_aib_due_total,
+                    (unsigned long long)lx_aib_defer_total, (unsigned long long)lx_aib_peak_due,
+                    lxt_fc_env_enabled(), (unsigned long long)lxt_fc_solo_hits,
+                    (unsigned long long)lxt_fc_form_hits, (unsigned long long)lxt_fc_fallbacks,
+                    (unsigned long long)__atomic_load_n(&lx_view_satt_would_split, __ATOMIC_RELAXED));
+            if (add > 0 && (size_t)(pos + add) < sizeof(out)) {
+                pos += add;
+            }
+        }
+        p_lua_pushlstring(L, out, pos > 0 ? (size_t)pos : 0u);
+        return 1;
+    }
+    if (kind && kind_len == 10u && memcmp(kind, "background", 10u) == 0) {
+        p_lua_pushnil(L);
+        return 1;
+    }
+    char out[256];
+    int n = snprintf(out, sizeof(out), "mode=%s helpers=%u passes=%llu fallbacks=%llu groups=%llu us=%llu/%llu",
+                     lxt_ppar_wait_installed ? "parallel" : "inline", lxt_ppar_helpers,
+                     (unsigned long long)lxt_ppar_passes, (unsigned long long)lxt_ppar_inline_fallbacks,
+                     (unsigned long long)lxt_ppar_last_groups, (unsigned long long)lxt_ppar_last_us,
+                     (unsigned long long)lxt_ppar_sum_us);
+    if (n > 0 && (size_t)n < sizeof(out)) {
+        p_lua_pushlstring(L, out, (size_t)n);
+    } else {
+        p_lua_pushnil(L);
+    }
+    return 1;
+}
 /* Why the last start/boot refused (code 11): file, maps, tls, elf, segments, a site name, call. */
 static int lua_verify_stage(lua_State *L) {
     p_lua_pushlstring(L, verify_stage, strlen(verify_stage));
@@ -3391,6 +3571,7 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(travel_determinism);
     METHOD(travel_determinism_status);
     METHOD(path_pass_status);
+    METHOD(path_parallel_status);
     METHOD(scope_fast_status);
     METHOD(runtime_ids);
     METHOD(runtime_ids_status);
@@ -3474,6 +3655,10 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     METHOD(fp_attack_row);
 #ifdef X4_RUST_BRIDGE
     METHOD(perf_status);
+    p_lua_pushcclosure(L, (lua_CFunction)x4gate_lua_split_attention_state, 0);
+    p_lua_setfield(L, -2, "split_attention_state");
+    p_lua_pushcclosure(L, (lua_CFunction)x4station_lua_host_switch, 0);
+    p_lua_setfield(L, -2, "host_switch");
     p_lua_pushcclosure(L, (lua_CFunction)x4_linux_lua_selftest, 0);
     p_lua_setfield(L, -2, "selftest");
     p_lua_pushcclosure(L, (lua_CFunction)x4gate_lua_steam_rich_presence, 0);

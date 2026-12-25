@@ -10,17 +10,21 @@ user runs, recording the old value so `x4ls steam-fix --restore` can put it back
 import json
 import os
 from pathlib import Path
-import subprocess
+import re
+
+from . import wineplat
 
 KEY = r'Software\Valve\Steam\ActiveProcess'
 APP_ID = '392160'
 
 
 def steam_pids():
-    out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq steam.exe', '/FO', 'CSV', '/NH'],
-                         capture_output=True, text=True, errors='replace', check=True,
-                         creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout or ''
-    return [int(line.split('","')[1]) for line in out.splitlines() if line.lower().startswith('"steam.exe"')]
+    """The pids of steam.exe, or None when nobody can say which programs run on this PC."""
+    known = wineplat.listed({'steam.exe'})
+    if known is not None:
+        return [row[0] for row in known]
+    out = wineplat.asked(['tasklist', '/FI', 'IMAGENAME eq steam.exe', '/FO', 'CSV', '/NH'])
+    return None if out is None else [int(pid) for pid in re.findall(r'(?im)^"steam\.exe","(\d+)"', out)]
 
 
 def registered_pid():
@@ -30,11 +34,17 @@ def registered_pid():
 
 
 def status():
-    """(ok, message): whether a directly started X4 can reach the Steam client."""
+    """(ok, message): whether a directly started X4 can reach the Steam client. What cannot be found out stops nobody:
+    X4 itself says when Steam is missing."""
     running = steam_pids()
+    if running is None:
+        return True, 'Whether Steam runs could not be found out; X4 is started all the same.'
     if not running:
         return False, 'Steam is not running. Start Steam and log in first.'
-    pid = registered_pid()
+    try:
+        pid = registered_pid()
+    except (OSError, TypeError, ValueError) as error:
+        return True, f'Steam runs as pid {running[0]}; its registered pid could not be read ({error}).'
     if pid in running:
         return True, f'Steam pid {pid} is registered.'
     return False, (f'Steam runs as pid {running[0]} but ActiveProcess pid is {pid}; directly started X4 '
@@ -46,7 +56,7 @@ def fix(state_file: Path):
     """Register the running Steam pid; keep the previous value in state_file."""
     import winreg
     running = steam_pids()
-    if len(running) != 1:
+    if running is None or len(running) != 1:
         raise SystemExit(f'expected exactly one steam.exe, found {running}')
     previous = registered_pid()
     if not state_file.exists():

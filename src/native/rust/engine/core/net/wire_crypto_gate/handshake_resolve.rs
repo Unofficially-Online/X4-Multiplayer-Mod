@@ -69,10 +69,8 @@ pub fn resolve_handshake() -> u32 {
         } else {
             count = receive_datagram(STATE.keys_text.bytes_mut(), KEYS_TEXT_BYTES as i32 - 1);
         }
-        if count < 0 {
-            if !is_transient_recv_error(x4::net::last_error()) {
-                return STOP_SOCKET;
-            }
+        if count < 0 && !is_transient_recv_error(x4::net::last_error()) {
+            return STOP_SOCKET;
         }
     }
     w.establish_ms.set(tick_count_ms().wrapping_sub(start));

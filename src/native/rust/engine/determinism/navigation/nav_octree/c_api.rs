@@ -21,7 +21,7 @@ use super::types::{
     INVALIDATE, INVALIDATED, Invalidation, JOIN_MS, JoinKey, KEY_NONE, LOOK_ROWS, Lookup, MAKE, MAX_DELAY,
     MISS, NEVER, NOCT_FRESH, NOCT_HIDDEN, NOCT_INVALS, NOCT_JOIN_MARKS, NOCT_JOIN_WAITS, NOCT_LOOK_FRAME,
     NOCT_LOOK_RING, NOCT_ORDER, NOCT_RECORDS, NOCT_RING, NOCT_SNAPS, NOOP, OBSERVE, OFF, Order, PENDING,
-    PILOTS, POP, Part, REPORT_BITS, REPORT_BYTES, REQUEST, REQUESTED, Record, Redirect, Report,
+    PILOTS, PLACE, POP, POSE, Part, REPORT_BITS, REPORT_BYTES, REQUEST, REQUESTED, Record, Redirect, Report,
     SCRATCH_PARTS, SHOWN_ROWS, SITES, STOP_REASON, STUB_BYTES, SYNC, Shown, Snapshot, VISIBLE,
 };
 use super::x4_needs::{LOOK_RETURNS, PATCH_SITES, site};
@@ -184,14 +184,45 @@ fn made(octree: Opaque) -> Opaque {
 }
 
 /// Capture the root lookup's actual return value even when it differs from the out parameter.
-fn existing(result: *mut Opaque) -> *mut Opaque {
+fn existing(root: Opaque, result: *mut Opaque) -> *mut Opaque {
     if context.get().valid != 0 && !result.is_null() {
         let octree = x4::ffi::get(result);
+        results_track::looked(root.value() as u64, Address::new(octree.value()));
         if !octree.is_null() {
             context.modify(|ctx| ctx.existing = Address::new(octree.value()));
         }
     }
     result
+}
+
+/// Where the collector takes a part to be. X4 answers with the place its animation has now, on the PC that moves it:
+/// one that draws the station, not one that does not. An octree takes every part at rest.
+fn part_pose(component: Opaque, part: Opaque) -> Opaque {
+    if builds_track::old_way() {
+        type PoseFn = extern "C" fn(Opaque, Opaque) -> Opaque;
+        let published_pose = x4::image::address(x4::data::component::proposed::rva::PUBLISHED_PART_POSE);
+        return published_pose.as_c_fn::<PoseFn>().expect("part pose")(component, part);
+    }
+    Opaque::of_value(super::x4_needs::part_at_rest(Address::new(part.value())).value())
+}
+
+/// X4's live transform of a component in a space: (component, m[16], time, space, flag).
+type LiveFn = extern "C" fn(Opaque, *mut f32, f64, Opaque, u8);
+/// X4's published transform of a component in a space: (component, m[16], space, flag).
+type PublishedFn = extern "C" fn(Opaque, *mut f32, Opaque, u64) -> Opaque;
+
+/// Where the collector takes a child to stand in its object. X4 composes the places this PC last published for its
+/// picture: old ones, or none, on a PC that does not draw the object. Inside our collection (the join, the main thread)
+/// the live chain answers at the step's time, as the walk meshes' gather does; everywhere else X4's own answer.
+fn child_place(child: Opaque, out: *mut f32, object: Opaque, flag: u64) -> Opaque {
+    use x4::data::component;
+    if snapshots_capture::collecting() && flag & 0xff == 0 && !out.is_null() && !builds_track::old_way() {
+        let live_place = component::function::TRANSFORM_RELATIVE_TO.as_c_fn::<LiveFn>();
+        live_place(child, out, snapshots_capture::step_time(), object, 0);
+        return Opaque::of_value(out as usize);
+    }
+    let published_place = component::proposed::function::GET_WORLD_TRANSFORM.as_c_fn::<PublishedFn>();
+    published_place(child, out, object, flag)
 }
 
 /// Native invalidation precedes inspection of the object ID.
@@ -226,6 +257,7 @@ impl Query {
         site: u32,
     ) -> *mut Opaque {
         let Self { cache, out, object, flag, ask } = self;
+        let ask = requests_track::asks(ask);
         let result = original(cache, out, object, flag, ask);
         if records_apply::deadline() && !out.is_null() {
             requests_track::filter(
@@ -426,6 +458,8 @@ pub fn target(kind: u8) -> Address {
         REQUEST => request_address(),
         INVALIDATE => invalidate_address(),
         EXISTING => existing_address(),
+        POSE => part_pose_address(),
+        PLACE => child_place_address(),
         _ => x4::hook::Code::of(x4noct_lookup as unsafe extern "C" fn()).address(),
     }
 }
@@ -455,7 +489,7 @@ pub fn create_open_event() {
 x4::c_api! {
     module "determinism/navigation/nav_octree" prefix x4noct;
     state {
-        noct_sites: [Redirect; 17] = PATCH_SITES;
+        noct_sites: [Redirect; 19] = PATCH_SITES;
         noct_look_returns: [u32; 9] = LOOK_RETURNS;
         noct_installed: c_int = SHARED.install.installed;
         noct_restored: c_int = SHARED.install.restored;
@@ -517,6 +551,7 @@ x4::c_api! {
         noct_published: u64 = SHARED.records.published;
         noct_hides: u64 = SHARED.records.hides;
         noct_rerequests: u64 = SHARED.records.rerequests;
+        noct_view_asks: u64 = SHARED.records.view_asks;
         noct_invalidations: u64 = SHARED.records.invalidations;
         noct_stale: u64 = SHARED.records.stale;
         noct_unrecorded: u64 = SHARED.records.unrecorded;
@@ -636,7 +671,7 @@ x4::c_api! {
             noct_build_with(Some(cache_fn::BUILD.as_c_fn()), cache, id, flag);
         fn noct_content(octree: *const u8, cells: *mut u64) -> u64 = content(octree, cells);
         fn noct_octree_with(original: Option<extern "C" fn(Opaque) -> Opaque>, builder: Opaque) -> Opaque =
-            made(original.expect("create octree")(builder));
+            made(snapshots_replay::octree(original.expect("create octree"), builder));
         #[hook] fn noct_octree(builder: Opaque) -> Opaque =
             noct_octree_with(Some(make_fn::MAKE.as_c_fn()), builder);
         fn noct_request_with(original: Option<extern "C" fn(Opaque, u64, u32)>,
@@ -656,9 +691,12 @@ x4::c_api! {
         fn noct_existing_with(
             original: Option<extern "C" fn(Opaque, *mut Opaque, Opaque, u32) -> *mut Opaque>,
                               cache: Opaque, out: *mut Opaque, root: Opaque, flag: u32) -> *mut Opaque =
-            existing(original.expect("root lookup")(cache, out, root, flag));
+            existing(root, original.expect("root lookup")(cache, out, root, flag));
         #[hook] fn noct_existing(cache: Opaque, out: *mut Opaque, root: Opaque, flag: u32) -> *mut Opaque =
             noct_existing_with(Some(native::FIND_BY_ROOT.as_c_fn()), cache, out, root, flag);
+        #[hook] fn noct_part_pose(component: Opaque, part: Opaque) -> Opaque = part_pose(component, part);
+        #[hook] fn noct_child_place(child: Opaque, out: *mut f32, object: Opaque, flag: u64) -> Opaque =
+            child_place(child, out, object, flag);
         fn noct_snap_find(key: u64) -> *mut Snapshot =
             snapshots_track::find(key).map_or(core::ptr::null_mut(), Word::as_ptr);
         fn noct_snap_note(id: u64, flag: u32) = snapshots_track::note(id, flag);
@@ -756,6 +794,8 @@ x4::c_api! {
         fn request_address() -> Address = "(unsigned char *)(void *)noct_request";
         fn invalidate_address() -> Address = "(unsigned char *)(void *)noct_invalidate";
         fn existing_address() -> Address = "(unsigned char *)(void *)noct_existing";
+        fn part_pose_address() -> Address = "(unsigned char *)(void *)noct_part_pose";
+        fn child_place_address() -> Address = "(unsigned char *)(void *)noct_child_place";
         fn replace_bytes(rva: c_uint, before: *const u8, after: *const u8) -> c_int =
             "view_cas_bytes(rva, before, after, 4)";
         fn replace_byte(rva: c_uint, before: *const u8, after: *const u8) -> c_int =
@@ -847,6 +887,7 @@ x4::c_api! {
         fn add_marked_hide() -> u64 = "++noct_join_marked_hides";
         fn add_unrecorded() -> u64 = "++noct_unrecorded";
         fn add_rerequest() -> u64 = "++noct_rerequests";
+        fn add_view_ask() -> u64 = "++noct_view_asks";
         fn unheard() -> u64 = "noct_unheard";
         fn add_unheard() -> u64 = "++noct_unheard";
         fn reports() -> u64 = "noct_reports";
@@ -931,6 +972,7 @@ x4::c_api! {
         fn published() -> u64 = "noct_published";
         fn hides() -> u64 = "noct_hides";
         fn rerequests() -> u64 = "noct_rerequests";
+        fn view_asks() -> u64 = "noct_view_asks";
         fn invalidations() -> u64 = "noct_invalidations";
         fn stale() -> u64 = "noct_stale";
         fn unrecorded() -> u64 = "noct_unrecorded";
@@ -979,6 +1021,7 @@ x4::c_api! {
         stale_total: u64 = "noct_stale";
         invalidated_total: u64 = "noct_invalidations";
         rerequest_total: u64 = "noct_rerequests";
+        view_ask_total: u64 = "noct_view_asks";
         hide_total: u64 = "noct_hides";
         published_total: u64 = "noct_published";
         postponed_total: u64 = "noct_postponed";

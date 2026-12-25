@@ -17,11 +17,18 @@
 #define TP_FILTER_CALL 52u /* 0x8ac642: 0x8c0180 */
 #define TP_DRAW_CALL 53u /* 0x8acc2c: 0xfb36d0 */
 #define TP_RENDER_CALL 70u /* The zone render pass calls the network update. */
+/* 101: 0x82f207 in 0x82f1e0, 102: 0x8c0b0b in MassTrafficUpdateTask::Run 0x8c06d0: 0x83ef20(zone, 1) */
+#define TP_NEAR_CALL 101u
 #define TP_E8_HELD 1.0e300 /* Later than every member window. */
 #define TP_TRAFFIC 0x82f1e0u
 #define TP_HOOK_SITE 0x8abd6fu /* movaps xmm2,xmm12; mov rdx,rsi; then call [rax+0x80] at 0x8abd76 */
 #define TP_HOOK_CALL 0x8abd76u
 #define TP_HOOK_AFTER 0x8abd7cu
+#define TP_START_SITE 0x8abdabu /* movsd xmm2,[r15+0xe8]: has a member's window started since the last update */
+#define TP_START_AFTER 0x8abdb4u
+#define TP_START_SKIP 0x8abe4cu /* no window starts */
+#define TP_END_SITE 0x8acc97u /* movsd [r15+0xe8],xmm12: the object's last update time */
+#define TP_END_AFTER 0x8acca0u
 
 /* ---- The pass's state ---- */
 

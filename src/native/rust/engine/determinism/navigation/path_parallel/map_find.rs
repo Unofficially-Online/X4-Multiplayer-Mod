@@ -1,9 +1,12 @@
 //! The agent map (open addressing, agent -> task, each slot stamped with the pass's epoch) and the union-find
 //! of the groups (C: ppar_find, ppar_union, ppar_slot_of, ppar_map_put, ppar_map_get). Pathing thread.
-use x4::{Address, lockstep};
+use x4::Address;
 
 use super::state::STATE;
 use super::types::Slot;
+
+/// Golden-ratio 64-bit multiplicative constant for fast pointer hashing into power-of-two map sizes.
+const FIB_HASH: u64 = 0x9e37_79b9_7f4a_7c15;
 
 /// The root of `x`'s set with path halving using a hoisted `parent_base` pointer.
 #[inline]
@@ -44,10 +47,10 @@ pub fn union(a: u32, b: u32) {
     union_at(Address::new(STATE.tables.parent.get() as usize), a, b);
 }
 
-/// The agent's first slot using a hoisted `mask`.
-#[inline]
+/// The agent's first slot using a hoisted `mask` (fast 2-op Fibonacci hash of 16-byte-aligned pointer).
+#[inline(always)]
 pub fn slot_of_masked(agent: usize, mask: u32) -> u32 {
-    (lockstep::mix(agent as u64) as u32) & mask
+    (((agent as u64).wrapping_mul(FIB_HASH) >> 32) as u32) & mask
 }
 
 /// Slot `s`'s record in the map.
@@ -89,6 +92,39 @@ pub fn map_get_at(map_base: Address, mask: u32, epoch: u32, first_slot: u32, age
         s = (s + 1) & mask;
     }
     None
+}
+
+/// The last pass's map while the next pass lays out its tasks (until `map_open`), for any thread of the key stage.
+pub(crate) struct MapView {
+    /// The table.
+    base: Address,
+    /// Its size less 1.
+    mask: u32,
+    /// Its epoch.
+    epoch: u32,
+}
+
+impl MapView {
+    /// The map as it is.
+    pub(crate) fn capture() -> Self {
+        Self {
+            base: Address::new(STATE.tables.map.get() as usize),
+            mask: STATE.map_mask.get(),
+            epoch: STATE.map_epoch.get(),
+        }
+    }
+
+    /// The agent's first slot asked for.
+    #[inline]
+    pub(crate) fn prefetch(&self, agent: usize) {
+        x4::mem::prefetch(self.base.offset(slot_of_masked(agent, self.mask) as usize * size_of::<Slot>()));
+    }
+
+    /// The agent's task in it.
+    #[inline]
+    pub(crate) fn get(&self, agent: usize) -> Option<u32> {
+        map_get_at(self.base, self.mask, self.epoch, slot_of_masked(agent, self.mask), agent)
+    }
 }
 
 /// The agent's task in this pass's map, or None.

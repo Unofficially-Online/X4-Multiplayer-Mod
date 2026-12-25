@@ -106,18 +106,17 @@ static int join_admit_splm(const join_tables *s, const join_tables *mine) {
             }
         }
         uint64_t runtime = join_runtime_of(mine, r->portable);
-        unsigned char *object = join_object(runtime), *controller = NULL, *agent = NULL, *model = NULL;
-        uintptr_t nav = 0, vtable = 0;
+        unsigned char *object = join_object(runtime), *agent = object ? join_nav_agent(object) : NULL,
+                      *model = NULL;
+        uintptr_t vtable = 0;
         if (!object) {
             ++join_rx.splm_missing;
             join_world_row(&rows, "splm side=session id=%016llx why=missing",
                            (unsigned long long)r->portable);
             continue;
         }
-        if (!join_read(object + JOIN_CONTROLLER, &controller, 8) || !controller ||
-            !join_read(controller, &nav, 8) || nav != (uintptr_t)X4P(JOIN_NAV_VTABLE) ||
-            !join_read(controller + 0x40, &agent, 8) || !agent ||
-            !join_read(agent + JOIN_AGENT_MODEL, &model, 8) || !model || !join_read(model, &vtable, 8) ||
+        if (!agent || !join_read(agent + JOIN_AGENT_MODEL, &model, 8) || !model ||
+            !join_read(model, &vtable, 8) ||
             vtable != (uintptr_t)X4P(JOIN_SPLINE_VTABLE)) {
             ++join_rx.splm_kind;
             join_world_row(&rows, "splm side=joiner id=%016llx why=kind kind=%llx",
@@ -253,6 +252,42 @@ static int join_admit_splm(const join_tables *s, const join_tables *mine) {
 
 /* ---- EVQT on the joiner ---- */
 
+/* in Rust: session/join/join_world/admit/steering_splines.rs */
+/* The joiner's object a record names, NULL for none (a runtime ID keyed here is another object). */
+static unsigned char *join_evqt_object(const join_tables *mine, const join_evqt_rec *r) {
+    unsigned klass;
+    if (r->flags & JOIN_EVQT_UNMAPPED) {
+        return NULL;
+    }
+    if (!(r->flags & JOIN_EVQT_RUNTIME)) {
+        return join_object(join_runtime_of(mine, r->portable));
+    }
+    return join_key(r->portable, &klass) ? NULL : join_object(r->portable);
+}
+/* The runtime ID of the turret a TurretDeactivatedEvent of this ship is about, 0 when the joiner has none: the
+ * PAYLOAD record of the event's time and place whose turret hangs under the ship (the turrets of two ships can
+ * fold in at the same time and place). */
+static uint64_t join_evqt_turret(const join_tables *s, const join_tables *mine, const join_evqt_rec *r,
+                                 const unsigned char *ship) {
+    for (uint32_t i = 0; i < s->nevqt; i++) {
+        const join_evqt_rec *p = &s->evqt[i];
+        if (!(p->flags & JOIN_EVQT_PAYLOAD) || p->cls != r->cls || p->time != r->time ||
+            p->index != r->index) {
+            continue;
+        }
+        unsigned char *turret = join_evqt_object(mine, p), *up = turret;
+        uint64_t runtime = 0;
+        for (uint32_t k = 0; k < 16u && up && up != ship; k++) {
+            unsigned char *parent = NULL;
+            up = join_read(up + JOIN_KEEP_LIVE_PARENT, &parent, 8) ? parent : NULL;
+        }
+        if (turret && turret != ship && up == ship && join_read(turret + 8, &runtime, 8) && runtime) {
+            return runtime;
+        }
+    }
+    return 0;
+}
+
 /* EVQT (main thread, no frame running): every source of the joiner's with events of a rebuilt class loses
  * them through the engine's removal per type, and the session's are posted at their times in the session's
  * order. */
@@ -312,28 +347,21 @@ static void join_admit_evqt(const join_tables *s, const join_tables *mine) {
     for (uint32_t i = 0; i < s->nevqt; i++) {
         const join_evqt_rec *r = &s->evqt[i];
         if (r->flags & JOIN_EVQT_PAYLOAD) {
-            continue; /* an NPC created event's NPC: the boot hold reads it (join_npc_event_session) */
+            continue; /* an NPC (the boot hold reads it, join_npc_event_session) or a turret (join_evqt_turret) */
         }
         if (!join_evqt_is_rebuilt(r->cls) || !r->type) {
             ++join_rx.evqt_other;
             continue;
         }
-        unsigned char *object = (r->flags & JOIN_EVQT_UNMAPPED) ? NULL
-                                : (r->flags & JOIN_EVQT_RUNTIME)
-                                        ? join_object(r->portable)
-                                        : join_object(join_runtime_of(mine, r->portable));
-        if (object && (r->flags & JOIN_EVQT_RUNTIME)) {
-            unsigned klass;
-            if (join_key(r->portable, &klass)) {
-                object = NULL;
-            }
-        } /* keyed here: another object */
-        if (!object) {
+        unsigned char *object = join_evqt_object(mine, r);
+        const int folded = r->cls == JOIN_TURRET_OFF_EVENT;
+        const uint64_t turret = object && folded ? join_evqt_turret(s, mine, r, object) : 0;
+        if (!object || (folded && !turret)) {
             ++join_rx.evqt_missing;
             continue;
         }
         /* removed above when the joiner had any; when it had none, nothing of the type waits there */
-        uint64_t *ev = (uint64_t *)join_flight_alloc(0x18);
+        uint64_t *ev = (uint64_t *)join_flight_alloc(folded ? 0x20 : 0x18);
         if (!ev) {
             ++join_rx.evqt_alloc;
             continue;
@@ -341,6 +369,9 @@ static void join_admit_evqt(const join_tables *s, const join_tables *mine) {
         ev[0] = (uintptr_t)X4P(r->cls);
         ev[1] = 0;
         ev[2] = 0;
+        if (folded) {
+            ev[3] = turret;
+        }
         double time;
         memcpy(&time, &r->time, 8);
         join_evqt_post(object, ev, time, 0);

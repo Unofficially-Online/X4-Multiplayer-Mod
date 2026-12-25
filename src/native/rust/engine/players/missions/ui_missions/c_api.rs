@@ -3,8 +3,8 @@
 //! the MD media's interaction sequence, the name tables kept in C (ui_missions/c_shared.h).
 use core::ffi::{c_char, c_int, c_uint, c_void};
 
-use x4::c::*;
 use crate::win_ffi::c_long;
+use x4::c::*;
 use x4::lua::Lua;
 use x4::state::CText;
 use x4::{Address, Row, data};
@@ -15,17 +15,20 @@ use super::types;
 use super::types::{
     ABORT, ACTIVE, BRIEFING_START, BRIEFING_STOP, C_ANSWER, C_BACK, C_CANCEL, C_HIRE_MONEY, C_PROCEED,
     C_RETURN, C_SELECT, C_START, C_SUB, C_UNSUSPEND, CLAIM_WHY_BYTES, CONV_GLOBALS, CONV_KINDS, INTERACT,
-    KINDS, PIN_WHY_BYTES, RAW_OFFERS_MAX, REF, RING, TEXTURE_BYTES, TEXTURE_MAX,
+    KINDS, PIN_WHY_BYTES, RAW_OFFERS_MAX, REF, RING, TEXTURE_BYTES, TEXTURE_MAX, has_identity,
 };
 use super::{
     calls_encode, cues_find, events_verify, kinds_find, lua_export, managers_read, missions_apply,
     missions_arm, pins_verify, references_encode, references_resolve, rows_write, status_write,
 };
+use crate::determinism::scripts::md::cue_name;
 
 /// The longest event the UI replay stages (its UIREP_EVENT_MAX).
 pub const EVENT_MAX: usize = 200;
 /// The UI replay's op of a mission event (UIREP_OP_MISSION).
 pub const OP_MISSION: u32 = 0x48;
+/// The UI replay's op of an events family call, SignalObject among them (UIREP_OP_LUA_GLOBAL).
+pub const OP_SIGNAL: u32 = 0x47;
 /// The UI replay's op of a conversation event (UIREP_OP_CONVERSATION).
 pub const OP_CONVERSATION: u32 = 0x49;
 /// The UI replay's family bit 'missions' (UIREP_FAMILY_MISSIONS).
@@ -70,10 +73,31 @@ pub fn conversation_name(k: u8) -> CText {
     conversation_name_raw(c_uint::from(k))
 }
 
+/// The runtime ID of the object `reference` (REF bytes) names on this PC, 0 when it is not here, another one has its ID or
+/// it was sent without its identity.
+pub fn component_here(reference: &[u8]) -> u64 {
+    let (mut runtime, mut component) = (0, Address::NULL);
+    if has_identity(reference) && component_raw(reference.as_ptr(), &mut runtime, &mut component) == 1 {
+        runtime
+    } else {
+        0
+    }
+}
+
 /// The script module's name at `at` into `out` through npc_string_with and this module's reader: false when
 /// unreadable.
 pub fn module_name(at: usize, out: &mut [u8; 96]) -> bool {
     module_name_raw(at, out.as_mut_ptr().cast::<c_char>(), out.len()) != 0
+}
+
+/// MD::Cue's vtable in this image.
+pub fn cue_vtable() -> usize {
+    x4::image::address(data::cue::global::VTABLE.rva).value()
+}
+
+/// A static cue's path key, the same on every PC (determinism/scripts/md/cue_name), None when it has none.
+pub fn static_key(at: usize) -> Option<u64> {
+    cue_name::path_key(Reader::GATE.0.expect("read_local"), cue_vtable(), at)
 }
 
 /// A Lua call's first number argument through the reader set at arming, None when the Lua state (a guard
@@ -283,15 +307,21 @@ x4::c_api! {
         fn claim_why() -> CText = "uiguard_claim_why";
         fn guard_arg(frame: Address, i: c_uint) -> u64 = "uiguard_arg((const uint64_t *)(void *)frame, i)";
         fn capture_slot() -> c_uint = "pstk_capture_slot";
+        fn played_slots() -> c_uint = "pilot_slots_played((uint64_t)stats.issued)";
         fn unhex_raw(text: *const c_char, length: usize, out: *mut u8, capacity: c_uint, n: &mut u32) -> c_int = "pstk_unhex(text, length, out, capacity, n)";
         fn hex_raw(input: *const u8, size: c_uint, out: *mut c_char) = "pilot_hex(input, size, out)";
         fn missions_per_player() -> c_int = "mpp_armed";
         fn local_slot() -> c_uint = "mpp_local_slot()";
         fn mission_owner(id: u64) -> c_uint = "mpp_mission_owner(id)";
+        fn slot_dead(slot: c_uint) -> c_int = "pilot_slots[slot - 1].dead != 0";
         fn call_enter(slot: c_uint) -> c_int = "mpp_call_enter(slot)";
         fn call_leave(slot: c_uint) -> c_int = "mpp_call_leave(slot)";
         fn conversation_owners() -> c_int = "cvo_armed";
         fn owner_may(slot: c_uint) -> c_int = "cvo_may(slot)";
+        fn talk_is_free() -> c_int = "cvo_free()";
+        fn talk_clicked_since(tick: u64) -> c_uint = "cvo_clicked_since(tick)";
+        fn next_talk_alone(slot: c_uint) = "cvo_next_alone(slot)";
+        fn talk_is_alone(slot: c_uint) -> c_int = "cvo_alone(slot)";
         fn interaction_seq(id: c_int) -> c_uint = "mdv_interaction_seq(id)";
         fn offer_interaction(id: c_int) -> u64 = "mdv_offer_interaction(id)";
         fn module_name_raw(at: usize, out: *mut c_char, capacity: usize) -> c_int = "npc_string_with(uimis_read, at, out, capacity)";
@@ -301,6 +331,7 @@ x4::c_api! {
         fn pin_failed() -> c_uint = "pin_failed_rva";
         fn export_name_raw(k: c_uint) -> CText = "uimis_exports[k].name";
         fn conversation_name_raw(k: c_uint) -> CText = "uimis_conv_names[k]";
+        fn component_raw(reference: *const u8, runtime: &mut u64, component: &mut Address) -> c_int = "uirep_resolve(reference, runtime, component)";
         fn parse_decimal_raw(text: *const c_char) -> u64 = "(uint64_t)strtoull(text, NULL, 10)";
     }
     constants {

@@ -566,12 +566,12 @@ class PreUploadAfterTheHostsResync(unittest.TestCase):
     def test_its_switches(self):
         self.assertEqual([nethost.pre_upload_on(None, env) for env in (
             {}, {'X4MP_PRE_UPLOAD': '0'}, {'X4MP_PRE_UPLOAD': '1'}, {'X4MP_PRE_UPLOAD': '1', 'X4MP_RESYNC_NET': '0'})],
-            [False, False, True, False])
+            [True, False, True, False])
 
-    def test_by_default_nothing_is_uploaded_ahead(self):
-        """As every resync ran until now: the host's next round finds no game made ahead and makes its own (host_master)."""
+    def test_switched_off_nothing_is_uploaded_ahead(self):
+        """As every resync ran before: the host's next round finds no game made ahead and makes its own (host_master)."""
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict('os.environ'):
-            nethost.os.environ.pop('X4MP_PRE_UPLOAD', None)
+            nethost.os.environ['X4MP_PRE_UPLOAD'] = '0'
             _, _, o, flow, lobby, result = self.ended(Path(tmp))
             with mock.patch.object(nethost, 'start_pre_upload') as start:
                 self.assertIsNone(netlobby.start_resync_pre_upload(o, flow, lobby, result, print))

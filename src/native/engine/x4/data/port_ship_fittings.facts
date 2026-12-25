@@ -1,0 +1,49 @@
+# What a player's ship is fitted with, who is aboard and what it carries for its weapons (players/slots/ship_fittings).
+
+class upgrade_plan
+pin make_empty  0xf16d0  len=0x138  status=proposed  -- (plan): an empty plan in the memory it is given
+function let_go  0xf03c0  status=proposed  -- (plan): gives back what its lists hold
+const bytes  0x198  status=proposed  -- the bytes of a plan
+field engines  0x90  status=proposed  -- begin, end, room of the engines, entries of slot_bytes
+field weapons  0xa8  status=proposed  -- the same of the weapons
+field shields  0xc0  status=proposed  -- the same of the shields
+field turrets  0xd8  status=proposed  -- the same of the turrets
+field shield_groups  0xf0  status=proposed  -- the same of the shields in groups, entries of group_bytes
+field turret_groups  0x108  status=proposed  -- the same of the turrets in groups
+field missiles  0x120  status=proposed  -- the same of missiles, flares, mines, satellites, entries of stock_bytes
+field units  0x138  status=proposed  -- the same of the drones
+field software  0x150  status=proposed  -- the same of the software, entries of software_bytes: the ware, then a chance
+field thruster  0x168  status=proposed  -- the thruster's macro, 0: none
+const slot_bytes  0x40  status=proposed  -- macro, the slot's path (std::string) at +8, its weapon's ammo macro at +0x30 and mode at +0x38
+const group_bytes  0x48  status=proposed  -- macro, path (std::string) at +8, the group's name at +0x28, fewest and most, ammo at +0x38, mode at +0x40
+const stock_bytes  0x18  status=proposed  -- macro, fewest, most, a chance in percent
+const software_bytes  0x10  status=proposed  -- ware, a chance in percent
+const parts_and_software  0x33f  status=proposed  -- which parts a change is about: slots (bits 0 to 3), groups (4, 5), software (8), thruster (9)
+const stock  0xc0  status=proposed  -- the same: missiles (6) and drones (7)
+const everything  0xffffffff  status=proposed  -- the same: all
+
+class controllable
+function add_person  0x457a10  status=proposed  -- (ship, person, 1: whatever its room): one more aboard; 0: no room
+function remove_person  0x457ec0  status=proposed  -- (ship, person): the one with that person's seed goes
+field people  0x438  status=proposed  -- begin, end of who is aboard, entries of person_bytes
+const person_bytes  0x20  status=proposed  -- macro, seed, role and other flags (4 bytes), skills (4 bytes), when it arrives (0: it is here)
+
+class npc_roles
+global instance  0x6cf15d0  status=proposed  -- X4's roles of people aboard
+field all  0x60  status=proposed  -- the bits of a person's flags that say its role
+
+class order
+field build_task  0x68  status=proposed  -- the ID of the build task the order is about, 0: about none
+
+class build_task
+field transferred  0x2d8  status=proposed  -- the money given for it (8 bytes), paid back when it is cancelled
+field paint_taken  0x378  status=proposed  -- 1: a paint was taken from the inventory for it, given back when it is cancelled
+
+class container
+function cancel_build_task  0x43a080  status=proposed  -- (container, a build task's ID): takes it out of its lists; 0: it had none
+
+class macro_db
+pin find_head  0xa2f0d0  len=0x200  status=proposed  -- the head of the look for a macro by its name
+
+class macro
+field name_text  0x20  status=proposed  -- its name (std::string), what slot 18 returns

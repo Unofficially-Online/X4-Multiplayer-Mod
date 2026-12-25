@@ -917,10 +917,20 @@ static int world_hash_motion(void *object, unsigned char *controller, world_hash
  * such a zone as gone, Windows and Linux alike. */
 #define WORLD_DEAD_ZONE_TYPE 0x2b66080u
 static uint64_t world_hash_dead_zones;
-/* Only a zone made at runtime (a created key, bit 63): X4 makes and drops temp zones as ships travel; a saved zone without a
- * parent is the census fixtures' top level, not a dead one. */
+/* As on Windows (session/world_hash/row.h): in a game (created identities on) a zone of the save too; without them only a zone
+ * made at runtime (a created key, bit 63), because a saved zone without a parent is the census fixtures' top level. */
+static int created_enabled(void);
 static int world_dead_zone(unsigned type, const void *parent, uint64_t saved) {
-    return type == WORLD_DEAD_ZONE_TYPE && !parent && (saved >> 63);
+    return type == WORLD_DEAD_ZONE_TYPE && !parent && ((saved >> 63) || created_enabled());
+}
+/* The object is such a zone (created_capture_rows gives it no row). */
+static int world_detached(const unsigned char *object, uint64_t saved) {
+    uintptr_t vtable = 0;
+    unsigned char *parent = NULL;
+    const lxw_class *cls;
+    return WREAD(object, &vtable, 8) && WREAD(object + LXW_OBJ_PARENT, &parent, 8) &&
+           (cls = lxw_class_of(vtable)) && cls->family == LXW_FAMILY_NONE &&
+           world_dead_zone(cls->windows_rva, parent, saved);
 }
 /* A runtime-made object (a created key, bit 63) without a parent is in no space: its motion is not hashed
  * (its presence, class and parent still are), as on Windows (session/world_hash/row.h world_unplaced). */

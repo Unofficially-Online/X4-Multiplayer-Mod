@@ -80,6 +80,7 @@ static void *cplay_lookup_with(cplay_lookup_fn original, const sorder_loader *na
 }
 /* Slot 15, through its vtable entry. */
 static void *cplay_lookup(void *self, void **out, uint64_t key, uint64_t a4, uint64_t a5, uint64_t a6) {
+    x4panim_door();
     return cplay_lookup_with((cplay_lookup_fn)(void *)(X4P(CPLAY_LOOKUP)), NULL, self, out, key, a4, a5, a6);
 }
 /* The lookup's vtable entry to cplay_lookup (on) or back to X4's, by compare-and-swap. */

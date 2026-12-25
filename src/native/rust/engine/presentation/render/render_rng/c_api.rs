@@ -10,6 +10,7 @@ use x4::data::{camera, game_client, game_render, universe_id};
 use x4::hook::Code;
 use x4::{Address, CText};
 
+use crate::perf::pipe_line::line;
 use crate::presentation::ui::replay::ui_replay::ui_thread;
 
 use super::state::{IN_SLOT, STATE};
@@ -28,12 +29,14 @@ pub fn move_wrapped_code() -> Address {
 
 /// The ordinary slot is the last possible rendezvous for this step's UI helper.
 fn picture(object: Opaque) {
+    line::before_picture();
     if ui_thread::enabled() {
         let ready = STATE.active.load(x4::Ordering::Acquire) != 0 && STATE.installed.get() != 0;
         ui_thread::picture(object.value(), move_wrapped_code(), ready, || renders_set::move_wrapped(object));
     } else {
         renders_set::move_wrapped(object);
     }
+    line::after_picture();
 }
 
 /// Slot 10 inside the presentation scope (pilot_present's pres_render_call; the original alone when off).
@@ -134,6 +137,8 @@ x4::c_api! {
         fn ui_frame_c(word: *mut Volatile<u64>) = "uif_frame(word)";
         fn slot10_done(ticks: i64) = "rf_slot10_done(ticks)";
         fn accept_ui() -> c_int = "accept_ui()";
+        fn watched() -> c_int = "pcen_watching()";
+        fn watch(on: c_int) = "pcen_watch(on)";
     }
     constants {
         RENDER_RNG_ENTRY = game_render::proposed::site::VTABLE_MOVE_SITE.rva;

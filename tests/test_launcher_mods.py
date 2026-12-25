@@ -546,6 +546,7 @@ class FlowModsTest(Fixture):
         flow.backend = mock.Mock()
         flow.backend.x4_install.return_value = self.install
         flow.mods_wanted, flow.mods_busy = [], False
+        flow.host_starts = None   # Flow.__init__ has a Starts there before any click can come
         return flow
 
     def test_missing_workshop_items_offer_the_button(self):

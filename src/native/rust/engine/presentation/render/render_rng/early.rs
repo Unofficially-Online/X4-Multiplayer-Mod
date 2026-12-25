@@ -11,6 +11,7 @@ use x4::{Address, CText, Cell, Row, gate, guard, image, os, tls};
 use super::state::STATE;
 use super::types::Mode;
 use super::{c_api, entry_install, renders_set};
+use crate::perf::v3_faction_picture;
 
 /// The engine context to install and restore on the worker.
 #[derive(Clone, Copy)]
@@ -108,7 +109,8 @@ pub(crate) fn presenting_other() -> bool {
 
 /// True when Client `2..N`'s `GameRender` must run inside `pres_render_call()` -> `pres_enter()` /
 /// `fpres_enter(slot)` on the frame thread rather than on a `pres_hooks` helper:
-/// - split-company (`factions`) mode (`faction_scope_needed`), where `HoloMap::Render` (`UMB_DrawFogOfWar`,
+/// - split-company (`factions`) mode (`faction_scope_needed`; not with `X4MP_V3_FACTION_PICTURE=2`, which leaves the map
+///   scenes to slot 10 and lends the rest), where `HoloMap::Render` (`UMB_DrawFogOfWar`,
 ///   `UMB_GetColor` -> `IsPlayerOwned`, `RenderSector`) reads process-global `g_PlayerFaction` (`0x38f4bd0`)
 ///   which cannot be mutated on a helper while simulation slots `4..9` execute concurrently;
 /// - fullscreen menus such as the Map (`fullscreen_menu`), where `UMB_DrawPlayer` -> `UMB_GetPlayerTarget`
@@ -158,9 +160,10 @@ pub(crate) fn freeze(tick: u64, bank: u32) -> Option<Call> {
     // the Presentation Window for Client k alongside a published-bank-only pilot_eye/pwcam view scope.
     let player = presented();
     let pres_binding = if c_api::presenting_other() != 0 {
+        let own_company = crate::players::factions::faction_present::needs_scope(player);
         if client2_needs_frame_scope(
             true,
-            crate::players::factions::faction_present::needs_scope(player),
+            own_company && !v3_faction_picture::lends(),
             crate::presentation::ui::ui_frames::fullscreen_menu_open(),
         ) {
             return None;
@@ -171,7 +174,11 @@ pub(crate) fn freeze(tick: u64, bank: u32) -> Option<Call> {
         if !crate::perf::pres_hooks::active_for_client2() {
             return None;
         }
-        Some(crate::perf::pres_hooks::capture_binding(player)?)
+        let binding = crate::perf::pres_hooks::capture_binding(player)?;
+        if own_company {
+            v3_faction_picture::lent();
+        }
+        Some(binding)
     } else {
         None
     };
@@ -301,7 +308,7 @@ pub(super) fn consume(object: Opaque, word: Word<u64>) -> bool {
     c_api::slot10_done(0);
     STATE.stage.set(CText::of(c"early"));
     USED.fetch_add(1, Ordering::Relaxed);
-    if done.scoped {
+    if done.scoped && !v3_faction_picture::maps::due() {
         // The HUD boxes need the UI Lua state on the frame thread: project them here, for
         // the next picture (one step later than the ordinary slot, like the picture itself).
         if let Some(binding) = done.call.pres_binding

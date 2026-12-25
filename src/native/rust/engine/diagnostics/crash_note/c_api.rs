@@ -35,6 +35,7 @@ x4::c_api! {
         crash_note_entered: Volatile<c_long> = STATE.arming.entered;
         crash_note_first_count: Volatile<c_long> = STATE.counts.first;
         crash_note_outside_count: Volatile<c_long> = STATE.counts.outside;
+        crash_note_gate_count: Volatile<c_long> = STATE.counts.gate;
         crash_note_after_count: Volatile<c_long> = STATE.counts.after;
         crash_note_vectored: Option<Vectored> = STATE.arming.vectored;
         crash_note_quiet: Volatile<c_long> = STATE.quiet;

@@ -10,6 +10,7 @@ use super::c_api;
 use super::state::STATE;
 use super::thread_set::{self, thread_prepare};
 use super::types::{BOOT_DRAIN_WAIT_MS, PublishFn};
+use crate::determinism::scripts::radar::radar_walk;
 
 /// One more failure (C's InterlockedIncrement64(&gravidar_failures)).
 pub fn failure_count() {
@@ -144,5 +145,6 @@ pub fn defer(worker: Opaque, reset: u8) {
         STATE.boot.resets.bump();
     }
     let _ = thread_set::early_clamp();
+    radar_walk::pass_begins();
     gravidar::function::PUBLISH_RESULTS.as_c_fn::<PublishFn>()(worker, reset);
 }

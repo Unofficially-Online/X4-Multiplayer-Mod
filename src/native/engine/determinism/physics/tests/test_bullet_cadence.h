@@ -27,10 +27,42 @@ static void test_bc_reset(void) {
     bullet_cadence_active = 0;
     bullet_cadence_stage = "idle";
 }
+/* The untested shots of the first steps (bullet/start_note.h): a row each, for four steps, once more after a join. */
+static void test_bullet_start_note(void) {
+    static _Alignas(16) unsigned char shot[0x2b0], zone[0x200];
+    const uint64_t issued = stats.issued;
+    const bullet_cadence_sample due = {.now = 7.0, .next = 7.5, .last = 6.9, .valid = 1}, none = {.now = 7.0};
+    const double tested = 7.0, before = 6.9;
+    const void *parent = zone;
+    memcpy(shot + 0x70, &parent, 8);
+    memcpy(shot + X4_OFF_BULLET_LAST_TEST_TIME, &before, 8);
+    bullet_start_again();
+    stats.issued = 801;
+    bullet_start_note(shot, &none); /* its times were not read */
+    assert(bullet_start_first == 801 && !bullet_start_rows);
+    bullet_start_note(shot, &due);
+    assert(bullet_start_rows == 1);
+    memcpy(shot + X4_OFF_BULLET_LAST_TEST_TIME, &tested, 8);
+    bullet_start_note(shot, &due); /* tested in this step */
+    assert(bullet_start_rows == 1);
+    memcpy(shot + X4_OFF_BULLET_LAST_TEST_TIME, &before, 8);
+    stats.issued = 801 + BULLET_START_STEPS;
+    bullet_start_note(shot, &due); /* too late */
+    assert(bullet_start_rows == 1);
+    bullet_start_again(); /* a join, or a resync that counts from 1 again */
+    stats.issued = 1;
+    for (unsigned i = 0; i < BULLET_START_ROWS + 3u; i++) {
+        bullet_start_note(shot, &due);
+    }
+    assert(bullet_start_first == 1 && bullet_start_rows == BULLET_START_ROWS);
+    bullet_start_again();
+    stats.issued = issued;
+}
 static void test_bullet_cadence(void) {
     uint64_t saved_issued = stats.issued;
     DWORD saved_ui = ui_thread;
     uint32_t saved_active = stats.active;
+    test_bullet_start_note();
     test_bc_reset();
     /* Inactive: the wrapper hook costs one flag read and counts nothing. */
     stats.issued = 5;

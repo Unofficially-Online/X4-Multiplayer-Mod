@@ -115,9 +115,9 @@ static LAGGED: AtomicU64 = AtomicU64::new(0);
 /// Pictures held at the last shown time (a backward jump refused).
 static HELD: AtomicU64 = AtomicU64::new(0);
 
-/// Exactly '1' turns it on.
-fn switch(length: u32, first: u8) -> bool {
-    length == 1 && first == b'1'
+/// Unset or `'1'` enables `X4MP_PICTURE_RING` on experimental; `'0'` disables it.
+pub(crate) fn switch(length: u32, first: u8) -> bool {
+    matches!((length, first), (0, _) | (1, b'1'))
 }
 
 /// The switch, from the environment on first use.

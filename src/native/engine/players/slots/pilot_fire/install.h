@@ -24,6 +24,15 @@ static void pfire_restore(void) {
                 ++pfire_cleared;
             }
         }
+        for (unsigned l = 0; l < pfire_missiles[i].count; l++) {
+            const pfire_gun *launcher = &pfire_missiles[i].launchers[l];
+            unsigned char *controller = NULL;
+            if (launcher->flag == PFIRE_AHEAD && pfire_find(launcher->runtime) == launcher->object &&
+                read_local(launcher->object + PFIRE_CONTROLLER, &controller, 8) &&
+                pfire_is(controller, PFIRE_MINDLESS_VTABLE) && pfire_write_byte(controller + PFIRE_FLAG, 0)) {
+                ++pfire_cleared; /* it would launch on without a player */
+            }
+        }
     }
     pfire_released = 1;
 }
@@ -50,6 +59,7 @@ static int pfire_arm(int mode) {
     }
     memset(pfire_slots, 0, sizeof(pfire_slots));
     memset(pfire_missiles, 0, sizeof(pfire_missiles));
+    memset(pfire_second, 0, sizeof(pfire_second));
     pfire_seen_clear();
     pfire_mode = mode;
     pfire_armed = 1;

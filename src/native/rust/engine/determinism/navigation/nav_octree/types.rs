@@ -96,7 +96,8 @@ pub const NOCT_LOOK_RING: usize = LOOK_ROWS as usize;
 /// A request without a deadline.
 pub const NEVER: u64 = u64::MAX;
 /// The gate tick's wait for the builds a join needs, in milliseconds (the gate passes it to noct_join).
-pub const JOIN_MS: u32 = 10_000;
+/// 180 s covers large megastation tick-0 deadline drains while staying below the relay's 200 s load drop.
+pub const JOIN_MS: u32 = 180_000;
 /// The gate's stop reason when a site, a pinned block or the slot 1 entry changed or a join timed out (136 is
 /// the engine refresh module's).
 pub const STOP_REASON: u32 = 137;
@@ -401,7 +402,7 @@ pub struct Candidate {
 }
 
 /// All intercepted calls and tail jumps.
-pub const SITES: usize = 17;
+pub const SITES: usize = 19;
 /// The worker uses both pops and the build call in every mode.
 pub const BASE_SITES: usize = 3;
 /// One page shared by the call stubs.
@@ -424,6 +425,10 @@ pub const INVALIDATE: u8 = 4;
 pub const GET: u8 = 5;
 /// Find the existing octree for a root.
 pub const EXISTING: u8 = 6;
+/// Ask where a moving part of a collected component is.
+pub const POSE: u8 = 7;
+/// Ask where a collected child stands in the object.
+pub const PLACE: u8 = 8;
 
 /// One call or tail jump, in the coordinates of the base build.
 #[repr(C)]

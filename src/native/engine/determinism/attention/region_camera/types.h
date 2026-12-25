@@ -113,7 +113,7 @@ enum {
 #define RC_EFFECT_DISTANCE 0.5f
 #define RC_SITES 26u
 #include "x4/ui/traffic_hook.h"
-#define RC_CALLS 99u
+#define RC_CALLS 104u
 #define RC_SCAN_CALL 68u /* 0xee92ff in 0xee7290's candidate loop: 0x768f40(region, &position) (field_scan) */
 #define RC_FILL_AREA_CALL 42u /* 0xee6d32 in the refresh 0xee6a80: 0x78a690, a node's resource area */
 #define RC_FILL_REFRESH_CALL 43u /* 0xeeb98a in the render pass 0xeeb650: the refresh 0xee6a80 */
@@ -132,10 +132,12 @@ enum {
 #define RC_XS_TARGET_CALL 35u
 #define RC_XS_EXTERNAL_CALL 20u /* 0x7e5412 in ShipExtraSmall::vfunc876: IsExternalViewActive 0x9fc0e0 */
 #define RC_XS_DISTANCE_CALL 21u /* 0x7e541e: GetCachedDistanceSqToCamera 0x3e40a0(ship) */
+/* 99 0x7e5391, 100 0x7e5404: GetCachedDistanceSqTo 0x3e1d00(X4's player / the ship he steers from elsewhere, ship) */
+#define RC_XS_PLAYER_CALL 99u
 /* 22 the Crystal pass (group mining), 23..31 highway scene anchor walks, 32/33 booster, 34 Zone::vfunc921 */
 #define RC_PROBE_CALL 22u
 #define RC_PROBE_SITES 13u
-#define RC_JUMPS 10u
+#define RC_JUMPS 12u
 #define RC_SHAPE_UPDATE_CALL 18u /* 0xbffb7 in Body_UpdateShape 0xbff80: 0xc2c00(holder, owner, force) */
 /* 0xc2dac in 0xc2c00: 0xc2810(holder, owner), the next refresh's interval */
 #define RC_SHAPE_INTERVAL_CALL 19u
@@ -151,10 +153,12 @@ enum {
 #define RC_MT_WP_TREE_ALLOC 0xd03d0u /* BuildLanes 0x8b38b0 RB-tree node allocator */
 #define RC_MT_WP_TREE_CONSTRUCT 0x96aa80u /* BuildLanes 0x8b38b0 RB-tree node value constructor */
 #define RC_MT_RBTREE_REBALANCE 0xb32e0u /* BuildLanes 0x8b38b0 RB-tree insert rebalance leaf */
+/* 0x8987a0 in 0x8985b0 (repair drones' own behaviour): where on the ship the part to be mended is; 0x3dde10 */
+#define RC_REPAIR_BOX_CALL 103u
 #define RC_ZONE_TEST_CALL 12u /* 0x83f26f in 0x83ef20: 0x3e35d0, component vs camera (view caches) */
 /* 0x8ab419 in 0x8ab1e0: 0x979ef0, the camera in the frame zone (view caches) */
 #define RC_LANE_CAMERA_CALL 13u
-#define RC_PINS 187u
+#define RC_PINS 189u
 #define RC_THUNK_SITES 10u
 #define RC_CONTEXT_CALL 11u /* index of SetParent's 0x97dff0 call in rc_calls */
 #define RC_EFFECT_ROW_RING 65536u

@@ -62,6 +62,10 @@ volatile int64_t *x4scw_state_scw_in_frame_calls(void);
 #define scw_in_frame_calls (*x4scw_state_scw_in_frame_calls())
 volatile int64_t *x4scw_state_scw_failures(void);
 #define scw_failures (*x4scw_state_scw_failures())
+volatile int64_t *x4scw_state_scw_obs_sorted(void);
+#define scw_obs_sorted (*x4scw_state_scw_obs_sorted())
+volatile int64_t *x4scw_state_scw_obs_reordered(void);
+#define scw_obs_reordered (*x4scw_state_scw_obs_reordered())
 const char **x4scw_state_scw_stage(void);
 #define scw_stage (*x4scw_state_scw_stage())
 volatile int64_t *x4scw_state_scw_route_us_sum(void);
@@ -102,6 +106,10 @@ static inline int scw_delay_arm(double ms) {
 void x4scw_scw_delay_wait(void);
 static inline void scw_delay_wait(void) {
     x4scw_scw_delay_wait();
+}
+int x4scw_scw_sort_obstacles(void *request);
+static inline int scw_sort_obstacles(void *request) {
+    return x4scw_scw_sort_obstacles(request);
 }
 uint64_t x4scw_scw_hook(void *request, void *a2, void *a3, void *a4);
 #define scw_hook x4scw_scw_hook

@@ -337,6 +337,22 @@ static void test_bpose_pointer(unsigned char *object, size_t field, const void *
     memcpy(object + field, &value, sizeof(value));
 }
 
+/* The stack of a question for a ship's dock limit: from X4's refresh of the flight limits, or from somebody else. */
+static unsigned test_bpose_views;
+static USHORT test_bpose_refresh_asks(void **frames, unsigned capacity) {
+    assert(capacity >= 2);
+    frames[0] = X4P(BPOSE_DOCK_TEST) + 8;
+    frames[1] = X4P(BPOSE_DOCK_REFRESH) + 0xaf; /* the return address of its first call */
+    return 2;
+}
+static USHORT test_bpose_view_asks(void **frames, unsigned capacity) {
+    assert(capacity >= 3);
+    frames[0] = X4P(BPOSE_DOCK_TEST) + 8;
+    frames[1] = X4P(BPOSE_DOCK_REFRESH); /* the entry itself is nobody's return address */
+    frames[2] = X4P(BPOSE_CREATE) + 0x10 + test_bpose_views;
+    return 3;
+}
+
 static void test_body_pose_native_image(const char *path) {
     unsigned char *prior = image;
     DWORD saved_ui = ui_thread;
@@ -506,6 +522,7 @@ static void test_body_pose_native_image(const char *path) {
         float (*limit)(const unsigned char *) = (void *)(X4P(BPOSE_DOCK_TEST) - 6);
         unsigned n = pilot_slot_count;
         unsigned char *prior_ship = pilot_slots[0].object;
+        bpose_dock_capture_test = test_bpose_refresh_asks;
         test_bpose_pointer(ship, 0, X4P(0x2b82440u));
         *(uint64_t *)(ship + 8) = 11;
         *(int *)(ship + 0x1ec) = 7;
@@ -564,6 +581,43 @@ static void test_body_pose_native_image(const char *path) {
         stats.issued++;
         assert(!contact(ship));
         assert(bpose_undocks == 8 && bpose_undock_changes == 7);
+        /* This PC's own HUD asks about an undocking ship: the same answer, but it neither counts nor reaches the list, so
+         * the simulation's question one step after the handoff is answered as on a PC whose HUD never asked. */
+        test_bpose_pointer(controller, 0, X4P(UNDOCK_CONTROLLER_VTABLE));
+        uirep_ui_depth = 1;
+        assert(contact(ship) && bpose_undocks == 8);
+        uirep_ui_depth = 0;
+        test_bpose_pointer(controller, 0, X4P(0x2c51158u));
+        stats.issued++;
+        assert(!contact(ship));
+        /* The simulation asked: both see the bridge one step later, the HUD without a count. */
+        test_bpose_pointer(controller, 0, X4P(UNDOCK_CONTROLLER_VTABLE));
+        assert(contact(ship) && bpose_undocks == 9);
+        test_bpose_pointer(controller, 0, X4P(0x2c51158u));
+        stats.issued++;
+        uirep_ui_depth = 1;
+        assert(contact(ship) && bpose_undocks == 9);
+        uirep_ui_depth = 0;
+        assert(contact(ship) && bpose_undocks == 10);
+        stats.issued++;
+        assert(!contact(ship));
+        /* The camera or an engine's glow asks outside every marked phase: the same answer, no count, no entry, and each
+         * such asker is named once. With the real stack of this test it is not the refresh either. */
+        assert(!bpose_dock_asker_count);
+        test_bpose_pointer(controller, 0, X4P(UNDOCK_CONTROLLER_VTABLE));
+        bpose_dock_capture_test = test_bpose_view_asks;
+        assert(contact(ship) && contact(ship) && bpose_undocks == 10 && bpose_dock_asker_count == 1);
+        for (test_bpose_views = 1; test_bpose_views < BPOSE_DOCK_ASKERS + 3; test_bpose_views++) {
+            assert(contact(ship));
+        }
+        assert(bpose_undocks == 10 && bpose_dock_asker_count == BPOSE_DOCK_ASKERS);
+        bpose_dock_capture_test = NULL;
+        assert(contact(ship) && bpose_undocks == 10);
+        test_bpose_pointer(controller, 0, X4P(0x2c51158u));
+        stats.issued++;
+        assert(!contact(ship)); /* the step after: nobody entered it */
+        bpose_dock_capture_test = test_bpose_refresh_asks;
+        assert(!contact(ship));
         /* A second refresh at 88 is still on the undock path, long after the controller
          * handoff. The default behaviour alone or another ship's agent is insufficient. */
         __declspec(align(16)) unsigned char agent[0xf20] = {0}, model[0x80] = {0};
@@ -575,14 +629,41 @@ static void test_body_pose_native_image(const char *path) {
         test_bpose_pointer(model, PDOCK_ACTIVE, &beh);
         assert(!contact(ship));
         test_bpose_pointer(agent, 0xef0, ship);
-        assert(contact(ship) && bpose_undocks == 9 && bpose_undock_changes == 8);
+        assert(contact(ship) && bpose_undocks == 11 && bpose_undock_changes == 10);
         beh = X4P(pdock_classes[1]);
         assert(!contact(ship));
         beh = X4P(pdock_classes[0]);
         test_bpose_pointer(model, PDOCK_DEFAULT, &beh);
         test_bpose_pointer(model, PDOCK_ACTIVE, NULL);
         assert(!contact(ship));
-        stats.issued -= 58;
+        { /* Ships' movement on several cores asks which ships need the frame thread for this: the same ones, on any
+           * thread, and the question neither counts nor enters the list. */
+            const LONG64 asked = bpose_undocks;
+            const uint64_t issued = stats.issued;
+            assert(!bpose_dock_leaving(ship));
+            ui_thread = GetCurrentThreadId() + 1;
+            test_bpose_pointer(model, PDOCK_ACTIVE, &beh);
+            assert(bpose_dock_leaving(ship)); /* still on the undock path */
+            test_bpose_pointer(agent, 0xef0, NULL);
+            assert(!bpose_dock_leaving(ship));
+            test_bpose_pointer(controller, 0, X4P(UNDOCK_CONTROLLER_VTABLE));
+            assert(bpose_dock_leaving(ship)); /* undocking */
+            test_bpose_pointer(controller, 0, X4P(0x2c51158u));
+            stats.issued++;
+            assert(!bpose_dock_leaving(ship));
+            ui_thread = GetCurrentThreadId();
+            assert(bpose_departing(*(uint64_t *)(ship + 8), stats.issued, 1) && bpose_dock_leaving(ship));
+            stats.issued++;
+            assert(bpose_dock_leaving(ship)); /* the step after the handoff */
+            stats.issued++;
+            assert(!bpose_dock_leaving(ship) && bpose_undocks == asked);
+            test_bpose_pointer(ship, 0x200, NULL);
+            assert(!bpose_dock_leaving(ship));
+            test_bpose_pointer(ship, 0x200, controller);
+            stats.issued = issued;
+        }
+        stats.issued -= 59;
+        bpose_dock_capture_test = NULL;
     }
     unsigned char *wreck = (unsigned char *)&test_ptf_parts[2], *zone = (unsigned char *)&test_ptf_parts[1],
                   *part = (unsigned char *)&test_ptf_parts[4];

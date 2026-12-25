@@ -18,6 +18,7 @@ pub fn removal_apply(source: Opaque, kind: i32, before: f64, controller: Address
         STATE.kept.fetch_add(1, Ordering::SeqCst);
         return;
     }
+    crate::perf::pipe_path::writers::agent_leaves(); // the agent goes next, under a lock a running pass holds
     STATE.removed.fetch_add(1, Ordering::SeqCst);
     let remove = STATE
         .remove_test

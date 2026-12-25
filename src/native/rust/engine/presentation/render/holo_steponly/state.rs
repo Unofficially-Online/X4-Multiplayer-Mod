@@ -3,7 +3,7 @@
 //! install, check and restore on the gate's thread: everything is atomic.
 use x4::{AtomicI32, AtomicI64, AtomicU32, AtomicU64, CText, Cell};
 
-use super::types::{DEFAULT_HUD_STRIDE, KINDS, MAPS};
+use super::types::{DEFAULT_HUD_STRIDE, DEFAULT_MAP_STRIDE, KINDS, MAP_STRIDE_AUTO, MAPS};
 
 /// One tracked holo map: its address, the gate tick and QPC of its last preparation.
 pub struct Map {
@@ -50,8 +50,20 @@ pub struct State {
     pub map_kept: AtomicU64,
     /// Preparations forced by the floor.
     pub floor: AtomicU64,
-    /// HUD holo-map step stride (`X4MP_HOLO_HUD_STRIDE`, default 2; fullscreen map stays at stride 1).
+    /// HUD holo-map step stride (`X4MP_HOLO_HUD_STRIDE`, default 2).
     pub hud_stride: AtomicU64,
+    /// Configured map holo-map stride (`X4MP_HOLO_MAP_STRIDE`: `MAP_STRIDE_AUTO`, `0` legacy, or `1..=16`).
+    pub map_stride_cfg: AtomicU64,
+    /// Last effective map holo-map stride applied (reported as `mstride=` in status telemetry).
+    pub map_stride_now: AtomicU64,
+    /// Duration (us) of the most recent map holo-map preparation (drives adaptive escalation).
+    pub last_map_draw_us: AtomicU64,
+    /// Previous gate tick observed for client-local step-interval estimation.
+    pub last_step_tick: AtomicU64,
+    /// QPC timestamp corresponding to `last_step_tick`.
+    pub last_step_qpc: AtomicI64,
+    /// Smoothed client-local step duration in microseconds (0 until two ticks are observed).
+    pub step_us: AtomicU64,
     /// The stage ("idle", "state", "entry", "swap", "armed", "entry_changed", "restored", "restore_foreign").
     pub stage: Cell<CText>,
 }
@@ -81,5 +93,11 @@ pub static STATE: State = State {
     map_kept: AtomicU64::new(0),
     floor: AtomicU64::new(0),
     hud_stride: AtomicU64::new(DEFAULT_HUD_STRIDE),
+    map_stride_cfg: AtomicU64::new(MAP_STRIDE_AUTO),
+    map_stride_now: AtomicU64::new(DEFAULT_MAP_STRIDE),
+    last_map_draw_us: AtomicU64::new(0),
+    last_step_tick: AtomicU64::new(0),
+    last_step_qpc: AtomicI64::new(0),
+    step_us: AtomicU64::new(0),
     stage: Cell::new(CText::of(c"idle")),
 };

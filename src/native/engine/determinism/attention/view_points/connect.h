@@ -13,6 +13,15 @@ static int fpres_vision_all(void);
  * NULL: nothing. */
 static void (*view_after_connect)(void *object);
 
+/* The object is this client's alone (its display made it: an ID of the interface's or the view's list), no part of the
+ * simulation: a target box's copy of a company's ship discovers nothing. A hot joiner's load list holds the simulation's
+ * own objects, so its IDs are none of these. */
+static int view_own_display(x4_component object) {
+    const x4_u64 runtime = x4_component_runtime_id(object);
+    const uint32_t slot = (uint32_t)runtime.value & X4_UNIVERSE_ID_INDEX_MASK;
+    return runtime.ok && (slot - 1u) >> 20 != RID_JOIN_BLOCK && rid_local_of(slot) != NULL;
+}
+
 /* The rewritten call in ConnectTo (view_connect_call): ConnectTo's SetAttention(object, level), after the
  * re-parent. */
 static void view_connect_attention(x4_component object, int level) {
@@ -33,7 +42,7 @@ static void view_connect_attention(x4_component object, int level) {
     }
     if (level == 1 && view_after_connect && view_points_sites.connect_on && view_mode == VIEW_PLAYERS &&
         InterlockedCompareExchange(&view_active, 0, 0) && !x4_is_null(object) &&
-        (view_point_chain_has(object) || fpres_vision_all())) {
+        (view_point_chain_has(object) || fpres_vision_all()) && !view_own_display(object)) {
         view_after_connect(x4_component_pointer(object));
     }
 }

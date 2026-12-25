@@ -12,7 +12,7 @@ use x4::data::{
 use x4::facts::Function;
 use x4::hook::Code;
 use x4::patch::CodePage;
-use x4::{Address, CText, image};
+use x4::{Address, CText, image, tls};
 
 use super::speed_blur;
 use super::state::STATE;
@@ -33,6 +33,17 @@ pub const STATUS_BYTES: usize = 1024;
 pub type MakeHead = extern "C" fn(*mut c_void);
 /// X4's camera unlink (hown_unlink_fn): (camera, link) -> the next link.
 pub type Unlink = extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void;
+
+/// Tests' word in place of the thread's (hown_word_test).
+pub type WordTest = extern "C" fn() -> *mut u64;
+
+/// The thread's X4 random word: the tests' when set; None without one.
+pub fn thread_word() -> Option<Word<u64>> {
+    match STATE.word_test.get() {
+        Some(test) => Word::from_c(test()),
+        None => Word::at(tls::random_word_address()),
+    }
+}
 
 /// pilot_native's base of X4's image (or a C test's stand-in).
 pub fn image_base() -> Address {
@@ -145,6 +156,8 @@ x4::c_api! {
         hown_plain: Volatile<i64> = STATE.plain;
         hown_foreign: Volatile<i64> = STATE.foreign;
         hown_swept: Volatile<i64> = STATE.swept;
+        hown_dice: Volatile<i64> = STATE.dice;
+        hown_word_test: Option<extern "C" fn() -> *mut u64> = STATE.word_test;
         hown_make_original: Option<extern "C" fn(*mut c_void)> = STATE.make_original;
         hown_unlink: Option<extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void> = STATE.unlink;
         hown_head_vtable: usize = STATE.head_vtable;

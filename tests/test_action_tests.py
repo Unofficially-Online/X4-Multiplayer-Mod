@@ -1787,6 +1787,40 @@ class ChainTests(unittest.TestCase):
         self.assertIn('platform p1=3 s2=4 grp=[g=7 p1:A00001000=3/0/1/0 s2:B00001001=4/0/0/0]', rows[0])
         self.assertEqual([row.split('result=')[-1] for row in rows[1:]], ['0:1', '1:0', '1:1'])
 
+    def test_a_walker_goes_back_to_its_own_ship_on_the_other_clients_only(self):
+        lua, g = self.client()
+        lua.execute('''
+          asked={}
+          gate.ui_compslot_walk_back=function(slot) asked[#asked+1]=slot;return (slot==2 and '1' or '0')..' 3/2/0' end
+          tools.own_slot=1
+          rows=run({{0,'walk_back',2},{1,'seat_walked'}},1)
+          tools.own_slot=2
+          own=run({{0,'walk_back',2}},0)
+        ''')
+        self.assertEqual(values(g.rows), ['0 walk_back true walk_back moved=1', '1 seat_walked true seat_walked=3/2/0'])
+        self.assertEqual(values(g.own), ['0 walk_back true walk_back own'])
+        self.assertEqual(values(g.asked), [2, 0])
+
+
+class SeatWalkedTests(unittest.TestCase):
+    def report(self, far, near, ships=('11', '22')):
+        """The scenario's checks that failed; far, near: the counters of player 1's and player 2's client."""
+        def client(counts, moved, last):
+            looks = [(500, True, 'state=ok ship=11 owner=player'), (9000, True, 'state=ok ship=%s owner=player' % last)]
+            return {'steps': {name: [{'tick': 1, 'n': 1, 'at': 1, 'ok': True, 'text': text}] for name, text in (
+                        ('dock', 'docked'), ('goto', 'goto_ship result=sent'), ('undocked', 'docked=false'))},
+                    'ops': {'walk_back': [(600, True, moved)], 'seat_walked': [(9000, True, 'seat_walked=' + counts)], 'ship_look': looks}}
+        failed = []
+        check = lambda name, ok, detail: None if ok else failed.append(name)
+        action_tests.SeatWalked.report(check, {1: client(far, 'walk_back moved=1', ships[0]),
+                                               2: client(near, 'walk_back own', ships[1])}, None)
+        return failed
+
+    def test_the_report_wants_both_clients_to_seat_the_player_in_the_second_ship(self):
+        self.assertEqual(self.report('2/1/0', '2/0/0', ('22', '22')), [])
+        self.assertEqual(self.report('0/0/0', '0/0/0', ('11', '22')), ['clicks', 'brought', 'same_ship'])
+        self.assertEqual(self.report('2/1/1', '2/0/0', ('22', '22')), ['clicks'])
+
 
 STOCK_UI = ROOT.parent/'x4-re/gamelua/08/ui/addons'
 MENU_FILES = {'InteractMenu': 'ego_interactmenu/menu_interactmenu.lua', 'MapMenu': 'ego_detailmonitor/menu_map.lua'}

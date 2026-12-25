@@ -15,6 +15,7 @@ pub struct Heads {
     pub first: Option<Address>,
 }
 
+/// A value of X4's memory; in a unit test, of the test's own.
 #[inline]
 fn read_guarded<T: x4::mem::Plain>(addr: Address) -> Option<T> {
     #[cfg(not(test))]

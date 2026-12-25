@@ -12,6 +12,10 @@ pub type Socket = usize;
 pub const FIONREAD: i32 = 0x4004_667f;
 /// `SOCKET_ERROR` of winsock2.h: a failed call's answer.
 pub const SOCKET_ERROR: i32 = -1;
+/// `WSA_IO_PENDING` of winsock2.h (`ERROR_IO_PENDING`): what Windows answers now and then for a `recv` whose time limit
+/// (SO_RCVTIMEO) runs out in the very moment something arrives. A time-out, not a fault: on 24 Dec one such answer on the
+/// gate's own local socket ended a player's session (why=socket recv_err=997).
+pub const WSA_IO_PENDING: i32 = 997;
 /// `WSAEINTR` of winsock2.h: an interrupted blocking call.
 pub const WSAEINTR: i32 = 10004;
 /// `WSAEWOULDBLOCK` of winsock2.h: a non-blocking call found nothing to do.
@@ -50,7 +54,8 @@ pub const fn is_idle_recv_error(error: i32) -> bool {
 pub const fn is_recoverable_recv_error(error: i32) -> bool {
     matches!(
         error,
-        WSAEMSGSIZE
+        WSA_IO_PENDING
+            | WSAEMSGSIZE
             | WSAENETDOWN
             | WSAENETUNREACH
             | WSAENETRESET
@@ -70,6 +75,7 @@ pub const fn is_transient_recv_error(error: i32) -> bool {
 /// Short diagnostic label for a fatal UDP `recv` error code.
 pub const fn recv_error_label(error: i32) -> &'static core::ffi::CStr {
     match error {
+        WSA_IO_PENDING => c"socket_iopending",
         WSAEMSGSIZE => c"socket_msgsize",
         WSAENETDOWN => c"socket_netdown",
         WSAENETUNREACH => c"socket_netunreach",
@@ -193,6 +199,7 @@ unsafe extern "system" {
         wait: *const TimeValue,
     ) -> i32;
     fn GetEnvironmentVariableA(name: *const core::ffi::c_char, out: *mut u8, size: u32) -> u32;
+    fn SetEnvironmentVariableA(name: *const core::ffi::c_char, value: *const core::ffi::c_char) -> i32;
 }
 #[cfg(not(windows))]
 use crate::platform::win32::{
@@ -350,4 +357,25 @@ pub fn environment_variable(name: &core::ffi::CStr, out: &mut [u8]) -> u32 {
     let size = u32::try_from(out.len()).expect("x4::net::environment_variable: over 4 GiB");
     // SAFETY: Windows reads the 0-terminated name and writes at most `size` bytes into `out`.
     unsafe { GetEnvironmentVariableA(name.as_ptr(), out.as_mut_ptr(), size) }
+}
+
+/// `SetEnvironmentVariableA(name, value)` for this process, None: the variable is removed; false when the system
+/// refuses (Windows also when there was none to remove).
+#[cfg(windows)]
+pub fn set_environment_variable(name: &core::ffi::CStr, value: Option<&core::ffi::CStr>) -> bool {
+    let value = value.map_or(core::ptr::null(), core::ffi::CStr::as_ptr);
+    // SAFETY: Windows reads the 0-terminated texts; a NULL value removes the variable.
+    unsafe { SetEnvironmentVariableA(name.as_ptr(), value) != 0 }
+}
+/// The same by setenv and unsetenv.
+#[cfg(not(windows))]
+pub fn set_environment_variable(name: &core::ffi::CStr, value: Option<&core::ffi::CStr>) -> bool {
+    use crate::platform::libc::{setenv, unsetenv};
+    // SAFETY: the C library reads the 0-terminated texts and copies them.
+    unsafe {
+        match value {
+            Some(value) => setenv(name.as_ptr(), value.as_ptr(), 1) == 0,
+            None => unsetenv(name.as_ptr()) == 0,
+        }
+    }
 }

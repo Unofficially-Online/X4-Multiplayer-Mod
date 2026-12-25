@@ -15,6 +15,7 @@ use super::statics_write::tick_add;
 use super::texts_write::text_bytes;
 use super::types::{DOMAIN_NAMES, DOMAINS, PAGE_ROWS, RECORD_KEEP_MAX, SUMMARY_BYTES, TIMING_BYTES};
 use super::watches_set;
+use crate::perf::pipe_checks::census;
 
 /// Windows' MAX_PATH: the record prefix leaves eight characters of it.
 pub const MAX_PATH: usize = 260;
@@ -190,14 +191,27 @@ pub fn capture_nav_v2(lua: &mut Lua) -> i32 {
 }
 
 /// gate.world_capture_spread(tick, first, publish, finish, schema): one part of the spread census; the summary
-/// once published, 0 while it reads on, nil and the failure.
+/// once published, 0 while it reads on, nil and the failure. A sixth argument 1 only hands a part in the middle of
+/// its cycle to the lane beside the frame thread (`perf::pipe_checks::census`: 1, or 0 when it stays here), 2 waits
+/// for that part and answers for it.
 pub fn capture_spread(lua: &mut Lua) -> i32 {
     let tick = lua.number(1);
     let first = lua.number(2);
     let publish = lua.number(3);
     let finish = lua.number(4);
     let schema = lua.number(5);
+    let beside = lua.number(6);
     let mut published = false;
+    if beside == 2.0
+        && accept_ui()
+        && let Some(read) = census::join()
+    {
+        if !read {
+            return push_failure(lua);
+        }
+        lua.push_number(0.0);
+        return 1;
+    }
     if !accept_ui()
         || !boot_ready()
         || !tick.is_finite()
@@ -207,16 +221,27 @@ pub fn capture_spread(lua: &mut Lua) -> i32 {
         || !whole(publish)
         || (finish != 0.0 && finish != 1.0)
         || (schema != 1.0 && schema != 2.0)
-        || !spread_step(
-            float::to_u64_c(tick),
-            float::to_u64_c(first),
-            float::to_u64_c(publish),
-            finish == 1.0,
-            float::to_u32_c(schema),
-            x4_find(),
-            &mut published,
-        )
     {
+        if beside == 1.0 {
+            lua.push_number(0.0); // the call at its own place says why
+            return 1;
+        }
+        return push_failure(lua);
+    }
+    if beside == 1.0 {
+        let (tick, first) = (float::to_u64_c(tick), float::to_u64_c(first));
+        lua.push_flag(census::start(tick, first, float::to_u64_c(publish), float::to_u32_c(schema)));
+        return 1;
+    }
+    if !spread_step(
+        float::to_u64_c(tick),
+        float::to_u64_c(first),
+        float::to_u64_c(publish),
+        finish == 1.0,
+        float::to_u32_c(schema),
+        x4_find(),
+        &mut published,
+    ) {
         return push_failure(lua);
     }
     if published {

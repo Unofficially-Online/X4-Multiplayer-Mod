@@ -12,6 +12,7 @@ static void nmesh_calls_native(void) {
     nmesh_publish_call = (nmesh_publish_fn)(void *)(X4P(NMESH_PUBLISH));
     nmesh_tile_call = (nmesh_tile_fn)(void *)(X4P(NMESH_TILE));
     nmesh_post_call = (nmesh_post_fn)(void *)(X4P(NMESH_POST));
+    nmesh_slots_post_call = (nmesh_slots_post_fn)(void *)(X4P(NMESH_SLOTS_POST));
     nmesh_tile_ref_call = (nmesh_tile_ref_fn)(void *)(X4P(NMESH_TILE_REF));
     nmesh_tile_remove_call = (nmesh_tile_remove_fn)(void *)(X4P(NMESH_TILE_REMOVE));
     nmesh_tile_add_call = (nmesh_tile_add_fn)(void *)(X4P(NMESH_TILE_ADD));
@@ -131,6 +132,11 @@ static void *nmesh_target(unsigned i) {
             return (void *)nmesh_post;
         case 9:
             return (void *)nmesh_hier;
+        case 11:
+        case 12:
+        case 13:
+        case 14:
+            return (void *)nmesh_slots_post;
         default:
             return (void *)nmesh_part_pose;
     }

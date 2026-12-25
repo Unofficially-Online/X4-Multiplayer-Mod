@@ -17,6 +17,10 @@ static HANDLE test_zp_hold(CRITICAL_SECTION *lock, DWORD ms) {
     assert(holder && WaitForSingleObject(test_zp_held, 5000) == WAIT_OBJECT_0);
     return holder;
 }
+#ifdef X4_RUST_BRIDGE
+extern void x4station_begins(void);
+extern int32_t x4station_half_lost(void);
+#endif
 static void test_zone_pending(void) {
     DWORD saved_ui = ui_thread;
     uint32_t saved_active = stats.active;
@@ -57,9 +61,19 @@ static void test_zone_pending(void) {
     CloseHandle(holder);
     /* A holder that does not let go: the frame's wait ends after ZPEND_WAIT_MS and the half is stepped over, counted. */
     holder = test_zp_hold(&lock, ZPEND_WAIT_MS + 400);
+#ifdef X4_RUST_BRIDGE
+    x4station_begins();
+    assert(!x4station_half_lost());
+#endif
     const ULONGLONG before = GetTickCount64();
     assert(zpend_enter(&lock, frame) == FALSE && zpend_waited == 2 && zpend_lost == 1);
     const ULONGLONG took = GetTickCount64() - before;
+#ifdef X4_RUST_BRIDGE
+    /* The half that is built in tells the check that ends the session; the next session begins without it. */
+    assert(x4station_half_lost());
+    x4station_begins();
+    assert(!x4station_half_lost());
+#endif
     assert(took >= ZPEND_WAIT_MS - 20 && took < ZPEND_WAIT_MS + 300);
     assert(WaitForSingleObject(holder, 5000) == WAIT_OBJECT_0);
     CloseHandle(holder);

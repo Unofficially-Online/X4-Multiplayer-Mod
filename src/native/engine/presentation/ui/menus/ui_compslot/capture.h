@@ -12,12 +12,17 @@ static int uics_refuse(unsigned index, uint64_t *ret) {
 }
 /* Slot k's click on its own seat into its stock record (header, seat): GET_UP marked as the seat's, never the
  * key. The value carries the seat's control position, plus one, above the low byte (0: the pilot's seat), so
- * a secondary post's seat sits the slot at that post (players/on_foot/pilot_foot_slots.h pfslot_sit_down). */
+ * a secondary post's seat sits the slot at that post (players/on_foot/pilot_foot_slots.h pfslot_sit_down).
+ * With sector loading on the pilot's seat goes as this PC has it (c_kept_seat.h). */
 static int uics_seat_record_at(int position, int fallback) {
     if (!pnat_is_live()) {
         return 0;
     }
-    const uint32_t value = PFOOT_SEAT_CLICK | ((uint32_t)(position ? position + 1 : 0) << 8);
+    const int walked = uics_seat_walked(position, fallback); /* in another ship: an event of its own */
+    if (walked) {
+        return walked > 0;
+    }
+    const uint32_t value = PFOOT_SEAT_CLICK | (uics_seat_word(position) << 8);
     /* The target action and the pick can arrive in either order in this record.
      * A real action takes priority over a fallback. A plain GET_UP is a key. */
     for (unsigned i = 0; i < pstk_build.count; i++) {
@@ -70,6 +75,7 @@ static int uics_capture(unsigned index, uint64_t *ret, uint64_t ok, uint64_t com
         !uics_slot_airlock(pstk_capture_slot, klass, uirep_component(component_id))) {
         return uics_refuse(index, ret);
     }
+    action = uics_seat_tell(klass, action, uirep_component(component_id));
     if (!length || length > UICS_NAME_MAX || action > 255u) {
         return uics_refuse(index, ret);
     }

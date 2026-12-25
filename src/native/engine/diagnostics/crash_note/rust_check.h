@@ -13,6 +13,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_first_count), 
 _Static_assert(_Generic(&(crash_note_first_count), volatile long *: 1, default: 0) == 1, "c_api.rs state crash_note_first_count: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_outside_count), volatile long), "c_api.rs state crash_note_outside_count: not the C type");
 _Static_assert(_Generic(&(crash_note_outside_count), volatile long *: 1, default: 0) == 1, "c_api.rs state crash_note_outside_count: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_gate_count), volatile long), "c_api.rs state crash_note_gate_count: not the C type");
+_Static_assert(_Generic(&(crash_note_gate_count), volatile long *: 1, default: 0) == 1, "c_api.rs state crash_note_gate_count: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_after_count), volatile long), "c_api.rs state crash_note_after_count: not the C type");
 _Static_assert(_Generic(&(crash_note_after_count), volatile long *: 1, default: 0) == 1, "c_api.rs state crash_note_after_count: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_vectored), void *), "c_api.rs state crash_note_vectored: not the C type");

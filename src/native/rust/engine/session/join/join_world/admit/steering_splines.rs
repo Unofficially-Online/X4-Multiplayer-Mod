@@ -7,21 +7,24 @@ use x4::{Address, image};
 use super::super::agent_state::{AGENT_MODEL, AGENT_SOLVER, PSLOT_VTABLE, SPLINE_VTABLE, nav_agent};
 use super::super::c_api::{self, Tables, poke};
 use super::super::events_capture::{
-    EVQ_COUNT, EVQ_LEFT, EVQT_KILLCHECK, evq_next, evqt_is_rebuilt, evqt_source_is_object,
+    EVQ_COUNT, EVQ_LEFT, EVQT_KILLCHECK, TURRET_OFF_EVENT, TURRET_OFF_TURRET, evq_next, evqt_is_rebuilt,
+    evqt_source_is_object,
 };
 use super::super::flight_read::AGENT_WAYPOINT;
 use super::super::health_read::read_in_place;
+use super::super::poses_restore::KEEP_LIVE_PARENT;
 use super::super::records::*;
 use super::super::shapes_flight::STEER_VTABLE;
 use super::super::solver_capture::{PCSV_AT, SOLVER_ACTIVE, SOLVER_HEAP, pcsv_controller};
 use super::super::steer_capture::{
-    STEER_BEHAVIOURS, STEER_IDS_AT0, STEER_IDS_AT1, STEER_JOB, STEER_LOCAL, STEER_LOCAL_LEN, STEER_PATH,
-    UNDK_DOCK, UNDK_VTABLE, note_class, steer_packed_at, steer_write, undk_write,
+    AUTOPILOT, AUTOPILOT_TARGET, STEER_BEHAVIOURS, STEER_IDS_AT0, STEER_IDS_AT1, STEER_JOB, STEER_LOCAL,
+    STEER_LOCAL_LEN, STEER_PATH, UNDK_DOCK, UNDK_VTABLE, note_class, steer_packed_at, steer_write,
+    undk_write,
 };
-use super::super::steers_carry::{steer_class_of, steer_ranges};
+use super::super::steers_carry::{place, steer_class_of, steer_ranges};
 use super::super::x4_needs::{
-    COMPOSITE_BYTES, DEQUE_SPAN, DOCKP_VTABLE, EVQ_SOURCE, EVQT_BYTES, MODEL_OWNER, SPLM_BLOCK, SPLM_DEQUE,
-    SPLM_EMBEDDED,
+    COMPOSITE_BYTES, DEQUE_SPAN, DOCKP_VTABLE, EVQ_SOURCE, EVQT_BYTES, EVQT_TURRET_BYTES, MODEL_OWNER,
+    SPLM_BLOCK, SPLM_DEQUE, SPLM_EMBEDDED,
 };
 use super::flight_routes::{
     PutError, Update, flight_agent, lookup, map_points, pointer, push_point, rebase_segment, route_equal,
@@ -83,11 +86,13 @@ fn steer_path(
     Ok(0)
 }
 
-/// Apply one carried behaviour. None marks a local or incompatible behaviour for the diagnostic mask.
-fn behaviour(model: Address, r: &SteerRecord, b: usize) -> Option<bool> {
+/// Apply one carried behaviour. None marks a local or incompatible behaviour for the diagnostic mask. `own` takes the
+/// joiner's kind, `target` is the model's target by this PC's number (0 unmapped).
+fn behaviour(model: Address, r: &SteerRecord, b: usize, target: u64, own: &mut u32) -> Option<bool> {
     let at = model.offset(STEER_BEHAVIOURS + size_of::<usize>() * b);
     let object = Address::new(c_api::reader().read::<usize>(at)?);
     let have = if object.is_null() { 0 } else { model_kind(c_api::reader().read::<usize>(object)?) as u32 };
+    *own = have;
     if have != r.behaviour[b] || r.flags & (STEER_UNCARRIED0 << b) != 0 {
         return (have == 0 && r.behaviour[b] == 0).then_some(false);
     }
@@ -95,7 +100,14 @@ fn behaviour(model: Address, r: &SteerRecord, b: usize) -> Option<bool> {
         return Some(false);
     }
     let class = steer_class_of(have)?;
-    Some(steer_write(object, &class.r[..class.n as usize], &r.state[b]) != 0)
+    let ranges = &class.r[..class.n as usize];
+    let mut state = r.state[b];
+    if have == AUTOPILOT {
+        let at = usize::try_from(place(ranges, AUTOPILOT_TARGET)).expect("a carried field");
+        let id = if state[at..at + 8] == [0; 8] { 0 } else { target };
+        state[at..at + 8].copy_from_slice(&id.to_ne_bytes());
+    }
+    Some(steer_write(object, ranges, &state) != 0)
 }
 
 /// Restore the model ranges around the local random draws, then its two IDs and behaviours.
@@ -116,8 +128,9 @@ fn steer_state(model: Address, r: &SteerRecord, ids: Option<[u64; 2]>, mut other
             row.append_text(" why=unmapped check=ids flags=").append_hex(r.flags);
         });
     }
-    for b in 0..2 {
-        match behaviour(model, r, b) {
+    let mut own = [0u32; 2];
+    for (b, own) in own.iter_mut().enumerate() {
+        match behaviour(model, r, b, ids.map_or(0, |ids| ids[0]), own) {
             Some(fixed) => changed |= fixed,
             None => other |= 2 << b,
         }
@@ -139,7 +152,11 @@ fn steer_state(model: Address, r: &SteerRecord, ids: Option<[u64; 2]>, mut other
                 .append_text("/")
                 .append_hex(r.behaviour[1])
                 .append_text(" points=")
-                .append_uint(u32::from(r.points));
+                .append_uint(u32::from(r.points))
+                .append_text(" joiner=")
+                .append_hex(own[0])
+                .append_text("/")
+                .append_hex(own[1]);
         });
     }
     if r.flags & STEER_JOB != 0 {
@@ -681,6 +698,31 @@ fn event_object(mine: Tables, r: &EvqtRecord) -> Option<Address> {
     Some(object)
 }
 
+/// Whether an object hangs under a ship, at most 16 parents up.
+fn hangs_under(object: Address, ship: Address) -> bool {
+    let mut up = object;
+    for _ in 0..16 {
+        if up.is_null() || up == ship {
+            break;
+        }
+        up = pointer(up.offset(KEEP_LIVE_PARENT)).unwrap_or(Address::NULL);
+    }
+    object != ship && up == ship
+}
+
+/// The runtime ID of the turret a TurretDeactivatedEvent of this ship is about, if the joiner has it: the
+/// PAYLOAD record of the event's time and place whose turret hangs under the ship (the turrets of two ships can
+/// fold in at the same time and place).
+fn event_turret(s: Tables, mine: Tables, r: &EvqtRecord, ship: Address) -> Option<u64> {
+    let same = |p: &&EvqtRecord| {
+        p.flags & EVQT_PAYLOAD != 0 && p.cls == r.cls && p.time == r.time && p.index == r.index
+    };
+    s.evqt().iter().filter(same).find_map(|p| {
+        let turret = event_object(mine, p).filter(|&t| hangs_under(t, ship))?;
+        c_api::reader().read::<u64>(turret.offset(8)).filter(|&runtime| runtime != 0)
+    })
+}
+
 /// Remove rebuilt types, then post the session's events in original order with their exact time bits.
 pub fn admit_evqt(s: Tables, mine: Tables) {
     let (sources, types) = c_api::evqt_buffers();
@@ -695,16 +737,24 @@ pub fn admit_evqt(s: Tables, mine: Tables) {
             c_api::evqt_other_c();
             continue;
         }
-        let Some(object) = event_object(mine, r) else {
+        let folded = r.cls == TURRET_OFF_EVENT;
+        let named = event_object(mine, r).and_then(|object| {
+            let turret = if folded { event_turret(s, mine, r, object)? } else { 0 };
+            Some((object, turret))
+        });
+        let Some((object, turret)) = named else {
             c_api::evqt_missing_c();
             continue;
         };
-        let event = c_api::flight_alloc(EVQT_BYTES);
+        let event = c_api::flight_alloc(if folded { EVQT_TURRET_BYTES } else { EVQT_BYTES });
         if event.is_null() {
             c_api::evqt_alloc_c();
             continue;
         }
         event.store_plain([image::address(r.cls).value(), 0, 0]);
+        if folded {
+            event.offset(TURRET_OFF_TURRET).store_plain(turret);
+        }
         c_api::evqt_post_c(object, event, f64::from_bits(r.time), 0);
         c_api::evqt_posted_c();
     }

@@ -1,0 +1,187 @@
+//! The stations of the parallel step together (X4MP_PIPE_*, X4MP_FIGHT_*): the values a combined build gives them, the
+//! host's values for a client whose X4 runs already, and the check that none that changes the order of the simulation's
+//! work was refused on this client.
+use core::ffi::CStr;
+
+use x4::c::lua_State;
+use x4::lua::Lua;
+use x4::net;
+
+use crate::determinism::physics::zone_pending;
+use crate::determinism::random::wake_spot;
+
+use super::{bubble_remerge, fight_guns, fight_move, oos_stride, pipe_events, pipe_path};
+
+/// A combined build's stations, for the environment keys nobody set ("0" there turns one off). Empty: all off.
+const VALUES: &[(&CStr, &CStr)] = &[
+    (c"X4MP_PIPE_EVENTS", c"2"),
+    (c"X4MP_PIPE_CHECKS", c"2"),
+    (c"X4MP_FIGHT_GUNS", c"6"),
+    (c"X4MP_PIPE_FAR", c"2"),
+    (c"X4MP_PIPE_FAR_PARTS", c"6"),
+    (c"X4MP_FIGHT_MOVE", c"2"),
+    (c"X4MP_PIPE_HUD", c"4"),
+    (c"X4MP_PIPE_ANIM", c"2"),
+    (c"X4MP_WAKE_SPOT", c"2"),
+    (c"X4MP_UNDOCK_LAST", c"2"),
+    (c"X4MP_PICTURE_STILL", c"2"),
+];
+
+/// C's `x4station_values` (core/gate.c `DllMain`); the two others for determinism/physics/tests/test_zone_pending.h.
+mod to_c {
+    use super::lua_State;
+    x4::c_api_function! { [] x4station values() = super::values() }
+    x4::c_api_function! { [] x4station begins() = super::begins() }
+    x4::c_api_function! { [] x4station half_lost() -> i32 = i32::from(super::zone_pending::lost()) }
+    x4::c_api_function! { [] x4station lua_host_switch(state: *mut lua_State) -> i32 = super::lua_host_switch(state) }
+}
+
+/// The DLL's start, before anything reads a switch: C and Rust read the same environment.
+fn values() {
+    let mut text = [0u8; 2];
+    for (name, value) in VALUES {
+        if net::environment_variable(name, &mut text) == 0 {
+            let _ = net::set_environment_variable(name, Some(value));
+        }
+    }
+}
+
+/// At the session's arm: what went wrong in an earlier session of the same game is over.
+pub(crate) fn begins() {
+    zone_pending::session_begins();
+}
+
+/// The longest name and value of a switch, and the 0 behind it.
+const TEXT: usize = 128;
+/// How the name of a switch begins (hostswitches.py's SIMULATION has both).
+const PREFIXES: [&[u8]; 2] = [b"X4MP_", b"X4LS_"];
+
+/// `text` as a C string in `room`, when it is not empty, fits and has only bytes that `fits` allows.
+fn c_text<'a>(text: &[u8], room: &'a mut [u8; TEXT], fits: fn(&u8) -> bool) -> Option<&'a CStr> {
+    if text.is_empty() || text.len() >= TEXT || !text.iter().all(fits) {
+        return None;
+    }
+    room[..text.len()].copy_from_slice(text);
+    room[text.len()] = 0;
+    CStr::from_bytes_until_nul(room).ok()
+}
+
+/// One switch of the host (launcher/hostswitches.py) for this process; no `value`: unset at the host, so `defaults` (a
+/// combined build's) has it, as in an X4 whose player set nothing. Some(true): it had another value. None: no switch,
+/// no value, or the system refused. A switch that is right already is not written: another thread may read it.
+fn host_switch(name: &[u8], value: Option<&[u8]>, defaults: &[(&CStr, &CStr)]) -> Option<bool> {
+    let (mut name_room, mut value_room, mut here) = ([0u8; TEXT], [0u8; TEXT], [0u8; TEXT]);
+    let name = c_text(name, &mut name_room, |b| b.is_ascii_alphanumeric() || *b == b'_')?;
+    if !PREFIXES.iter().any(|prefix| name.to_bytes().starts_with(prefix)) {
+        return None;
+    }
+    let wanted = match value {
+        Some(value) => Some(c_text(value, &mut value_room, |b| (b' '..=b'~').contains(b))?),
+        None => defaults.iter().find(|(key, _)| *key == name).map(|(_, value)| *value),
+    };
+    let length = net::environment_variable(name, &mut here) as usize;
+    if wanted.map_or(&[][..], CStr::to_bytes) == here.get(..length).unwrap_or(b"\0") {
+        return Some(false);
+    }
+    net::set_environment_variable(name, wanted).then_some(true)
+}
+
+/// gate.host_switch(name, value or nil): the probe hands every simulation switch of config.lua over, before this
+/// library or a copy of it reads one. X4's own Lua cannot (ffi.C has X4's functions alone, ffi.load is taken away).
+/// 1: it had another value here, 0: it was right, -1: refused.
+fn lua_host_switch(state: *mut lua_State) -> i32 {
+    let mut lua = Lua::from_c(state.cast());
+    let done = lua.text(1).and_then(|name| host_switch(name, lua.text(2), VALUES));
+    lua.push_number(done.map_or(-1.0, |changed| f64::from(u8::from(changed))));
+    1
+}
+
+/// At the session's arm, before the load: what the hooks of players apart need is there. Those hooks go in at the first
+/// step only, so a refusal showed no earlier than in the running game.
+pub(crate) fn unprepared() -> Option<&'static CStr> {
+    if !oos_stride::prepared() {
+        Some(c"far_sectors")
+    } else if !bubble_remerge::prepared() {
+        Some(c"apart_ids")
+    } else {
+        None
+    }
+}
+
+/// A station that is asked for and could not be put in, of those that move ships, fire guns, plan paths or deliver
+/// events in another order than X4: this client would leave the others without a word, so the session ends (stop 242).
+/// The same for the hooks that pace the far sectors and keep apart the IDs of players apart, and for a half of the frame's
+/// physics pass that this PC had to leave out.
+pub(crate) fn refused() -> Option<&'static CStr> {
+    if pipe_path::refused() {
+        Some(c"station_path")
+    } else if pipe_events::refused() {
+        Some(c"station_events")
+    } else if fight_move::refused() {
+        Some(c"station_move")
+    } else if fight_guns::refused() {
+        Some(c"station_guns")
+    } else if oos_stride::refused() {
+        Some(c"far_sectors")
+    } else if bubble_remerge::refused() {
+        Some(c"apart_ids")
+    } else if wake_spot::refused() {
+        Some(c"wake_spot")
+    } else if zone_pending::lost() {
+        Some(c"zone_lock")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    extern crate std;
+
+    use super::*;
+
+    fn here(name: &CStr) -> std::vec::Vec<u8> {
+        let mut text = [0u8; TEXT];
+        let length = net::environment_variable(name, &mut text) as usize;
+        text[..length].to_vec()
+    }
+
+    #[test]
+    fn a_running_x4_gets_the_hosts_value_and_loses_its_own() {
+        const NAME: &CStr = c"X4MP_test_host_switch";
+        assert!(net::set_environment_variable(NAME, Some(c"0")));
+        assert_eq!(host_switch(NAME.to_bytes(), Some(b"2"), &[]), Some(true));
+        assert_eq!(here(NAME), b"2");
+        assert_eq!(host_switch(NAME.to_bytes(), Some(b"2"), &[]), Some(false));
+        // unset at the host: gone here, and gone it stays
+        assert_eq!(host_switch(NAME.to_bytes(), None, &[]), Some(true));
+        assert_eq!(here(NAME), b"");
+        assert_eq!(host_switch(NAME.to_bytes(), None, &[]), Some(false));
+    }
+
+    #[test]
+    fn unset_at_the_host_is_the_builds_own_default() {
+        const NAME: &CStr = c"X4MP_test_host_default";
+        let build = [(c"X4MP_test_other", c"1"), (NAME, c"2")];
+        assert!(net::set_environment_variable(NAME, Some(c"0")));
+        assert_eq!(host_switch(NAME.to_bytes(), None, &build), Some(true));
+        assert_eq!(here(NAME), b"2");
+        assert_eq!(host_switch(NAME.to_bytes(), None, &build), Some(false));
+        // the host's own value goes before it
+        assert_eq!(host_switch(NAME.to_bytes(), Some(b"0"), &build), Some(true));
+        assert_eq!(here(NAME), b"0");
+    }
+
+    #[test]
+    fn only_a_switch_and_only_a_plain_value() {
+        let long = [b'1'; TEXT];
+        assert_eq!(host_switch(b"X4LS_test_host_none", None, &[]), Some(false));
+        for name in [&b"PATH"[..], b"", b"X4LAN_CONFIG", b"X4MP_a=b", b"X4MP_a\0b", b"X4MP_a b"] {
+            assert_eq!(host_switch(name, Some(b"1"), &[]), None);
+        }
+        for value in [&b""[..], b"1\0", b"1\n", &long] {
+            assert_eq!(host_switch(b"X4MP_test_host_value", Some(value), &[]), None);
+        }
+        assert_eq!(here(c"X4MP_test_host_value"), b"");
+    }
+}

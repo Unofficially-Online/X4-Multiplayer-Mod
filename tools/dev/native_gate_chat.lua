@@ -2,9 +2,9 @@
 -- system lines and the test ops. The text rules, the wire and the section are native_gate_chat_core.lua; the probe
 -- registers the section (X4LAN_CHAT.start) and calls X4LAN_CHAT.update every UI frame.
 --
--- What a player sees: the last lines of the session in a small box low on the left of the screen, each sender's name in
--- the colour of its slot (the players' colours, X4LAN_UI_REPLAY_CORE.PLAYER_PALETTE: the same on the HUD, the radar
--- and the map, colours X4 does not use), every line fading after 12 seconds. The chat keys
+-- What a player sees: the last lines of the session in a compact translucent box at the left, at a fixed place above X4's
+-- lower-left messageticker (M.layout; X4 is never asked where its ticker is), each sender's name in the colour of its slot (the players' colours, X4LAN_UI_REPLAY_CORE.PLAYER_PALETTE: the
+-- same on the HUD, the radar and the map, colours X4 does not use), every line fading after 8+2 seconds. The chat keys
 -- (by default '/' and '\', each by its scan code, labelled as this keyboard's layout types them; X4 9.00 binds no action to
 -- either in any default profile, while Enter is X4's interaction key; M.KEY_NAMES) open an edit box under the lines
 -- with every recent line shown again; Enter sends, Esc closes. While the box is open X4's player controls are off (the box's frame has playerControls false,
@@ -31,24 +31,30 @@
 -- tick the gate saw it, X4's kill method and killer, the cause's tick, the ship, where).
 X4LAN_CHAT_SAVED=X4LAN_CHAT_SAVED or {}   -- ui.xml's savedvariable (storage userdata): the name chosen with /name, keys with /chatkey
 X4LAN_CHAT={SCRIPT_OPS={chat=true,chat_me=true,chat_name=true,chat_open=true,chat_type=true,chat_send=true,chat_close=true,
- chat_look=true,chat_key=true,chat_char=true,chat_vk=true,chat_notice=true}}
+ chat_look=true,chat_key=true,chat_char=true,chat_vk=true,chat_notice=true,chat_way=true}}
 local M=X4LAN_CHAT
 M.LAYER=3                    -- X4's chat window layer (ego_chatwindow): over the menus (4..6), under context menus (2)
 M.VIEW_TYPE='Chat'           -- a menu that opens clears the views of type 'Helper' only
 M.MENU_NAME='X4LAN_ChatMenu'
 M.LINES,M.LINES_OPEN=7,12    -- lines on the HUD; lines while the edit box is open
--- A line shows this long, then fades out over this long. While a line is up the box is a frame of X4's widget system,
--- and any shown widget frame costs every step of its client 4.7-5 ms of X4's UI on the second test PC (the widget
--- presentation and its scene: as X4's help box; one cell in X4's mini widget system costs the same as a row per line;
--- docs/WHARF-PERFORMANCE.md "Shown widget frames"): 8 + 2 s (was 12 + 3), and the quiet kinds below do not raise it.
+-- A line shows this long, then fades out over this long. In flight the lines are text elements of our own (own_lines
+-- below); as a frame of X4's widget system they cost every step of their client 4 to 5 ms while up.
 M.SHOW_S,M.FADE_S=8,2
--- System lines kept for the open box only (the HUD box does not come up for them): the input delay's changes, a line
--- every client gets a few times a session that asks nothing of the player.
-M.QUIET={delay=true}
+-- System lines kept for the open box and the log (owner, 19 Dec: no banners; the HUD box does not come up for what is
+-- neither urgent nor a player's doing): the input delay, a timed save, how to open the chat, a healed desync,
+-- other players' problem reports.
+M.QUIET={delay=true,save=true,hint=true,note=true}
 M.BACKLOG=60                 -- lines kept for the open box
 M.FONT,M.FONTSIZE='Zekton outlined',10
 M.ROW_HEIGHT=18
-M.X,M.BOTTOM,M.WIDTH=0.015,0.71,0.32   -- fractions of the view: left, bottom (above X4's lower-left ticker), width
+-- The box's place: above X4's lower-left messageticker, as in 0.28 and 0.29.0. Fractions of viewWidth / viewHeight; the
+-- left and the width bounded by scaled px, so 720p to 4K and 21:9 / 32:9 stay compact at the left, clear of the cockpit's
+-- middle.
+M.X,M.BOTTOM,M.WIDTH=0.012,0.71,0.26
+M.MARGIN_X_MIN,M.MARGIN_X_MAX=16,28
+M.MIN_WIDTH,M.MAX_WIDTH=300,500
+M.PAD_X,M.PAD_Y=8,4
+M.HUD_BG_ALPHA=0.78
 M.DROP_FRAMES,M.LOBBY_FRAMES,M.PIPE_FRAMES=60,300,600
 -- The players' colours by slot ({r,g,b}): the palette of native_gate_ui_replay_core.lua (loaded before this file in a
 -- session overlay), the same eight here for a chat alone (a test asserts they are equal).
@@ -72,7 +78,8 @@ local function ffi_lib()
   local ok,f=pcall(require,'ffi')
   M.ffi=ok and f or false
   if M.ffi then
-   for _,line in ipairs({'bool IsStartmenu(void);','float GetTextWidth(const char*const text, const char*const fontname, const float fontsize);',
+   for _,line in ipairs({'bool IsStartmenu(void);','bool IsHUDActive(void);','bool IsFullscreenCutsceneActive(void);',
+     'float GetTextWidth(const char*const text, const char*const fontname, const float fontsize);',
      'void* GetForegroundWindow(void);','unsigned long GetWindowThreadProcessId(void* hwnd, unsigned long* pid);',
      'unsigned long GetCurrentProcessId(void);','short GetAsyncKeyState(int vk);','unsigned int MapVirtualKeyW(unsigned int code, unsigned int map);',
      'void SetEditBoxText(const int editboxid, const char* text);','short VkKeyScanW(unsigned short ch);',
@@ -104,7 +111,7 @@ local function menu()
  -- X4 closes the frame: Esc on the open box (its default interactions), or the view of another menu cleared it.
  function m.onCloseElement(why,layer)
   if layer~=nil and layer~=M.LAYER then return end
-  M.shown,M.frame,M.tables=nil,nil,nil
+  M.gone()
   if M.input then M.close_input('closed') end
  end
  function m.cleanup() end
@@ -221,6 +228,11 @@ function M.urgent(kind,text,color)
  return true
 end
 local function name_of(k) return M.section and M.section.name_of(k) or K.default_name(k) end
+-- Sector loading on: player k's ship has been more than 1 km from where their own PC has it, or missing here, for
+-- twenty seconds (players/slots/pilot_places/drift.rs says when: once until it is right again). A line of this PC only.
+function M.ship_apart(k)
+ return M.urgent('ship_apart_'..tostring(k),name_of(k).."'s ship is not where they see it. The host can press Resync.")
+end
 
 -- ---------------------------------------------------------------------------------------------------------------------
 -- Sending
@@ -496,6 +508,26 @@ function M.respawn(rest)
  end
  return true,'respawn'
 end
+-- /nametags: toggle floating player nametags (3D world + MapMenu) on this client only (presentation only).
+-- '/nametags', '/nametags on', '/nametags off', or '/nametags map'. Nobody else's game changes.
+function M.nametags(which)
+ local nt=X4LAN_NAMETAGS
+ if type(nt)~='table' or type(nt.toggle)~='function' or not nt.started then
+  M.notice('Player nametags are unavailable.')
+  return false,'nametags'
+ end
+ local state,kind=nt.toggle(which,'chat')
+ if kind=='invalid' then
+  M.notice('Usage: /nametags [on|off|map].')
+  return false,'nametags_arg'
+ end
+ if kind=='map' then
+  M.notice(state and 'Map player nametags: on. /nametags map to hide on the map.' or 'Map player nametags: off. /nametags map to show on the map.')
+ else
+  M.notice(state and 'Player nametags: on. /nametags off to hide.' or 'Player nametags: off. /nametags on to show.')
+ end
+ return true,'nametags'
+end
 -- What the edit box sends: a line, or a command.
 function M.submit(text)
  text=K.clean(text)
@@ -508,6 +540,7 @@ function M.submit(text)
  if command=='chatkey' or command=='chatkeys' then return M.chat_key_command(rest) end
  if command=='flight' then return M.flight(rest) end
  if command=='ahead' then return M.ahead(rest) end
+ if command=='nametags' or command=='nametag' then return M.nametags(rest) end
  if command=='resync' then return M.resync(rest) end
  if command=='unstuck' then return M.unstuck(rest) end
  if command=='respawn' or command=='suicide' then return M.respawn(rest) end
@@ -521,7 +554,7 @@ function M.submit(text)
  -- a test session's test missions (tools/dev/native_gate_test_missions.lua; absent in a player's session)
  if (command=='testmission' or command=='tm') and X4LAN_TEST_MISSIONS and X4LAN_TEST_MISSIONS.chat then return X4LAN_TEST_MISSIONS.chat(rest,M) end
  if command=='help' or command=='?' or command=='' then
-  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <name>, /chatkey <key>, /talk beside someone, /transporter on a pad, /respawn in a spacesuit, /unstuck when your keys stop moving you, /resync (host: save & restart), /restart (-1, -2: earlier save).')
+  M.notice('Chat: Enter sends, Esc closes. /me <action>, /name <name>, /chatkey <key>, /nametags [on|off|map], /talk beside someone, /transporter on a pad, /respawn in a spacesuit, /unstuck when your keys stop moving you, /resync (host: save & restart), /restart (-1, -2: earlier save).')
   return true,'help'
  end
  M.notice('Unknown command /'..command..'. Try /help.')
@@ -547,19 +580,54 @@ local function alpha_of(line,t)
  if age<=show then return 1 end
  return math.max(0,1-(age-show)/M.FADE_S)
 end
-local function box_width()
- local w=(Helper and Helper.viewWidth or 1920)*M.WIDTH
- return math.floor(math.max(320,math.min(w,(Helper and Helper.scaleX and Helper.scaleX(640)) or 640)))
+local HUD_MENUS={TopLevelMenu=true,DockedMenu=true}
+-- This client's own menus shown, without the HUD bars (the K1 count's report, gate.pilot_foot_menus).
+function M.menus_shown()
+ local n=0
+ for _,m in ipairs(type(Menus)=='table' and Menus or {}) do
+  if type(m)=='table' and m.shown and not HUD_MENUS[m.name] then n=n+1 end
+ end
+ return n
 end
-local function text_width()
- return box_width()-2*((Helper and Helper.standardTextOffsetx) or 5)-20
+local function a_menu_open()
+ for _,m in ipairs(type(Menus)=='table' and Menus or {}) do
+  if type(m)=='table' and m.shown and not HUD_MENUS[m.name] then return true end
+ end
+ return false
+end
+local function scale_x(v)
+ return (type(Helper)=='table' and type(Helper.scaleX)=='function') and Helper.scaleX(v) or v
+end
+local function scale_y(v)
+ return (type(Helper)=='table' and type(Helper.scaleY)=='function') and Helper.scaleY(v) or v
+end
+-- The box's geometry {x, bottom, width, pad_x, pad_y}, from the view's size alone. NOT from X4's ticker: its place is only
+-- to be had from GetUIAnchorScreenPosition, which reads the anchor's object without a check. While a game loads (and
+-- whenever that monitor is not there) there is none, and X4 closes; a pcall does not hold that. On 24 Dec the line 'Back in
+-- sync' stood here while the continued game loaded in the same X4, and every player's X4 closed.
+function M.layout()
+ local vw=(type(Helper)=='table' and tonumber(Helper.viewWidth)) or 1920
+ local vh=(type(Helper)=='table' and tonumber(Helper.viewHeight)) or 1080
+ local x=math.floor(math.max(scale_x(M.MARGIN_X_MIN),math.min(vw*M.X,scale_x(M.MARGIN_X_MAX))))
+ local bottom=math.floor(vh*M.BOTTOM)
+ local avail=math.max(120,vw-2*x)
+ local lo=math.min(avail,scale_x(M.MIN_WIDTH))
+ local hi=math.min(avail,scale_x(M.MAX_WIDTH))
+ local width=math.floor(math.max(lo,math.min(vw*M.WIDTH,hi)))
+ local pad_x=math.max(4,math.floor(scale_x(M.PAD_X)))
+ local pad_y=math.max(2,math.floor(scale_y(M.PAD_Y)))
+ return {x=x,bottom=bottom,width=width,pad_x=pad_x,pad_y=pad_y}
+end
+local function text_width(l)
+ l=l or M.layout()
+ return math.max(80,l.width-2*l.pad_x-2*((Helper and Helper.standardTextOffsetx) or 5)-8)
 end
 -- A line the HUD box leaves out (M.QUIET): kept for the open box.
 local function quiet(line) return not M.input and M.QUIET[line.kind or ''] end
--- The rows to show now, bottom-aligned in `count` slots: {text (with X4's inline colours), alpha}.
-local function view_rows(t,count)
+-- The rows to show now: compact (exact active row count for the HUD box) or bottom-aligned in `count` slots (open box).
+local function view_rows(t,count,compact,l)
  local rows={}
- local width=text_width()
+ local width=text_width(l)
  for i=#M.lines,1,-1 do
   local line=M.lines[i]
   local a=alpha_of(line,t)
@@ -573,10 +641,11 @@ local function view_rows(t,count)
   end
   if #rows>=count then break end
  end
+ if compact then return rows,#rows end
  local out={}
  for i=1,count-#rows do out[i]=false end
  for _,r in ipairs(rows) do out[#out+1]=r end
- return out
+ return out,#rows
 end
 function M.row_text(i)
  local r=M.rows and M.rows[i]
@@ -609,21 +678,34 @@ local function room()
  if type(View)~='table' or not View.currentFrames or not View.maxFrames then return true end
  return layer_owner()=='ours' or View.currentFrames+1<=View.maxFrames
 end
-local function build(mode)
+local function chat_frame(m,open,small,l)
+ if m.frames and m.frames[M.LAYER] then Helper.clearDataForRefresh(m,M.LAYER) end
+ return Helper.createFrameHandle(m,{layer=M.LAYER,x=l.x,y=0,width=l.width,height=l.bottom,standardButtons={},
+  startAnimation=false,blurBackground=false,playerControls=not open,useMiniWidgetSystem=small,keepHUDVisible=true,
+  keepCrosshairVisible=not open,enableDefaultInteractions=open,closeOnUnhandledClick=false,viewHelperType=M.VIEW_TYPE})
+end
+-- The frame as high as its tables (X4 knows a table's height before it is shown), its bottom where the box sits.
+local function put_up(frame,tables_height,l)
+ local height=math.min(l.bottom,tables_height+(Helper.borderSize or 3)+l.pad_y)
+ frame.properties.height=height
+ frame.properties.y=math.max(0,l.bottom-height)
+ -- frame:display() closes a minimized menu (Helper.closeMinimizedMenus): a chat line must not do that.
+ local minimized=Helper.minimizedMenu
+ Helper.minimizedMenu=nil
+ local ok,why=pcall(frame.display,frame)
+ Helper.minimizedMenu=minimized
+ if not ok then error(why,0) end
+end
+local function build(mode,row_count,l)
  local m=menu()
  local open=mode=='input'
- local count=open and M.LINES_OPEN or M.LINES
- local width=box_width()
- local x=math.floor((Helper.viewWidth or 1920)*M.X)
- local bottom=math.floor((Helper.viewHeight or 1080)*M.BOTTOM)
- if m.frames and m.frames[M.LAYER] then Helper.clearDataForRefresh(m,M.LAYER) end
- local frame=Helper.createFrameHandle(m,{layer=M.LAYER,x=x,y=0,width=width,height=bottom,standardButtons={},
-  startAnimation=false,blurBackground=false,playerControls=not open,useMiniWidgetSystem=not open,keepHUDVisible=true,
-  keepCrosshairVisible=not open,enableDefaultInteractions=open,closeOnUnhandledClick=false,viewHelperType=M.VIEW_TYPE})
- if open then frame:setBackground('solid',{color=Color and Color.chat_background or nil}) end
- local pad=6
- local inner=width-2*pad
- local lines=frame:addTable(1,{tabOrder=0,x=pad,y=4,width=inner,highlightMode='off',reserveScrollBar=false,borderEnabled=false})
+ local count=open and M.LINES_OPEN or math.max(1,math.min(M.LINES,row_count or M.LINES))
+ l=l or M.layout()
+ local width,pad_x,pad_y=l.width,l.pad_x,l.pad_y
+ local frame=chat_frame(m,open,false,l)   -- never the small pool: it has 2 rows, a third line stood below them unseen on foot
+ frame:setBackground('solid',{color=open and (Color and Color.chat_background or nil) or color('chat_background',M.HUD_BG_ALPHA)})
+ local inner=width-2*pad_x
+ local lines=frame:addTable(1,{tabOrder=0,x=pad_x,y=pad_y,width=inner,highlightMode='off',reserveScrollBar=false,borderEnabled=false})
  for i=1,count do
   local row=lines:addRow(false,{})
   row[1]:createText(function() return M.row_text(i) end,{font=M.FONT,fontsize=M.FONTSIZE,minRowHeight=M.ROW_HEIGHT,
@@ -631,7 +713,7 @@ local function build(mode)
  end
  local box
  if open then
-  box=frame:addTable(1,{tabOrder=1,x=pad,y=4+lines:getVisibleHeight()+(Helper.borderSize or 3),width=inner,highlightMode='off',
+  box=frame:addTable(1,{tabOrder=1,x=pad_x,y=pad_y+lines:getVisibleHeight()+(Helper.borderSize or 3),width=inner,highlightMode='off',
    reserveScrollBar=false})
   local row=box:addRow(true,{fixed=true})
   row[1]:createEditBox({height=Helper.standardButtonHeight or 23,description='Chat',
@@ -641,44 +723,234 @@ local function build(mode)
   local hint=box:addRow(false,{})
   hint[1]:createText('Enter: send    Esc: close    /me, /name, /chatkey, /help',{font=M.FONT,fontsize=M.FONTSIZE-1,color=Color and Color.text_lowlight or nil})
  end
- -- The frame as high as its tables (X4 knows a table's height before it is shown), its bottom where the box sits.
- local height=4+lines:getVisibleHeight()
+ local height=pad_y+lines:getVisibleHeight()
  if box then height=height+(Helper.borderSize or 3)+box:getVisibleHeight() end
- height=math.min(bottom,height+(Helper.borderSize or 3)+4)
- frame.properties.height=height
- frame.properties.y=math.max(0,bottom-height)
  M.tables=nil
- -- frame:display() closes a minimized menu (Helper.closeMinimizedMenus): a chat line must not do that.
- local minimized=Helper.minimizedMenu
- Helper.minimizedMenu=nil
- local ok,why=pcall(frame.display,frame)
- Helper.minimizedMenu=minimized
- if not ok then error(why,0) end
+ put_up(frame,height,l)
  M.frame=frame
+ M.shown_rows=count
+ M.shown_bottom=l.bottom
+ M.shown_width=width
+ M.geometry={x=l.x,y=frame.properties.y,width=width,height=frame.properties.height,bottom=l.bottom}
  return count
 end
-function M.display(mode)
+function M.display(mode,row_count,l)
  if layer_owner()=='other' or not room() then return false end   -- another menu's frame on our layer, or a full view
  if (M.failures or 0)>=3 and (M.frames or 0)<(M.retry_at or 0) then return false end
- local ok,count=pcall(build,mode)
+ local ok,count=pcall(build,mode,row_count,l)
  if ok and layer_owner()=='none' then ok,count=false,'the view helper did not take the frame' end   -- Helper refused it (its row)
  if not ok then
   M.failures=(M.failures or 0)+1
   if M.failures>=3 then M.retry_at=(M.frames or 0)+600 end   -- a frame X4 refuses again and again: tried every 10 s
   log('CHAT_FRAME_ERROR mode='..mode..' '..tostring(count))
-  M.shown,M.frame=nil,nil
+  M.gone()
   return false
  end
  M.failures=0
- M.shown=mode
+ M.shown,M.way=mode,'frame'
  if mode=='input' then M.activate=(M.frames or 0)+1 end   -- the box is activated in the next frame (as X4's chat window)
- M.shows=(M.shows or 0)+1
- if M.shows<=20 or M.shows%100==0 then log('CHAT_SHOWN mode='..mode..' rows='..count..' lines='..#M.lines..' count='..M.shows) end
+ M.said_shown(mode,count)
  return true
 end
+function M.gone()   -- nothing of ours is up
+ M.shown,M.frame,M.tables,M.way,M.shown_rows,M.shown_bottom,M.shown_width=nil,nil,nil,nil,nil,nil,nil
+end
+function M.said_shown(mode,count)
+ M.shows=(M.shows or 0)+1
+ if M.shows<=20 or M.shows%100==0 then
+  local g=M.geometry
+  log('CHAT_SHOWN mode='..mode..' rows='..count..' lines='..#M.lines..' count='..M.shows..' way='..M.way..
+   (g and string.format(' x=%d y=%d w=%d h=%d',g.x,g.y,g.width,g.height) or ''))
+ end
+end
 function M.hide()
+ if M.way=='own' then M.own.hide() end
  if M.shown and M.menu and layer_owner()=='ours' then pcall(Helper.clearFrame,M.menu,M.LAYER) end
- M.shown,M.frame,M.tables=nil,nil,nil
+ M.gone()
+end
+
+-- ---------------------------------------------------------------------------------------------------------------------
+-- The HUD lines without a frame (own_lines, ON BY DEFAULT; native_gate_chat={own_lines=false}: always the frame)
+--
+-- X4's widget panel keeps two pools of ready-made elements: a small one (2 tables of 2 rows) while the view holds one
+-- menu that asks for no more, as X4's top bar in flight, and the full one (170 rows of 13 cells and all the rest) for
+-- anything else. X4 walks the whole pool that is on, in every step. A chat frame beside the top bar is a second menu, so
+-- it turned the full pool on, whatever it held. Here the lines are cells cloned from the small pool's own cell, placed
+-- where the frame's rows are, over one more cell that is the box's background, and written only when something changes.
+-- While the full pool is on anyway (a menu, a help box, the edit box) the lines are the frame, as before. On foot no menu
+-- is in the view, and X4 does not draw the panel at all then: an empty frame of ours in the small pool holds it open while
+-- lines are up, as X4's help hints do. Any error or a panel that is not as expected: the frame again for the rest of the
+-- session (row CHAT_OWN_LINES off).
+M.own={cells={},wrote={},misses=0}
+M.OWN_MISSES=120            -- frames the small pool may stay off while the view says it is on (a view that opens or closes)
+M.CARRY_FRAMES=30           -- between two tries of the empty frame on foot
+M.NATIVE_WIDTH=880          -- X4's native width of a presentation: a text's box width is given in it
+local function own_off(why)
+ M.own.off=true
+ log('CHAT_OWN_LINES off why='..K.pct(tostring(why)))
+end
+-- Which pool X4 has on for the menus that are not ours: 'small', 'full', or 'none' (no menu: the panel is off).
+local function pool()
+ if type(View)~='table' or type(View.menus)~='table' then return 'full' end
+ local n,small=0,false
+ for _,v in ipairs(View.menus) do
+  if not (v.id=='Helper'..M.LAYER and v.name==M.MENU_NAME) then
+   n=n+1
+   small=type(v.properties)=='table' and v.properties.useMiniWidgetSystem==true
+  end
+ end
+ return n==0 and 'none' or (n==1 and small) and 'small' or 'full'
+end
+-- The scene and the small pool's root; the cells, made at the first line.
+local function own_scene()
+ local own=M.own
+ if own.root then return true end
+ for name,f in pairs({getElement=getElement or 0,setAttribute=setAttribute or 0,goToSlide=goToSlide or 0,
+  SetDiffuseColor=SetDiffuseColor or 0,getCurrentSlide=getCurrentSlide or 0,clone=clone or 0}) do
+  if type(f)~='function' then own_off('no '..name);return false end
+ end
+ local ok,err=pcall(function()
+  own.scene=assert(getElement('Scene'),'no scene')
+  own.root=assert(getElement('Layer.ui_anchor.miniwidgetsystem',own.scene),'no small pool')
+  local master=assert(getElement('table_cell',own.root),'no cell')
+  for i=1,M.LINES do
+   local cell=clone(master,'x4lan_chat'..i)
+   own.cells[i]={cell=cell,text=assert(getElement('Text',cell),'no text')}
+  end
+  own.back=clone(master,'x4lan_chat_back')   -- the box: the cell's own background part, as high and wide as the frame
+  own.middle=assert(getElement('middle',own.back),'no background')
+  own.paint=assert(getElement('middle.material',own.back),'no background colour')
+ end)
+ if not ok then own.root=nil;own_off(err) end
+ return ok
+end
+local function own_on()
+ local _,name=getCurrentSlide(M.own.scene)
+ return type(name)=='string' and name:find('miniwidgets',1,true)~=nil
+end
+-- Where the frame's box and rows are: the box's place (M.layout), its margins, the row height and the
+-- border between two rows, as build() has them. A bottom that moves less than 4 px moves nothing.
+local function own_place(rows,l)
+ local own=M.own
+ local w,h,scale=Helper.viewWidth or 1920,Helper.viewHeight or 1080,Helper.scaleY(1000)
+ local key=table.concat({w,h,scale,l.x,l.width,l.pad_x,l.pad_y,rows},'/')
+ if own.place==key and math.abs(l.bottom-own.bottom)<4 then return end
+ own.place,own.bottom,own.wrote=key,l.bottom,{}
+ local border=Helper.borderSize or 3
+ local size=Helper.scaleFont and Helper.scaleFont(M.FONT,M.FONTSIZE) or M.FONTSIZE
+ local _,high=C_call('GetTextHeight','X',M.FONT,size,0)
+ local row=math.max(Helper.scaleY(M.ROW_HEIGHT),type(high)=='number' and high or 0)
+ local inner=l.width-2*l.pad_x
+ local height=math.min(l.bottom,l.pad_y+rows*row+(rows-1)*border+border+l.pad_y)
+ local top=math.max(0,l.bottom-height)
+ local indent=Helper.scaleX(Helper.standardTextOffsetx or 5)
+ for i,c in ipairs(own.cells) do
+  setAttribute(c.cell,'position.x',l.x+l.pad_x-w/2+inner/2)
+  setAttribute(c.cell,'position.y',h/2-(top+l.pad_y+(i-1)*(row+border)+row/2))
+  setAttribute(c.text,'position.x',indent-inner/2)
+  setAttribute(c.text,'position.y',row/2)
+  setAttribute(c.text,'horzalign',0)
+  setAttribute(c.text,'wordwrap',false)
+  setAttribute(c.text,'font',M.FONT)
+  setAttribute(c.text,'size',size)
+  setAttribute(c.text,'boxwidth',(inner-indent)/M.NATIVE_WIDTH)
+ end
+ setAttribute(own.back,'position.x',l.x-w/2+l.width/2)
+ setAttribute(own.back,'position.y',h/2-(top+height/2))
+ setAttribute(own.middle,'position.x',0)
+ setAttribute(own.middle,'position.y',0)
+ setAttribute(own.middle,'scale.x',l.width/100)   -- the part is 100 by 100, as X4's own tables scale it
+ setAttribute(own.middle,'scale.y',height/100)
+ local c=color('chat_background',M.HUD_BG_ALPHA)
+ SetDiffuseColor(own.paint,c.r,c.g,c.b)
+ setAttribute(own.paint,'opacity',c.a)
+ M.geometry={x=l.x,y=top,width=l.width,height=height,bottom=l.bottom}
+end
+-- The box behind the lines, on before it is sized and coloured, as X4 does with its cells; off: also unseen when the
+-- panel is off, where X4 leaves a slide change out.
+local function own_back(show,pool_off)
+ local own=M.own
+ if show then
+  if own.boxed and not own.again then return end
+  own.boxed,own.place=true,nil
+  goToSlide(own.back,'background')
+ elseif own.boxed then
+  own.boxed=nil
+  setAttribute(own.paint,'opacity',0)
+  if not pool_off then goToSlide(own.back,'inactive') end
+ end
+end
+-- The rows into the cells: only a row that is not as it was written last.
+local function own_write(pool_off)
+ local own=M.own
+ for i,c in ipairs(own.cells) do
+  local text,changed=M.shown and M.row_text(i) or '',false
+  local color=M.row_color(i)
+  local sig=text..'@'..tostring(color.r)..','..tostring(color.g)..','..tostring(color.b)..','..tostring(color.a)
+  if own.wrote[i]~=sig then
+   own.wrote[i]=sig
+   setAttribute(c.text,'textstring',text)
+   if text~='' then
+    setAttribute(c.text,'textcolor.r',color.r)
+    setAttribute(c.text,'textcolor.g',color.g)
+    setAttribute(c.text,'textcolor.b',color.b)
+    setAttribute(c.text,'opacity',color.a)
+    setAttribute(c.text,'glowfactor',color.glow or type(Color)=='table' and Color.text_normal and Color.text_normal.glow or 0)
+   end
+   changed=true
+  end
+  -- X4 leaves a slide change out while the pool is off: asked again when it comes on
+  if not pool_off and (changed or own.again) then goToSlide(c.cell,text~='' and 'text' or 'inactive') end
+ end
+ own.again=nil
+end
+-- The empty frame that holds the panel open on foot: one row of one cell without a text.
+local function carry(l)
+ local own=M.own
+ if layer_owner()~='none' or M.frames<(own.carry_at or 0) or not room() then return end
+ own.carry_at=M.frames+M.CARRY_FRAMES
+ local frame=chat_frame(menu(),false,true,l)
+ local rows=frame:addTable(1,{tabOrder=0,x=l.pad_x,y=l.pad_y,width=l.width-2*l.pad_x,highlightMode='off',
+  reserveScrollBar=false,borderEnabled=false})
+ rows:addRow(false,{})[1]:createText('',{font=M.FONT,fontsize=M.FONTSIZE,minRowHeight=M.ROW_HEIGHT})
+ put_up(frame,l.pad_y+rows:getVisibleHeight(),l)
+end
+local function carry_no_more()
+ M.own.carry_at=nil
+ if M.menu and layer_owner()=='ours' then Helper.clearFrame(M.menu,M.LAYER) end
+end
+-- 'own' while the lines can stand without a frame, else 'frame'.
+function M.own.way()
+ local own=M.own
+ if own.no or own.off then return 'frame' end
+ local p=pool()
+ if p=='full' or type(Helper)~='table' or not own_scene() then return 'frame' end
+ return 'own',p
+end
+-- One frame with lines up: true, or false when the frame has to take over.
+function M.own.draw(p,rows,l)
+ local own=M.own
+ local ok,err=pcall(function()
+  if p=='none' then carry(l) else carry_no_more() end
+  local on=own_on()
+  own.misses=on and 0 or own.misses+1
+  if on and not own.was_on then own.again=true end
+  own.was_on=on
+  if on then own_back(true);own_place(rows,l);own_write() end   -- X4 leaves out (and logs) a slide asked for while the pool is off
+ end)
+ if ok and own.misses>M.OWN_MISSES then ok,err=false,'the small pool stays off' end
+ if not ok then own_off(err) end
+ return ok
+end
+function M.own.hide()
+ local own=M.own
+ if not own.root then return end
+ local shown=M.shown
+ M.shown=nil
+ local ok,err=pcall(function() local off=not own_on();own_back(false,off);own_write(off);carry_no_more() end)
+ own.was_on,own.misses=nil,0
+ M.shown=shown
+ if not ok then own_off(err) end
 end
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -1006,21 +1278,6 @@ local function watch_view()
   return stock(id,kind,callback,clear,descriptors,name,properties)
  end
 end
-local HUD_MENUS={TopLevelMenu=true,DockedMenu=true}
--- This client's own menus shown, without the HUD bars (the K1 count's report, gate.pilot_foot_menus).
-function M.menus_shown()
- local n=0
- for _,m in ipairs(type(Menus)=='table' and Menus or {}) do
-  if type(m)=='table' and m.shown and not HUD_MENUS[m.name] then n=n+1 end
- end
- return n
-end
-local function a_menu_open()
- for _,m in ipairs(type(Menus)=='table' and Menus or {}) do
-  if type(m)=='table' and m.shown and not HUD_MENUS[m.name] then return true end
- end
- return false
-end
 -- Every frame: the key's press (down now and not at the last frame, or tapped between two frames: the low bit) opens the
 -- box, in the window that has the focus, with the modifiers M.key_match takes (a plain key without Ctrl or Alt; the key
 -- of '/' or '\' with the Shift or AltGr this layout needs for it), when no other edit box takes the keys.
@@ -1299,7 +1556,7 @@ function M.report_news(state)
   local line=M.desync_line(trouble,now)
   if line then
    M.desync_told=trouble.verdict=='healed' and 'healed' or true   -- a healed one's line: a real desync later is told too
-   M.notice(line,trouble.verdict=='healed' and 'text_lowlight' or 'text_warning','report')
+   M.notice(line,trouble.verdict=='healed' and 'text_lowlight' or 'text_warning',trouble.verdict=='healed' and 'note' or 'report')
   end
  elseif type(trouble)=='table' and trouble.kind=='desync' and M.desync_told=='healed' and trouble.verdict=='apart' then
   M.desync_told=nil
@@ -1313,7 +1570,7 @@ function M.report_news(state)
     local own=type(trouble)=='table' and (trouble.report=='sent' or trouble.report=='later' or trouble.report=='sending')
     local text=name_of(k)..(own and ' sent a problem report too.' or ' sent a problem report. Send yours too? Escape, Multiplayer session, Send report.')
     if own and M.desync_told==true then quiet('report',text)   -- (12 Dec) the same desync's automatic reports: quiet
-    else M.notice(text,own and 'text_lowlight' or 'text_warning','report') end
+    else M.notice(text,own and 'text_lowlight' or 'text_warning','note') end
    end
   end
  end
@@ -1327,11 +1584,20 @@ end
 -- A drop-in player's handover (the probe's join client, every client at the same record): a line of the history.
 function M.joined(k,tick)
  if M.started and M.section then
-  M.left[k],M.dropped[k]=nil,nil
+  M.left[k],M.dropped[k],M.join_waits[k]=nil,nil,nil
   M.section.event(tonumber(tick) or M.section.applied,'joined',k)
  end
 end
+-- X4 saves no game while its own player talks, sees a call video or sits down, and a joiner loads that save. Said on that
+-- player's PC alone, once for each joiner until it is in or gone.
+function M.join_cannot_save(k,alone)
+ if not M.started or M.join_waits[k] then return end
+ -- not shown (another friend's line stands there since less than a minute): said at the next question
+ M.join_waits[k]=M.urgent('join_waits',name_of(k)..' wants to join. X4 cannot save while you talk, watch a call or sit '..
+  'down: '..(alone and 'finish that and they come in.' or 'finish that, then ask them to join again.')) or nil
+end
 function M.join_aborted(k,reason)
+ M.join_waits[k]=nil
  if M.started and reason=='dropped' and not M.dropped[k] and k~=M.slot then
   M.dropped[k]=true
   M.notice(name_of(k)..' dropped out of the game.','text_lowlight','dropped')
@@ -1352,13 +1618,16 @@ M.SECTOR_EVERY=30    -- each player's sector is noted every second (where a ship
 -- that differs from the one the company has is given to it. Slot 1's company is X4's player faction (its own name, the
 -- stock SetPlayerFactionName, in the probe's frame where that is the simulation's); slot k's is x4lan_player<k>
 -- (native_gate_ui_replay.xml CompanyName). Coop: one company, whose name is the players' own business.
+-- What each company was given last travels to a joiner (company_state). Without it the joiner gave every name again, and
+-- the cue that this starts took a runtime ID on its PC alone. `hold`: a join's save is due within two ticks; a name given
+-- now would have its cue under way in that save, so every client waits for the next naming tick.
 M.COMPANY_EVERY=30
 function M.company_short(name)
  local letters=tostring(name):gsub('[^%w]',''):upper()
  return letters~='' and letters:sub(1,3) or 'PLR'
 end
-function M.company_frame(tick)
- if not (M.started and M.section and M.companies) or type(tick)~='number' or tick%M.COMPANY_EVERY~=0 then return end
+function M.company_frame(tick,hold)
+ if not (M.started and M.section and M.companies) or type(tick)~='number' or tick%M.COMPANY_EVERY~=0 or hold then return end
  M.company_named=M.company_named or {}
  for k=1,M.clients or 0 do
   local name=name_of(k)
@@ -1375,6 +1644,23 @@ function M.company_frame(tick)
    end
   end
  end
+end
+-- The join package's 'company_names' provider: '1=NAME,2=NAME' (K.pct) of the companies named by T, '-' for none.
+function M.company_state()
+ local given={}
+ for k=1,M.clients or 0 do
+  local name=M.company_named and M.company_named[k]
+  if name then given[#given+1]=k..'='..K.pct(name) end
+ end
+ return given[1] and table.concat(given,',') or '-'
+end
+function M.company_restore(text)
+ local given,n={},0
+ for k,name in tostring(text):gmatch('(%d+)=([^,]*)') do
+  given[tonumber(k)]=name:gsub('%%(%x%x)',function(h) return string.char(tonumber(h,16)) end);n=n+1
+ end
+ M.company_named=given
+ log('COMPANY_NAMES_RESTORED given='..n)
 end
 -- Parts of space that are no killer of their own: X4 names the sector as the killer of a region's damage field (live,
 -- 27 Nov: the Tide's kills in Avarice I and IV, method 6, killer the sector).
@@ -1547,17 +1833,31 @@ local function in_game()
  local ok,menu_up=pcall(function() return f.C.IsStartmenu() end)
  return ok and menu_up==false
 end
+-- The HUD box hides cleanly when X4's HUD is hidden (Shift+H -> IsHUDActive()==false) or during a fullscreen
+-- cutscene, while staying visible over open menus (MapMenu / Multiplayer session page, where keepHUDVisible=false).
+local function hud_visible()
+ if M.hud_visible_check then return M.hud_visible_check() end
+ local f=ffi_lib()
+ if not f then return true end
+ local okc,cutscene=pcall(function() return f.C.IsFullscreenCutsceneActive() end)
+ if okc and cutscene==true then return false end
+ if a_menu_open() then return true end
+ local ok,active=pcall(function() return f.C.IsHUDActive() end)
+ if ok and active==false then return false end
+ return true
+end
 function M.update()
  if not M.started then return end
  M.frames=M.frames+1
  if not in_game() then
+  if M.input then M.close_input('startmenu') end
   if M.shown then M.hide() end
   return
  end
  if not M.hinted and M.section.applied>0 then
   M.hinted=true
   if M.switched_text then M.notice(M.switched_text) end   -- only when this player's key changed (chatkeys.py)
-  if M.hint then M.notice('Press '..M.keys_text()..' to chat with the other players.') end
+  if M.hint then M.notice('Press '..M.keys_text()..' to chat with the other players.',nil,'hint') end
  end
  M.poll_layout()
  M.poll_key()
@@ -1571,15 +1871,44 @@ function M.update()
  local _,pipe=lobby_source()
  if M.frames%(pipe and M.PIPE_FRAMES or M.LOBBY_FRAMES)==0 then M.poll_lobby() end
  local t=M.now()
- local want=M.input and 'input' or (any_visible(t) and 'hud' or nil)
+ local want=M.input and 'input' or (hud_visible() and any_visible(t) and 'hud' or nil)
  local owner=layer_owner()
- if M.shown and (owner=='none' or owner=='other') then M.shown,M.frame,M.tables=nil,nil,nil end   -- cleared by X4 or taken
- M.rows=view_rows(t,want=='input' and M.LINES_OPEN or M.LINES)
+ if M.shown and M.way=='frame' and (owner=='none' or owner=='other') then M.gone() end   -- cleared by X4 or taken
+ if not want then
+  M.rows={}
+  if M.shown then M.hide() end
+  M.sig=''
+  M.changed=false
+  return
+ end
+ local way,small='frame',nil
+ if want=='hud' then way,small=M.own.way() end
+ local l=M.layout()
+ local rows,visible=view_rows(t,want=='input' and M.LINES_OPEN or M.LINES,want~='input',l)
+ M.rows=rows
+ local want_rows=want=='input' and M.LINES_OPEN or math.max(1,visible)
  local sig={}
  for i,r in ipairs(M.rows) do sig[i]=r and (tostring(r.pieces)..'@'..r.alpha) or '-' end
  sig=table.concat(sig,'|')
- if want~=M.shown then
-  if want then M.display(want) else M.hide() end
+ if way=='own' then
+  if M.shown and M.way~='own' then M.hide() end
+  local first=not M.shown
+  if first then M.shown,M.way='hud','own' end
+  if not M.own.draw(small,want_rows,l) then M.hide()   -- the frame takes over at the next update
+  elseif first then M.said_shown('hud',want_rows) end
+  M.sig=sig
+  M.changed=false
+  return
+ end
+ if M.way=='own' then M.hide() end
+ local need_rebuild=want~=M.shown
+ if not need_rebuild and want=='hud' then
+  if want_rows~=M.shown_rows or l.width~=M.shown_width or math.abs(l.bottom-(M.shown_bottom or l.bottom))>=4 then
+   need_rebuild=true
+  end
+ end
+ if need_rebuild then
+  M.display(want,want_rows,l)
   M.sig=sig
  elseif M.shown and M.frame and sig~=M.sig then   -- new rows or a fade: the function cells read them again
   M.sig=sig
@@ -1603,10 +1932,11 @@ function M.start(o)
  local cfg=o.cfg or {}
  local spec=type(cfg.native_gate_chat)=='table' and cfg.native_gate_chat or {}
  M.cfg,M.gate,M.slot,M.clients=cfg,o.gate,o.slot,o.clients
- M.lines,M.dropped,M.left,M.frames,M.draft,M.input=M.lines or {},{},{},0,'',false
+ M.lines,M.dropped,M.left,M.join_waits,M.frames,M.draft,M.input=M.lines or {},{},{},{},0,'',false
  M.hint=spec.hint~=false
  M.deaths=spec.deaths~=false          -- death lines (M.death_frame)
  M.delay_line=spec.delay~=false       -- the input delay line (M.poll_delay)
+ M.own.no=spec.own_lines==false or nil   -- the lines as a frame of X4's widget system always
  M.pending_deaths,M.sectors={},{}
  local name=K.clean_name(cfg.native_gate_chat_name or '')
  if name=='' then name=K.clean_name(X4LAN_CHAT_SAVED.name or '') end
@@ -1621,6 +1951,7 @@ function M.start(o)
    M.section.restore_text(text)
    for _,e in ipairs(M.section.restored or {}) do M.on_entry(e,true) end
   end)
+  X4LAN_JOIN_CORE.provide('company_names',M.company_state,M.company_restore)
  end
  -- A chosen name is told to the others at the start, so that every client knows it (death lines, and the session's saves:
  -- a continued game gives each returning player its own slot by this name). The default "Player K" is not sent.
@@ -1669,6 +2000,7 @@ end
 --   {T,'chat_open'}          the box opens              {T,'chat_type',TEXT}   TEXT in the open box (as typed)
 --   {T,'chat_send'}          Enter in the box           {T,'chat_close'}       Esc in the box
 --   {T,'chat_notice',TEXT}   a system line on this client only
+--   {T,'chat_way','own'|'frame'}  the HUD lines without X4's frame, or in it (to compare the two in one game)
 --   {T,'chat_look'}          read only: what the box holds and shows
 -- TEXT and NAME may be 'hex:<UTF-8 bytes in hex>' (any characters through plans that allow few).
 function M.script_call(e,tools)
@@ -1698,6 +2030,7 @@ function M.script_call(e,tools)
    M.deactivated(M.draft,false,false)
    return 'closed' end end
  if op=='chat_notice' then return function() M.notice(text(3) or '');return 'noticed' end end
+ if op=='chat_way' then return function() M.own.no=text(3)=='frame' or nil;return 'way='..(M.own.no and 'frame' or M.own.off and 'frame (own lines off)' or 'own') end end
  if op=='chat_look' then return function()
    local t=M.now()
    local visible=0

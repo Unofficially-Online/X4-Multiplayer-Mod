@@ -1,14 +1,14 @@
 /* Weapon fire: every weapon shot draws from its own keyed word, so a shot's time, spread and effects match.
  * X4's per-shot function (slot 998 of Weapon and Turret) draws the shot's time jitter, spread and effect
- * chances from the thread's random word. The gate takes both slot-998 entries: in an admitted frame a shot
- * runs on a word seeded from (tick, the weapon's portable key, shot index, call ordinal); the caller's word
- * is put back. On in every session: native_gate_weapon_fire_rng (needs native_gate_world_identities).
+ * chances from the thread's random word. The gate takes both slot-998 entries: in an admitted frame and in
+ * the load's last frame (tick 0) a shot runs on a word seeded from (tick, the weapon's portable key, shot
+ * index, call ordinal); the caller's word is put back. On in every session: native_gate_weapon_fire_rng (needs native_gate_world_identities).
  * A joiner's guns make no shot until its admission. History: docs/native/history/weapon_fire.md */
 
 #ifndef X4MP_RUST_WEAPON_FIRE /* the C module; Rust: src/native/rust/engine */
 /* Entry points.
  *   wfire_arm()                    Lua gate.weapon_fire_rng, UI thread, before the first step
- *   wfire_shot(weapon, ...)        called by X4 through slot 998; keyed in admitted frames, simulation thread
+ *   wfire_shot(weapon, ...)        called by X4 through slot 998; keyed on the simulation thread (wfire_session)
  *   wfire_check(), wfire_restore() core/gate.c: every gate tick (stop 132); the stop
  *   wfire_hold, wfire_held         session/join/join.h: set before a joiner's load, cleared at T+1
  *   wfire_status(out, capacity)    Lua gate.weapon_fire_rng_status: the WEAPON_FIRE_RNG row
@@ -70,6 +70,12 @@ static void wfire_frame_note(uint64_t key, uint64_t shot) {
 
 /* ---- The keyed shot ---- */
 
+/* This shot is every client's: an admitted frame, or the frame that ends a load (boot phase 2, tick 0), in which a
+ * gun that is ready at once shoots on all of them. */
+static int wfire_session(void) {
+    return stats.active && (boot_phase == 3 || (boot_phase == 2 && boot_mode && !stats.issued)) &&
+           GetCurrentThreadId() == ui_thread;
+}
 #ifndef WFIRE_OWN_PLATFORM
 /* One shot: the keyed scope around the original (testable with any original and word). */
 static double wfire_run(wfire_fn original, uint64_t *rng, void *weapon, void *a2, void *a3, uint64_t shot,
@@ -113,7 +119,7 @@ static double wfire_shot(void *weapon, void *a2, void *a3, uint64_t shot, uint64
         InterlockedIncrement64(&wfire_held);
         return WFIRE_NO_SHOT;
     }
-    if (!(stats.active && boot_phase == 3 && GetCurrentThreadId() == ui_thread)) {
+    if (!wfire_session()) {
         ++wfire_native;
         return original(weapon, a2, a3, shot, a5, a6, a7, a8, a9, a10, a11, a12);
     }

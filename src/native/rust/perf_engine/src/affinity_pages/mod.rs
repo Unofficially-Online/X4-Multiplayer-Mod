@@ -23,11 +23,14 @@ pub use topology::{CoreInfo, CpuTopology, MAX_LOGICAL_CPUS, PlacementPlan, Topol
 const CORE_ISOLATION: &CStr = c"X4MP_CORE_ISOLATION";
 /// Unread sentinel for cached switch state.
 const UNREAD: u32 = u32::MAX;
-/// Maximum distinct group-0 L3 cache masks captured from the host OS.
-const MAX_L3_GROUPS: usize = 16;
+/// Maximum distinct group-0 L3 cache masks captured from the host OS: a rented server may name one for each processor,
+/// and a processor of a group left out would count as one of the first.
+const MAX_L3_GROUPS: usize = MAX_LOGICAL_CPUS;
 
 /// Cached `X4MP_CORE_ISOLATION` mode (0 off, 1 plan-only, 2 active, or `UNREAD`).
 static MODE: AtomicU32 = AtomicU32::new(UNREAD);
+/// Nobody set the switch: the mode is our default.
+static BY_ITSELF: AtomicBool = AtomicBool::new(false);
 /// True while planned thread affinities are actively applied.
 static APPLIED: AtomicBool = AtomicBool::new(false);
 /// Detected topology archetype encoded via `TopologyKind::as_u32`.
@@ -50,8 +53,12 @@ static LP_FALLBACK: AtomicU64 = AtomicU64::new(0);
 static LP_BYTES: AtomicU64 = AtomicU64::new(0);
 /// Successful simulation-lane thread affinity pins (`aff_pinned_sim`).
 static PINNED_SIM: AtomicU64 = AtomicU64::new(0);
+/// Successful simulation-worker (`PATH_PARALLEL` helper) affinity pins (`aff_wrk`).
+static PINNED_WORKERS: AtomicU64 = AtomicU64::new(0);
 /// Successful presentation-lane thread affinity pins (`aff_pinned_pres`).
 static PINNED_PRES: AtomicU64 = AtomicU64::new(0);
+/// Successful background-pool thread affinity pins (`aff_bg`).
+static PINNED_BG: AtomicU64 = AtomicU64::new(0);
 
 /// Decode a one-digit switch setting from length `k` and first byte `first`; invalid text fails closed to 0.
 fn mode_of(k: u32, first: u8, max: u8, unset: u32) -> u32 {
@@ -63,18 +70,25 @@ fn mode_of(k: u32, first: u8, max: u8, unset: u32) -> u32 {
     }
 }
 
-/// Read and cache `X4MP_CORE_ISOLATION`: 0 off (default), 1 plan-only / log, 2 active.
+/// Read and cache `X4MP_CORE_ISOLATION`: 0 off, 1 plan-only / log, 2 active (experimental default; `=0` disables).
 pub fn mode() -> u32 {
     match MODE.load(Acquire) {
         UNREAD => {
             let mut text = [0u8; 4];
             let k = crate::switches::setting(CORE_ISOLATION, &mut text);
-            let parsed = mode_of(k, text[0], 2, 0);
+            let parsed = mode_of(k, text[0], 2, 2);
+            BY_ITSELF.store(k == 0, Relaxed);
             MODE.store(parsed, Release);
             parsed
         }
         m => m,
     }
+}
+
+/// Intel's fast and slow cores are left to the system unless the switch is set by hand: no PC of that kind has timed
+/// the pins yet, and the system's own scheduler knows which cores are the fast ones.
+const fn left_alone(kind: TopologyKind, by_itself: bool) -> bool {
+    by_itself && matches!(kind, TopologyKind::Hybrid)
 }
 
 /// Publish the computed `PlacementPlan` and topology archetype for status-row reporting.
@@ -136,12 +150,18 @@ pub(crate) fn init_from_host() -> PlacementPlan {
     let topo =
         CpuTopology::from_host_topology(logical_count, &l3_masks[..l3_count], &core_records[..core_count]);
     let kind = topo.classify(process_mask);
+    if left_alone(kind, BY_ITSELF.load(Relaxed)) {
+        MODE.store(0, Release);
+        record_plan(PlacementPlan::default(), kind, false);
+        return PlacementPlan::default();
+    }
     let plan = topo.plan(process_mask);
     record_plan(plan, kind, current_mode >= 1 && plan.is_assigned());
     plan
 }
 
-/// Pin the calling thread to the cached simulation lane (including core 0); no-op when isolation is off.
+/// Pin the calling thread (`MoveWorker`) to the cached simulation lane (including core 0) and set its
+/// ideal processor to `MOVE_MASK` so helpers on `SIM_MASK` stay off `MoveWorker`'s primary core.
 pub(crate) fn pin_sim_thread() -> bool {
     let current_mode = mode();
     if current_mode == 0 {
@@ -152,7 +172,31 @@ pub(crate) fn pin_sim_thread() -> bool {
         let plan = init_from_host();
         mask = plan.sim_lane_mask();
     }
-    pin_lane_with(current_mode, mask, &PINNED_SIM, x4::thread::set_current_thread_affinity)
+    let ok = pin_lane_with(current_mode, mask, &PINNED_SIM, x4::thread::set_current_thread_affinity);
+    if ok {
+        let move_mask = MOVE_MASK.load(Acquire);
+        if move_mask != 0 {
+            let _ = x4::thread::current().set_ideal_processor(move_mask.trailing_zeros());
+        }
+    }
+    ok
+}
+
+/// Pin a parallel simulation helper thread (`PATH_PARALLEL` `JobThread`) strictly to `SIM_MASK`
+/// (P-cores on hybrid Intel CPUs, same CCD on multi-CCD AMD, sparing `MoveWorker`'s primary core and SMT).
+pub(crate) fn pin_sim_worker_thread() -> bool {
+    let current_mode = mode();
+    if current_mode == 0 {
+        return false;
+    }
+    let mut mask = SIM_MASK.load(Acquire);
+    if mask == 0 {
+        mask = init_from_host().sim_workers_mask;
+    }
+    if mask == 0 {
+        mask = cached_sim_lane_mask();
+    }
+    pin_lane_with(current_mode, mask, &PINNED_WORKERS, x4::thread::set_current_thread_affinity)
 }
 
 /// Pin the calling thread to the cached presentation lane; no-op returning `false` when isolation is off.
@@ -168,14 +212,51 @@ pub(crate) fn pin_pres_thread() -> bool {
     pin_lane_with(current_mode, mask, &PINNED_PRES, x4::thread::set_current_thread_affinity)
 }
 
+/// Pin a background worker thread (`perf/background` pool workers `1..N`) to `BG_MASK`
+/// (E-cores on hybrid Intel CPUs, secondary CCD on dual-CCD AMD) so it never preempts simulation P-cores.
+pub(crate) fn pin_bg_thread() -> bool {
+    let current_mode = mode();
+    if current_mode == 0 {
+        return false;
+    }
+    let mut mask = BG_MASK.load(Acquire);
+    if mask == 0 {
+        mask = init_from_host().background_mask;
+    }
+    pin_lane_with(current_mode, mask, &PINNED_BG, x4::thread::set_current_thread_affinity)
+}
+
+/// Return the number of dedicated physical simulation worker cores (`SIM_MASK.count_ones()`) when
+/// `X4MP_CORE_ISOLATION` is active (`0` when isolation is disabled or unassigned).
+pub(crate) fn sim_worker_core_count() -> u32 {
+    if mode() == 0 {
+        return 0;
+    }
+    let mut mask = SIM_MASK.load(Acquire);
+    if mask == 0 {
+        mask = init_from_host().sim_workers_mask;
+    }
+    mask.count_ones()
+}
+
 /// Count of successful simulation-lane thread pins recorded so far.
 pub(crate) fn pinned_sim_count() -> u64 {
     PINNED_SIM.load(Relaxed)
 }
 
+/// Count of successful simulation-worker (`PATH_PARALLEL`) thread pins recorded so far.
+pub(crate) fn pinned_worker_count() -> u64 {
+    PINNED_WORKERS.load(Relaxed)
+}
+
 /// Count of successful presentation-lane thread pins recorded so far.
 pub(crate) fn pinned_pres_count() -> u64 {
     PINNED_PRES.load(Relaxed)
+}
+
+/// Count of successful background-lane thread pins recorded so far.
+pub(crate) fn pinned_bg_count() -> u64 {
+    PINNED_BG.load(Relaxed)
 }
 
 /// Clear active isolation state at gate stop; returns true when clean.
@@ -184,17 +265,23 @@ pub fn restore() -> bool {
     true
 }
 
-/// Append compact `aff*` telemetry fields when `X4MP_CORE_ISOLATION` is active.
+/// Append compact `aff*` telemetry fields when `X4MP_CORE_ISOLATION` is active, or that a hybrid PC was left alone.
 pub fn fields(row: &mut Row<'_>) {
     let current = MODE.load(Relaxed);
     if current == UNREAD || current == 0 {
+        if left_alone(TopologyKind::from_u32(KIND.load(Relaxed)), BY_ITSELF.load(Relaxed)) {
+            row.u64("aff", 0);
+            row.text("aff_k", TopologyKind::Hybrid.as_str());
+        }
         return;
     }
     row.u64("aff", u64::from(current));
     row.flag("aff_on", APPLIED.load(Acquire));
     row.text("aff_k", TopologyKind::from_u32(KIND.load(Relaxed)).as_str());
     row.u64("aff_sim", PINNED_SIM.load(Relaxed));
+    row.u64("aff_wrk", PINNED_WORKERS.load(Relaxed));
     row.u64("aff_pre", PINNED_PRES.load(Relaxed));
+    row.u64("aff_bg", PINNED_BG.load(Relaxed));
     row.hex_u64("aff_sm", MOVE_MASK.load(Relaxed) | SIM_MASK.load(Relaxed));
     row.hex_u64("aff_pm", PRES_MASK.load(Relaxed));
 }

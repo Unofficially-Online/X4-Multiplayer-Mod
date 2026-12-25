@@ -6,7 +6,7 @@ use x4::data::id_registry;
 
 use super::map_read::{self, next_of, prev_of};
 use super::state::STATE;
-use super::types::{BLOCK_COUNT, BLOCK_LAST, Counts};
+use super::types::{BLOCK_COUNT, BLOCK_LAST};
 
 /// The link word's high half: the next slot.
 const NEXT_MASK: u64 = 0xffff_ffff_0000_0000;
@@ -21,7 +21,7 @@ fn any_later_bank(map: Address) -> bool {
 
 /// Verify block 0 is a virgin single-bank free list: `head..=BLOCK_LAST` fresh at generation 0, then `freed`
 /// unused slots. On failure sets `STATE.stage` and returns `None` without modifying the map.
-fn check_virgin(map: Address, base: u32) -> Option<(Counts, u32)> {
+fn check_virgin(map: Address, base: u32) -> Option<u32> {
     let c = map_read::counts(map);
     let last = BLOCK_LAST;
     STATE.stage.set(CText::of(c"head_past_base"));
@@ -81,12 +81,14 @@ fn check_virgin(map: Address, base: u32) -> Option<(Counts, u32)> {
     if seen != freed {
         return None;
     }
-    Some((c, freed))
+    Some(freed)
 }
 
 /// Move the head to `base` (C's rid_apply); false with the stage set: nothing changed.
 pub fn apply(map: Address, base: u32) -> bool {
-    let (c, freed) = match check_virgin(map, base) {
+    let menu = map_read::field(map, id_registry::proposed::HEAD);
+    STATE.low_room.set(super::map_again::low_room(map, base));
+    let freed = match check_virgin(map, base) {
         Some(ok) => ok,
         None => {
             if STATE.again_on.get() == 0
@@ -109,9 +111,11 @@ pub fn apply(map: Address, base: u32) -> bool {
     map_read::set_field(map, id_registry::proposed::HEAD, base);
     map_read::set_field(map, id_registry::proposed::TAIL, last);
     map_read::set_field(map, id_registry::proposed::FREE, last - base + 1);
-    STATE.head_before.set(c.head);
+    // Where the menu's list stood; the base when it stood past it.
+    let before = if menu == 0 { base } else { menu.min(base) };
+    STATE.head_before.set(before);
     STATE.cut.set(freed);
-    STATE.skipped.set(base - c.head);
+    STATE.skipped.set(base - before);
     STATE.stage.set(CText::of(c"set"));
     true
 }
@@ -201,6 +205,7 @@ mod tests {
         STATE.again_blocks.set(0);
         STATE.floor_heads.set(0);
         STATE.low_given.set(0);
+        STATE.low_room.set(0);
         STATE.head_before.set(0);
         STATE.cut.set(0);
         STATE.skipped.set(0);
@@ -279,7 +284,7 @@ mod tests {
         assert!(apply(m.addr(), base));
         assert_eq!(stage_str(), "set");
         assert_eq!(STATE.again_foreign.get(), 2);
-        assert_eq!(STATE.floor_heads.get(), (u64::from(head) << 32) | u64::from(head));
+        assert_eq!(STATE.floor_heads.get(), (u64::from(head) << 32) | u64::from(base));
 
         // 3) Block 0 with free >= BLOCK_LAST - head + 1, SECOND_BANK == NULL, but stale generation > 0 (fresh_run).
         reset_state();

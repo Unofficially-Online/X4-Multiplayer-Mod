@@ -15,6 +15,10 @@
 #define NMESH_TILE 0x108a0f0u
 /* U::EventSource::PostEventDeferred(object, event, time) */
 #define NMESH_POST X4_RVA_EVENT_SOURCE_POST_EVENT_DEFERRED
+/* U::EventSource::PostEvent(object, event, time, at once) */
+#define NMESH_SLOTS_POST X4_RVA_EVENT_SOURCE_POST_EVENT
+#define NMESH_SLOTS_OWNER 0x18u /* NPCSlotsValidatedEvent: the interior's ID */
+#define NMESH_SLOTS_AGAIN 0x20u /* and whether its plan was rebuilt: the session hears of that one now */
 #define NMESH_TILE_REF 0x150fc10u /* (navmesh, x, z): the tile ref at (x, z) */
 #define NMESH_TILE_REMOVE 0x150fd90u /* (navmesh, ref) */
 #define NMESH_TILE_ADD 0x150f5d0u /* (navmesh, data, size): status, bit 31 a failure */
@@ -47,7 +51,7 @@
 #define NMESH_REQUEST 0x75b440u /* the rebuild request (nav owner, box) */
 /* the gather: call [rax+0x14c0], a component's bounds, once a component (watch) */
 #define NMESH_BOUNDS_SITE 0x1088bf6u
-#define NMESH_SITES 11u
+#define NMESH_SITES 15u
 #define NMESH_POSE_SITES 9u /* sites 9 and 10: the gather's links and animated parts ('sim') */
 #define NMESH_WAIT_SITE 2u
 /* Every site but the wait is a 5-byte call (e8 rel32 to the function); the wait is a 6-byte import call
@@ -66,7 +70,14 @@ static const struct {
         {X4_RVA_NAV_MESH_CACHE_REGENERATE_CALL_POST, NMESH_POST, 5}, /* 8: the rebuild's event */
         {X4_RVA_NAV_MESH_CACHE_GATHER_CALL_PUBLISHED_POSE, NMESH_HIER,
          5}, /* 9: the gather's link of a component to the object */
-        {0x1088ff2u, NMESH_PART_POSE, 5}}; /* 10: the gather's animated part */
+        {0x1088ff2u, NMESH_PART_POSE, 5}, /* 10: the gather's animated part */
+        /* 11 and 12, in NavContext's answer to a finished helper (0x6b8550): NPCSlotsValidatedEvent to the interior,
+         * then to its station or ship */
+        {0x6b8606u, NMESH_SLOTS_POST, 5},
+        {0x6b869cu, NMESH_SLOTS_POST, 5},
+        /* 13 and 14, the same two of a station's walkable module (0x6b2c60, for a rebuilt plan too) */
+        {0x6b304au, NMESH_SLOTS_POST, 5},
+        {0x6b30c9u, NMESH_SLOTS_POST, 5}};
 /* The sizes the thread's emptiness test reads (0x1087adb): the four priority sets and the rebuild list. */
 static const unsigned nmesh_count_offsets[5] = {0x248u, 0x288u, 0x2c8u, 0x308u,
                                                 X4_OFF_NAV_MESH_CACHE_REBUILD_LIST_SIZE};
@@ -116,6 +127,7 @@ typedef void (*nmesh_gather_fn)(void *, void *, void *, void *, void *);
 typedef uint64_t (*nmesh_publish_fn)(void *, uint64_t, void *);
 typedef void *(*nmesh_tile_fn)(int, int, void *, int *, void *, void *, void *, void *, void *);
 typedef uint64_t (*nmesh_post_fn)(void *, void *, double);
+typedef uint64_t (*nmesh_slots_post_fn)(void *, void *, double, unsigned char);
 typedef uint32_t (*nmesh_tile_ref_fn)(void *, int, int);
 typedef uint32_t (*nmesh_tile_remove_fn)(void *, uint32_t);
 typedef uint32_t (*nmesh_tile_add_fn)(void *, void *, int);

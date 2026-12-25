@@ -28,6 +28,10 @@ pub fn handle(index: u32, answer: Word<u64>) -> bool {
     if c_api::foot_armed() == 0 || index != c_api::entry() {
         return false;
     }
+    // Sector loading on: this PC's conversation keeps the player seated, as it keeps the key.
+    if capturing() && c_api::talk_keeps() != 0 {
+        return true;
+    }
     if record() {
         answer.set(1);
         return true;

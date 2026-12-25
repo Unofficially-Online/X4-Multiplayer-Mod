@@ -3,6 +3,7 @@
 //! in place of the cache. With both off the original stub targets stay in place.
 use crate::determinism::cut_rows::{OWN1, OWN2};
 use x4::float::{mxcsr, set_mxcsr};
+use x4::own_trim::{self, TRIG};
 use x4::{AtomicU32, AtomicU64, Ordering::Relaxed, Row, ThreadLocal};
 
 use super::c_api;
@@ -311,9 +312,42 @@ pub fn pair(x: f32) -> u64 {
     u64::from(s) | (u64::from(c) << 32)
 }
 
+/// X4MP_OWN_TRIM part 8: both angles in the two lanes of one register (`trig_kernel::compute_two`); None leaves them to
+/// the kernel one after the other, with the caller's MXCSR. Compared, the answer is the kernel's.
+#[inline]
+fn side_by_side(a: f32, b: f32) -> Option<[u32; 4]> {
+    let before = mxcsr();
+    if before & !FLAGS != DEFAULT {
+        return None;
+    }
+    let answer = super::trig_kernel::compute_two(a.to_bits(), b.to_bits());
+    if own_trim::on(TRIG) && answer.is_some() {
+        return answer;
+    }
+    let after = mxcsr();
+    if before != after {
+        set_mxcsr(before);
+    }
+    let Some(answer) = answer else {
+        own_trim::left(TRIG);
+        return None;
+    };
+    let ([sa, ca], [sb, cb]) = (pair_with_mode(FAST_NOSTATS, a), pair_with_mode(FAST_NOSTATS, b));
+    let kernel = [sa, ca, sb, cb];
+    own_trim::compared(TRIG, answer == kernel && mxcsr() == after);
+    Some(kernel)
+}
+
 /// Two paired targets in one call (`pmath_cached_two`), sharing the mode load and avoiding a second boundary crossing.
 pub fn pair_two(a: f32, b: f32, out: *mut f32) {
     let mode = STATE.trig.mode.load(Relaxed);
+    if mode == FAST_NOSTATS
+        && (own_trim::on(TRIG) || own_trim::compares(TRIG))
+        && let Some(four) = side_by_side(a, b)
+    {
+        x4::c::slice_mut(out, 4).copy_from_slice(&four.map(f32::from_bits));
+        return;
+    }
     let [sa, ca] = pair_with_mode(mode, a);
     let [sb, cb] = pair_with_mode(mode, b);
     let dst = x4::c::slice_mut(out, 4);

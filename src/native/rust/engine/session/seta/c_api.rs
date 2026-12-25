@@ -7,9 +7,13 @@ use crate::win_ffi::c_long;
 use x4::{Address, CText, data};
 
 use super::state::STATE;
-use super::types::{Cause, FACTOR, RAMP_DOWN_SECONDS, RAMP_UP_SECONDS, Rule, SITES, STOP_REASON};
+use super::types::{
+    ASK_AGAIN_TICKS, Cause, FACTOR, RAMP_DOWN_SECONDS, RAMP_UP_SECONDS, REASON_MAX, REASON_NO_CONTROLS,
+    REASON_NO_SETA, Rule, SITES, STOP_REASON, TELL_OFF, TELL_ON,
+};
 use super::{
-    cancels_apply, conditions_read, fail, lua_export, session_arm, speed_compute, status_write, votes_verify,
+    cancels_apply, conditions_read, fail, lua_export, own_tell, session_arm, speed_compute, status_write,
+    votes_verify,
 };
 
 /// Slots 1..N (pilot_inputs' PILOT_SLOTS, compared with C at start).
@@ -105,6 +109,19 @@ x4::c_api! {
         seta_cause_mask: c_uint = STATE.cause_mask;
         seta_cause_tick: u64 = STATE.cause_tick;
         seta_clears: u64 = STATE.clears;
+        seta_loading_test: c_int = STATE.loading_test;
+        seta_told_ends: Volatile<c_long> = STATE.told_ends;
+        seta_book: c_uint = STATE.book;
+        seta_own_held: c_int = STATE.own.held;
+        seta_own_votes: u64 = STATE.own.votes;
+        seta_own_reason: c_int = STATE.own.reason;
+        seta_own_wanted: c_int = STATE.own.wanted;
+        seta_own_asked: u64 = STATE.own.asked_tick;
+        seta_own_asks: u64 = STATE.own.asks;
+        seta_own_told: u64 = STATE.own.told;
+        seta_own_stale: u64 = STATE.own.stale;
+        seta_own_kept: u64 = STATE.own.kept;
+        seta_own_ended: u64 = STATE.own.ended;
         seta_interrupts: Volatile<i64> = STATE.calls.interrupts;
         seta_x4_cancels: Volatile<i64> = STATE.calls.x4_cancels;
         seta_refused: Volatile<i64> = STATE.calls.refused;
@@ -122,6 +139,10 @@ x4::c_api! {
         fn seta_at_rest() -> c_int = flag(speed_compute::is_at_rest());
         fn seta_may_start(player: *const u8) -> c_int =
             flag(conditions_read::may_start(Address::new(player as usize)));
+        fn seta_take() -> c_uint = own_tell::take();
+        fn seta_told(k: c_uint, reason: c_int) = own_tell::told(k, reason);
+        fn seta_end_votes() = own_tell::votes_end();
+        fn seta_start_kept() -> c_int = flag(own_tell::is_start_kept());
         fn seta_frame_text(out: *mut c_char, capacity: usize) -> c_int = frame_text_c(out, capacity);
         fn seta_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);
         #[hook] fn seta_frame(player: *mut void) = votes_verify::frame(Address::new(player as usize));
@@ -155,12 +176,16 @@ x4::c_api! {
         fn pilot_slot_count() -> c_uint = "pilot_slot_count";
         fn pilot_delay() -> c_uint = "pilot_delay";
         fn pilot_slot_silent(k: c_uint, t: u64, delay: c_uint) -> c_int = "pilot_slot_silent(k, t, delay)";
+        fn own_slot() -> c_uint = "(pstk_capturing ? pstk_capture_slot : 0u)";
         fn wire_clients() -> c_uint = "wire_clients";
         fn tick_hz() -> c_uint = "gate_tick_hz";
         fn set_step_speed(speed: f64) = "(void)(gate_step_speed = speed)";
         fn step_dt() -> f64 = "gate_step_dt()";
         fn activity_stop_ready() -> c_int = "(uirep_fn.stop != NULL)";
         fn activity_stop() = "uirep_fn.stop(NULL, SETA_ACT, 1)";
+        fn slot_enter(k: c_uint) -> c_int = "pslot_enter(k)";
+        fn slot_leave(k: c_uint) -> c_int = "pslot_leave(k)";
+        fn slot_async(why: CText) = "pslot_async(why)";
         fn slot_activity_off(k: c_uint) = "uirep_set_activity(&pslots[k], 0)";
         fn stock_and_travel() -> c_int =
             "(pnat_armed && pnat_mode == PNAT_MODE_STOCK && uirep_armed && (uirep_families & UIREP_FAMILY_TRAVEL))";
@@ -193,6 +218,12 @@ x4::c_api! {
         SETA_CHARGED = data::player::proposed::function::POST_ACTIVITY_CHARGED.rva;
         SETA_NOTES = data::notification_manager::global::INSTANCE.rva;
         SETA_NOTES_SHOWN = data::notification_manager::proposed::DISPLAYED_ID.offset;
+        SETA_REASON_NONE = REASON_NO_SETA;
+        SETA_REASON_SEAT = REASON_NO_CONTROLS;
+        PSTK_SETA_REASONS = REASON_MAX;
+        SETA_ASK_AGAIN = ASK_AGAIN_TICKS;
+        SETA_TELL_ON = TELL_ON;
+        SETA_TELL_OFF = TELL_OFF;
         SETA_RULE_ALL = Rule::ALL.value();
         SETA_RULE_MAJORITY = Rule::MAJORITY.value();
         SETA_RULE_HOST = Rule::HOST.value();

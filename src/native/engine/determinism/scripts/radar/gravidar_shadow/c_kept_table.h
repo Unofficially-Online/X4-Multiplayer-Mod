@@ -49,15 +49,31 @@ static gshadow_entry *gshadow_find(uint64_t id, const void *unit) {
     }
     return NULL;
 }
-/* The exclusive lock held. */
+/* Lock-free reader (safe while the window is open: gshadow_gen is constant and entries are never freed or
+ * mutated in place; gshadow_link publishes e->* and b->head before b->gen with __ATOMIC_RELEASE). */
+static gshadow_entry *gshadow_find_lf(uint64_t id, const void *unit) {
+    const gshadow_bucket *b = &gshadow_table[gshadow_slot(id)];
+    if (__atomic_load_n(&b->gen, __ATOMIC_ACQUIRE) != gshadow_gen) {
+        return NULL;
+    }
+    for (gshadow_entry *e = __atomic_load_n(&b->head, __ATOMIC_ACQUIRE); e; e = e->next) {
+        if (e->id == id && e->unit == unit) {
+            return e;
+        }
+    }
+    return NULL;
+}
+/* The exclusive lock held. Publishes entry fields and list link before bucket head/gen for lock-free readers. */
 static void gshadow_link(gshadow_entry *e) {
     gshadow_bucket *b = &gshadow_table[gshadow_slot(e->id)];
     if (b->gen != gshadow_gen) {
-        b->gen = gshadow_gen;
-        b->head = NULL;
+        e->next = NULL;
+        __atomic_store_n(&b->head, e, __ATOMIC_RELEASE);
+        __atomic_store_n(&b->gen, gshadow_gen, __ATOMIC_RELEASE);
+    } else {
+        e->next = b->head;
+        __atomic_store_n(&b->head, e, __ATOMIC_RELEASE);
     }
-    e->next = b->head;
-    b->head = e;
     ++gshadow_entries;
     if (gshadow_entries > gshadow_max_entries) {
         gshadow_max_entries = gshadow_entries;
@@ -102,9 +118,7 @@ static int gshadow_capture(void *unit, double time[3], uint64_t *count) {
 /* The window's copy of (id, unit): the one filed, else one taken now and filed unless another came first.
  * NULL: no copy. */
 static const gshadow_entry *gshadow_snap(uint64_t id, void *unit, volatile LONG64 *counter) {
-    AcquireSRWLockShared(&gshadow_lock);
-    gshadow_entry *e = gshadow_find(id, unit);
-    ReleaseSRWLockShared(&gshadow_lock);
+    gshadow_entry *e = gshadow_find_lf(id, unit);
     if (e) {
         return e;
     }
@@ -148,6 +162,7 @@ static int gshadow_pin(uint64_t id, void *unit) {
         memset(e->time, 0, sizeof(e->time));
         e->written = 0;
         e->pad = 0;
+        InterlockedIncrement(&gshadow_pins_window);
         gshadow_link(e);
         InterlockedIncrement64(&gshadow_pins);
     }

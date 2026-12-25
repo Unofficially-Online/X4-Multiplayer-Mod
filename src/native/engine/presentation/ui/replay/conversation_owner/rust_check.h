@@ -13,6 +13,14 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_owner_tick), uint64_t
 _Static_assert(_Generic(&(cvo_owner_tick), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state cvo_owner_tick: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_owner_grace), unsigned), "c_api.rs state cvo_owner_grace: not the C type");
 _Static_assert(_Generic(&(cvo_owner_grace), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state cvo_owner_grace: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_click_slot), unsigned), "c_api.rs state cvo_click_slot: not the C type");
+_Static_assert(_Generic(&(cvo_click_slot), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state cvo_click_slot: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_click_tick), uint64_t), "c_api.rs state cvo_click_tick: not the C type");
+_Static_assert(_Generic(&(cvo_click_tick), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state cvo_click_tick: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_alone_slot), unsigned), "c_api.rs state cvo_alone_slot: not the C type");
+_Static_assert(_Generic(&(cvo_alone_slot), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state cvo_alone_slot: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_talk_alone), int), "c_api.rs state cvo_talk_alone: not the C type");
+_Static_assert(_Generic(&(cvo_talk_alone), volatile int *: 1, default: 0) == 0, "c_api.rs state cvo_talk_alone: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_again), volatile int64_t), "c_api.rs state cvo_again: not the C type");
 _Static_assert(_Generic(&(cvo_again), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state cvo_again: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_md_taken), volatile int64_t), "c_api.rs state cvo_md_taken: not the C type");
@@ -86,6 +94,12 @@ _Static_assert(_Generic(&(cvo_menus_hidden), volatile int64_t *: 1, default: 0) 
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_frame), unsigned (uint64_t tick)), "c_api.rs function cvo_frame: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_take_for), int (unsigned slot, uint64_t tick, unsigned grace)), "c_api.rs function cvo_take_for: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_take), int (unsigned slot, uint64_t tick)), "c_api.rs function cvo_take: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_free), int (void)), "c_api.rs function cvo_free: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_clicked_since), unsigned (uint64_t tick)), "c_api.rs function cvo_clicked_since: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_click), int (unsigned slot, uint64_t tick)), "c_api.rs function cvo_click: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_next_alone), void (unsigned slot)), "c_api.rs function cvo_next_alone: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_alone), int (unsigned slot)), "c_api.rs function cvo_alone: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(cvo_clicks_reset), void (void)), "c_api.rs function cvo_clicks_reset: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_owner_now), unsigned (void)), "c_api.rs function cvo_owner_now: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_own_choices), int (unsigned slot)), "c_api.rs function cvo_own_choices: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(cvo_own_speaking), int (unsigned slot)), "c_api.rs function cvo_own_speaking: not the C prototype");

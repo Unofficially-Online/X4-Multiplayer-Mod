@@ -17,6 +17,7 @@
 /* Entry points (Lua methods in determinism/physics/hit_native/hit_native_lua.h; other callers named).
  *   pfire_arm(mode)                   gate.pilot_fire: UI thread, before the first tick; pilot_attack.h too
  *   pfire_script_mask, _stock_mask    gate.pilot_fire, gate.pilot_fire_stock (test): set at arming
+ *   pfire_both_on                     gate.pilot_fire: set at arming
  *   pfire_before_release()            core/gate.c path_release: every admitted tick, MoveWorker, after the
  *                                     pilot frame table, before slot 3; 0 stops the session (112)
  *   pfire_frame_text(out, size)       gate.pilot_fire_frame, pilot_aim.h: slot 6 of every tick, the receipt
@@ -32,6 +33,9 @@
  *   native_gate_pilot_fire         'record' (default): the record's trigger | 'script': 30 of 120 ticks;
  *                                  needs native_gate_pilot_inputs, native_gate_actor_rng_all,
  *                                  native_gate_world_identities and native_gate_bullet_cadence = 'every'
+ *   native_gate_pilot_fire_both    both triggers as in X4: guns in the active secondary group fire by the
+ *                                  secondary trigger, launchers in either group by theirs, a missile that is
+ *                                  not guided without a target (pfire_both)
  *   native_gate_pilot_fire_slots   test, 'script' only: the slots that fire
  *   native_gate_pilot_fire_stock   test: the slots whose guns keep X4's own controllers
  *   native_gate_ui_replay          its weapon family: the lease follows the active group; its missile
@@ -42,7 +46,7 @@
  *   pilot_fire/types.h     X4's code and data, the pins, the gun and slot records, the neighbours' functions
  *   pilot_fire/c_shared.h  the frame's game time reader (C in both builds)
  *   pilot_fire/guns.h      X4 lookups, which guns, the lease, who changed a leased gun
- *   pilot_fire/missiles.h  the missile launchers at the slot's soft target
+ *   pilot_fire/missiles.h  the missile launchers: at the slot's soft target, unguided ones straight ahead
  *   pilot_fire/step.h      the trigger a slot wants, and the step at path_release
  *   pilot_fire/receipt.h   the PFIRE_1 receipt and the guns' text
  *   pilot_fire/install.h   pins, the stop, the tick check, arming
@@ -71,6 +75,8 @@ static uint64_t pfire_missile_starts, pfire_missile_stops, pfire_missile_empty, 
 static pfire_shoot_at_fn pfire_shoot_at_override; /* tests */
 static pfire_slot pfire_slots[PILOT_SLOTS];
 static int pfire_mode, pfire_armed, pfire_pins_checked, pfire_released;
+static int pfire_both_on; /* gate.pilot_fire's third argument: both triggers (pfire_both) */
+static pfire_second_counts pfire_second[PILOT_SLOTS]; /* the step's, MoveWorker; read by the status */
 static unsigned pfire_script_mask; /* PFIRE_SCRIPT: bit s-1 = slot s fires; 0 = every slot */
 /* Test only (native_gate_pilot_fire_stock): bit s-1 = slot s is never leased, and its guns keep X4's own
  * controllers: a stock reference for a run with one client. Not for sessions: that trigger is no record's. */

@@ -766,8 +766,13 @@ static void test_pdf_call(unsigned char out[5], unsigned site, unsigned target) 
     out[0] = 0xe8;
     memcpy(out + 1, &rel, 4);
 }
+/* Slot 1's player and what held it before the block (test_pdf_begin takes it out, test_pdf_end puts it back). */
+static unsigned char *test_pdf_p1;
+static void *test_pdf_p1_parent;
 /* Client 2, the window 10..200 (take 7), everything armed as the probe arms it; slot 2 seated at take-1 with its body in
  * its cockpit room, the walking update's call site and the death module's guard from take. */
+static unsigned char *test_pdf_p1;
+static void *test_pdf_p1_parent;
 static void test_pdf_begin(unsigned char *region, unsigned char *input, unsigned char *p1, unsigned char *p2,
                            test_pdf_saved *v) {
     void *agent = test_pslot_agent2, *room = test_pslot_room;
@@ -802,6 +807,10 @@ static void test_pdf_begin(unsigned char *region, unsigned char *input, unsigned
     assert(pslot_arm_using(3));
     pslots[2].player = p2;
     pslot_p1 = p1;
+    /* Slot 1's player is not in slot 2's ship: a kill question about that ship is none of its own (pdeath_kill_guard). */
+    test_pdf_p1 = p1;
+    memcpy(&test_pdf_p1_parent, p1 + 0x70, 8);
+    memset(p1 + 0x70, 0, 8);
     memset(p2 + 0x70, 0, 8);
     memset(p2 + 0x200, 0, 8);
     memcpy(test_pslot_ship2 + 0x200, &agent, 8);
@@ -945,6 +954,7 @@ static void test_pdf_end(unsigned char *region, unsigned char *p2, test_pdf_save
     void *agent = test_pslot_agent2;
     unsigned char *controller = test_pnat_controller;
     void **pvt = (void **)(region + VPS_PLAYER_VTABLE);
+    memcpy(test_pdf_p1 + 0x70, &test_pdf_p1_parent, 8);
     if (pdeath_guard_installed) {
         pdeath_restore();
     }
@@ -1155,9 +1165,13 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
     test_pslot_call_count = 0;
     pslot_update_slots(100.0);
     assert(!test_pslot_count('U'));
-    assert(pdeath_pass(20, controller) && pdeath_dead == 2 && pilot_slots[1].dead && !s->seated &&
-           pslot_is_retired(test_pslot_c2) && !*(void **)(p2 + 0x70) && d2->deaths == 1 && !d2->lost &&
-           !d2->losses && d2->suit_tick == 25 && d2->create_tick == 40 && d2->seat_tick == 55);
+    assert(pdeath_pass(20, controller));
+    assert(pilot_slots[1].dead && !s->seated);
+    assert(pdeath_dead == 2);
+    assert(pslot_is_retired(test_pslot_c2) && !*(void **)(p2 + 0x70));
+    assert(d2->deaths == 1 && !d2->lost && !d2->losses);
+    assert(!d2->no_stay);
+    assert(d2->suit_tick == 25 && d2->create_tick == 40 && d2->seat_tick == 55);
     assert(test_pdf_events("die:2,suit:2") && pfbody_guard(20) && !pfbody_mask && pfbody_pass(20, 1));
     assert(pdeath_cause_ships[1] ==
            pilot_slots[1]
@@ -1265,14 +1279,33 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
     /* The pass: not aboard, so no death: lost, no suit, the walk ended (seat flag 1, first person off, its bank cleared),
      * the seat's pointers back, stranded (records ignored) until the respawn at +20. */
     f->bank[0x3d] = 1;
-    assert(pdeath_pass(95, controller) && test_pdf_events("lost:2") && d2->lost && d2->losses == 1 &&
-           d2->deaths == 1 && !d2->suit_tick && !d2->in_suit && pilot_slots[1].dead && pdeath_dead == 2 &&
-           d2->create_tick == 115 && d2->seat_tick == 130);
+    assert(pdeath_pass(95, controller));
+    assert(test_pdf_events("lost:2"));
+    assert(d2->lost);
+    assert(d2->losses == 1);
+    assert(d2->deaths == 1);
+    assert(!d2->suit_tick);
+    assert(!d2->in_suit);
+    assert(pilot_slots[1].dead);
+    assert(pdeath_dead == 2);
+    assert(d2->create_tick == 115);
+    assert(d2->seat_tick == 130);
     assert(pdeath_cause_ships[1] == 0x2004); /* lost: the ship it lost */
-    assert(!f->walking && f->lost == 1 && !s->walking && !s->seated && s->released &&
-           !*(void **)(p2 + 0x70) && test_pfslot_fpc[PFSLOT_FPC_SEAT] == 1 && !p2[PFOOT_PLAYER_FLAG] &&
-           !f->bank[0x3d] && !pfslot_own_walking() && pfoot_own_seated());
-    assert(pfslot_pass(96) && !pfslot_failed && pfbody_guard(96) && pfbody_pass(96, 1));
+    assert(!f->walking);
+    assert(f->lost == 1);
+    assert(!s->walking);
+    assert(!s->seated);
+    assert(s->released);
+    assert(!*(void **)(p2 + 0x70));
+    assert(test_pfslot_fpc[PFSLOT_FPC_SEAT] == 1);
+    assert(!p2[PFOOT_PLAYER_FLAG]);
+    assert(!f->bank[0x3d]);
+    assert(!pfslot_own_walking());
+    assert(pfoot_own_seated());
+    assert(pfslot_pass(96));
+    assert(!pfslot_failed);
+    assert(pfbody_guard(96));
+    assert(pfbody_pass(96, 1));
     {
         char row[1024];
         assert(pdeath_status(row, sizeof(row)) && strstr(row, " d2=1/1/1/95/lost") &&
@@ -1294,12 +1327,20 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
     test_pdeath_ids[1] = 0x2005;
     *(double *)(test_pslot_ship2 + PDEATH_HULL) = 100.0;
     test_pslot_ship2[PDEATH_LIFECYCLE] = 0;
-    assert(pdeath_pass(130, controller) && !pdeath_dead && !d2->lost && d2->respawns == 2 && s->seated &&
-           s->controller == test_pslot_c2 && test_pdf_events("live:2"));
+    assert(pdeath_pass(130, controller));
+    assert(!pdeath_dead);
+    assert(!d2->lost);
+    assert(d2->respawns == 2);
+    assert(s->seated);
+    assert(s->controller == test_pslot_c2);
+    assert(test_pdf_events("live:2"));
     memset(&pstk_build, 0, sizeof(pstk_build));
     test_pdf_frame(140, 1, PFOOT_GET_UP);
-    assert(pslot_replay(140) && f->walking && f->stood == 2 && f->fpc == test_pfslot_fpc &&
-           test_pfslot_fpc[PFSLOT_FPC_SEAT] == 0);
+    assert(pslot_replay(140));
+    assert(f->walking);
+    assert(f->stood == 2);
+    assert(f->fpc == test_pfslot_fpc);
+    assert(test_pfslot_fpc[PFSLOT_FPC_SEAT] == 0);
     /* 141..146: walking, slot 2 leaves through its ship's airlock: asked at the apply (out), MD's suit, and LAG ticks later
      * the walk ends, the seat's pointers go back and it sits in the suit, alive, its runtime ID the suit's. */
     {
@@ -1318,23 +1359,50 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             d2->arrive_room = test_pdf_room;
             d2->lost = 0;
             pilot_slots[1].dead = 1;
-            assert(pvehk_pass(2, 141) && !d2->out && !d2->home && !d2->dock_tick && !d2->ask && !d2->ranged &&
-                   !d2->arrive && !d2->arrive_room && d2->suit_tick == 146 && d2->suit == 17);
+            assert(pvehk_pass(2, 141));
+            assert(!d2->out);
+            assert(!d2->home);
+            assert(!d2->dock_tick);
+            assert(!d2->ask);
+            assert(!d2->ranged);
+            assert(!d2->arrive);
+            assert(!d2->arrive_room);
+            assert(d2->suit_tick == 146);
+            assert(d2->suit == 17);
             pilot_slots[1].dead = was_dead;
             d2->out = 1;
             d2->lost = 1;
-            assert(pvehk_pass(2, 141) && !d2->out && !d2->suit_tick && !d2->suit);
+            assert(pvehk_pass(2, 141));
+            assert(!d2->out);
+            assert(!d2->suit_tick);
+            assert(!d2->suit);
             *d2 = original;
         }
-        assert(pvehk_may(2) && pvehk_ask(2, 141) && !pvehk_ask(2, 141) && d2->out == 1 &&
-               d2->suit_tick == 141 + PDEATH_SUIT_LAG && test_pdf_events("out:2"));
-        assert(pdeath_pass(142, controller) && d2->out == 1 && f->walking && test_pdf_events(NULL));
+        assert(pvehk_may(2));
+        assert(pvehk_ask(2, 141));
+        assert(!pvehk_ask(2, 141));
+        assert(d2->out == 1);
+        assert(d2->suit_tick == 141 + PDEATH_SUIT_LAG);
+        assert(test_pdf_events("out:2"));
+        assert(pdeath_pass(142, controller));
+        assert(d2->out == 1);
+        assert(f->walking);
+        assert(test_pdf_events(NULL));
         *(uint64_t *)(test_pslot_ship2 + 8) = 0x2006;
         test_pdeath_ids[2] = 0x2006;
-        assert(pdeath_suit_ship(2, 0x2006) && pdeath_pass(141 + PDEATH_SUIT_LAG, controller) &&
-               d2->out == 2 && d2->home == 0x2005 && !f->walking && !s->walking && s->seated &&
-               s->controller == test_pslot_c2 && s->runtime == 0x2006 && !pilot_slots[1].dead &&
-               !pdeath_dead && !d2->lost && test_pdf_events("suited:2"));
+        assert(pdeath_suit_ship(2, 0x2006));
+        assert(pdeath_pass(141 + PDEATH_SUIT_LAG, controller));
+        assert(d2->out == 2);
+        assert(d2->home == 0x2005);
+        assert(!f->walking);
+        assert(!s->walking);
+        assert(s->seated);
+        assert(s->controller == test_pslot_c2);
+        assert(s->runtime == 0x2006);
+        assert(!pilot_slots[1].dead);
+        assert(!pdeath_dead);
+        assert(!d2->lost);
+        assert(test_pdf_events("suited:2"));
         {
             char row[4096];
             assert(pdeath_status(row, sizeof(row)) && strstr(row, "/out2") && strstr(row, " airlock=1/0"));
@@ -1344,23 +1412,43 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
          * player's old suit), seated in the ship it left. */
         *(void **)(test_pslot_ship2 + 0x70) = NULL;
         assert(pdeath_pass(147, controller) && d2->out == 2 && test_pdf_events(NULL));
-        assert(pvehk_suited(2) && pvehk_home(2) == 0x2005 && !pvehk_home(1) && !pvehk_home_key(2, 0x7b) &&
-               !pvehk_home_key(1, PFOOT_GET_UP));
+        assert(pvehk_suited(2));
+        assert(pvehk_home(2) == 0x2005);
+        assert(!pvehk_home(1));
+        assert(!pvehk_home_key(2, 0x7b));
+        assert(!pvehk_home_key(1, PFOOT_GET_UP));
         {
             assert(pvehk_range(2, -12.5) && !d2->ranged && d2->range == -12.5);
-            assert(!pvehk_range(2, NAN) && !pvehk_range(2, INFINITY) && d2->range == -12.5 && !d2->ranged);
+            assert(!pvehk_range(2, NAN));
+            assert(!pvehk_range(2, INFINITY));
+            assert(d2->range == -12.5);
+            assert(!d2->ranged);
             assert(pvehk_range(2, 0.0) && d2->ranged && d2->range == 0.0);
             LONG64 getups = f->getups;
             test_pdf_frame(147, 1, PFOOT_GET_UP);
-            assert(pslot_replay(147) && f->getups == getups && !d2->ask && pdeath_pass(147, controller) &&
-                   d2->out == 2 && test_pdf_events(NULL));
+            assert(pslot_replay(147));
+            assert(f->getups == getups);
+            assert(!d2->ask);
+            assert(pdeath_pass(147, controller));
+            assert(d2->out == 2);
+            assert(test_pdf_events(NULL));
             stats.issued = 147;
-            assert(!pvehk_home_key(2, 0xaf) && !d2->ask && d2->dock_tick == 147 &&
-                   pdeath_pass(147, controller) && d2->out == 2 && test_pdf_events(NULL));
-            assert(pvehk_range(2, 2500.0) && !pvehk_home_key(2, 0xaf) && pdeath_pass(147, controller) &&
-                   d2->out == 2 && test_pdf_events(NULL));
-            assert(pvehk_range(2, 10.0) && !pvehk_home_key(2, 0xd3) && pdeath_pass(147, controller) &&
-                   d2->out == 2 && test_pdf_events(NULL)); /* no teleport by range */
+            assert(!pvehk_home_key(2, 0xaf));
+            assert(!d2->ask);
+            assert(d2->dock_tick == 147);
+            assert(pdeath_pass(147, controller));
+            assert(d2->out == 2);
+            assert(test_pdf_events(NULL));
+            assert(pvehk_range(2, 2500.0));
+            assert(!pvehk_home_key(2, 0xaf));
+            assert(pdeath_pass(147, controller));
+            assert(d2->out == 2);
+            assert(test_pdf_events(NULL));
+            assert(pvehk_range(2, 10.0));
+            assert(!pvehk_home_key(2, 0xd3));
+            assert(pdeath_pass(147, controller));
+            assert(d2->out == 2);
+            assert(test_pdf_events(NULL)); /* no teleport by range */
             /* The last eligible dock tick performs a lookup. Neither refusal consumes the room. */
             const unsigned lookups = *test_pdeath_find_count();
             const uint64_t deadline = d2->dock_tick + PVEHK_DOCK_WINDOW;
@@ -1384,19 +1472,31 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             const unsigned removed = test_pfbody_removed;
             pfbody_mask |= 2u;
             test_pfbody_calls = 0;
-            assert(pdeath_pass(148, controller) && !d2->out && !d2->home && s->seated &&
-                   s->runtime == 0x2005 && test_pdeath_kills == kills + 1 && !pilot_slots[1].dead &&
-                   test_pdf_events("home:2"));
-            assert(!(pfbody_mask & 2u) && test_pfbody_calls == 1 && !test_pfbody_target &&
-                   pfbody_kill_late == late + 1 && pfbody_disconnects == offs + 1 &&
-                   test_pfbody_removed == removed && !test_pslot_p2[PFBODY_LIFECYCLE]);
+            assert(pdeath_pass(148, controller));
+            assert(!d2->out);
+            assert(!d2->home);
+            assert(s->seated);
+            assert(s->runtime == 0x2005);
+            assert(test_pdeath_kills == kills + 1);
+            assert(!pilot_slots[1].dead);
+            assert(test_pdf_events("home:2"));
+            assert(!(pfbody_mask & 2u));
+            assert(test_pfbody_calls == 1);
+            assert(!test_pfbody_target);
+            assert(pfbody_kill_late == late + 1);
+            assert(pfbody_disconnects == offs + 1);
+            assert(test_pfbody_removed == removed);
+            assert(!test_pslot_p2[PFBODY_LIFECYCLE]);
             InterlockedExchange64(&pfbody_kill_late, late);
             InterlockedExchange64(&pfbody_disconnects, offs);
         }
         {
             char row[4096];
-            assert(pdeath_status(row, sizeof(row)) && !strstr(row, "/out") && strstr(row, " airlock=1/1/3") &&
-                   !pvehk_suited(2) && !pvehk_range(2, 10.0));
+            assert(pdeath_status(row, sizeof(row)));
+            assert(!strstr(row, "/out"));
+            assert(strstr(row, " airlock=1/1/3"));
+            assert(!pvehk_suited(2));
+            assert(!pvehk_range(2, 10.0));
         }
         *(void **)(test_pslot_ship2 + 0x70) = parent_was;
         test_pdeath_ids[2] = 0;
@@ -1408,10 +1508,16 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
          * the airlock any more; GET_UP is not one; the way out is the transporter menu's spacesuit (here: asked directly) */
         assert(!pvehk_home_key(2, PFOOT_GET_UP) && !pvehk_home_key(2, 0x7b) && !d2->out);
         test_pdf_frame(149, 1, 0xd3);
-        assert(pslot_replay(149) && !d2->out && f->walking && test_pdf_events(NULL));
+        assert(pslot_replay(149));
+        assert(!d2->out);
+        assert(f->walking);
+        assert(test_pdf_events(NULL));
         assert(pvehk_home_key(2, 0xaf) && !d2->out && test_pdf_events(NULL));
-        assert(pvehk_ask(2, 149) && d2->out == 1 && d2->suit_tick == 149 + PDEATH_SUIT_LAG && f->walking &&
-               test_pdf_events("out:2"));
+        assert(pvehk_ask(2, 149));
+        assert(d2->out == 1);
+        assert(d2->suit_tick == 149 + PDEATH_SUIT_LAG);
+        assert(f->walking);
+        assert(test_pdf_events("out:2"));
         *(uint64_t *)(test_pslot_ship2 + 8) = 0x2007;
         test_pdeath_ids[2] = 0x2007;
         /* this suit gets the weapons slot 1's player keeps for a suit (P_2 keeps none): two primary groups (one macro finds
@@ -1444,8 +1550,11 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             test_pdf_installs = test_pdf_ended = 0;
             memset(test_pdf_grouped, 0, sizeof(test_pdf_grouped));
             memset(test_pdf_activated, 0, sizeof(test_pdf_activated));
-            assert(pdeath_suit_ship(2, 0x2007) && pdeath_pass(149 + PDEATH_SUIT_LAG, controller) &&
-                   d2->out == 2 && d2->home == 0x2005 && test_pdf_events("suited:2"));
+            assert(pdeath_suit_ship(2, 0x2007));
+            assert(pdeath_pass(149 + PDEATH_SUIT_LAG, controller));
+            assert(d2->out == 2);
+            assert(d2->home == 0x2005);
+            assert(test_pdf_events("suited:2"));
             /* a suit has no room: P_2 gets its place for MD from the ship at the seat; the seat's end takes it off */
             {
                 const LONG64 marks = pfbody_marks;
@@ -1483,18 +1592,28 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
                 InterlockedExchange64(&pfbody_marks, marks);
                 InterlockedDecrement64(&pfbody_unmarks);
             }
-            assert(test_pdf_installs == 3 && test_pdf_ended == 3 && test_pdf_grouped[1] == 18 &&
-                   !test_pdf_grouped[0] && test_pdf_activated[1] == 2 && !test_pdf_activated[0] &&
-                   pvehk_weapons == weapons + 2 && !pvehk_equip_faults);
+            assert(test_pdf_installs == 3);
+            assert(test_pdf_ended == 3);
+            assert(test_pdf_grouped[1] == 18);
+            assert(!test_pdf_grouped[0]);
+            assert(test_pdf_activated[1] == 2);
+            assert(!test_pdf_activated[0]);
+            assert(pvehk_weapons == weapons + 2);
+            assert(!pvehk_equip_faults);
             pvehk_fn = fn_was;
             memcpy(p1 + PVEHK_WEAPONS_PRIMARY, saved, sizeof(saved));
             memcpy(test_pslot_ship2 + 0x60, macro_was, 8);
         }
         *(void **)(test_pslot_ship2 + 0x70) = NULL;
         *(uint64_t *)(test_pslot_ship2 + 8) = 0x2005;
-        assert(pvehk_range(2, 120.0) && pvehk_home_key(2, PFOOT_GET_UP) && !d2->dock_tick &&
-               !pvehk_home_key(2, 0xd3) && d2->dock_tick &&
-               pdeath_pass(149 + PDEATH_SUIT_LAG + 1, controller) && d2->out == 2 && test_pdf_events(NULL));
+        assert(pvehk_range(2, 120.0));
+        assert(pvehk_home_key(2, PFOOT_GET_UP));
+        assert(!d2->dock_tick);
+        assert(!pvehk_home_key(2, 0xd3));
+        assert(d2->dock_tick);
+        assert(pdeath_pass(149 + PDEATH_SUIT_LAG + 1, controller));
+        assert(d2->out == 2);
+        assert(test_pdf_events(NULL));
         /* Without the board's way (players/slots/pilot_teleport.h not armed here): X4's own entry (0x710390) of the slot's player
          * is noted, never run; of any other player it is X4's. A noted arrival naming no room is home only where the suit is
          * docked under the ship it left (a crash: an arrival at an NPC capital ship sat the slot in its own fighter
@@ -1531,13 +1650,20 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             }
             pvehk_enter_original = was;
         }
-        assert(pdeath_pass(149 + PDEATH_SUIT_LAG + 2, controller) && d2->out == 2 && !d2->arrive &&
-               test_pdf_events(NULL)); /* the suit elsewhere */
+        assert(pdeath_pass(149 + PDEATH_SUIT_LAG + 2, controller));
+        assert(d2->out == 2);
+        assert(!d2->arrive);
+        assert(test_pdf_events(NULL)); /* the suit elsewhere */
         *(void **)(test_pslot_ship2 + 0x70) =
                 test_pslot_ship2; /* the suit docked under the ship it left (the same test object) */
-        assert(pdeath_pass(149 + PDEATH_SUIT_LAG + 3, controller) && !d2->out && !d2->dock_tick &&
-               !d2->arrive && s->seated && s->runtime == 0x2005 && test_pdeath_kills == kills + 2 &&
-               test_pdf_events("home:2"));
+        assert(pdeath_pass(149 + PDEATH_SUIT_LAG + 3, controller));
+        assert(!d2->out);
+        assert(!d2->dock_tick);
+        assert(!d2->arrive);
+        assert(s->seated);
+        assert(s->runtime == 0x2005);
+        assert(test_pdeath_kills == kills + 2);
+        assert(test_pdf_events("home:2"));
         *(void **)(test_pslot_ship2 + 0x70) = NULL;
         {
             char row[4096];
@@ -1572,8 +1698,10 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             pvehk_fade_site_test = 0;
             pstk_capture_slot = 2;
             pstk_scope_slot = 0;
-            assert(pvehk_fade(1.25, -2.5, 3.75, 4.5, 5, 6, 7, 8, 9000000001ull) == &test_pdf_faded &&
-                   test_pdf_faded == 3 && pvehk_fades_shown == shown + 2 && pvehk_fades_kept == kept + 2);
+            assert(pvehk_fade(1.25, -2.5, 3.75, 4.5, 5, 6, 7, 8, 9000000001ull) == &test_pdf_faded);
+            assert(test_pdf_faded == 3);
+            assert(pvehk_fades_shown == shown + 2);
+            assert(pvehk_fades_kept == kept + 2);
             pvehk_fade_site_test = -1;
             pvehk_fade_original = was;
             /* A changed entry must keep its flag. Only the matching five bytes can be restored. */
@@ -1642,8 +1770,10 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
                 assert(pvehk_zone_stored(2, &stored) && stored == z2);
             }
             pvehk_zone(fake);
-            assert(test_pdf_zone_calls == 1 && test_pdf_zone_live == z2 &&
-                   !*(void **)(pnat_base + PVEHK_ZONE_POINTER) && pvehk_zone_own == own + 1);
+            assert(test_pdf_zone_calls == 1);
+            assert(test_pdf_zone_live == z2);
+            assert(!*(void **)(pnat_base + PVEHK_ZONE_POINTER));
+            assert(pvehk_zone_own == own + 1);
             memcpy(x->store + at, &none, 8);
             pvehk_zone(fake);
             assert(test_pdf_zone_calls == 1 && pvehk_zone_none == nones + 1); /* slot 2's is none */
@@ -1704,12 +1834,17 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
                 test_pdf_post_n = 0;
             }
             pvehk_changed(2, 0x999, 0x888); /* the object, the room, then the teleport into the new room */
-            assert(test_pdf_post_n == 3 && test_pdf_posts[0].player == body &&
-                   test_pdf_posts[0].vtable == PVEHK_EVENT_OBJECT && test_pdf_posts[0].was == 0x999 &&
-                   test_pdf_posts[0].is == a && test_pdf_posts[1].vtable == PVEHK_EVENT_ROOM &&
-                   test_pdf_posts[1].was == 0x888 && test_pdf_posts[1].is == b &&
-                   test_pdf_posts[2].vtable == PVEHK_EVENT_TELEPORT && test_pdf_posts[2].was == 0x888 &&
-                   test_pdf_posts[2].is == b);
+            assert(test_pdf_post_n == 3);
+            assert(test_pdf_posts[0].player == body);
+            assert(test_pdf_posts[0].vtable == PVEHK_EVENT_OBJECT);
+            assert(test_pdf_posts[0].was == 0x999);
+            assert(test_pdf_posts[0].is == a);
+            assert(test_pdf_posts[1].vtable == PVEHK_EVENT_ROOM);
+            assert(test_pdf_posts[1].was == 0x888);
+            assert(test_pdf_posts[1].is == b);
+            assert(test_pdf_posts[2].vtable == PVEHK_EVENT_TELEPORT);
+            assert(test_pdf_posts[2].was == 0x888);
+            assert(test_pdf_posts[2].is == b);
             pvehk_changed(2, a, b);
             assert(test_pdf_post_n == 3); /* where it was already */
             test_pdf_post_n = 0;
@@ -1721,23 +1856,32 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             pvehk_control(2, 0);
             pvehk_control_id(2, 0, 0x555, 7);
             pvehk_control(1, 1);
-            assert(test_pdf_post_n == 3 && test_pdf_posts[0].vtable == PVEHK_EVENT_CONTROL_ON &&
-                   test_pdf_posts[0].was == a && test_pdf_posts[1].vtable == PVEHK_EVENT_CONTROL_OFF &&
-                   test_pdf_posts[1].was == a && test_pdf_posts[2].vtable == PVEHK_EVENT_CONTROL_OFF &&
-                   test_pdf_posts[2].was == 0x555 && test_pdf_posts[2].is == 7);
+            assert(test_pdf_post_n == 3);
+            assert(test_pdf_posts[0].vtable == PVEHK_EVENT_CONTROL_ON);
+            assert(test_pdf_posts[0].was == a);
+            assert(test_pdf_posts[1].vtable == PVEHK_EVENT_CONTROL_OFF);
+            assert(test_pdf_posts[1].was == a);
+            assert(test_pdf_posts[2].vtable == PVEHK_EVENT_CONTROL_OFF);
+            assert(test_pdf_posts[2].was == 0x555);
+            assert(test_pdf_posts[2].is == 7);
             /* a kill: by slot 2's ship it is told to slot 2's player; by any other object (player 1's ship, an NPC) not here */
             test_pdf_post_n = 0;
-            assert(pvehk_killed(pslots[2].ship, 0x999, 3) == 2 && test_pdf_post_n == 1 &&
-                   test_pdf_posts[0].vtable == PVEHK_EVENT_KILLED && test_pdf_posts[0].was == 3 &&
-                   test_pdf_posts[0].is == 0x999);
-            assert(!pvehk_killed(pslots[1].ship, 0x999, 3) &&
-                   !pvehk_killed((unsigned char *)&kept, 0x999, 3) && !pvehk_killed(pslots[2].ship, 0, 3) &&
-                   test_pdf_post_n == 1);
+            assert(pvehk_killed(pslots[2].ship, 0x999, 3) == 2);
+            assert(test_pdf_post_n == 1);
+            assert(test_pdf_posts[0].vtable == PVEHK_EVENT_KILLED);
+            assert(test_pdf_posts[0].was == 3);
+            assert(test_pdf_posts[0].is == 0x999);
+            assert(!pvehk_killed(pslots[1].ship, 0x999, 3));
+            assert(!pvehk_killed((unsigned char *)&kept, 0x999, 3));
+            assert(!pvehk_killed(pslots[2].ship, 0, 3));
+            assert(test_pdf_post_n == 1);
             /* a repaired leak: from slot 2's ship or suit it is told to slot 2's player with the leak and its parent */
             test_pdf_post_n = 0;
-            assert(pvehk_leak_repaired(pslots[2].ship, 0x777, 0x778) == 2 && test_pdf_post_n == 1 &&
-                   test_pdf_posts[0].vtable == PVEHK_EVENT_LEAK && test_pdf_posts[0].was == 0x777 &&
-                   test_pdf_posts[0].is == 0x778);
+            assert(pvehk_leak_repaired(pslots[2].ship, 0x777, 0x778) == 2);
+            assert(test_pdf_post_n == 1);
+            assert(test_pdf_posts[0].vtable == PVEHK_EVENT_LEAK);
+            assert(test_pdf_posts[0].was == 0x777);
+            assert(test_pdf_posts[0].is == 0x778);
             assert(!pvehk_leak_repaired(pslots[1].ship, 0x777, 0x778) &&
                    !pvehk_leak_repaired(pslots[2].ship, 0, 0x778) && test_pdf_post_n == 1);
             /* Each vtable selects its own payload width. Poison the words outside that width. */
@@ -1759,14 +1903,18 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             }
             /* the other notices of the table, and the count each keeps */
             test_pdf_post_n = 0;
-            assert(pvehk_did(PVEHK_DID_REPAIRED, pslots[2].ship, 0x111, 0x222) == 2 &&
-                   pvehk_did(PVEHK_DID_DEFUSED, pslots[2].ship, 0x333, 0) == 2 &&
-                   pvehk_did(PVEHK_DID_POWERUP, pslots[2].ship, 0, 0) == 2 &&
-                   pvehk_did(PVEHK_DID_AMMO, pslots[2].ship, 0x444, 5) == 2 && test_pdf_post_n == 4);
-            assert(test_pdf_posts[0].vtable == PVEHK_EVENT_REPAIRED && test_pdf_posts[0].was == 0x111 &&
-                   test_pdf_posts[0].is == 0x222 && test_pdf_posts[1].vtable == PVEHK_EVENT_DEFUSED &&
-                   test_pdf_posts[2].vtable == PVEHK_EVENT_POWERUP &&
-                   test_pdf_posts[3].vtable == PVEHK_EVENT_AMMO && test_pdf_posts[3].is == 5);
+            assert(pvehk_did(PVEHK_DID_REPAIRED, pslots[2].ship, 0x111, 0x222) == 2);
+            assert(pvehk_did(PVEHK_DID_DEFUSED, pslots[2].ship, 0x333, 0) == 2);
+            assert(pvehk_did(PVEHK_DID_POWERUP, pslots[2].ship, 0, 0) == 2);
+            assert(pvehk_did(PVEHK_DID_AMMO, pslots[2].ship, 0x444, 5) == 2);
+            assert(test_pdf_post_n == 4);
+            assert(test_pdf_posts[0].vtable == PVEHK_EVENT_REPAIRED);
+            assert(test_pdf_posts[0].was == 0x111);
+            assert(test_pdf_posts[0].is == 0x222);
+            assert(test_pdf_posts[1].vtable == PVEHK_EVENT_DEFUSED);
+            assert(test_pdf_posts[2].vtable == PVEHK_EVENT_POWERUP);
+            assert(test_pdf_posts[3].vtable == PVEHK_EVENT_AMMO);
+            assert(test_pdf_posts[3].is == 5);
             assert(!pvehk_did(PVEHK_DID_SITES, pslots[2].ship, 1, 1) &&
                    !pvehk_did(PVEHK_DID_AMMO, NULL, 1, 1) && test_pdf_post_n == 4);
             {
@@ -1792,8 +1940,10 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
                 }
             }
             /* the scan routine's scope: slot 2's seated player only, and never inside an open scope */
-            assert(pvehk_scan_slot(pslots[2].player) == 2 && !pvehk_scan_slot(pslots[1].player) &&
-                   !pvehk_scan_slot(NULL) && !pvehk_scan_slot((unsigned char *)&kept));
+            assert(pvehk_scan_slot(pslots[2].player) == 2);
+            assert(!pvehk_scan_slot(pslots[1].player));
+            assert(!pvehk_scan_slot(NULL));
+            assert(!pvehk_scan_slot((unsigned char *)&kept));
             {
                 const unsigned open = pstk_scope_slot;
                 const unsigned char calls = body[0];
@@ -1827,9 +1977,12 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
         /* an asked exit whose suit never came: nothing happens */
         test_pdf_frame(159, 1, PFOOT_GET_UP);
         assert(pslot_replay(159) && f->walking);
-        assert(pvehk_ask(2, 160) && test_pdf_events("out:2") &&
-               pdeath_pass(160 + PDEATH_SUIT_LAG, controller) && !d2->out && f->walking &&
-               test_pdf_events("noout:2"));
+        assert(pvehk_ask(2, 160));
+        assert(test_pdf_events("out:2"));
+        assert(pdeath_pass(160 + PDEATH_SUIT_LAG, controller));
+        assert(!d2->out);
+        assert(f->walking);
+        assert(test_pdf_events("noout:2"));
         /* Out through the airlock again, and into another ship from the suit (one just claimed with the suit's repair
          * laser): X4's own entry names a room there. A room in no ship it may go into: still in its suit, counted. In the
          * claimed ship (ID 0x2009; the test's one ship object plays it, as it plays the suit and the ship left): the suit
@@ -1843,21 +1996,31 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             const uint64_t homes = pvehk_homes;
             unsigned char *(*const aboard_was)(unsigned, unsigned char *) = pvehk_aboard_test;
             char want[96];
-            assert(pvehk_ask(2, 166) && d2->out == 1 && d2->suit_tick == 166 + PDEATH_SUIT_LAG &&
-                   test_pdf_events("out:2")); /* the spacesuit (the dock key is no airlock now) */
+            assert(pvehk_ask(2, 166));
+            assert(d2->out == 1);
+            assert(d2->suit_tick == 166 + PDEATH_SUIT_LAG);
+            assert(test_pdf_events("out:2")); /* the spacesuit (the dock key is no airlock now) */
             *(uint64_t *)(test_pslot_ship2 + 8) = 0x2008;
             test_pdeath_ids[2] = 0x2008;
-            assert(pdeath_suit_ship(2, 0x2008) && pdeath_pass(166 + PDEATH_SUIT_LAG, controller) &&
-                   d2->out == 2 && d2->home == 0x2005 && s->runtime == 0x2008 && test_pdf_events("suited:2"));
+            assert(pdeath_suit_ship(2, 0x2008));
+            assert(pdeath_pass(166 + PDEATH_SUIT_LAG, controller));
+            assert(d2->out == 2);
+            assert(d2->home == 0x2005);
+            assert(s->runtime == 0x2008);
+            assert(test_pdf_events("suited:2"));
             *(void **)(test_pslot_ship2 + 0x70) = NULL;
             memset(test_pdf_room, 0, sizeof(test_pdf_room));
             pvehk_aboard_test = test_pdf_aboard;
             test_pdf_aboard_ship = NULL;
             test_pdf_aboard_asked = 0;
             pvehk_enter(pslots[2].player, NULL, test_pdf_room, NULL, 0);
-            assert(pdeath_pass(172, controller) && d2->out == 2 && s->runtime == 0x2008 &&
-                   test_pdf_aboard_asked == 1 && pvehk_enters_else == elsewhere + 1 &&
-                   pvehk_aboards == aboards && test_pdf_events(NULL));
+            assert(pdeath_pass(172, controller));
+            assert(d2->out == 2);
+            assert(s->runtime == 0x2008);
+            assert(test_pdf_aboard_asked == 1);
+            assert(pvehk_enters_else == elsewhere + 1);
+            assert(pvehk_aboards == aboards);
+            assert(test_pdf_events(NULL));
             assert(pdeath_pass(173, controller) && d2->out == 2 &&
                    test_pdf_aboard_asked == 1); /* asked once per entry */
             /* X4's entry once the suit has its dock names no room (0x731560): X4's own target stands for it, noted at
@@ -1894,10 +2057,19 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
             }
             *(uint64_t *)(test_pslot_ship2 + 8) = 0x2009;
             test_pdeath_ids[2] = 0x2009;
-            assert(pdeath_pass(174, controller) && test_pdf_aboard_asked == 2 && !d2->out && !d2->home &&
-                   !d2->arrive && s->seated && s->runtime == 0x2009 && test_pdeath_kills == kills2 + 1 &&
-                   pvehk_aboards == aboards + 1 && pvehk_enters_else == elsewhere + 1 &&
-                   pvehk_homes == homes && !pilot_slots[1].dead && test_pdf_events("aboard:2"));
+            assert(pdeath_pass(174, controller));
+            assert(test_pdf_aboard_asked == 2);
+            assert(!d2->out);
+            assert(!d2->home);
+            assert(!d2->arrive);
+            assert(s->seated);
+            assert(s->runtime == 0x2009);
+            assert(test_pdeath_kills == kills2 + 1);
+            assert(pvehk_aboards == aboards + 1);
+            assert(pvehk_enters_else == elsewhere + 1);
+            assert(pvehk_homes == homes);
+            assert(!pilot_slots[1].dead);
+            assert(test_pdf_events("aboard:2"));
             {
                 char row[4096];
                 snprintf(want, sizeof(want), " enter=%d/%lld/%lld/%lld/", pvehk_enter_installed,
@@ -1921,11 +2093,19 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
     pnat_controller = NULL;
     pilot_slots[0].found = NULL;
     pilot_slots[0].resolved = 0;
-    assert(pdeath_pass(150, NULL) && test_pdf_events("lost:1") && d1->lost && d1->losses == 1 &&
-           !d1->deaths && !pilot_slots[0].dead && !(pdeath_dead & 1u) && !pnat_ship &&
-           pfoot_state == PFOOT_WALKING);
-    assert(pdeath_pass(151, NULL) && test_pdf_events(NULL) && d1->losses == 1 &&
-           pfoot_check(151, NULL, &pnat_controller, pnat_ship, 0, 0) == 1);
+    assert(pdeath_pass(150, NULL));
+    assert(test_pdf_events("lost:1"));
+    assert(d1->lost);
+    assert(d1->losses == 1);
+    assert(!d1->deaths);
+    assert(!pilot_slots[0].dead);
+    assert(!(pdeath_dead & 1u));
+    assert(!pnat_ship);
+    assert(pfoot_state == PFOOT_WALKING);
+    assert(pdeath_pass(151, NULL));
+    assert(test_pdf_events(NULL));
+    assert(d1->losses == 1);
+    assert(pfoot_check(151, NULL, &pnat_controller, pnat_ship, 0, 0) == 1);
     {
         char row[1024];
         assert(pdeath_status(row, sizeof(row)) && strstr(row, " d1=0/0/0/0/lost") &&
@@ -1954,33 +2134,65 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
         memset(test_pdf_evac_args, 0, sizeof(test_pdf_evac_args));
         /* A: dying ancestor room -> evacuates p1 out of dying_room, returns 0 so dying_room still dies. */
         test_pdf_spare_calls = 0;
-        assert(asked(dying_room) == 0 && test_pdf_spare_calls == 1 && test_pdf_evac_calls == 1 &&
-               test_pdf_evac_player == p1 && test_pdf_evac_args[0] == 1 && test_pdf_evac_args[1] == 1 &&
-               test_pdf_evac_args[2] == 1 && test_pdf_evac_args[3] == 1 &&
-               pdeath_player_evacs == kept_evacs + 1 && *(void **)(p1 + 0x70) == test_pdf_evac_room &&
-               (pdeath_player_killed_mask & 1) != 0 && (pdeath_player_killed_no_stay & 1) != 0);
-        assert(!pdeath_failed && !pnat_failed && pdeath_pass(152, NULL) && test_pdf_events("die:1") &&
-               pilot_slots[0].dead && (pdeath_dead & 1u) && d1->deaths == 1 && !d1->lost &&
-               d1->no_stay == 1 && d1->create_tick == 152 + pdeath_delay && !pdeath_failed && !pnat_failed);
+        assert(asked(dying_room) == 0);
+        assert(test_pdf_spare_calls == 1);
+        assert(test_pdf_evac_calls == 1);
+        assert(test_pdf_evac_player == p1);
+        assert(test_pdf_evac_args[0] == 1);
+        assert(test_pdf_evac_args[1] == 1);
+        assert(test_pdf_evac_args[2] == 1);
+        assert(test_pdf_evac_args[3] == 1);
+        assert(pdeath_player_evacs == kept_evacs + 1);
+        assert(*(void **)(p1 + 0x70) == test_pdf_evac_room);
+        assert((pdeath_player_killed_mask & 1) != 0);
+        assert((pdeath_player_killed_no_stay & 1) != 0);
+        assert(!pdeath_failed);
+        assert(!pnat_failed);
+        assert(pdeath_pass(152, NULL));
+        assert(test_pdf_events("die:1"));
+        assert(pilot_slots[0].dead);
+        assert((pdeath_dead & 1u));
+        assert(d1->deaths == 1);
+        assert(!d1->lost);
+        assert(d1->no_stay == 1);
+        assert(d1->create_tick == 152 + pdeath_delay);
+        assert(!pdeath_failed);
+        assert(!pnat_failed);
         /* B: direct kill of p1 -> evacuates AND spares p1 (returns 1, X4's own answer not asked). */
         pilot_slots[0] = kept_slot1;
         *d1 = kept_d1;
         pdeath_dead = kept_dead;
         test_pdf_spare_calls = 0;
-        assert(asked(p1) == 1 && test_pdf_spare_calls == 0 && test_pdf_evac_calls == 2 &&
-               pdeath_player_evacs == kept_evacs + 2 && (pdeath_player_killed_mask & 1) != 0);
-        assert(pdeath_pass(153, NULL) && test_pdf_events("die:1") && pilot_slots[0].dead &&
-               (pdeath_dead & 1u) && d1->deaths == 1 && !d1->lost && !pdeath_failed && !pnat_failed);
+        assert(asked(p1) == 1);
+        assert(test_pdf_spare_calls == 0);
+        assert(test_pdf_evac_calls == 2);
+        assert(pdeath_player_evacs == kept_evacs + 2);
+        assert((pdeath_player_killed_mask & 1) != 0);
+        assert(pdeath_pass(153, NULL));
+        assert(test_pdf_events("die:1"));
+        assert(pilot_slots[0].dead);
+        assert((pdeath_dead & 1u));
+        assert(d1->deaths == 1);
+        assert(!d1->lost);
+        assert(!pdeath_failed);
+        assert(!pnat_failed);
         /* C: fallback GameOver guard (0x70498a) -> never stops the session; flags slot 1 for respawn. */
         pilot_slots[0] = kept_slot1;
         *d1 = kept_d1;
         pdeath_dead = kept_dead;
         void (*guard)(void) = (void (*)(void))(pslot_page + PDEATH_STUB);
         guard();
-        assert(pdeath_game_overs == 1 && !pdeath_failed && !pnat_failed &&
-               (pdeath_player_killed_mask & 1) != 0 && pdeath_pass(154, NULL) &&
-               test_pdf_events("die:1") && pilot_slots[0].dead && (pdeath_dead & 1u) &&
-               d1->deaths == 1 && !d1->lost && d1->no_stay == 1);
+        assert(pdeath_game_overs == 1);
+        assert(!pdeath_failed);
+        assert(!pnat_failed);
+        assert((pdeath_player_killed_mask & 1) != 0);
+        assert(pdeath_pass(154, NULL));
+        assert(test_pdf_events("die:1"));
+        assert(pilot_slots[0].dead);
+        assert((pdeath_dead & 1u));
+        assert(d1->deaths == 1);
+        assert(!d1->lost);
+        assert(d1->no_stay == 1);
         /* Restore state for the leaving+ejected check below. */
         pilot_slots[0] = kept_slot1;
         *d1 = kept_d1;
@@ -2008,9 +2220,14 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
         pnat_controller = controller;
         pnat_ship = test_pnat_ship;
         LONG64 kept = pfoot_kept_seated;
-        assert(pdeath_pass(160, suit_controller) && test_pdf_events("die:1") && pilot_slots[0].dead &&
-               (pdeath_dead & 1u) && d1->deaths == 1 && pfoot_state == PFOOT_SEATED &&
-               pfoot_kept_seated == kept + 1 && !pnat_controller);
+        assert(pdeath_pass(160, suit_controller));
+        assert(test_pdf_events("die:1"));
+        assert(pilot_slots[0].dead);
+        assert((pdeath_dead & 1u));
+        assert(d1->deaths == 1);
+        assert(pfoot_state == PFOOT_SEATED);
+        assert(pfoot_kept_seated == kept + 1);
+        assert(!pnat_controller);
     }
     /* The kill guard's counters, in the bodies' status row. */
     {
@@ -2018,9 +2235,15 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
         assert(pfbody_status(row, sizeof(row)) && strstr(row, " returns=1 kill=1/1/1/0"));
     }
     /* stop+1: the walking update's call site, the bodies (the kill guard after the last body), the walking seat, the slots. */
-    assert(pfslot_pass(201) && !pfslot_hook_installed && pfbody_pass(201, 0) && !pfbody_kill_installed &&
-           !memcmp(region + PFBODY_KILL_SITE, pfbody_kill_bytes, 8));
-    assert(pslot_release(2) && !s->seated && !*(void **)(p2 + 0x70) && pslot_hook_uninstall());
+    assert(pfslot_pass(201));
+    assert(!pfslot_hook_installed);
+    assert(pfbody_pass(201, 0));
+    assert(!pfbody_kill_installed);
+    assert(!memcmp(region + PFBODY_KILL_SITE, pfbody_kill_bytes, 8));
+    assert(pslot_release(2));
+    assert(!s->seated);
+    assert(!*(void **)(p2 + 0x70));
+    assert(pslot_hook_uninstall());
     test_pdf_guard_restore();
     VirtualFree(thunk, 0, MEM_RELEASE);
     test_pdf_end(region, p2, &v);
@@ -2041,13 +2264,25 @@ static int test_pdf_pass(uint64_t tick, unsigned char *controller) {
 }
 /* After stop+1: X4's event phase, then stop+2. No KillEvent for P_2, no game over, no failure; nothing left in the tree. */
 static void test_pdf_stopped_clean(unsigned char *p2, unsigned char *controller) {
-    assert(!test_pfbody_removed && !p2[PFBODY_LIFECYCLE] && !*(int32_t *)(p2 + PFBODY_HOLD) &&
-           test_pfbody_cameras_kept());
+    assert(!test_pfbody_removed);
+    assert(!p2[PFBODY_LIFECYCLE]);
+    assert(!*(int32_t *)(p2 + PFBODY_HOLD));
+    assert(test_pfbody_cameras_kept());
     test_pfbody_x4_events();
-    assert(test_pdf_pass(pilot_stop + 2, controller) && !pnat_failed && !pnat_fail_stage && !pdeath_failed &&
-           !pfoot_failed && !pdeath_game_overs && !strcmp(pdeath_why, "-") && !strcmp(pfbody_why, "-"));
-    assert(!pfbody_mask && !pfbody_kill_installed && !pfslot_hook_installed && !pslot_hook_installed &&
-           !pslots[2].seated && !*(void **)(p2 + 0x70));
+    assert(test_pdf_pass(pilot_stop + 2, controller));
+    assert(!pnat_failed);
+    assert(!pnat_fail_stage);
+    assert(!pdeath_failed);
+    assert(!pfoot_failed);
+    assert(!pdeath_game_overs);
+    assert(!strcmp(pdeath_why, "-"));
+    assert(!strcmp(pfbody_why, "-"));
+    assert(!pfbody_mask);
+    assert(!pfbody_kill_installed);
+    assert(!pfslot_hook_installed);
+    assert(!pslot_hook_installed);
+    assert(!pslots[2].seated);
+    assert(!*(void **)(p2 + 0x70));
 }
 static void test_pilot_death_foot_stop(unsigned char *region, unsigned char *input, unsigned char *p1,
                                        unsigned char *p2) {
@@ -2064,15 +2299,24 @@ static void test_pilot_death_foot_stop(unsigned char *region, unsigned char *inp
     pilot_controls_owned = 0;
     pdeath_game_overs = 0;
     for (uint64_t t = 8; t <= 200; t += 48) {
-        assert(pfbody_guard(t) && pfbody_pass(t, 1) && pdeath_pass(t, controller) && pfslot_pass(t) &&
-               pfbody_mask == 2);
+        assert(pfbody_guard(t));
+        assert(pfbody_pass(t, 1));
+        assert(pdeath_pass(t, controller));
+        assert(pfslot_pass(t));
+        assert(pfbody_mask == 2);
     }
     test_pfbody_calls = 0;
     test_pfbody_hold_seen = 0;
     assert(test_pdf_pass(201, controller) && !pnat_failed);
-    assert(!strcmp(pfbody_stage, "released") && !pfbody_mask && test_pfbody_calls == 1 &&
-           !test_pfbody_target && test_pfbody_hold_seen == 1 && !strcmp(pfslot_stage, "released") &&
-           !strcmp(pslot_stage, "released") && !s->seated && pdeath_guard_installed);
+    assert(!strcmp(pfbody_stage, "released"));
+    assert(!pfbody_mask);
+    assert(test_pfbody_calls == 1);
+    assert(!test_pfbody_target);
+    assert(test_pfbody_hold_seen == 1);
+    assert(!strcmp(pfslot_stage, "released"));
+    assert(!strcmp(pslot_stage, "released"));
+    assert(!s->seated);
+    assert(pdeath_guard_installed);
     test_pdf_stopped_clean(p2, controller);
     /* What d1s ran into, X4's own rule: the same body taken off its room unheld is killed 'removed', X4's event phase
      * reaches the game over; the guard now never stops the session, instead recording the hit and flagging slot 2
@@ -2081,8 +2325,11 @@ static void test_pilot_death_foot_stop(unsigned char *region, unsigned char *inp
     test_pfbody_connect(p2, test_pfbody_filter_object, NULL, NULL);
     assert(test_pfbody_removed == 1 && p2[PFBODY_LIFECYCLE] == 1);
     test_pfbody_x4_events();
-    assert(pdeath_game_overs == 1 && !pdeath_failed && !strcmp(pdeath_why, "-") && !pnat_failed &&
-           (pdeath_player_killed_mask & 2) != 0);
+    assert(pdeath_game_overs == 1);
+    assert(!pdeath_failed);
+    assert(!strcmp(pdeath_why, "-"));
+    assert(!pnat_failed);
+    assert((pdeath_player_killed_mask & 2) != 0);
     pdeath_player_killed_mask = 0;
     pdeath_player_killed_no_stay = 0;
     pnat_failed = 0;
@@ -2102,26 +2349,43 @@ static void test_pilot_death_foot_stop(unsigned char *region, unsigned char *inp
     pfoot_leave_tick = 31;
     test_pfbody_calls = 0;
     test_pfbody_hold_seen = 0;
-    assert(pfbody_guard(31) && !pfbody_mask && pfbody_parked && test_pfbody_calls == 1 &&
-           test_pfbody_hold_seen == 1 && *(void **)(p2 + 0x70) == room);
+    assert(pfbody_guard(31));
+    assert(!pfbody_mask);
+    assert(pfbody_parked);
+    assert(test_pfbody_calls == 1);
+    assert(test_pfbody_hold_seen == 1);
+    assert(*(void **)(p2 + 0x70) == room);
     assert(!test_pfbody_removed && !p2[PFBODY_LIFECYCLE] && test_pfbody_cameras_kept());
     test_pfbody_x4_events();
     assert(!pdeath_game_overs && !pnat_failed);
     /* 32: X4 stood slot 1 up (no PlayerController): walking. */
     test_pslot_p1_stood = 1;
-    assert(pdeath_pass(32, NULL) && pfoot_check(32, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
-           pfoot_state == PFOOT_WALKING && !pnat_controller);
+    assert(pdeath_pass(32, NULL));
+    assert(pfoot_check(32, NULL, &pnat_controller, pnat_ship, 0, 0) == 1);
+    assert(pfoot_state == PFOOT_WALKING);
+    assert(!pnat_controller);
     assert(pfbody_guard(32) && !pfbody_mask);
     /* 40: slot 2 gets up and walks (no body to park). */
     test_pdf_frame(40, 1, PFOOT_GET_UP);
-    assert(pfbody_guard(40) && !pfbody_mask && pslot_replay(40) && f->walking && s->walking && s->seated &&
-           *(void **)(p2 + 0x70) == room);
+    assert(pfbody_guard(40));
+    assert(!pfbody_mask);
+    assert(pslot_replay(40));
+    assert(f->walking);
+    assert(s->walking);
+    assert(s->seated);
+    assert(*(void **)(p2 + 0x70) == room);
     memset(&pstk_build, 0, sizeof(pstk_build));
     /* stop+1 with both walking: no body to take off, the walking call site back, slot 2's seat pointers back. */
     test_pfbody_calls = 0;
-    assert(test_pdf_pass(201, NULL) && !pnat_failed && !test_pfbody_calls &&
-           !strcmp(pfbody_stage, "released") && !strcmp(pfslot_stage, "released") &&
-           !strcmp(pslot_stage, "released") && !f->walking && !s->walking && !s->seated);
+    assert(test_pdf_pass(201, NULL));
+    assert(!pnat_failed);
+    assert(!test_pfbody_calls);
+    assert(!strcmp(pfbody_stage, "released"));
+    assert(!strcmp(pfslot_stage, "released"));
+    assert(!strcmp(pslot_stage, "released"));
+    assert(!f->walking);
+    assert(!s->walking);
+    assert(!s->seated);
     test_pdf_stopped_clean(p2, NULL);
     pfoot_state = PFOOT_SEATED;
     test_pslot_p1_stood = 0;
@@ -2226,6 +2490,16 @@ static void test_pdeath_lua_calls(void) {
     assert(test_pdlua_is(lua_pilot_death_home, 1, 0, NULL, 1, "nil;"));
     assert(test_pdlua_is(lua_pilot_death_range, 1, 5, NULL, 1, "n0;"));
     assert(test_pdlua_is(lua_pilot_death_out, 9, 0, NULL, 1, "n0;"));
+    const unsigned was_dead = pilot_slots[1].dead;
+    for (unsigned dead = 0; dead < 2; dead++) {
+        pilot_slots[1].dead = dead;
+        assert(test_pdlua_is(lua_pilot_slot_dead, 2, 0, NULL, 1, dead ? "n1;" : "n0;"));
+    }
+    const double nobody[] = {0, 1, 9, 2.5, NAN};
+    for (unsigned i = 0; i < sizeof(nobody) / sizeof(nobody[0]); i++) {
+        assert(test_pdlua_is(lua_pilot_slot_dead, nobody[i], 0, NULL, 1, "n0;"));
+    }
+    pilot_slots[1].dead = was_dead;
     assert(test_pdlua_is(lua_pilot_suit_wares, 0, 0, NULL, 2, "nil;s4:slot;"));
     assert(test_pdlua_is(lua_pilot_suit_wares, 2.5, 0, NULL, 2, "nil;s4:slot;"));
     assert(test_pdlua_is(lua_shared_listeners, 2, 0, NULL, 1, "n0;"));

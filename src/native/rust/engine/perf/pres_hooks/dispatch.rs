@@ -10,6 +10,7 @@ use x4::data::{Component, app, camera, component, faction, player, player_contro
 use x4::hook::Code;
 use x4::{Address, Cell, call, gate, image, mem, os, registry};
 
+use crate::players::factions::faction_present;
 use crate::players::slots::pilot_slots;
 
 use super::sites::{
@@ -83,6 +84,8 @@ pub struct PresBinding {
     pub standing_position: u32,
     /// Canonical `slot 1` occupied ship pointer (class `0x75`).
     pub p1_occupied_ship_ptr: u64,
+    /// Presented client's own faction (`0`: it shares X4's player faction; `X4MP_V3_FACTION_PICTURE`).
+    pub faction_ptr: u64,
     /// Whether `slot 1`'s occupied ship is owned by the local player faction (for `0x6defa0` isolation).
     pub p1_ship_player_owned: bool,
     /// Presented client's occupied ship pointer (class `0x75`).
@@ -133,6 +136,7 @@ impl PresBinding {
         p1_control_position: 0,
         standing_position: 0,
         p1_occupied_ship_ptr: 0,
+        faction_ptr: 0,
         p1_ship_player_owned: false,
         occupied_ship_ptr: 0,
         controlled_ship_ptr: 0,
@@ -306,6 +310,11 @@ pub(super) fn enter(binding: PresBinding) -> bool {
 /// Leave the active presentation scope on the calling thread.
 pub(super) fn exit() -> bool {
     BINDINGS.exit()
+}
+
+/// The binding of the calling thread.
+pub(super) fn current() -> Option<PresBinding> {
+    BINDINGS.current()
 }
 
 /// Clear all active thread bindings and reset counters at gate stop.
@@ -486,21 +495,52 @@ fn capture_can_show_docking_guidance(
     )
 }
 
-/// Evaluate whether `ship_ptr`'s direct owner (`component::slot::OWNER`) matches `g_PlayerFaction`.
+/// X4's player faction (`0`: none yet).
+fn player_faction() -> usize {
+    image::read_global::<usize>(&faction::global::PLAYER_FACTION).unwrap_or(0)
+}
+
+/// `object`'s direct owner (`component::slot::OWNER`; `0`: none, or no component).
+fn owner_of(object: u64) -> usize {
+    let Some(comp) = Component::from_ptr(Address::new(object as usize).as_c()) else {
+        return 0;
+    };
+    call::vtable_entry::<OwnerFn>(comp, component::slot::OWNER).map_or(0, |owner| owner(comp.ptr().cast()))
+}
+
+/// Evaluate whether `ship_ptr`'s direct owner matches `g_PlayerFaction`.
 fn is_ship_player_owned(ship_ptr: u64) -> bool {
-    let Some(comp) = Component::from_ptr(Address::new(ship_ptr as usize).as_c()) else {
-        return false;
-    };
-    let Some(player_faction) = image::read_global::<usize>(&faction::global::PLAYER_FACTION) else {
-        return false;
-    };
-    if player_faction == 0 {
-        return false;
+    let player = player_faction();
+    player != 0 && owner_of(ship_ptr) == player
+}
+
+/// Client `slot`'s own faction when it is not X4's player faction, else `0`.
+fn own_faction(slot: u32) -> u64 {
+    if !faction_present::needs_scope(slot) {
+        return 0;
     }
-    let Some(owner_fn) = call::vtable_entry::<OwnerFn>(comp, component::slot::OWNER) else {
-        return false;
-    };
-    owner_fn(comp.ptr().cast()) == player_faction
+    faction_present::slot_faction(slot).value() as u64
+}
+
+/// `0x6defa0` ("the player's, or the ship it sits in") for a client with its own faction `own`, while X4's word holds
+/// the simulation's `player`: X4's answer inside the presentation scope. None: neither owns it, X4 may answer.
+pub(super) fn owned_by_company(own: usize, player: usize, owner: usize, occupied: bool) -> Option<usize> {
+    if owner == own {
+        Some(1)
+    } else if occupied || owner == player {
+        Some(usize::from(occupied))
+    } else {
+        None
+    }
+}
+
+/// The company's answer to a predicate hook, before the shared ones (`None`: a shared company, or another question).
+fn eval_company(i: usize, binding: &PresBinding, object: usize) -> Option<usize> {
+    if binding.faction_ptr == 0 || i != IDX_OWNED_BY_PLAYER_OR_SHIP || object == 0 {
+        return None;
+    }
+    let occupied = object as u64 == binding.occupied_ship_ptr;
+    owned_by_company(binding.faction_ptr as usize, player_faction(), owner_of(object as u64), occupied)
 }
 
 /// Read the active player camera pointer (`[g_Universe + 0x3d0]`) and its mode (`+0x868`).
@@ -644,6 +684,7 @@ pub(super) fn capture_binding(slot: u32) -> Option<PresBinding> {
         p1_control_position,
         standing_position,
         p1_occupied_ship_ptr,
+        faction_ptr: own_faction(slot),
         p1_ship_player_owned,
         occupied_ship_ptr,
         controlled_ship_ptr,
@@ -965,7 +1006,7 @@ fn through4(i: usize, a: usize, b: usize, c: usize, d: usize) -> usize {
         return out;
     }
     let cam = (i == IDX_IS_CAM_OR_PLAYER_SHIP).then(|| camera_chain_allows(b, a)).flatten();
-    if let Some(val) = eval_predicate(i, &binding, a, cam) {
+    if let Some(val) = eval_company(i, &binding, a).or_else(|| eval_predicate(i, &binding, a, cam)) {
         SERVED[i].fetch_add(1, Relaxed);
         return val;
     }

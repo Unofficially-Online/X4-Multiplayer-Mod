@@ -29,6 +29,16 @@ const OFF_DESTRUCTIBLE_244: usize = 0x244;
 const OFF_PHYS_260: usize = 0x260;
 /// `Destructible` current hull points (`f64` at `+0x280`, read by `0xf08e0`).
 const OFF_DESTRUCTIBLE_HULL: usize = 0x280;
+/// `NPC` animation glow scalar field (`f32` at `+0x500`, read by `NPC::vtable[+0x1a58]`).
+const OFF_NPC_GLOW: usize = 0x500;
+/// `Player` animation glow scalar field (`f32` at `+0x6b00`, read by `Player::vtable[+0x1a58]`).
+const OFF_PLAYER_GLOW: usize = 0x6b00;
+/// `Component` child-list container pointer (`u64` at `+0xa0`, iterated by `Positional::Move`).
+const OFF_CHILDREN_A0: usize = 0xa0;
+/// Byte stride of each bucket entry in `Positional`'s `ListIter` container (`+0x20` per bucket).
+const LIST_BUCKET_STRIDE: u64 = 0x20;
+/// Vtable slot for `Component::Move` (`+0x1510`, dispatched for every non-null child in `+0xa8` / `+0xa0`).
+const VT_SLOT_MOVE: usize = 0x1510;
 
 /// `Macro` inner immutable data block pointer (`u64` at `+0x18`).
 const OFF_MACRO_DATA: usize = 0x18;
@@ -52,7 +62,7 @@ const OFF_SHIP_NAVMESH: usize = 0x142d;
 /// `AnimRig` rested flag byte (`u8` at `+0x08`, non-zero = already at rest).
 const OFF_ANIM_RIG_RESTED: usize = 0x08;
 /// Maximum elements per animation vector scanned in `O(1)` for dormant bit `0x04`.
-const MAX_ANIM_SCAN: usize = 8;
+const MAX_ANIM_SCAN: usize = 32;
 /// Byte stride of `Animations::vec0` (`+0x00..+0x08`) animation part entries (`0x7481da`).
 const ANIM_VEC0_STRIDE: usize = 0x90;
 /// Active flag byte offset in `vec0` entries (`0x116566b: test byte [rcx+0x88], 4`).
@@ -192,6 +202,14 @@ const VTF_1580_ATT7: u64 = 1 << 9;
 const VTF_20B0_SIMPLE: u64 = 1 << 10;
 /// Packed vtable flag: `vtable[+0x2090]` returns `false` whenever `attention < 7` (skips `ShootController::+0xa8`).
 const VTF_2090_ATT7: u64 = 1 << 11;
+/// Packed vtable flag: `vtable[+0x1a58]` is `NPC` glow getter (`movss xmm0, [rcx+0x500]; ret`).
+const VTF_1A58_NPC: u64 = 1 << 12;
+/// Packed vtable flag: `vtable[+0x1a58]` is `Player` glow getter (`movss xmm0, [rcx+0x6b00]; ret`).
+const VTF_1A58_PLAYER: u64 = 1 << 13;
+/// Packed vtable flag: `vtable[+0x1a58]` is `Engine` glow getter (returns `0.0f` when disabled/wrecked).
+const VTF_1A58_ENGINE: u64 = 1 << 14;
+/// Mask matching any recognized `vtable[+0x1a58]` glow getter classification.
+const VTF_1A58_ANY: u64 = VTF_1A58_ONE | VTF_1A58_WEAPON | VTF_1A58_NPC | VTF_1A58_PLAYER | VTF_1A58_ENGINE;
 /// Mask matching any recognized `vtable[+0x1c08]` navmesh classification.
 const VTF_1C08_ANY: u64 = VTF_1C08_FALSE | VTF_1C08_MODULE | VTF_1C08_ROOM | VTF_1C08_SHIP;
 /// Bit shift separating vtable tag key from low 16-bit classification flags.
@@ -246,6 +264,17 @@ const PAT_WPN_1A58_HEAD: [u8; 18] = [
 ];
 /// Exact 8-byte scale multiply inside `Weapon` glow getter (`mulss xmm0, [rax + 0x5914]`).
 const PAT_WPN_1A58_MUL: [u8; 8] = [0xf3, 0x0f, 0x59, 0x80, 0x14, 0x59, 0x00, 0x00];
+/// Exact 9-byte `NPC::vtable[+0x1a58]` (`movss xmm0, dword ptr [rcx + 0x500]; ret`, identical on `611726`/`634655`).
+const PAT_NPC_1A58: [u8; 9] = [0xf3, 0x0f, 0x10, 0x81, 0x00, 0x05, 0x00, 0x00, 0xc3];
+/// Exact 9-byte `Player::vtable[+0x1a58]` (`movss xmm0, dword ptr [rcx + 0x6b00]; ret`, identical on `611726`/`634655`).
+const PAT_PLAYER_1A58: [u8; 9] = [0xf3, 0x0f, 0x10, 0x81, 0x00, 0x6b, 0x00, 0x00, 0xc3];
+/// Exact 44-byte prologue of `Engine::vtable[+0x1a58]` (`0x54ea10` / `0x54eb30`, zero RIP-relative ops)
+/// proving `destructible_244 == 1 || state_68 != 0` returns exact `0.0_f32`.
+const PAT_ENGINE_1A58_HEAD: [u8; 44] = [
+    0x48, 0x89, 0x5c, 0x24, 0x10, 0x57, 0x48, 0x81, 0xec, 0xc0, 0x00, 0x00, 0x00, 0x83, 0xb9, 0x44, 0x02,
+    0x00, 0x00, 0x01, 0x48, 0x8b, 0xf9, 0x44, 0x0f, 0x29, 0x84, 0x24, 0x90, 0x00, 0x00, 0x00, 0x44, 0x0f,
+    0x28, 0xc1, 0x74, 0x28, 0x83, 0x79, 0x68, 0x00, 0x75, 0x22,
+];
 /// Exact 11-byte `MindlessShootController` `+0x70` body (`cmp byte [rcx+0xa0], 0; setne al; ret`).
 const PAT_SC_MINDLESS_70: [u8; 11] = [0x80, 0xb9, 0xa0, 0x00, 0x00, 0x00, 0x00, 0x0f, 0x95, 0xc0, 0xc3];
 /// Exact 11-byte `MindlessShootController` `+0x88` body (`mov qword [rdx], 0; mov rax, rdx; ret`).
@@ -314,6 +343,10 @@ static WEAPON_DEFAULT_BULLET_DATA: AtomicU64 = AtomicU64::new(0);
 static CALLS: [AtomicU64; SITES] = [const { AtomicU64::new(0) }; SITES];
 /// Total Mode 2 fast-path bypasses per site.
 static BYPASSED: [AtomicU64; SITES] = [const { AtomicU64::new(0) }; SITES];
+/// Total Mode 2 non-leaf `Positional::Move` calls whose own dormant work was bypassed via fast child walk.
+static POS_NONLEAF_BYPASSED: AtomicU64 = AtomicU64::new(0);
+/// Total dormant leaf `Positional::Move` children skipped inline during non-leaf fast child walks.
+static POS_INLINE_LEAVES: AtomicU64 = AtomicU64::new(0);
 /// Total Mode 1 shadow-verify checks executed across all sites.
 static VERIFY_CHECKED: AtomicU64 = AtomicU64::new(0);
 /// Total Mode 1 shadow-verify disagreements recorded across all sites.
@@ -561,22 +594,47 @@ pub(super) fn decode_weapon_1a58_bullet_fn(fn_addr: u64, code: &[u8; 77]) -> Opt
     (target != 0).then_some(target)
 }
 
-/// Inspect `vtable[+0x1a58]` for either constant `1.0f` (`0x1538d0`) or `Weapon` glow getter (`0x81c340`).
+/// Classify a short 9-byte `vtable[+0x1a58]` glow getter (`NPC`, `Player`, or unknown) purely from bytes.
+pub(super) fn classify_f1a58_short_bytes(short: &[u8; 9]) -> u64 {
+    if *short == PAT_NPC_1A58 {
+        VTF_1A58_NPC
+    } else if *short == PAT_PLAYER_1A58 {
+        VTF_1A58_PLAYER
+    } else {
+        0
+    }
+}
+
+/// Classify a 44-byte `Engine::vtable[+0x1a58]` prologue into `VTF_1A58_ENGINE` when exact bytes match.
+pub(super) fn classify_f1a58_engine_bytes(head: &[u8; 44]) -> u64 {
+    if *head == PAT_ENGINE_1A58_HEAD { VTF_1A58_ENGINE } else { 0 }
+}
+
+/// Inspect `vtable[+0x1a58]` for constant `1.0f`, `NPC`, `Player`, `Engine`, or `Weapon` glow getters.
 fn probe_f1a58_flags(fn_addr: u64) -> u64 {
     if fn_addr == 0 {
         return 0;
     }
     let addr = Address::new(fn_addr as usize);
-    if let Some(short) = addr.read::<[u8; 9]>()
-        && short[..4] == [0xf3, 0x0f, 0x10, 0x05]
-        && short[8] == 0xc3
-    {
-        let disp = i32::from_le_bytes([short[4], short[5], short[6], short[7]]) as i64;
-        let target = (fn_addr as i64).wrapping_add(8).wrapping_add(disp) as usize;
-        if Address::new(target).read::<u32>() == Some(F32_ONE_BITS) {
-            return VTF_1A58_ONE;
+    if let Some(short) = addr.read::<[u8; 9]>() {
+        let direct = classify_f1a58_short_bytes(&short);
+        if direct != 0 {
+            return direct;
         }
-        return 0;
+        if short[..4] == [0xf3, 0x0f, 0x10, 0x05] && short[8] == 0xc3 {
+            let disp = i32::from_le_bytes([short[4], short[5], short[6], short[7]]) as i64;
+            let target = (fn_addr as i64).wrapping_add(8).wrapping_add(disp) as usize;
+            if Address::new(target).read::<u32>() == Some(F32_ONE_BITS) {
+                return VTF_1A58_ONE;
+            }
+            return 0;
+        }
+    }
+    if let Some(eng) = addr.read::<[u8; 44]>() {
+        let eng_flag = classify_f1a58_engine_bytes(&eng);
+        if eng_flag != 0 {
+            return eng_flag;
+        }
     }
     if let Some(code) = addr.read::<[u8; 77]>()
         && let Some(slot) = decode_weapon_1a58_global_slot(fn_addr, &code)
@@ -719,17 +777,37 @@ fn classify_shoot_ctrl_vtable(vt: u64) -> u64 {
     flags
 }
 
-/// Return `true` when `Positional`'s `ListIter` container (`+0xa0` / `+0xa8`) is null or empty.
+/// Parse a 28-byte slice read from `[container + 0x08..+0x24]` (`begin`, `end`, `cap`, `count`) into
+/// validated `ListIter` bucket bounds `(begin, last_bucket)`.
 #[inline]
-fn container_is_empty(ptr: u64) -> Option<bool> {
-    if ptr == 0 {
-        return Some(true);
-    }
-    let buf = Address::new(ptr as usize).offset(0x08).read::<[u8; 28]>()?;
+pub(super) fn parse_container_bucket_bounds(buf: &[u8; 28]) -> Option<Option<(u64, u64)>> {
     let begin = u64::from_le_bytes([buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7]]);
     let end = u64::from_le_bytes([buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15]]);
     let count = u32::from_le_bytes([buf[24], buf[25], buf[26], buf[27]]);
-    Some(count == 0 || begin == end)
+    if count == 0 || begin == end {
+        return Some(None);
+    }
+    if begin == 0 || end < begin || !(end - begin).is_multiple_of(LIST_BUCKET_STRIDE) {
+        return None;
+    }
+    Some(Some((begin, end - LIST_BUCKET_STRIDE)))
+}
+
+/// Read `Positional`'s `ListIter` container (`+0xa0` / `+0xa8`) bucket bounds `(begin, last_bucket)`.
+/// Returns `None` on unreadable/corrupt header, `Some(None)` when null/empty, or `Some(Some((begin, last)))`.
+#[inline]
+fn container_bucket_bounds(ptr: u64) -> Option<Option<(u64, u64)>> {
+    if ptr == 0 {
+        return Some(None);
+    }
+    let buf = Address::new(ptr as usize).offset(0x08).read::<[u8; 28]>()?;
+    parse_container_bucket_bounds(&buf)
+}
+
+/// Return `true` when `Positional`'s `ListIter` container (`+0xa0` / `+0xa8`) is null or empty.
+#[inline]
+fn container_is_empty(ptr: u64) -> Option<bool> {
+    Some(container_bucket_bounds(ptr)?.is_none())
 }
 
 /// Return `true` when `vtable[+0x1c08]` is proven to return `false` for `macro_ptr` (no walkable navmesh).
@@ -1205,6 +1283,18 @@ fn positional_expected_glow_bits(base: Address, macro_ptr: u64, vt_flags: u64, s
     if (vt_flags & VTF_1A58_ONE) != 0 {
         return Some(F32_ONE_BITS);
     }
+    if (vt_flags & VTF_1A58_NPC) != 0 {
+        return base.offset(OFF_NPC_GLOW).read::<u32>();
+    }
+    if (vt_flags & VTF_1A58_PLAYER) != 0 {
+        return base.offset(OFF_PLAYER_GLOW).read::<u32>();
+    }
+    if (vt_flags & VTF_1A58_ENGINE) != 0 {
+        if state_68 != 0 || base.offset(OFF_DESTRUCTIBLE_244).read::<u32>() == Some(1) {
+            return Some(0);
+        }
+        return None;
+    }
     if (vt_flags & VTF_1A58_WEAPON) != 0 {
         let d244 = base.offset(OFF_DESTRUCTIBLE_244).read::<u32>()?;
         let bullet_macro = base.offset(OFF_WEAPON_BULLET_MACRO).read::<u64>()?;
@@ -1284,54 +1374,199 @@ fn read_positional_snap(obj: usize) -> Option<PositionalSnap> {
     })
 }
 
-/// Fast `O(1)` Mode 2 check for `U::Positional::Move` (2 batched reads on fast-reject/leaf paths, zero loops).
-fn positional_fast_eligible(obj: usize) -> bool {
+/// Fast-path classification outcome for one `U::Positional::Move` call in Mode 2.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PositionalFastPlan {
+    /// Fall back to X4's original `U::Positional::Move`.
+    Fallback,
+    /// Dormant leaf (`pending_a8` and `children_a0` both empty): return immediately.
+    SkipLeaf,
+    /// Own work (`movement_controller`, `animations`, `navmesh`, `effects`) is 100% pure no-op,
+    /// but at least one child container is non-empty: dispatch children directly in exact X4 order.
+    DispatchChildren {
+        /// Pre-validated `pending_a8` bucket range `(begin, last_bucket)` if non-empty.
+        pending_a8: Option<(u64, u64)>,
+        /// Pre-validated `children_a0` bucket range `(begin, last_bucket)` if non-empty.
+        children_a0: Option<(u64, u64)>,
+    },
+}
+
+/// Select `SkipLeaf` vs `DispatchChildren` once own-work purity and bucket bounds are proven.
+#[inline]
+pub(super) fn decide_positional_plan(
+    pending_a8: Option<(u64, u64)>,
+    children_a0: Option<(u64, u64)>,
+) -> PositionalFastPlan {
+    if pending_a8.is_none() && children_a0.is_none() {
+        PositionalFastPlan::SkipLeaf
+    } else {
+        PositionalFastPlan::DispatchChildren { pending_a8, children_a0 }
+    }
+}
+
+/// Evaluate whether `obj`'s own `U::Positional::Move` work (everything prior to the `+0xa8`/`+0xa0`
+/// child loops) is a proven pure no-op, and classify leaf vs non-leaf fast dispatch.
+fn positional_fast_plan(obj: usize) -> PositionalFastPlan {
     if obj == 0 {
-        return false;
+        return PositionalFastPlan::Fallback;
     }
     let base = Address::new(obj);
     let Some((attention, movement_controller, animations)) = read_att_move_anim(base) else {
-        return false;
+        return PositionalFastPlan::Fallback;
     };
     if movement_controller != 0 && attention >= POS_LOW_ATTENTION {
-        return false;
+        return PositionalFastPlan::Fallback;
     }
     let Some(head) = read_comp_head(base) else {
-        return false;
+        return PositionalFastPlan::Fallback;
     };
     if head.runtime_id == 0 {
-        return false;
+        return PositionalFastPlan::Fallback;
     }
     let vt_flags = classify_vtable(head.vt);
     if (vt_flags & VTF_1C08_ANY) == 0 {
-        return false;
+        return PositionalFastPlan::Fallback;
     }
-    if animations != 0 && (vt_flags & (VTF_1A58_ONE | VTF_1A58_WEAPON)) == 0 {
-        return false;
+    if animations != 0 && (vt_flags & VTF_1A58_ANY) == 0 {
+        return PositionalFastPlan::Fallback;
     }
     if head.state_68 == 0 && (vt_flags & (VTF_19D8_FALSE | VTF_19D8_TRUE)) == 0 {
-        return false;
+        return PositionalFastPlan::Fallback;
     }
-    if container_is_empty(head.pending_a8) != Some(true) || container_is_empty(head.children_a0) != Some(true)
-    {
-        return false;
-    }
-    if !navmesh_is_absent(vt_flags, head.macro_ptr) {
-        return false;
-    }
-    if animations == 0 {
-        return true;
-    }
-    let Some(ast) = read_anim_state(animations) else {
-        return false;
+    let Some(a8_bounds) = container_bucket_bounds(head.pending_a8) else {
+        return PositionalFastPlan::Fallback;
     };
-    if !ast.vecs_dormant {
-        return false;
+    let Some(a0_bounds) = container_bucket_bounds(head.children_a0) else {
+        return PositionalFastPlan::Fallback;
+    };
+    if !navmesh_is_absent(vt_flags, head.macro_ptr) {
+        return PositionalFastPlan::Fallback;
     }
-    if positional_expected_glow_bits(base, head.macro_ptr, vt_flags, head.state_68) != Some(ast.glow) {
-        return false;
+    if animations != 0 {
+        let Some(ast) = read_anim_state(animations) else {
+            return PositionalFastPlan::Fallback;
+        };
+        if !ast.vecs_dormant {
+            return PositionalFastPlan::Fallback;
+        }
+        if positional_expected_glow_bits(base, head.macro_ptr, vt_flags, head.state_68) != Some(ast.glow) {
+            return PositionalFastPlan::Fallback;
+        }
+        let effect_skip = head.state_68 != 0
+            || (vt_flags & VTF_19D8_FALSE) != 0
+            || ast.rig == 0
+            || attention < POS_EFFECT_ATTENTION;
+        if !effect_skip {
+            return PositionalFastPlan::Fallback;
+        }
     }
-    head.state_68 != 0 || (vt_flags & VTF_19D8_FALSE) != 0 || ast.rig == 0 || attention < POS_EFFECT_ATTENTION
+    decide_positional_plan(a8_bounds, a0_bounds)
+}
+
+/// Maximum inline recursion depth for nested dormant non-leaf `U::Positional::Move` dispatch.
+const MAX_INLINE_CHILD_DEPTH: u8 = 8;
+
+/// Dispatch `pending_a8` (if present, re-reading `[obj + 0xa0]` afterward per X4 `0x7487bf`) and `children_a0`.
+fn dispatch_positional_children(
+    obj: usize,
+    pending_a8: Option<(u64, u64)>,
+    children_a0: Option<(u64, u64)>,
+    pos_entry: u64,
+    fallback_pos: Option<MoveFn>,
+    depth: u8,
+) {
+    if let Some((beg, last)) = pending_a8 {
+        walk_positional_children(beg, last, pos_entry, fallback_pos, depth);
+        // Mirror X4 `0x7487bf`: re-read `[obj + 0xa0]` after `pending_a8` completes.
+        if let Some(a0_ptr) = Address::new(obj).offset(OFF_CHILDREN_A0).read::<u64>()
+            && let Some(Some((a0_beg, a0_last))) = container_bucket_bounds(a0_ptr)
+        {
+            walk_positional_children(a0_beg, a0_last, pos_entry, fallback_pos, depth);
+        }
+    } else if let Some((a0_beg, a0_last)) = children_a0 {
+        walk_positional_children(a0_beg, a0_last, pos_entry, fallback_pos, depth);
+    }
+}
+
+/// Walk one X4 `ListIter` bucket range `(begin..=last_bucket)` in exact `0x748750..0x74887d` order,
+/// re-reading each bucket's `(elems_begin, elems_end)` every iteration and inlining dormant leaf &
+/// nested non-leaf `Positional::Move` skips in a single `positional_fast_plan` pass.
+fn walk_positional_children(
+    begin: u64,
+    last_bucket: u64,
+    pos_entry: u64,
+    fallback_pos: Option<MoveFn>,
+    depth: u8,
+) {
+    let mut bucket = begin;
+    while bucket <= last_bucket {
+        let b_addr = Address::new(bucket as usize);
+        let mut idx = 0usize;
+        loop {
+            let Some(span) = b_addr.read::<[u64; 2]>() else {
+                break;
+            };
+            let elems_beg = span[0];
+            let elems_end = span[1];
+            if elems_beg == 0 || elems_end <= elems_beg {
+                break;
+            }
+            let len = ((elems_end - elems_beg) >> 3) as usize;
+            if idx >= len {
+                break;
+            }
+            let child = Address::new(elems_beg as usize + idx * 8).read::<usize>().unwrap_or(0);
+            idx += 1;
+            if child == 0 {
+                continue;
+            }
+            let Some(child_vt) = Address::new(child).offset(OFF_VTABLE).read::<u64>() else {
+                continue;
+            };
+            if child_vt == 0 || (child_vt & 7) != 0 {
+                continue;
+            }
+            let Some(move_fn_addr) = Address::new(child_vt as usize).offset(VT_SLOT_MOVE).read::<u64>()
+            else {
+                continue;
+            };
+            if move_fn_addr == 0 {
+                continue;
+            }
+            if pos_entry != 0 && move_fn_addr == pos_entry {
+                CALLS[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
+                match positional_fast_plan(child) {
+                    PositionalFastPlan::SkipLeaf => {
+                        BYPASSED[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
+                        POS_INLINE_LEAVES.fetch_add(1, Relaxed);
+                    }
+                    PositionalFastPlan::DispatchChildren { pending_a8, children_a0 }
+                        if depth < MAX_INLINE_CHILD_DEPTH =>
+                    {
+                        POS_NONLEAF_BYPASSED.fetch_add(1, Relaxed);
+                        BYPASSED[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
+                        dispatch_positional_children(
+                            child,
+                            pending_a8,
+                            children_a0,
+                            pos_entry,
+                            fallback_pos,
+                            depth + 1,
+                        );
+                    }
+                    _ => {
+                        let f = fallback_pos.unwrap_or_else(|| sites::original(IDX_POSITIONAL_MOVE));
+                        f(child);
+                    }
+                }
+                continue;
+            }
+            if let Some(f) = Address::new(move_fn_addr as usize).as_c_fn::<MoveFn>() {
+                f(child);
+            }
+        }
+        bucket = bucket.wrapping_add(LIST_BUCKET_STRIDE);
+    }
 }
 
 /// Fast `O(1)` Mode 2 check for `U::Weapon::Move`: bails in 2 reads on high-attention physics-synced weapons.
@@ -1482,10 +1717,10 @@ pub(super) fn weapon_bypass_eligible(snap: &WeaponSnap) -> bool {
         && (snap.ready_bits & required) == required
 }
 
-/// Return `true` when `U::Positional::Move` (including in-universe operational positionals) is a proven pure no-op.
+/// Return `true` when `U::Positional::Move`'s own work (prior to child dispatch) is a proven pure no-op.
 #[inline]
-pub(super) fn positional_bypass_eligible(snap: &PositionalSnap) -> bool {
-    let required = PF_A8_EMPTY | PF_A0_EMPTY | PF_NAVMESH_NONE | PF_ANIM_DORMANT;
+pub(super) fn positional_own_work_eligible(snap: &PositionalSnap) -> bool {
+    let required = PF_NAVMESH_NONE | PF_ANIM_DORMANT;
     let effect_skip = snap.state_68 != 0
         || (snap.ready_bits & PF_19D8_FALSE) != 0
         || ((snap.ready_bits & PF_19D8_TRUE) != 0
@@ -1494,6 +1729,13 @@ pub(super) fn positional_bypass_eligible(snap: &PositionalSnap) -> bool {
         && (snap.movement_controller == 0 || snap.attention < POS_LOW_ATTENTION)
         && (snap.ready_bits & required) == required
         && effect_skip
+}
+
+/// Return `true` when `U::Positional::Move` (including in-universe operational positionals) is a proven leaf pure no-op.
+#[inline]
+pub(super) fn positional_bypass_eligible(snap: &PositionalSnap) -> bool {
+    let empty_children = PF_A8_EMPTY | PF_A0_EMPTY;
+    (snap.ready_bits & empty_children) == empty_children && positional_own_work_eligible(snap)
 }
 
 /// Verify bit-exact equality of all tracked `BulletSnap` fields before and after `original`.
@@ -1535,9 +1777,10 @@ pub(super) fn weapon_verify_unchanged(before: &WeaponSnap, after: &WeaponSnap) -
         && before.aim_active_354 == after.aim_active_354
 }
 
-/// Verify bit-exact equality of all tracked `PositionalSnap` fields before and after `original`.
+/// Verify bit-exact equality of a `PositionalSnap`'s own fields (excluding child pointers that child `Move`
+/// calls may update on non-leaf components).
 #[inline]
-pub(super) fn positional_verify_unchanged(before: &PositionalSnap, after: &PositionalSnap) -> bool {
+pub(super) fn positional_own_verify_unchanged(before: &PositionalSnap, after: &PositionalSnap) -> bool {
     before.runtime_id == after.runtime_id
         && before.parent == after.parent
         && before.state_68 == after.state_68
@@ -1545,6 +1788,12 @@ pub(super) fn positional_verify_unchanged(before: &PositionalSnap, after: &Posit
         && before.movement_controller == after.movement_controller
         && before.animations == after.animations
         && before.anim_glow_bits == after.anim_glow_bits
+}
+
+/// Verify bit-exact equality of all tracked `PositionalSnap` fields before and after `original`.
+#[inline]
+pub(super) fn positional_verify_unchanged(before: &PositionalSnap, after: &PositionalSnap) -> bool {
+    positional_own_verify_unchanged(before, after)
         && before.children_a0 == after.children_a0
         && before.pending_a8 == after.pending_a8
 }
@@ -1593,18 +1842,17 @@ extern "C" fn weapon_move_hook(obj: usize) {
 
 /// Hook entry for `U::Bullet::UpdateFlight` (`0xd4f240` / `0xd4f360`).
 extern "C" fn bullet_update_flight_hook(obj: usize) {
-    let original = sites::original(IDX_BULLET_UPDATE_FLIGHT);
     let mode = super::mode_now();
     if mode == 0 {
-        original(obj);
+        sites::original(IDX_BULLET_UPDATE_FLIGHT)(obj);
         return;
     }
     CALLS[IDX_BULLET_UPDATE_FLIGHT].fetch_add(1, Relaxed);
     let Some((ready, now)) = read_tls_game_time() else {
-        original(obj);
+        sites::original(IDX_BULLET_UPDATE_FLIGHT)(obj);
         return;
     };
-    if mode == 2 {
+    if mode == 2 && VERIFY_DIFFS.load(Relaxed) == 0 {
         if obj != 0 && ready != 0 && now.is_finite() && now > 0.0 {
             let base = Address::new(obj);
             let skip = base.offset(OFF_RUNTIME_ID).read::<u64>().is_some_and(|id| id != 0)
@@ -1618,9 +1866,10 @@ extern "C" fn bullet_update_flight_hook(obj: usize) {
                 return;
             }
         }
-        original(obj);
+        sites::original(IDX_BULLET_UPDATE_FLIGHT)(obj);
         return;
     }
+    let original = sites::original(IDX_BULLET_UPDATE_FLIGHT);
     let Some(before) = read_bullet_snap(obj) else {
         original(obj);
         return;
@@ -1637,32 +1886,49 @@ extern "C" fn bullet_update_flight_hook(obj: usize) {
 
 /// Hook entry for `U::Positional::Move` (`0x748120` / `0x748240`).
 extern "C" fn positional_move_hook(obj: usize) {
-    let original = sites::original(IDX_POSITIONAL_MOVE);
     let mode = super::mode_now();
     if mode == 0 {
-        original(obj);
+        sites::original(IDX_POSITIONAL_MOVE)(obj);
         return;
     }
     CALLS[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
-    if mode == 2 {
-        if positional_fast_eligible(obj) {
-            BYPASSED[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
-            return;
+    if mode == 2 && VERIFY_DIFFS.load(Relaxed) == 0 {
+        match positional_fast_plan(obj) {
+            PositionalFastPlan::SkipLeaf => {
+                BYPASSED[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
+                return;
+            }
+            PositionalFastPlan::DispatchChildren { pending_a8, children_a0 } => {
+                POS_NONLEAF_BYPASSED.fetch_add(1, Relaxed);
+                BYPASSED[IDX_POSITIONAL_MOVE].fetch_add(1, Relaxed);
+                let pos_entry = sites::positional_entry_addr();
+                dispatch_positional_children(obj, pending_a8, children_a0, pos_entry, None, 0);
+                return;
+            }
+            PositionalFastPlan::Fallback => {
+                sites::original(IDX_POSITIONAL_MOVE)(obj);
+                return;
+            }
         }
-        original(obj);
-        return;
     }
+    let original = sites::original(IDX_POSITIONAL_MOVE);
     let Some(before) = read_positional_snap(obj) else {
         original(obj);
         return;
     };
-    let eligible = positional_bypass_eligible(&before);
+    let leaf_eligible = positional_bypass_eligible(&before);
+    let own_eligible = !leaf_eligible && positional_own_work_eligible(&before);
     original(obj);
     if mode == 1
-        && eligible
+        && (leaf_eligible || own_eligible)
         && let Some(after) = read_positional_snap(obj)
     {
-        record_verify(IDX_POSITIONAL_MOVE, positional_verify_unchanged(&before, &after));
+        let ok = if leaf_eligible {
+            positional_verify_unchanged(&before, &after)
+        } else {
+            positional_own_verify_unchanged(&before, &after)
+        };
+        record_verify(IDX_POSITIONAL_MOVE, ok);
     }
 }
 
@@ -1684,6 +1950,8 @@ pub(super) fn reset() {
     for b in &BYPASSED {
         b.store(0, Relaxed);
     }
+    POS_NONLEAF_BYPASSED.store(0, Relaxed);
+    POS_INLINE_LEAVES.store(0, Relaxed);
     VERIFY_CHECKED.store(0, Relaxed);
     VERIFY_DIFFS.store(0, Relaxed);
     for d in &SITE_DIFFS {
@@ -1707,6 +1975,16 @@ pub(super) fn site_calls(i: usize) -> u64 {
 /// Return Mode 2 fast-path bypass count for site `i`.
 pub(super) fn site_bypassed(i: usize) -> u64 {
     BYPASSED.get(i).map_or(0, |c| c.load(Relaxed))
+}
+
+/// Return Mode 2 non-leaf `Positional::Move` fast child-dispatch bypass count (`m2b_p_nleaf`).
+pub(super) fn positional_nonleaf_bypassed() -> u64 {
+    POS_NONLEAF_BYPASSED.load(Relaxed)
+}
+
+/// Return dormant leaf `Positional::Move` children skipped inline during non-leaf walks (`m2b_p_inl`).
+pub(super) fn positional_inline_leaves() -> u64 {
+    POS_INLINE_LEAVES.load(Relaxed)
 }
 
 /// Return cumulative Mode 2 fast-path bypasses across all 3 sites.

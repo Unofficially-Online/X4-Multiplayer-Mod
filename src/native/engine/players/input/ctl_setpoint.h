@@ -26,6 +26,7 @@ static struct {
 } ctls = {.why = "off"};
 static int view_cas_bytes(unsigned rva, const unsigned char *expected, const unsigned char *value,
                           unsigned n);   /* determinism/attention/view_points.h */
+#include "players/input/start_hands.h"   /* player 1's hands at the first steps: the save's on every PC */
 static float *ctls_setpoint(void) {
     return ctls.setpoint_test ? ctls.setpoint_test : ctls_image_setpoint();
 }
@@ -57,6 +58,9 @@ static void ctls_dispatch(unsigned char *client) {
 }
 __attribute__((noinline)) static void ctls_entry(void *client) {
     ctls_dispatch(client);
+    if (ctls.mode != CTLS_OFF) {
+        shands_frame(ctls.mode == CTLS_ON);
+    }
 }
 /* Around X4's shaping of a rotation request (simulation, every slot): none while a session is
  * live ('observe': X4's, counted). */
@@ -90,7 +94,7 @@ static int ctls_arm(int mode) {
         if (ctls.installed && view_cas_bytes(CTLS_ENTRY, ctls.patched, ctls_pin_a, 5)) {
             ctls.installed = 0;
         }
-        if (ctls.installed || ctls.shaping_on) {
+        if (!shands_restore() || ctls.installed || ctls.shaping_on) {
             ctls.why = "restore";
             return 0;
         }
@@ -100,7 +104,7 @@ static int ctls_arm(int mode) {
     }
     ctls.mode = mode == CTLS_OBSERVE ? CTLS_OBSERVE : CTLS_ON;
     if (ctls.installed) {
-        return 1;
+        return shands_arm();
     }
     if (!ctls_pins()) {
         ctls.why = "pins";
@@ -135,6 +139,11 @@ static int ctls_arm(int mode) {
         return 0;
     }
     ctls.installed = 1;
+    if (!shands_arm()) {
+        ctls_arm(CTLS_OFF);
+        ctls.why = "start_hands";
+        return 0;
+    }
     ctls.why = "-";
     return 1;
 }

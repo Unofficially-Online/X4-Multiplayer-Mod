@@ -391,6 +391,19 @@ fn remove_mask(hooks: Hooks, mask: u32) -> bool {
     })
 }
 
+/// The checked sites and their page, made once: at the session's arm, before the load (`prepared`). None in a unit test.
+fn hooks() -> Option<Hooks> {
+    if HOOKS.get().is_none() && !cfg!(test) {
+        HOOKS.set(prepare());
+    }
+    HOOKS.get()
+}
+
+/// X4's code at the sites is as we know it and the page is there, so that the first step can put the hooks in.
+pub(super) fn prepared() -> bool {
+    hooks().is_some()
+}
+
 /// Atomically install all sites in `want_mask` under `patch::freeze()`, rolling back on any failure.
 pub(super) fn install_mask(want_mask: u32) -> bool {
     let target = want_mask & ALL_MASK;
@@ -401,16 +414,9 @@ pub(super) fn install_mask(want_mask: u32) -> bool {
     if before & target == target {
         return true;
     }
-    let hooks = match HOOKS.get() {
-        Some(hooks) => hooks,
-        None => {
-            let Some(hooks) = prepare() else {
-                REFUSED.fetch_add(1, Relaxed);
-                return false;
-            };
-            HOOKS.set(Some(hooks));
-            hooks
-        }
+    let Some(hooks) = hooks() else {
+        REFUSED.fetch_add(1, Relaxed);
+        return false;
     };
     let Some(frozen) = patch::freeze() else {
         REFUSED.fetch_add(1, Relaxed);
@@ -436,6 +442,7 @@ pub(super) fn install_mask(want_mask: u32) -> bool {
 
 /// Restore all installed OOS stride, AI budget, and spike-logger hooks at gate stop under `patch::freeze()`.
 pub(super) fn remove() -> bool {
+    REFUSED.store(0, Relaxed);
     let mask = INSTALLED.load(Acquire);
     if mask == 0 {
         return true;

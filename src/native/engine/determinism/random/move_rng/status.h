@@ -118,6 +118,10 @@ static int mrng_status(char *out, size_t capacity) {
     status_append_i64(&row, bclk_pending_taken);
     status_append_text(&row, "/");
     status_append_i64(&row, bclk_pending_expired);
+    status_key(&row, "carried");
+    status_append_int(&row, bclk_carried_left);
+    status_append_text(&row, "/");
+    status_append_i64(&row, bclk_carried_taken);
     bclk_load_status(&row);
     return status_end(&row);
 }

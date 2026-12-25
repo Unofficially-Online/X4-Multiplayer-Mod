@@ -674,6 +674,7 @@ class Overlays(unittest.TestCase):
             self.assertIn('native_gate_join_probe_roles', overlays.JOIN_DEFAULT_ON)   # R7qgl/R7jml: opposite selectors, probe banks by role
             self.assertIn('native_gate_join_zref', overlays.JOIN_DEFAULT_ON)    # game 748c0d97 (3 Dec): the joiner's load killed four empty temp zones the session kept
             self.assertIn('native_gate_join_bclk', overlays.JOIN_DEFAULT_ON)    # hq164: seated pilots' animations restarted by the load
+            self.assertIn('native_gate_join_npca', overlays.JOIN_DEFAULT_ON)    # 24 Dec: the people aboard player 1's ship stood still on the joiner
             self.assertIn('native_gate_join_defr', overlays.JOIN_DEFAULT_ON)    # hq152: drone flights that landed at T
             self.assertIn('native_gate_join_anis', overlays.JOIN_DEFAULT_ON)         # hjs4a: the far wharf's bays, the nav mesh receipt
             self.assertIn('native_gate_join_anis_state', overlays.JOIN_DEFAULT_ON)   # hjs4d: a ship docking at T (unit state, queue, listener)

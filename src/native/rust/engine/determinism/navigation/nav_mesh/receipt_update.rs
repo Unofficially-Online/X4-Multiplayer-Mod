@@ -38,6 +38,7 @@ pub fn forget() {
     c::skip_count.set(0);
     c::skip_until.set(0);
     c::skipped.set(0);
+    c::slots_quiet.set(0);
 }
 
 /// Pin every take in this inclusive window to the corresponding join.

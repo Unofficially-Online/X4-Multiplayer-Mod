@@ -44,6 +44,8 @@ int *x4uifac_state_uifac_pins_checked(void);
 #define uifac_pins_checked (*x4uifac_state_uifac_pins_checked())
 uifac_rx (*x4uifac_state_uifac_rx_slot(void))[8];
 #define uifac_rx_slot (*x4uifac_state_uifac_rx_slot())
+unsigned *x4uifac_state_uifac_token_seq(void);
+#define uifac_token_seq (*x4uifac_state_uifac_token_seq())
 int *x4uifac_state_uifac_view_open(void);
 #define uifac_view_open (*x4uifac_state_uifac_view_open())
 void **x4uifac_state_uifac_view_saved(void);

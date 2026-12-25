@@ -204,6 +204,24 @@ class InPlace(unittest.TestCase):
         netlobby.inplace_prepare(self.game, start, True, self.log)
         self.assertEqual((self.game.profile / netlobby.ARM_AGAIN_FILE).read_text(), '1800000122 4000000000\n')
 
+    def test_the_load_second_is_gone_once_the_continued_game_plays(self):
+        # ssg2 (24 Dec): the host left a continued game by X4's own exit; its start menu read the old second and loaded
+        # the ended game again, 115 s, until 'relay timeout'
+        path = self.game.profile / netlobby.ARM_AGAIN_FILE
+        self.game.played = 1
+        netlobby.inplace_prepare(self.game, mock.Mock(arm_at=1800000123), True, self.log)
+        hook = netlobby.second_used(path, self.log)
+        for line in ('[X4LAN] NATIVE_GATE STATUS tick=2125 left over', '[X4LAN] NATIVE_GATE ARMED slot=p1',
+                     "[Savegame] Loading saved game 'x', first pass", "[Savegame] Loading saved game 'x', second pass",
+                     '[X4LAN] NATIVE_GATE BOOT tick=0 phase=2'):
+            hook(1, line)
+            self.assertTrue(path.exists(), line)   # the load's own interface still reads it
+        hook(1, '[X4LAN] NATIVE_GATE DIGEST_PARTS tick=1 sample=00')
+        self.assertFalse(path.exists())
+        path.write_text('next round')              # the hook is done: a later round's file is not its business
+        hook(1, '[X4LAN] NATIVE_GATE DIGEST_PARTS tick=2 sample=00')
+        self.assertTrue(path.exists())
+
     def menu_reached_later(self):
         def later():
             for _ in range(100):
@@ -692,9 +710,25 @@ class InPlace(unittest.TestCase):
         self.assertFalse(netlobby.host_end_seen(self.game, start, self.log, wait_s=5, poll_s=0.01))
         self.assertLess(time.time() - began, 1)
 
+    def rows_after_the_menu_word(self, *rows):
+        """X4's log gets these rows once the launcher's menu word is there."""
+        def later():
+            for _ in range(300):
+                if (self.game.profile / netlobby.MENU_NOW_FILE).exists():
+                    with open(self.game.log_path, 'a', encoding='utf-8') as f:
+                        f.write(''.join(f'[=ERROR=] 14.0 [X4LAN] {row}\n' for row in rows))
+                    return
+                time.sleep(0.01)
+        thread = threading.Thread(target=later)
+        thread.start()
+        self.addCleanup(thread.join)
+        return thread
+
     def test_host_end_seen_and_to_start_menu_accept_mp_menu_at_start_without_stalling(self):
         # Bug B: pressing RESTART from the start menu logs MP_MENU_AT_START (no fresh SESSION_ENDED); neither
         # host_end_seen nor to_start_menu should stall waiting for SESSION_ENDED / a second Entering startmenu.
+        # 24 Dec (two players' reports): that start menu is the ended round's interface with its settings; taken as ready
+        # it started the continued game with them, and the gate refused it. The page loads itself again there first.
         self.game.played = 1
         netlobby.make_copies(self.game.target, self.log)
         start = self.game.log_path.stat().st_size
@@ -703,9 +737,42 @@ class InPlace(unittest.TestCase):
         began = time.time()
         self.assertTrue(netlobby.host_end_seen(self.game, start, self.log, wait_s=5, poll_s=0.01))
         self.assertLess(time.time() - began, 1)
+        thread = self.rows_after_the_menu_word('NATIVE_GATE AGAIN page_reload ok=true', 'LOBBY READY files=76')
         self.assertIsNone(netlobby.to_start_menu(Options(), self.game, self.log, wait_s=5, poll_s=0.01, since=start))
+        thread.join()
         self.assertTrue(self.game.again)
         self.assertTrue(any('already at its start menu' in line for line in self.lines), self.lines)
+        # the page's own rows count from its load: the ended interface's Restart press is before it
+        log = self.game.log_path.read_bytes()
+        self.assertEqual(self.game.requests_from, (self.game.generation, log.index(b'READY files=76') + len(b'READY files=')))
+        self.assertFalse((self.game.profile / netlobby.MENU_NOW_FILE).exists())
+
+    def test_a_start_menu_that_keeps_the_ended_games_settings_is_never_taken_as_ready(self):
+        # unfixed: None at once (the next round's game never ran a step). Without the page X4 starts again: it holds.
+        self.game.played = 1
+        netlobby.make_copies(self.game.target, self.log)
+        start = self.game.log_path.stat().st_size
+        with open(self.game.log_path, 'a', encoding='utf-8') as f:   # a page's row of before is not this one's
+            f.write('[X4LAN] LOBBY READY files=76\n[X4LAN] MP_MENU_AT_START the game was left: the page offers Back\n')
+        with mock.patch.object(netlobby, 'INPLACE_PAGE_AGAIN_S', 0.05):
+            why = netlobby.to_start_menu(Options(), self.game, self.log, wait_s=5, poll_s=0.01, since=start)
+        self.assertEqual(why, "its start menu still holds the ended game's settings")
+        self.assertFalse(self.game.again)
+        self.assertFalse((self.game.profile / netlobby.MENU_NOW_FILE).exists())
+        flow = mock.Mock()
+        flow.state.text.return_value = 'return {}\n'
+        with mock.patch.object(netlobby, 'INPLACE_PAGE_AGAIN_S', 0.05), mock.patch.object(netlobby.time, 'sleep'):
+            self.assertFalse(netlobby.hand_over(Options(), flow, self.game, self.host_result(start), self.log))
+        self.assertTrue(any(netkit.RESTART_MARK in line for line in self.lines), self.lines)
+
+    def test_a_player_at_the_start_menu_who_opened_no_page_is_found_there_too(self):
+        # left by X4's own exit, the Multiplayer entry never opened: no MP_MENU_AT_START row, the launcher cannot know;
+        # the interface reads the same word (before: 45 s of nothing, then X4 started again)
+        self.game.played = 1
+        thread = self.rows_after_the_menu_word('NATIVE_GATE AGAIN page_reload ok=true', 'LOBBY READY files=76')
+        self.assertIsNone(netlobby.to_start_menu(Options(), self.game, self.log, wait_s=5, poll_s=0.01, since=0))
+        thread.join()
+        self.assertTrue(self.game.again)
 
     def test_acknowledged_host_and_joiner_in_transit_can_still_keep_x4(self):
         self.game.played = 1

@@ -7,10 +7,11 @@ use super::c_api::{self, EVENT_MAX, FAMILY_CONVERSATION, FAMILY_MISSIONS, OP_CON
 use super::kinds_find::{find_conversation_kind, find_mission_kind};
 use super::references_encode::encode_reference;
 use super::rows_write::write_row;
+use super::sends_push::send;
 use super::state::{STATE, bump};
 use super::types::{
-    ACTIVE, BRIEFING_START, BRIEFING_STOP, C_ANSWER, C_OFFER, C_SELECT, CODEC_NUMBER, CODEC_ONE, REF,
-    TEXTURE_MAX,
+    ACTIVE, BRIEFING_START, BRIEFING_STOP, C_ANSWER, C_OFFER, C_SELECT, CODEC_NUMBER, CODEC_ONE, QUESTION,
+    REF, TEXTURE_MAX,
 };
 
 /// Dialog keys have no arguments. Skip-line has no corresponding conversation global to count.
@@ -63,7 +64,7 @@ fn encode_offer(name: CText, id: i32) -> Offer {
         c_api::note_refusal(name, CText::of(c"offer_cue"));
         return Offer::Refused;
     }
-    if c_api::push(OP_CONVERSATION, &offer_event(&reference)) == 0 {
+    if !send(OP_CONVERSATION, &offer_event(&reference), Some(&reference)) {
         return Offer::Refused;
     }
     bump(&STATE.counts.offer_talks);
@@ -154,7 +155,10 @@ fn encode_conversation(name: CText, frame: Address) -> bool {
             return false;
         }
         n = put_number(&mut data, n, seq);
-        if c_api::push(OP_CONVERSATION, &data[..n]) == 0 {
+        let mut question = [0u8; REF];
+        question[..8].copy_from_slice(&float::to_u64_c(seq).to_le_bytes());
+        question[8..].copy_from_slice(&QUESTION.to_le_bytes());
+        if !send(OP_CONVERSATION, &data[..n], Some(&question)) {
             return false;
         }
         bump(&STATE.counts.answers);
@@ -174,7 +178,7 @@ fn encode_conversation(name: CText, frame: Address) -> bool {
         data[n] = 0;
         n += 1;
     }
-    if c_api::push(OP_CONVERSATION, &data[..n]) == 0 {
+    if !send(OP_CONVERSATION, &data[..n], None) {
         return false;
     }
     bump(&STATE.counts.conv_captured[k as usize]);
@@ -203,6 +207,7 @@ fn encode_mission(name: CText, frame: Address, ret: Word<u64>) -> bool {
         return false;
     }
     let id = c_api::guard_arg(frame, 0);
+    let mut named = None;
     let mut data = [0u8; EVENT_MAX];
     let mut n = 0usize;
     data[n] = k as u8;
@@ -220,6 +225,7 @@ fn encode_mission(name: CText, frame: Address, ret: Word<u64>) -> bool {
         }
         data[n..n + REF].copy_from_slice(&reference);
         n += REF;
+        named = Some(reference);
     }
     // Another player's mission cue stays theirs; StopBriefing stays allowed so an open briefing can close.
     if c_api::missions_per_player() != 0 && id != 0 && k != u32::from(BRIEFING_STOP) {
@@ -244,7 +250,7 @@ fn encode_mission(name: CText, frame: Address, ret: Word<u64>) -> bool {
         data[n] = u8::from(c_api::guard_arg(frame, 1) & 0xff != 0);
         n += 1;
     }
-    if c_api::push(OP_MISSION, &data[..n]) == 0 {
+    if !send(OP_MISSION, &data[..n], named.as_ref()) {
         return false;
     }
     bump(&STATE.counts.captured[k as usize]);

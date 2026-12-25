@@ -145,13 +145,13 @@ pub const fn parse_mode(len: u32, first: u8) -> u8 {
     }
 }
 
-/// Return cached `X4MP_SPLIT_ATTENTION` mode (`0` off default, `1` observe, `2` active).
+/// Return cached `X4MP_SPLIT_ATTENTION` mode (experimental build defaults ON = `2` when unset; set `0` to disable).
 pub fn mode() -> u8 {
     match STATE.mode_raw.load(Acquire) {
         UNREAD => {
             let mut text = [0u8; 4];
             let len = super::switches::setting(SWITCH, &mut text);
-            let parsed = parse_mode(len, text[0]);
+            let parsed = if len == 0 { MODE_ACTIVE } else { parse_mode(len, text[0]) };
             STATE.mode_raw.store(parsed, Release);
             parsed
         }
@@ -274,11 +274,15 @@ pub fn last_merges_this_tick() -> u32 {
     STATE.last_plan.with_mut(|plan| plan[0].merges_this_tick)
 }
 
-/// Return `true` when any live player currently occupies folded `sector_id` (never sharded or strided).
-pub(super) fn is_player_sector(sector_id: u32) -> bool {
+/// Whether any live player is in folded `sector_id` (never sharded or strided). The list holds all players of the
+/// session, so the answer is the same on every PC; `None` before the first list.
+pub(super) fn player_in_sector(sector_id: u32) -> Option<bool> {
     let tick = STATE.live_tick.get();
-    if sector_id == 0 || tick == NO_TICK {
-        return false;
+    if tick == NO_TICK {
+        return None;
+    }
+    if sector_id == 0 {
+        return Some(false);
     }
     let mut found = false;
     STATE.live_players.with_mut(|players| {
@@ -291,7 +295,7 @@ pub(super) fn is_player_sector(sector_id: u32) -> bool {
             }
         });
     });
-    found
+    Some(found)
 }
 
 /// Encode an `X4SA` puppet delta frame into `out` and record transmitted delta telemetry.

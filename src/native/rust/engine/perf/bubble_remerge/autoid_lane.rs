@@ -217,6 +217,8 @@ static SCOPE_OWNER_TID: AtomicU32 = AtomicU32::new(0);
 static SCOPE_DEPTH: AtomicU32 = AtomicU32::new(0);
 /// Cumulative transient allocations routed off the shared lockstep `AutoIDMap` head (`brm_lane_routed`).
 static LANE_ROUTED: AtomicU64 = AtomicU64::new(0);
+/// Calls that came while another thread held the lane (`brm_lane_missed`); must stay 0.
+static LANE_MISSED: AtomicU64 = AtomicU64::new(0);
 /// Cumulative shared-head shifts observed in Mode 1 (`observe`) without altering `AutoIDMap`.
 static OBSERVED_SHIFTS: AtomicU64 = AtomicU64::new(0);
 /// `RegionManager` thread ID currently routed to the local ephemeral `AutoIDMap` lane (`0` when idle).
@@ -302,6 +304,26 @@ fn read_shared_head() -> u32 {
     map_read::field(map, id_registry::proposed::HEAD)
 }
 
+/// Thread `tid` asks for the lane: whether it took it, and whether it is in it (also from an outer call). When another
+/// thread has it, this call's IDs come from X4's shared list, on this PC only: counted, never silent.
+fn take_lane(tid: u32) -> (bool, bool) {
+    let owner = SCOPE_OWNER_TID.load(Acquire);
+    let holder = rid_state::STATE.scope_thread.load(SeqCst);
+    if owner == tid {
+        SCOPE_DEPTH.fetch_add(1, AcqRel);
+        (false, true)
+    } else if owner == 0 && holder == 0 && SCOPE_OWNER_TID.compare_exchange(0, tid, SeqCst, Relaxed).is_ok() {
+        SCOPE_DEPTH.store(1, Release);
+        routes_resolve::scope(true);
+        (true, true)
+    } else {
+        if holder != tid {
+            LANE_MISSED.fetch_add(1, Relaxed);
+        }
+        (false, false)
+    }
+}
+
 /// Nest-safe RAII guard that routes `AssignNewID` off the shared lockstep list during split-bubble transients.
 struct TransientScopeGuard {
     /// `true` when this guard acquired `runtime_ids::routes_resolve::scope(true)` and must release it.
@@ -327,19 +349,7 @@ impl TransientScopeGuard {
         if mode == super::MODE_ACTIVE && split_active() && rid_state::STATE.local_on.load(SeqCst) != 0 {
             let tid = os::thread_id();
             if tid != 0 {
-                let owner = SCOPE_OWNER_TID.load(Acquire);
-                if owner == tid {
-                    SCOPE_DEPTH.fetch_add(1, AcqRel);
-                    counted_depth = true;
-                } else if owner == 0
-                    && rid_state::STATE.scope_thread.load(SeqCst) == 0
-                    && SCOPE_OWNER_TID.compare_exchange(0, tid, SeqCst, Relaxed).is_ok()
-                {
-                    SCOPE_DEPTH.store(1, Release);
-                    routes_resolve::scope(true);
-                    owns_scope = true;
-                    counted_depth = true;
-                }
+                (owns_scope, counted_depth) = take_lane(tid);
             }
         }
 
@@ -452,21 +462,27 @@ fn remove_mask(hooks: Hooks, mask: u32) -> bool {
     })
 }
 
+/// The checked sites and their page, made once: at the session's arm, before the load (`prepared`).
+fn hooks() -> Option<Hooks> {
+    if HOOKS.get().is_none() {
+        HOOKS.set(prepare());
+    }
+    HOOKS.get()
+}
+
+/// X4's code at the sites is as we know it and the page is there, so that the first step can put the hooks in.
+pub(super) fn prepared() -> bool {
+    hooks().is_some()
+}
+
 /// Atomically install all 4 dual-pinned transient-lane hooks under `patch::freeze()`.
 pub(super) fn install() -> bool {
     if INSTALLED.load(Acquire) == ALL_MASK {
         return true;
     }
-    let hooks = match HOOKS.get() {
-        Some(hooks) => hooks,
-        None => {
-            let Some(hooks) = prepare() else {
-                REFUSED.fetch_add(1, Relaxed);
-                return false;
-            };
-            HOOKS.set(Some(hooks));
-            hooks
-        }
+    let Some(hooks) = hooks() else {
+        REFUSED.fetch_add(1, Relaxed);
+        return false;
     };
     let Some(frozen) = patch::freeze() else {
         REFUSED.fetch_add(1, Relaxed);
@@ -512,6 +528,7 @@ pub(super) fn remove() -> bool {
 /// Reset all transient-lane telemetry counters to zero.
 pub(super) fn reset_stats() {
     LANE_ROUTED.store(0, Relaxed);
+    LANE_MISSED.store(0, Relaxed);
     OBSERVED_SHIFTS.store(0, Relaxed);
     REGION_ASYNC_ROUTED.store(0, Relaxed);
     REFUSED.store(0, Relaxed);
@@ -589,6 +606,11 @@ pub(super) fn lane_routed() -> u64 {
     LANE_ROUTED.load(Relaxed)
 }
 
+/// Calls that found the lane held by another thread.
+pub(super) fn lane_missed() -> u64 {
+    LANE_MISSED.load(Relaxed)
+}
+
 /// Return cumulative shared-head shifts observed in Mode 1 (`observe`).
 #[allow(dead_code)]
 pub(super) fn observed_shifts() -> u64 {
@@ -611,8 +633,9 @@ mod region_async_tests {
     use core::sync::atomic::Ordering::SeqCst;
 
     use super::{
-        EphemeralKind, LUA_EXACT_ID_LIMIT, VANILLA_ID_LIMIT, alloc_ephemeral_rid, begin_region_async,
-        end_region_async, region_async_routed, region_async_tid, reset_stats, rid_state,
+        EphemeralKind, LUA_EXACT_ID_LIMIT, SCOPE_DEPTH, SCOPE_OWNER_TID, VANILLA_ID_LIMIT,
+        alloc_ephemeral_rid, begin_region_async, end_region_async, lane_missed, region_async_routed,
+        region_async_tid, reset_stats, rid_state, take_lane,
     };
 
     /// Verify solo-async `RegionManager` `AutoIDMap` protection arms `scope_thread`, fails closed when local
@@ -660,6 +683,19 @@ mod region_async_tests {
         let rid = alloc_ephemeral_rid(EphemeralKind::RegionTempZone).expect("region ephemeral rid");
         assert!((VANILLA_ID_LIMIT..LUA_EXACT_ID_LIMIT).contains(&rid));
         assert_eq!((rid as f64) as u64, rid);
+
+        // A call that comes while another thread holds the lane is counted; one of the holder's own is not.
+        rid_state::STATE.scope_thread.store(9999, SeqCst);
+        assert_eq!(take_lane(4242), (false, false));
+        assert_eq!(lane_missed(), 1);
+        assert_eq!(take_lane(9999), (false, false));
+        assert_eq!(lane_missed(), 1);
+        rid_state::STATE.scope_thread.store(0, SeqCst);
+        assert_eq!(take_lane(4242), (true, true));
+        assert_eq!(take_lane(4242), (false, true));
+        assert_eq!(lane_missed(), 1);
+        SCOPE_OWNER_TID.store(0, SeqCst);
+        SCOPE_DEPTH.store(0, SeqCst);
 
         rid_state::STATE.scope_thread.store(prev_scope, SeqCst);
         rid_state::STATE.local_on.store(prev_local_on, SeqCst);

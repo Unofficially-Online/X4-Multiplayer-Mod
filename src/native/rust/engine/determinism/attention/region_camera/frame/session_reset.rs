@@ -43,6 +43,11 @@ fn diagnostics() {
     STATE.shape_unmapped.store(0, Ordering::Relaxed);
     STATE.shape_aligned.store(0, Ordering::Relaxed);
     STATE.probe_crystal_far.store(0, Ordering::Relaxed);
+    STATE.repair_boxes.store(0, Ordering::Relaxed);
+    STATE.repair_apart.store(0, Ordering::Relaxed);
+    STATE.repair_x4.store(0, Ordering::Relaxed);
+    STATE.repair_ours.store(0, Ordering::Relaxed);
+    STATE.xs_players.store(0, Ordering::Relaxed);
     STATE.xs_targets.store(0, Ordering::Relaxed);
     STATE.xs_far.store(0, Ordering::Relaxed);
     STATE.xs_near.store(0, Ordering::Relaxed);

@@ -1,5 +1,5 @@
 //! The hook X4 calls through both slot-998 entries: held during a joiner's load, keyed on the simulation thread
-//! in an admitted frame, else X4's own shot (C's wfire_shot, wfire_run).
+//! in an admitted frame and in the frame that ends a load, else X4's own shot (C's wfire_shot, wfire_run).
 use x4::c::{Opaque, Word};
 use x4::data::weapon;
 use x4::guard::{self, Flow};
@@ -20,8 +20,17 @@ fn shot_call(original: ShotFn, weapon: Opaque, a2: Opaque, a3: Opaque, shot: u64
     original(weapon, a2, a3, shot, a5, a6, a7, a8, a9, a10, a11, a12)
 }
 
+/// This shot is every client's (C's wfire_session): an admitted frame, or the frame that ends a load (boot phase 2,
+/// tick 0), in which a gun that is ready at once shoots on all of them.
+fn shot_shared() -> bool {
+    let phase = gate::boot_phase();
+    gate::active()
+        && (phase == 3 || (phase == 2 && gate::boot_mode() != 0 && gate::tick() == 0))
+        && gate::on_frame_thread()
+}
+
 /// The hook (C's wfire_shot): no shot while the join hold is set (its time becomes the weapon's last shot time,
-/// held counted); X4's own shot outside an admitted frame on the simulation thread; else the keyed shot.
+/// held counted); X4's own shot where it is not every client's; else the keyed shot.
 pub fn shot_hook(weapon: Opaque, a2: Opaque, a3: Opaque, shot: u64, words: ShotWords) -> f64 {
     let original = x4_make_shot();
     // C's InterlockedCompareExchange(&wfire_hold, 0, 0) as a read.
@@ -30,7 +39,7 @@ pub fn shot_hook(weapon: Opaque, a2: Opaque, a3: Opaque, shot: u64, words: ShotW
         STATE.held.fetch_add(1, Ordering::SeqCst);
         return NO_SHOT;
     }
-    if !(gate::active() && gate::boot_phase() == 3 && gate::on_frame_thread()) {
+    if !shot_shared() {
         STATE.native.bump();
         return shot_call(original, weapon, a2, a3, shot, words);
     }

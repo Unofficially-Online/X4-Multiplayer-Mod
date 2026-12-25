@@ -407,7 +407,7 @@ class Driver:
             shape = (gate['wire_version'], gate['clients'], gate['lookahead'], gate['tick_hz'])
             if shape != (3, self.relay['clients'], self.relay['lookahead'], self.relay['tick_hz']):
                 raise join.JoinError(f'wire_shape_slot_{s}_{"_".join(map(str, shape))}')
-            if s in notices and gate['portable'] != notices[s][2]:
+            if s in notices and notices[s][2] not in (gate['portable'], join.OWN_WORLD):
                 raise join.JoinError(f'portable_slot_{s}')
             if sha256_file(save_path) != header['save_sha']:
                 raise join.JoinError(f'save_sha_slot_{s}')
@@ -416,7 +416,8 @@ class Driver:
         first = packages[slots[0]]['package']
         compared = [join.compare_packages(first, packages[s]['package']) for s in slots[1:]]
         equal = all(c['equal'] for c in compared)
-        if not equal:
+        own = [s for s in slots if notices.get(s, ('', '', ''))[2] == join.OWN_WORLD]   # each its own world: they may differ
+        if not equal and not own:
             raise join.JoinError('savers_portable_content_differs')
         # Copy: the saver's save and package for the joiner, every saver's package for the record (J1 b compare).
         target = self.copy_to/f'j{T}'

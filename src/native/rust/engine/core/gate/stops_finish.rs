@@ -160,6 +160,7 @@ const AFTER_LOCK: &[Step] = &[
     Step::Call(c_api::join_jobinit_restore_c),
     Step::Call(c_api::join_bootev_restore_c),
     Step::Call(c_api::join_pcf_restore_c),
+    Step::Call(c_api::join_crowd_restore_c),
     Step::Call(c_api::join_fmt_restore_c),
     Step::Call(c_api::join_parse_restore_c),
     Step::Call(c_api::join_sref_restore_c),

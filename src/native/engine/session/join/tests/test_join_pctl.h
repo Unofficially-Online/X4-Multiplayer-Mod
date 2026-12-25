@@ -24,6 +24,12 @@ static void test_join_pctl(void) {
         const uint64_t w = 0x1000u + i;
         memcpy(tjp_controller + pjoin_pctl_offsets[i], &w, 8);
     }
+    /* The ship's own speeds are among the words: a ship flown by hand goes on from them in step T+1. */
+    for (unsigned at = 0xa0; at < 0x180; at += at == 0xb8 ? 0x88 : 8) {
+        uint64_t w = 0;
+        memcpy(&w, tjp_controller + at, 8);
+        assert(w >= 0x1000u && w < 0x1000u + PJOIN_PCTL_WORDS);
+    }
     jpctl_controller = tjp_controller_fn;
     /* No controller: no line. */
     tjp_present = NULL;

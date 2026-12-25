@@ -6,10 +6,11 @@ use x4::{Address, image};
 
 use super::c_api::{self, owner_key, reader};
 use super::dues_find;
+use super::imports_observe::named_saved;
 use super::state::STATE;
 
-/// C's join_bootev_session_keep: whether the session's EVQT names the source `source` (its portable key) with the
-/// event's class (its vtable's 9.00 RVA) due at `now`; false for no event, an unreadable or 0 vtable, no source.
+/// C's join_bootev_session_keep: whether the session's EVQT names `source` with the event's class due at `now`, by its
+/// portable key or (a shot, an effect) the session's runtime ID; false for no event, a bad vtable, no source.
 pub fn session_keep(source: Address, event: Address, now: f64) -> bool {
     let read = reader();
     if event.is_null() {
@@ -25,7 +26,12 @@ pub fn session_keep(source: Address, event: Address, now: f64) -> bool {
     };
     let mut klass: u32 = 0;
     let portable = if runtime != 0 { owner_key(runtime, &mut klass) } else { 0 };
-    portable != 0 && dues_find::session_due(portable, image::rva900_of(vtable) as u32, now)
+    let class = image::rva900_of(vtable) as u32;
+    if portable != 0 {
+        return dues_find::session_due(portable, class, now);
+    }
+    let saved = named_saved(runtime);
+    saved != 0 && dues_find::runtime_due(saved, class, now)
 }
 
 /// C's join_bootev_first_reference: the source's handle the event holds (its first reference), to give back after
@@ -70,6 +76,7 @@ pub fn repost() {
     STATE.bootev_session_dropped.set(0);
     STATE.bootev_released.set(0);
     STATE.npc_dropped.set(0);
+    c_api::named_begin(dues_find::runtime_dues(now));
     let npc_payloads = if STATE.mute_load_npcs_on.get() != 0 { dues_find::npc_payloads(now) } else { 0 };
     let mut i: u32 = 0;
     while i < c_api::kept_count() {
@@ -87,6 +94,12 @@ pub fn repost() {
             c_api::event_destroy(item.event);
             STATE.bootev_session_dropped.set(STATE.bootev_session_dropped.get().wrapping_add(1));
             continue;
+        }
+        if STATE.bootev_session_on.get() != 0 {
+            let runtime = reader().read::<u64>(item.source.offset(component::RUNTIME_ID.offset));
+            if runtime.is_some_and(|id| named_saved(id) != 0) {
+                c_api::named_back_bump();
+            }
         }
         let held = first_reference(item.event);
         c_api::event_post(item.source, item.event, item.time);

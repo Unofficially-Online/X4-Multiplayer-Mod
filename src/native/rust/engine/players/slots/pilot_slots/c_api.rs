@@ -456,6 +456,7 @@ x4::c_api! {
         fn native_time(now: *mut f64) -> c_int = "pnat_fn.time(now)";
         fn slot_updates_add(k: c_uint) = "(void)InterlockedIncrement64(&pslots[k].updates)";
         fn update_orphans_add() = "(void)InterlockedIncrement64(&pslot_update_orphans)";
+        fn parked_moves() = "pt_parked_moves()";
         fn hook_calls_add() = "(void)InterlockedIncrement64(&pslot_hook_calls)";
         fn updates_add() = "(void)InterlockedIncrement64(&pslot_updates)";
         fn lookup_empty_add() = "(void)InterlockedIncrement64(&pslot_lookup_empty)";
@@ -516,6 +517,7 @@ x4::c_api! {
         fn leave_parent_id() -> u64 = "pslot_leave_parent_id";
         fn leave_at_id() -> u64 = "pslot_leave_at_id";
         fn unseat_kept() -> i64 = "pslot_unseat_kept";
+        fn leave_seatless() -> i64 = "pslot_leave_seatless";
         // The scope's store: the virtual players' regions of the scope classes, their hash, the block's
         // size; a slot's store, vtable copy, retired controllers, answers and routes; X4's functions by
         // route.
@@ -562,6 +564,7 @@ x4::c_api! {
         // slot's record's counters, seat place and answers, the presentation, X4's re-entry.
         fn leave_last_set(why: CText) = "(void)(pslot_leave_last = why)";
         fn leave_fails_add() = "(void)InterlockedIncrement64(&pslot_leave_fails)";
+        fn leave_seatless_add() = "(void)InterlockedIncrement64(&pslot_leave_seatless)";
         fn leave_slot_set(k: c_uint) = "(void)(pslot_leave_slot = k)";
         fn leave_ids_set(parent: u64, at: u64) =
             "(void)(pslot_leave_parent_id = parent), (void)(pslot_leave_at_id = at)";
@@ -753,6 +756,7 @@ x4::c_api! {
         fn stop_waits_set(n: c_uint) = "(void)(pslot_stop_waits = n)";
         fn canonical_gone_clear() = "(void)(pslot_canonical_gone = 0)";
         fn leave_fails_clear() = "(void)(pslot_leave_fails = 0)";
+        fn leave_seatless_clear() = "(void)(pslot_leave_seatless = 0)";
         fn unseat_kept_clear() = "(void)(pslot_unseat_kept = 0)";
         // The wrapped calls (wrapped_calls_state.h): the first refusal, the counters, the switch's hooks.
         fn present_skip_add() -> i64 = "InterlockedIncrement64(&pslot_present_skips)";

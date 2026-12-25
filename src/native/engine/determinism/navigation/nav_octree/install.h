@@ -5,6 +5,9 @@
 #include "x4/ui/nav_view.h"
 
 static int noct_site_used(unsigned i) {
+    if (noct_sites[i].kind == NOCT_K_POSE || noct_sites[i].kind == NOCT_K_PLACE) {
+        return noct_snapshot;
+    }
     if (i < NOCT_BASE_SITES || noct_mode >= NOCT_DEADLINE) {
         return 1;
     }
@@ -107,6 +110,10 @@ static void *noct_target(unsigned i) {
             return (void *)noct_invalidate;
         case NOCT_K_EXISTING:
             return (void *)noct_existing;
+        case NOCT_K_POSE:
+            return (void *)noct_part_pose;
+        case NOCT_K_PLACE:
+            return (void *)noct_child_place;
         default:
             return (void *)noct_get;
     }
@@ -189,6 +196,7 @@ static void noct_reset_counters(void) {
             noct_max_build_us = noct_waited = 0;
     noct_joins = noct_join_passes = noct_join_us = noct_max_join_us = noct_last_pending = noct_max_pending =
             noct_held_deferred = 0;
+    noct_view_asks = 0;
     noct_requested = noct_published = noct_hides = noct_rerequests = noct_invalidations = noct_stale =
             noct_unrecorded = noct_inline = 0;
     noct_inline_us = noct_max_inline_us = noct_postponed = noct_max_records = noct_max_hidden =
@@ -208,7 +216,10 @@ static void noct_reset_counters(void) {
     noct_silent = 0;
     noct_keys_hash = 0xcbf29ce484222325ull;
     noct_enumerated = 0;
+    noct_apart = 0;
+    noct_ready_count = 0;
     noct_held_flag = 0;
+    noct_building = 0;
     noct_look_frame_count = 0;
     noct_looks = 0;
     noct_look_overflow = 0;
@@ -317,7 +328,7 @@ static int noct_arm(int mode, unsigned delay, int snapshot) {
     noct_append_original = (noct_append_fn)(void *)(X4P(NOCT_APPEND));
     LeaveCriticalSection(&noct_lock);
     /* The octree hook and the build first: a pop or a request through our stub always meets them. */
-    static const unsigned order[NOCT_SITES] = {16, 3, 2, 0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    static const unsigned order[NOCT_SITES] = {18, 17, 16, 3, 2, 0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
     for (unsigned k = 0; k < NOCT_SITES; k++) {
         unsigned i = order[k];
         if (!noct_site_used(i)) {
@@ -394,6 +405,7 @@ static void noct_restore(void) {
     }
     noct_open_builds();
     noct_restore_slot1();
+    x4octs_end();
     if (noct_unpatch() && !noct_slot1_swapped) {
         noct_installed = 0;
         noct_restored = 1;

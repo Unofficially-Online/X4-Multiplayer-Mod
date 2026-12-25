@@ -135,9 +135,11 @@ x4::c_api! {
         oc_installed: c_int = STATE.installed;
         oc_restored: c_int = STATE.restored;
         oc_done: c_uint = STATE.done;
+        oc_orgsub_done: c_uint = STATE.orgsub_done;
         oc_ring: *mut RowCells = STATE.ring;
         oc_rows: Volatile<i64> = STATE.rows;
         oc_failures: Volatile<i64> = STATE.failures;
+        oc_orgsub_calls: Volatile<i64> = STATE.orgsub_calls;
         oc_from: u64 = STATE.window_from;
         oc_to: u64 = STATE.window_to;
         oc_picks_seen: u64 = STATE.picks_seen;

@@ -6,7 +6,7 @@
 //! History: docs/native/history/pilot_present.md
 mod anchor_apply;
 mod anchor_restore;
-mod c_api;
+pub(crate) mod c_api;
 mod fault_filter;
 mod fault_restore;
 mod plan_find;

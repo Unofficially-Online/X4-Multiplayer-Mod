@@ -2,12 +2,12 @@
 //! pictures share a monitor, whether this client shows an owner's, an entry still valid, its running cutscene.
 use core::sync::atomic::Ordering::SeqCst;
 
-use x4::data::{cutscene, cutscene_manager, std_list};
+use x4::data::{cutscene, cutscene_descriptor, cutscene_manager, std_list, std_string};
 use x4::{Address, gate, image};
 
 use super::c_api;
 use super::state::STATE;
-use super::types::{LIST_STEPS, Picture};
+use super::types::{INLINE_CAPACITY, KEY_BYTES, LIST_STEPS, Picture};
 
 /// This module acts now: armed, a session running, on the frame thread (C: mdv_live).
 pub fn live() -> bool {
@@ -25,6 +25,34 @@ pub fn find_listed(manager: Address, wanted: Address, id: i32) -> Address {
     if wanted.is_null() && id == 0 {
         return Address::NULL;
     }
+    find_where(manager, |at| {
+        if wanted.is_null() { at.offset(cutscene::ID).read::<i32>() == Some(id) } else { at == wanted }
+    })
+}
+
+/// A key's characters with their count; None when it is empty, too long or cannot be read.
+fn key_read(string: Address) -> Option<([u8; KEY_BYTES], usize)> {
+    let size = usize::try_from(string.offset(std_string::SIZE).read::<u64>()?).ok()?;
+    let capacity = string.offset(std_string::CAPACITY).read::<u64>()?;
+    if size == 0 || size > KEY_BYTES {
+        return None;
+    }
+    let at = if capacity <= INLINE_CAPACITY { string } else { string.read::<Address>()? };
+    let mut key = [0; KEY_BYTES];
+    at.read_into(&mut key[..size]).then_some((key, size))
+}
+
+/// The listed cutscene with the descriptor's key: X4's start refuses a second one of a key ("already playing"), by
+/// this comparison (0x10f1500); NULL: none (C: mdv_find_key).
+pub fn find_key(manager: Address, desc: Address) -> Address {
+    match key_read(desc.offset(cutscene_descriptor::proposed::KEY)) {
+        Some(key) => find_where(manager, |at| key_read(at.offset(cutscene::KEY)) == Some(key)),
+        None => Address::NULL,
+    }
+}
+
+/// The first cutscene of the manager's list that `matches`; NULL: none, or the list cannot be read.
+fn find_where(manager: Address, matches: impl Fn(Address) -> bool) -> Address {
     let Some(sentinel) = manager.offset(cutscene_manager::CUTSCENES).read::<Address>() else {
         return Address::NULL;
     };
@@ -39,13 +67,7 @@ pub fn find_listed(manager: Address, wanted: Address, id: i32) -> Address {
         let Some(at) = node.offset(std_list::proposed::NODE_VALUE).read::<Address>() else {
             return Address::NULL;
         };
-        if !at.is_null()
-            && (if wanted.is_null() {
-                at.offset(cutscene::ID).read::<i32>() == Some(id)
-            } else {
-                at == wanted
-            })
-        {
+        if !at.is_null() && matches(at) {
             return at;
         }
         let Some(next) = node.read::<Address>() else {

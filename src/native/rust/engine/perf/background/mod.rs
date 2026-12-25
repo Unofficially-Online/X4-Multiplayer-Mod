@@ -6,6 +6,7 @@
 mod boundary;
 pub(crate) mod parked_picture;
 mod pool;
+pub(crate) mod sound_entry;
 mod stats;
 mod tests;
 pub(crate) mod window;
@@ -95,6 +96,11 @@ impl Batch {
         self.jobs.iter().flatten().any(|job| job.items != 0)
     }
 
+    /// Total disjoint chunks across all kinds in this batch (caps how many pool workers need waking).
+    fn total_chunks(self) -> usize {
+        self.jobs.iter().flatten().map(|job| job.chunks()).sum()
+    }
+
     /// Check every result before the first live write. Never apply just the kinds that finished early.
     fn complete(&self, tick: u64, costs: &[pool::Cost; KINDS]) -> bool {
         tick == self.tick
@@ -170,9 +176,9 @@ pub(crate) fn requested() -> bool {
     selected()
 }
 
-/// Parse `X4MP_BACKGROUND`: `'1'` enables the stage; unset or `'0'` disables it; invalid text fails closed.
+/// Parse `X4MP_BACKGROUND`: unset or `'1'` enables the stage on experimental; `'0'` disables it; invalid text fails closed.
 pub(super) fn parse_selected(len: u32, first: u8) -> bool {
-    matches!((len, first), (1, b'1'))
+    matches!((len, first), (0, _) | (1, b'1'))
 }
 
 /// OFF by default on stable (opt-in via `X4MP_BACKGROUND=1`; enabled by default on experimental builds).
@@ -343,7 +349,11 @@ pub(crate) fn release(parked_us: u64) {
 
 /// At WaitAndSwapBuffers. A completion signal affects parking only, never the publication order.
 pub(crate) fn finish() {
-    if !ARMED.load(Ordering::Acquire) || !gate::on_frame_thread() {
+    if !gate::on_frame_thread() {
+        return;
+    }
+    crate::perf::step_breakdown::end_move();
+    if !ARMED.load(Ordering::Acquire) {
         return;
     }
     let Some(pending) = PENDING.get() else { return };
@@ -382,10 +392,10 @@ pub(crate) fn restore() -> bool {
 mod switch_tests {
     use super::*;
 
-    /// `X4MP_BACKGROUND` defaults OFF on stable, enables cleanly on `'1'`, and fails closed on garbage.
+    /// `X4MP_BACKGROUND` defaults ON (`true`) on experimental, `'0'` disables, `'1'` enables, and garbage fails closed.
     #[test]
     fn background_switch_defaults_off_and_one_enables() {
-        assert!(!parse_selected(0, 0));
+        assert!(parse_selected(0, 0));
         assert!(parse_selected(1, b'1'));
         assert!(!parse_selected(1, b'0'));
         assert!(!parse_selected(1, b'2'));

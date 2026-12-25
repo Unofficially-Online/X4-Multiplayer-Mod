@@ -2,6 +2,7 @@
 use x4::{Ordering, Row};
 
 use super::c_api;
+use super::own_tell;
 use super::state::STATE;
 use super::types::RULE_NAMES;
 
@@ -50,6 +51,17 @@ pub fn status(row: &mut Row) {
     row.append_text(" cause=").append_int(STATE.cause.get().value());
     row.append_text(":0x").append_hex(STATE.cause_mask.get());
     row.append_text("@").append_u64(STATE.cause_tick.get());
+    if own_tell::is_loading() {
+        let own = &STATE.own;
+        row.append_text(" own=").append_int(own.reason.get());
+        row.append_text(" asks=").append_u64(own.asks.get());
+        row.append_text(" told=").append_u64(own.told.get());
+        row.append_text(" stale=").append_u64(own.stale.get());
+        row.append_text(" kept=").append_u64(own.kept.get());
+        row.append_text(" ended=").append_u64(own.ended.get());
+        row.append_text(" book=0x").append_hex(STATE.book.get());
+        row.append_text(" votes=").append_u64(own.votes.get());
+    }
     row.append_text(" restored=").append_int(STATE.restored.get());
     row.append_text(" why=").append_ctext(STATE.why.get());
     row.append_text(" failures=").append_i64(STATE.failures.load(Ordering::SeqCst));

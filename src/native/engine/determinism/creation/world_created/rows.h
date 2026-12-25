@@ -47,6 +47,13 @@ static int created_status(char *out, size_t capacity) {
     status_u64(&row, "load_foreign", created_load_foreign);
     status_u64(&row, "load_assigned", created_load_assigned);
     status_int(&row, "load_skipped", created_load_skipped);
+    status_u64(&row, "load_unkeyed", created_load_unkeyed);
+    char by[96] = "-";
+    for (unsigned i = 0, at = 0; i < 4u && created_load_unkeyed_by[i][1]; i++) {
+        at += (unsigned)snprintf(by + at, sizeof(by) - at, "%s%x:%u", i ? "," : "",
+                                 created_load_unkeyed_by[i][0], created_load_unkeyed_by[i][1]);
+    }
+    status_text(&row, "load_unkeyed_by", by);
     return status_end(&row);
 }
 /* One row per call; the probe walks absolute indices until nil. */

@@ -216,7 +216,13 @@ right.
   (no company field: the launcher's default, shared; no relations field: friendly). Direct connections (18 Dec): a
   dropdown Direct connections between players: on / off (default off, netkit.P2P_DEFAULT; `p2p=` only when the choice
   differs from it): on puts native_gate_p2p=true in the session recipe's settings, so every joiner's overlay has it
-  and the relay (the host's own, or a master that reads it) names the peers; a pair whose routers refuse stays via host. A game mod's own start (`host_starts`
+  and the relay (the host's own, or a master that reads it) names the peers; a pair whose routers refuse stays via host. Dynamic Sector Loading (24 Dec): a
+  dropdown On / Off with one line below it, for the games made or continued here (`LOADING|0/1`, state `loading` =
+  `{on, fixed}`; loadingchoice.py). The launcher keeps it for this install (player.json) and gives it to every player of
+  the game as the host's X4MP_SPLIT_ATTENTION (hostswitches.py: On is 2, Off is 0; off unless the host turns it on); refused while a game is
+  made or played, so a Resync goes on with what its game began with. An X4MP_SPLIT_ATTENTION set on the host's PC wins:
+  the row then says so and is inactive. `loadingchoice.DEFAULT` is what a host who never touched it gets. No game yet
+  through this row. A game mod's own start (`host_starts`
   row with `galaxy = true`, docs/MODS.md) adds the Other players row (the starts without `galaxy`) and `|others=<start>`
   to HOST, and a Player k row per slot 2..players (`|slots=<k>:<start|host>,...` for the rows not left as the others). The mods: a row per mod On (`host_mods`), then Add a mod ... (the full list, Find a mod on Enter, Done); each
   change sends `MOD|<folder>|on|off`.

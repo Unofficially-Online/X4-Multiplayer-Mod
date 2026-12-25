@@ -67,3 +67,32 @@ Later the same day, a drop's harvest (haves_answer.rs): a player whose link to t
 links lived could have had ticks run on its direct copies past the relay's drop tick, and the permits then stopped the
 session (114). Now the relay first asks the others for the copies of that player they hold (NGP2PHAVE / NGP2PHAD; the
 gate answers from its run ring and its copies ring), forwards their union as its own and drops the player past it.
+
+## 2026-12-24: a permit in parts
+With 4 and more players a permit passes the 1,472 bytes one packet holds, and a path that drops fragments loses it every
+time. A smaller input budget for each slot was tried first and given up: it cured the stall, but hit claims that wait
+longer than 8 steps are thrown away, so ships took less damage, the same on every PC and seen by no check. Now the relay
+cuts a permit above 1,200 bytes and the client joins it (parts_join.rs; adapt_parts_receive in the C twin).
+Wire: docs/LOCKSTEP-NSLOT-WIRE.txt A PERMIT IN PARTS; relay part permit_parts in tools/dev/native_gate_adaptive.py.
+
+## 2026-12-24: one lost permit ended a healthy game
+Three player games of 0.28.18.1 stopped with 102 (source_window), both PCs in sync: the relay's packet with one permit
+was lost, all later ones came. A client on forwarded copies sent a report again only when it had to wait, so it first
+ran the whole window on, then a few ticks more on permits that came while it waited, and so past its 33 reports; the
+permit that came again named a report the ring no longer held. In a model of the rings a single loss at 150 ms stopped
+70 of 189 games, and in others the client never asked again and stood still until stop 7. Now a tick waits when running
+it would overwrite the report that brings F+1 (adapt_in_ring), and that one report goes out again as soon as a later
+tick's permit shows the loss (adapt_ask_lost), so at 150 ms nobody waits for it. A waiting client asks from that report
+on, however far back it is. The relay is unchanged. Status: lost=<reports asked again while running>/<waits for the ring>.
+
+## 2026-12-24: a lost report of a quiet tick stood the game still
+A fault of the cure above, found by its test before any release had it: the waiting client asked from the report that
+brings F+1 on. When the delay goes down, the quiet ticks lie right before that report. They free no permit, so nothing
+told that one of their reports was lost, and the client did not send it again; the relay takes no later report without
+it, so all players stood still until the relay dropped the silent one. The rule before the cure had asked from further
+back. Now the oldest report still needed is the first of the quiet ticks before it (adapt_oldest_needed). A second hole
+of the same kind was found by reading: when F+1 has not run, the newest two entries do not say how far back its report
+lies, because a third is announced while steps of the first delay still wait; there it is F - kmax again. The test
+plays an outage of one datagram to 25 seconds in either direction, over every change of the delay, with a clean return
+or one more permit lost behind it. What ended the player's game was that last one: an outage alone makes the client
+wait and ask, only a loss behind it, while it runs on copies again, went unseen for 33 steps.

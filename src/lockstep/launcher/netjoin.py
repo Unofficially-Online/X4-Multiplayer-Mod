@@ -20,7 +20,8 @@ from pathlib import Path
 import shutil
 
 from . import game as x4game   # "game" is the joined game in this module
-from . import customstarts, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan, netplay, netprep, perflog, resyncline, session
+from . import (customstarts, hostswitches, loadingchoice, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan,
+               netplay, netprep, perflog, resyncline, session)
 
 ANSWER_WAIT_S = 10            # the host's lobby answers a hello within this
 ONE_ADDRESS_TIMEOUT_S = 8     # a typed address or an invite code may be across the internet or a VPN
@@ -33,6 +34,7 @@ HOST_OPEN_WAIT_S = 300
 NAME_NOT_FOUND = ('No PC of that name answers on this network. To join or rejoin a game, copy the join code from the '
                   'host\'s page (the host presses Copy), then press Join.')
 HOST_OPEN_EVERY_S = 5
+GONE_ASKS = 12                # a game that ended under a joiner after a resync: whether its code leads to another one, asked so often
 CHECK_IN_WAIT_S = 60          # direct mode: the host's lobby takes the check-in; asked again for this long
 # A join right after the host registered its game comes before its uploads: the master names the game but not yet all of
 # its session files. The join waits for them, asking every UPLOAD_EVERY_S (a join and a leave at the master each time),
@@ -46,6 +48,13 @@ UPLOAD_EVERY_S = 5
 # RESYNC_FAST_S of each wait, then at the slower pace above.
 RESYNC_EVERY_S = 1
 RESYNC_FAST_S = 180
+# At the master each of these asks is a join, and one address has 30 at once and 30 a minute (master/limits.py), shared by
+# every player behind it: every second was refused after about a minute, and the refusal ended the join, so X4 closed and
+# started again behind a Resync whose upload took longer (24 Dec). Two players behind one address that ask every second
+# for JOIN_FAST_S and every JOIN_EVERY_S after it stay inside the limit however long the upload takes. More of them are
+# refused now and then; that is no end of the join either (JoinJob.asks_again).
+JOIN_FAST_S = 15
+JOIN_EVERY_S = 4
 LOOP_S = 0.2
 # A new player of a continued game given a returning player's place (a master before the add-player rule): it leaves that
 # place at once and asks again every PLACE_EVERY_S, at most PLACE_WAIT_S, until a new player's place is free (the returning
@@ -206,6 +215,8 @@ class JoinJob(netplay.Job):
 
     def run(self):
         netprep.stop(self.config.kit, 'a game is joined', log=self.flow.log, check=self.check)   # no capture beside a game
+        hostswitches.release()   # a game joined before had its host's
+        loadingchoice.take_out()   # a game hosted before had the page's; this one gets its host's
         if callable(getattr(self.flow, 'log_identity', None)):
             self.flow.log_identity(role='join')
         kind, value, entry = self.flow.join_plan(self.request)
@@ -220,6 +231,46 @@ class JoinJob(netplay.Job):
 
     # ---- a game of the master server ----
     def join_master(self, code=None, game_id=None, listed=None, hint=()):
+        """The game of a code or of the list, from the lookup to the end of its session. After a resync its host may make the
+        continued game twice (nethost.PreUpload: made ahead, not the one to host after all): the code then leads to the
+        second one, and this player goes there instead of being told that the game is gone (24 Dec)."""
+        while True:
+            self.joining = None
+            try:
+                return self.join_master_game(code, game_id, listed, hint)
+            except netplay.JobFailed as failure:
+                if not self.game_replaced(code):
+                    raise
+                self.flow.log(f'netplay: the host made the continued game again ({" ".join(failure.lines)[:160]}): '
+                              'its code is looked up again')
+                self.let_go()
+
+    def game_replaced(self, code):
+        """In the round after a resync, before its start: True when the master no longer holds the game this PC was joining.
+        A join resync's kept game runs on, so it is never another one."""
+        joining = getattr(self, 'joining', None)
+        if not joining or not code or self.rejoining() is None or self.kept_slot():
+            return False
+        for _ in range(GONE_ASKS):
+            try:
+                info = joining['master'].code(code)
+                return isinstance(info, dict) and str(info.get('game_id') or '') != str(joining['game_id'])
+            except netplay.master_error_types(self.net) as error:
+                if getattr(error, 'status', 0) == 404:
+                    return True
+            self.sleep(HOST_OPEN_EVERY_S)   # too many lookups in the last minute, or no answer: that says nothing
+        return False
+
+    def let_go(self):
+        """The game that is gone: nothing of this PC speaks to it any more."""
+        game, self.joining = self.joining, None
+        game['left'] = True   # there is nothing to leave (leave, at the job's end)
+        self.ready_sent = False
+        for what in (game.get('heartbeat'), game.get('watch'), game.get('reacher'), getattr(self, 'step_sender', None)):
+            if what is not None:
+                what.stop()
+
+    def join_master_game(self, code, game_id, listed, hint):
         began = time.monotonic()
         while True:
             try:
@@ -240,6 +291,7 @@ class JoinJob(netplay.Job):
             self.install(files)   # a drop-in joiner's X4 is started by the hot join, with the join save
         self.ready(game)
         start = self.wait_for_master_start(game, files, hint)
+        self.joining = None   # it starts: from here on it is this game or none
         files = game.get('files') or files   # the host made the session on Start / remade it (session_remade)
         if files is not None and isinstance(getattr(files, 'recipe', None), dict):
             recipe_open = tuple(sorted(int(k) for k in (files.recipe.get('open') or ())))
@@ -278,11 +330,13 @@ class JoinJob(netplay.Job):
                                     note or 'This kit names no master server: join with an invite code or an address.')
         info = self.look_up(master, code, game_id, listed)
         self.check_release(info)
+        self.joining = {'master': master, 'game_id': info['game_id']}
         joined = self.master_join(master, info['game_id'], code)
         game = {'master': master, 'game_id': info['game_id'], 'ticket': joined['ticket'], 'slot': joined['slot'],
                 'name': netplay.clean_name(info.get('name') or 'the game'), 'code': code or '', 'info': info,
                 'players_max': int(info.get('players_max') or 0), 'beat': 'lobby',
                 'network': {'mode': str(info.get('mode') or '') or None}}
+        self.joining = game
         self.on_end(lambda: self.leave(game))
         self.on_stall(lambda: self.leave(game))   # a job let go by the stall limit gives its slot up at once
         self.step_sender = netplay.StepSender(lambda step: master.step(game['game_id'], game['ticket'], step),
@@ -349,6 +403,35 @@ class JoinJob(netplay.Job):
             return RESYNC_EVERY_S
         return slow
 
+    def join_every(self, began):
+        """The wait between two joins at the master while the host uploads: poll_every, but no faster than JOIN_EVERY_S
+        once JOIN_FAST_S are over."""
+        every = self.poll_every(began, UPLOAD_EVERY_S)
+        return every if time.monotonic() - began < JOIN_FAST_S else max(every, JOIN_EVERY_S)
+
+    def asks_again(self, error):
+        """In the round after a resync: whether a join the master did not take is asked again, inside UPLOAD_WAIT_S. True
+        when it says nothing about the game: too many requests from this address (429), trouble of the server or of a
+        proxy before it (5xx), no answer at all. Any other refusal stands: every place taken, started without this
+        player, another release, a start the game does not offer, a wrong code; and a game that is gone (404), whose code
+        join_master looks up again. An ordinary join ends at the first refusal, as before: its player is at the page."""
+        if not resyncline.round_after(self.config):
+            return False
+        status = int(getattr(error, 'status', 0) or 0)
+        return (status == 429 or status >= 500 or isinstance(error, OSError)
+                or not status and getattr(error, 'code', '') == 'unreachable')
+
+    def wait_for_upload(self, began, there, every):
+        """The page's words while the host uploads (there: the session files the master has, None: not known), and the
+        wait before the next ask."""
+        left = max(1, int((UPLOAD_WAIT_S - (time.monotonic() - began)) // 60) + 1)
+        self.show('joining', *resyncline.with_line(
+            resyncline.sending(files=there, of=None if there is None else len(netkit.SESSION_FILES)),
+            'Waiting for the host\'s save: the host is still uploading the game...',
+            f'Asking again every {every} s, for at most {left} more minute{"s" if left != 1 else ""}. '
+            'Cancel stops waiting.', on=self.rejoining() is not None))
+        self.sleep(every)
+
     def look_up(self, master, code, game_id, listed):
         errors = netplay.master_error_types(self.net)
         self.show('joining', f'Looking up {code}...' if code else 'Looking up the game...')
@@ -409,11 +492,13 @@ class JoinJob(netplay.Job):
     def master_join(self, master, game_id, code):
         """The master's join (a ticket, a slot, the session files); again while the host has not uploaded them all (its
         game is registered before its uploads; after a Resync the host saves, prepares and uploads the continued game),
-        every UPLOAD_EVERY_S for at most UPLOAD_WAIT_S. A round after a restart never takes the session of the round
-        before (old_session: the same session save): that is waited past as a session not uploaded yet."""
+        every UPLOAD_EVERY_S (after a resync: join_every) for at most UPLOAD_WAIT_S. A round after a restart never takes the
+        session of the round before (old_session: the same session save): that is waited past as a session not uploaded
+        yet. In such a round a refusal that says nothing about the game is waited past too (asks_again)."""
         errors = netplay.master_error_types(self.net)
         self.show('joining', 'Joining the game...')
         began, attempt, old = time.monotonic(), 0, self.old_session()
+        there, refused = None, ''   # the session files the master had at its last answer; its last refusal, logged once
         while True:
             self.check()
             attempt += 1
@@ -436,6 +521,14 @@ class JoinJob(netplay.Job):
                     extra['fresh'] = True
                 joined = master.join(game_id, self.config.release, code=code, **extra)
             except errors as error:
+                if self.asks_again(error) and time.monotonic() - began < UPLOAD_WAIT_S:
+                    why = netplay.error_why(error)
+                    if why != refused:
+                        self.flow.log(f'netplay: the join was not taken after {int(time.monotonic() - began)} s ({why}): '
+                                      f'asked again every {UPLOAD_EVERY_S} s')
+                    refused = why
+                    self.wait_for_upload(began, there, UPLOAD_EVERY_S)
+                    continue
                 full = joined_full_line(error)
                 if full:
                     raise netplay.JobFailed(*full) from None
@@ -472,7 +565,7 @@ class JoinJob(netplay.Job):
                         'vlan': vlan_of(joined)}
             self.leave({'master': master, 'game_id': game_id, 'ticket': ticket})
             waited = time.monotonic() - began
-            every = self.poll_every(began, UPLOAD_EVERY_S)
+            every = self.join_every(began)
             if attempt == 1 or int(waited) % 30 < every:
                 self.flow.log(f'netplay: the host\'s session is not uploaded yet ({int(waited)} s'
                               + (', the game names the session of the round before' if stale else
@@ -482,14 +575,8 @@ class JoinJob(netplay.Job):
                 raise netplay.JobFailed(f'The host\'s game is open, but its save did not arrive within {UPLOAD_WAIT_S // 60} '
                                         'minutes.', 'Press Try again once the host says its game is ready, or ask the host '
                                         'whether its upload failed.')
-            left = max(1, int((UPLOAD_WAIT_S - waited) // 60) + 1)
             there = 0 if stale else sum(isinstance(files.get(name), dict) for name in netkit.SESSION_FILES)
-            self.show('joining', *resyncline.with_line(
-                resyncline.sending(files=there, of=len(netkit.SESSION_FILES)),
-                'Waiting for the host\'s save: the host is still uploading the game...',
-                f'Asking again every {every} s, for at most {left} more minute{"s" if left != 1 else ""}. '
-                'Cancel stops waiting.', on=self.rejoining() is not None))
-            self.sleep(every)
+            self.wait_for_upload(began, there, every)
 
     def kept_slot(self):
         """The round after a join resync (rejoin.next_info): the slot this player played in the host's kept game, else 0."""
@@ -584,7 +671,7 @@ class JoinJob(netplay.Job):
         """One session file's download (fetch()), started again once from the start when it fails (lobbyfix-3, 12 Dec: a
         file in use on this PC, WinError 32, failed a first join and its partial files stayed): the file and its partial
         copy deleted first. Still failing: the page says plainly which file failed and why. A refusal of the server (a
-        4xx: not this player's game any more) is not tried again."""
+        4xx: not this player's game any more) is not tried again; its 'slow down' is no refusal."""
         dest = Path(dest)
         for attempt in range(1, DOWNLOAD_TRIES + 1):
             self.check()
@@ -593,7 +680,8 @@ class JoinJob(netplay.Job):
             except (*tuple(errors), OSError) as error:
                 why = (netplay.error_why(error) if not isinstance(error, OSError) or hasattr(error, 'code')
                        else (error.strerror or str(error)))[:netplay.LINE_MAX_CHARS]
-                refused = 400 <= int(getattr(error, 'status', 0) or 0) < 500
+                refused = (400 <= int(getattr(error, 'status', 0) or 0) < 500
+                           and not getattr(error, 'slow_down', False))
                 for left in (dest, dest.with_name(dest.name + '.part')):
                     try:
                         left.unlink(missing_ok=True)
@@ -630,6 +718,8 @@ class JoinJob(netplay.Job):
                                equal=(why is None), enforce=False)
                 if why == 'mods':
                     self._refuse_prepared_mods(mine, game.get('prepared'))
+                if why == 'dlcs':
+                    self._refuse_prepared_dlcs(mine, game.get('prepared'))
                 if why is not None:
                     self.flow.log(f'netplay: the prepared-game check only logs: loaded all the same '
                                   f'({prepfinger.SWITCH_ENV}={prepfinger.ENFORCE} would fetch again and refuse)')
@@ -682,6 +772,20 @@ class JoinJob(netplay.Job):
             recipe = json.loads(recipe_file.read_text(encoding='utf-8')) if recipe_file.is_file() else files.recipe
             why = prepfinger.self_check(files, recipe)
             mine = prepfinger.of_session(files, self.config.release)
+            own_dlcs = None
+            active_fn = getattr(self.flow.backend, 'active_dlcs', None)
+            if callable(active_fn):
+                try:
+                    own_dlcs = active_fn(files)
+                except TypeError:
+                    own_dlcs = active_fn()
+                except Exception:   # noqa: BLE001
+                    own_dlcs = None
+            if not isinstance(own_dlcs, dict):
+                inst_fn = getattr(self.flow.backend, 'installed_dlcs', None)
+                own_dlcs = inst_fn() if callable(inst_fn) else None
+            if isinstance(own_dlcs, dict):
+                mine = prepfinger.with_dlcs(mine, own_dlcs)
         except (OSError, ValueError) as error:
             return f'the prepared files could not be read ({type(error).__name__})', None
         if why is None and game.get('prepared'):
@@ -715,6 +819,8 @@ class JoinJob(netplay.Job):
                       f'{theirs.get("digest")}, this PC {mine.get("digest")})')
         if why == 'mods':
             self._refuse_prepared_mods(mine, theirs)
+        if why == 'dlcs':
+            self._refuse_prepared_dlcs(mine, theirs)
         if not prepfinger.check_on():
             self.flow.log('netplay: the prepared-game check only logs: loaded all the same')
         else:
@@ -731,14 +837,27 @@ class JoinJob(netplay.Job):
                      'Match the host\'s exact Workshop/mod list, then join again.']
         raise netplay.JobFailed(*lines)
 
+    def _refuse_prepared_dlcs(self, mine, theirs):
+        """DLC mismatches NEVER fall through in log-only mode: refuse before X4 loads with exact DLC names."""
+        theirs_dlcs = (theirs or {}).get('dlcs')
+        mine_dlcs = (mine or {}).get('dlcs')
+        if isinstance(theirs_dlcs, dict) and isinstance(mine_dlcs, dict):
+            self._compare_dlcs(theirs_dlcs, mine_dlcs)
+        raise netplay.JobFailed(
+            'DLC mismatch: this PC\'s active DLCs do not match the host\'s game.',
+            'Every player needs the same DLCs: match the host\'s DLCs in Steam, then join again.',
+        )
+
     def _check_recipe_mods_early(self, recipe_path):
-        """Check play-recipe.json's mod list as soon as it is downloaded, BEFORE fetching the large session save."""
+        """Check play-recipe.json's DLC and mod lists as soon as it is downloaded, BEFORE fetching the large save."""
         try:
             recipe = json.loads(Path(recipe_path).read_text(encoding='utf-8'))
         except (OSError, ValueError):
             return
         if not isinstance(recipe, dict):
             return
+        if isinstance(recipe.get('dlcs'), dict):
+            self.check_dlcs_manifest(recipe['dlcs'])
         wanted = recipe.get('mods') or []
         if wanted and not netkit.valid_mods(wanted):
             return   # checked_session's validate_recipe reports malformed recipes in full
@@ -952,23 +1071,33 @@ class JoinJob(netplay.Job):
         with perflog.span('join', 'overlay_prepare'):
             recipe = netkit.check_session_files(folder, netkit.sha256_file(self.config.kit.gate_dll), expected,
                                                 kit=self.config.kit)
-            self.check_dlcs(Path(folder) / netkit.SESSION_SAVE)
+            hostswitches.take(recipe.get('switches'), self.flow.log)   # before this PC's X4 starts or loads
+            self.check_dlcs(Path(folder) / netkit.SESSION_SAVE, recipe=recipe)
             self.check_mods(recipe, Path(folder) / netkit.SESSION_SAVE)
             self.show('preparing', 'Building the overlay for this game, here, with this PC\'s own release...',
                       progress={'what': 'overlay', 'done': 0.0})
             return netkit.joined_session(self.config.kit, folder, recipe, progress=lambda done: self.progress('overlay', done),
                                          log=self.flow.log)
 
-    def check_dlcs(self, save):
+    def check_dlcs(self, save, recipe=None):
         """The host's world and this PC's X4 run the same official DLCs (docs/NETPLAY.md "Same DLCs"), else the join stops
-        here, before X4 starts: a world loaded with a DLC more or less is another world from its first tick. The save's
-        own <patches> header names the host's set; nothing is checked when either side is unknown."""
+        here, before X4 starts: a world loaded with a DLC more or less is another world from its first tick. Enforces
+        the union of the save's <patches> header and play-recipe.json's live 'dlcs' set so extra DLCs loaded on the host
+        during CONTINUE are never missed; nothing is checked when either side is unknown."""
         installed = self.flow.backend.installed_dlcs()
-        used = x4game.save_dlcs(save) if installed is not None else None
-        if used is None:
-            self.flow.log('netplay: DLC check skipped: %s' % ('this PC\'s X4 installation not found' if installed is None
-                                                              else 'the session save names no DLCs'))
+        if installed is None:
+            self.flow.log('netplay: DLC check skipped: this PC\'s X4 installation not found')
             return
+        save_used = x4game.save_dlcs(save)
+        recipe_used = recipe.get('dlcs') if isinstance(recipe, dict) and isinstance(recipe.get('dlcs'), dict) else None
+        if save_used is None and recipe_used is None:
+            self.flow.log('netplay: DLC check skipped: the session save names no DLCs')
+            return
+        used = {}
+        if save_used is not None:
+            used.update(save_used)
+        if recipe_used is not None:
+            used.update(recipe_used)
         self._compare_dlcs(used, installed)
 
     def check_dlcs_manifest(self, used):
@@ -994,7 +1123,7 @@ class JoinJob(netplay.Job):
         if extra:
             raise netplay.JobFailed(f'This PC has DLC the host\'s game does not use: {x4game.dlc_names(extra)}.',
                                     'Every player needs the same DLCs: turn them off for X4 in Steam (Properties, DLC), '
-                                    'or the host installs them and hosts a new game.')
+                                    'or the host starts a new game with them.')
         if other:
             raise netplay.JobFailed(f'Another version of {x4game.dlc_names(other)} than the host\'s.',
                                     'Every player needs the same DLC versions: let Steam update X4, then join again.')
@@ -1189,6 +1318,8 @@ class JoinJob(netplay.Job):
                 raise netplay.JobFailed('The host removed you from this game.')
             answer = watch.latest()
             start = (answer or {}).get('start')
+            if not start and (answer or {}).get('state') == 'ended' and self.rejoining() is not None:
+                raise netplay.JobFailed('The game is gone: the host left or cancelled it.')   # not a minute later: join_master
             if answer:
                 note = self.lobby_cards_notice(answer)
                 if note:
@@ -1382,6 +1513,9 @@ class JoinJob(netplay.Job):
         while not self.flow.session_over.is_set():
             if self.cancelled.is_set():
                 return
+            if not self.flow.session_started.is_set():   # X4 starts again for this round (netlobby.start_over)
+                self.wait_until_running(start, code=game.get('code') or None, host=False, network=game.get('network'))
+                continue
             command = self.command()
             if command is not None and command.kind == 'LEAVE' and game.get('master') is not None:
                 self.leave(game)
@@ -1636,6 +1770,7 @@ class JoinJob(netplay.Job):
         if own is not None and answer.get('kit') and answer.get('kit') == self.config.kit.kit_id and self.hosts_own(own, answer):
             self.check_dlcs(own.snapshot)
             self.check_mods(own.recipe, own.snapshot)
+            hostswitches.take(answer.get('switches'), self.flow.log)   # no recipe comes: the lobby's answer has the list
             return own
         files = answer.get('files')
         port = answer.get('file_port')
@@ -1685,7 +1820,7 @@ class JoinJob(netplay.Job):
                     self.show('preparing', 'The host started the game: fetching the session...',
                               progress={'what': 'download', 'done': 0.0})
                     file_answer = {'files': message['files_ready'], 'file_port': message.get('file_port'),
-                                   'kit': message.get('kit')}
+                                   'kit': message.get('kit'), 'switches': message.get('switches')}
                     if isinstance(message.get('prepared'), dict):
                         game['prepared'] = message['prepared']
                     files = self.lan_session(file_answer, game, game['address'])

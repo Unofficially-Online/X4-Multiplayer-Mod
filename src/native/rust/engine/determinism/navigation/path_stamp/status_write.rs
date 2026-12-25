@@ -55,4 +55,7 @@ pub fn status(row: &mut Row<'_>) {
         row.u64("stamp_mismatch", STATE.mismatches.get());
         row.keep_whole_or_clear(mark, 0);
     }
+    crate::perf::pipe_path::inputs_probe::status(row);
+    crate::perf::v3_scripts::compared(row);
+    crate::determinism::scripts::ai_timers::fields(row);
 }

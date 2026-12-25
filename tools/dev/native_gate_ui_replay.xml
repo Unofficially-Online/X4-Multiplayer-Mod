@@ -1136,6 +1136,42 @@
     </do_else>
    </actions>
   </cue>
+  <!-- The wing keys (core S.wing_key; native half ui_compslot/c_kept_wing.h): the ships that follow a player's own attack the
+       target it had when it pressed the key (event.param2), or drop their orders and follow again. As AiDock, this
+       instance is the presser's (core K.SLOT_SIGNALS), so `player` is its player on every client and the answer is
+       spoken to that player. X4's own cue for the keys hears slot 1's player only. -->
+  <cue name="WingKey" instantiate="true">
+   <conditions>
+    <check_any>
+     <event_object_signalled object="player.galaxy" param="'x4lan_wing_attack'"/>
+     <event_object_signalled object="player.galaxy" param="'x4lan_wing_resume'"/>
+    </check_any>
+   </conditions>
+   <actions>
+    <set_value name="$attack" exact="event.param == 'x4lan_wing_attack'"/>
+    <set_value name="$target" exact="@event.param2"/>
+    <set_value name="$leader" exact="player.occupiedship"/>
+    <set_value name="$ordered" exact="0"/>
+    <do_if value="@$leader.isoperational and (not $attack or @$target.isoperational)">
+     <do_for_each name="$wingman" in="$leader.subordinates">
+      <cancel_all_orders object="$wingman"/>
+      <do_if value="$attack">
+       <create_order object="$wingman" id="'Attack'">
+        <param name="primarytarget" value="$target"/>
+       </create_order>
+      </do_if>
+      <do_if value="not @$voice">
+       <set_value name="$voice" exact="@$wingman.aipilot"/>
+      </do_if>
+      <set_value name="$ordered" operation="add"/>
+     </do_for_each>
+    </do_if>
+    <do_if value="@$voice">
+     <speak actor="$voice" line="[2103, 2104, 2105, 2106, 2107, 2108].random"/>
+    </do_if>
+    <debug_text text="'[X4LAN] UI_REPLAY_WING_KEY attack=%s ships=%s leader=%s target=%s player=%s time=%s'.[$attack, $ordered, @$leader.idcode, @$target.idcode, player.entity, player.age]"/>
+   </actions>
+  </cue>
   <!-- Test only, read only (script op dock_approach, in every client's plan at the same tick): where X4 wants a slot's
        ship before it lands on the dock it was assigned, the pose X4's own landing check measures the ship against
        (get_docking_approach_pos, the same pose U::Player's update compares with the docking computer's limits), and
@@ -2017,6 +2053,15 @@
        <conditions><check_value value="true"/></conditions>
        <actions>
         <debug_text text="'[X4LAN] UI_MISSIONS_MD_TRACK player=%s ship=%s sector=%s time=%s pilot=%s ispilot=%s computer=%s'.[player.entity, player.occupiedship, player.sector, player.age, @player.occupiedship.pilot, @player.occupiedship.pilot == player.entity, player.computer]"/>
+       </actions>
+      </cue>
+      <!-- Wares handed over at the fixture's ship (script op mis_deliver), as rml_deliver_wares_to_player_object hears it. -->
+      <cue name="FixtureDelivery" instantiate="true">
+       <conditions><event_object_signalled object="$Location" param="'ware_mission_delivery'" param2="$Mission"/></conditions>
+       <actions>
+        <set_value name="$Had" exact="$Location.cargo.{ware.energycells}.count"/>
+        <remove_cargo object="$Location" ware="ware.energycells" exact="[10, $Had].min"/>
+        <debug_text text="'[X4LAN] UI_MISSIONS_MD_DELIVERED object=%s had=%s left=%s player=%s time=%s'.[$Location, $Had, $Location.cargo.{ware.energycells}.count, player.entity, player.age]"/>
        </actions>
       </cue>
       <!-- The mission's listeners on its player's place: the owner's own moves (slots 2..N: lockstep_slot_place_events.h). -->

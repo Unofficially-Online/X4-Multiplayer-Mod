@@ -150,9 +150,9 @@ def lobby_config(files, show=False, server=False, netplay=False, single=False, p
 
 
 def test_page_picks(environ=None):
-    """['KEY=CHOICE', ..] of X4LS_TEST_PAGE_PICKS (a test only): keys card, rule, budget, relations."""
+    """['KEY=CHOICE', ..] of X4LS_TEST_PAGE_PICKS (a test only): keys card, rule, budget, relations, loading."""
     text = (os.environ if environ is None else environ).get('X4LS_TEST_PAGE_PICKS', '')
-    return [p.strip() for p in text.split(';') if re.fullmatch(r'(card|rule|budget|relations)=[^;|\'\\]{1,64}', p.strip())]
+    return [p.strip() for p in text.split(';') if re.fullmatch(r'(card|rule|budget|relations|loading)=[^;|\'\\]{1,64}', p.strip())]
 
 
 def session_config(overlay, files, slot, port, token, clients, profile_id, arm_at, relay_host, adaptive=None, window=None,
@@ -163,7 +163,7 @@ def session_config(overlay, files, slot, port, token, clients, profile_id, arm_a
     chat_name: this player's name in the chat (x4ls lobby --chat-name; without it the name the profile kept).
     chat_keys: this player's chat key lines (chatkeys.session_lines: its own keys, keys its controls bind swapped).
     timelines: this player's own Timelines progress (timelines.own_line: a player path reads its own profile).
-    hosted_rows: a release's hosted game, with the thinner log (session.log_rows_line).
+    hosted_rows: a release's hosted game, with the thinner log and the PHASES rows (session.log_rows_line, phase_rows_line).
     host_slot: the slot of the PC that hosts, when it is not 1 (a continued game hosted by its player K: the probe's
     host-left watch, the host's desync save and Remove buttons follow it; native_gate_host_slot)."""
     if adaptive is None:
@@ -182,7 +182,7 @@ def session_config(overlay, files, slot, port, token, clients, profile_id, arm_a
                                   config_tail=session.client_tail(arm_at, relay_host=relay_host, adaptive=adaptive,
                                                                   window=window, tick_dynamic=dynamic))
             + f'X4LAN_CONFIG.lobby = {{files = {lua_list(files)}, session = true}}\n' + name + (timelines or '')
-            + (session.log_rows_line(overlay) if hosted_rows else ''))
+            + (session.phase_rows_line(overlay)+session.log_rows_line(overlay) if hosted_rows else ''))
 
 
 def lua_string(text):
@@ -308,6 +308,7 @@ class Request:
     def __init__(self, path, started_after=None):
         self.path, self.offset, self.tail, self.queue = Path(path), 0, b'', []
         self.started_after, self.checked = started_after, started_after is None
+        self.ids_refused = False   # a row of X4 refusing its runtime IDs was read (netlobby.Pump: its page's own LEAVE)
 
     def fresh(self, data):
         """The log's first line names an X4 start no earlier than started_after (a log without that line counts as
@@ -345,6 +346,8 @@ class Request:
         self.offset += len(data)
         *rows, self.tail = (self.tail + data).split(b'\n')   # a row counts once its line is complete
         for row in rows:
+            if b'NATIVE_GATE ERROR' in row and b'runtime ids refused' in row:   # session.IDS_REFUSED
+                self.ids_refused = True
             m = self.ROW.search(row)
             if m:
                 self.queue.append(m.group(1).decode('utf-8', 'replace').strip())
@@ -1100,7 +1103,7 @@ def lobby_run(o: LobbyOptions, log=print):
 
         show('starting', 'Starting...')
         profile.prepare(profile_id, [*game.dlc_ids(view), extension.EXTENSION_ID], o.width, o.height, o.snapshot,
-                        own=own_settings(o), game=view)   # a person's start: their own window, graphics, sound and controls
+                        own=own_settings(o), game=view, disabled=leave)   # a person's start: their own window, graphics, sound and controls
         if profile.last_note:
             log(f'lobby: {profile.last_note}')
         if o.steam_fix:
@@ -1113,7 +1116,7 @@ def lobby_run(o: LobbyOptions, log=print):
         state_file.write_text(json.dumps(record, indent=2) + '\n')
         log(f'lobby: X4 pid {proc.pid}, profile {profile_id}, view {view}; choose Multiplayer in its main menu')
         session.wait_for_log(profile.profile_dir(profile_id) / f'x4ls-c{o.lane}.log', 'Entering startmenu', proc, 240)
-        log(f'lobby: released {instance.release_instance_mutex(proc.pid)} instance mutex handle(s)')
+        log(f'lobby: released {instance.freed(proc.pid)} instance mutex handle(s)')
         idle = (f'{clients} players, {recipe.get("mode", "coop")}{session.length_text(recipe)}',
                 # no address on the page (a video or stream shows it): the kit's server.json has it
                 f'The kit\'s server. Choose Join: the game loads when {clients} players are here.' if server

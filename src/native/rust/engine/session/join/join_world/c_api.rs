@@ -3190,6 +3190,11 @@ pub fn anil_make(unit: Address, cls: u32, target: Address, flag: u8) -> bool {
     is(selected(&attach_listener)(unit, cls, target, c_uint::from(flag)))
 }
 
+/// A shooter that is not in a player's list yet (C's join_noticed_add: X4's own way, or a test's).
+pub fn noticed_add(map: Address, shooter: u64, until: u64) {
+    selected(&put_shooter)(map, shooter, until);
+}
+
 /// `load` run as a load of the admission's (C's join_ids_admit_load set around it): its answer and the runtime
 /// IDs it took from the join's list (C's RID_JOIN_ALLOCS before and after).
 pub fn admit_loaded<R>(load: impl FnOnce() -> R) -> (R, u64) {
@@ -4165,7 +4170,19 @@ x4::c_api! {
         join_viewf_hist_n: c_uint = state::JOIN_VIEWF_HIST_N;
         join_viewf_hist_other: u64 = state::JOIN_VIEWF_HIST_OTHER;
         join_viewk_want: [usize; 65536] = state::JOIN_VIEWK_WANT;
+        join_noticed_written: u64 = state::JOIN_NOTICED_WRITTEN;
+        join_noticed_missing: u64 = state::JOIN_NOTICED_MISSING;
+        join_noticed_unkeyed: u64 = state::JOIN_NOTICED_UNKEYED;
+        join_gun_target: u64 = state::JOIN_GUN_TARGET;
+        join_gun_target_missing: u64 = state::JOIN_GUN_TARGET_MISSING;
+        join_gun_aim: u64 = state::JOIN_GUN_AIM;
+        join_gun_aim_missing: u64 = state::JOIN_GUN_AIM_MISSING;
+        join_gun_unkeyed: u64 = state::JOIN_GUN_UNKEYED;
         join_bul_apart: u64 = state::JOIN_BUL_APART;
+        join_bul_clock: u64 = state::JOIN_BUL_CLOCK;
+        join_bul_clock_missing: u64 = state::JOIN_BUL_CLOCK_MISSING;
+        join_bul_flight: u64 = state::JOIN_BUL_FLIGHT;
+        join_bul_flight_missing: u64 = state::JOIN_BUL_FLIGHT_MISSING;
         join_bul_extra: u64 = state::JOIN_BUL_EXTRA;
         join_bul_missing: u64 = state::JOIN_BUL_MISSING;
         join_bul_own: u64 = state::JOIN_BUL_OWN;
@@ -4424,6 +4441,9 @@ x4::c_api! {
         join_viewm_missing: u64 = state::JOIN_VIEWM_MISSING;
         join_rcnt_held_objects: u64 = state::JOIN_RCNT_HELD_OBJECTS;
         join_rcnt_held_refs: u64 = state::JOIN_RCNT_HELD_REFS;
+        join_rcnt_event_objects: u64 = state::JOIN_RCNT_EVENT_OBJECTS;
+        join_rcnt_event_refs: u64 = state::JOIN_RCNT_EVENT_REFS;
+        join_rcnt_event_alone: u64 = state::JOIN_RCNT_EVENT_ALONE;
         join_shoot_far_on: c_int = state::JOIN_SHOOT_FAR_ON;
         join_shoot_far_written: u64 = state::JOIN_SHOOT_FAR_WRITTEN;
         join_shoot_latecap: u32 = state::JOIN_SHOOT_LATECAP;
@@ -4571,6 +4591,8 @@ x4::c_api! {
         join_anis_push: Option<extern "C" fn(Address, usize)> = state::JOIN_ANIS_PUSH;
         #[c_typedef = "join_anil_make_fn"]
         join_anil_make: Option<extern "C" fn(Address, u32, Address, c_uint) -> c_int> = state::JOIN_ANIL_MAKE;
+        #[c_typedef = "join_noticed_add_fn"]
+        join_noticed_add: Option<extern "C" fn(Address, u64, u64)> = state::JOIN_NOTICED_ADD;
         join_acct_known: Option<extern "C" fn(u64) -> c_int> = state::JOIN_ACCT_KNOWN;
         join_door_free: Option<extern "C" fn(*mut void, usize)> = state::JOIN_DOOR_FREE;
         join_dkey_remove: Option<extern "C" fn(*mut u8, u64)> = state::JOIN_DKEY_REMOVE;
@@ -4646,6 +4668,8 @@ x4::c_api! {
         #[hook] fn join_anis_push_native(seq: Address, stage: usize) = native::push_stage(seq, stage);
         #[hook] fn join_anil_make_native(unit: Address, cls: u32, target: Address, flags: c_uint) -> c_int =
             flag(native::attach_listener(unit, cls, target, flags));
+        #[hook] fn join_noticed_add_native(map: Address, shooter: u64, until: u64) =
+            native::noticed_add(map, shooter, until);
         #[hook] fn join_spec_add_native(object: Address, r: *const SpecRecord) = add_specification(object, r);
         #[hook] fn join_event_destroy_native(event: Address) = native::destroy(event, x4::data::event::slot::DELETE);
         #[hook] fn join_attn_flag_native(o: Address, level: u32, need: c_int) -> u8 =
@@ -6661,6 +6685,7 @@ x4::c_api! {
         set_animation: Option<extern "C" fn(Address, Address, Address)> = "join_anis_set";
         push_stage: Option<extern "C" fn(Address, usize)> = "join_anis_push";
         attach_listener: Option<extern "C" fn(Address, u32, Address, c_uint) -> c_int> = "join_anil_make";
+        put_shooter: Option<extern "C" fn(Address, u64, u64)> = "join_noticed_add";
         add_spec: Option<extern "C" fn(Address, *const SpecRecord)> = "join_spec_add";
         attention_flag: Option<extern "C" fn(Address, u32, c_int) -> u8> = "join_attn_flag";
         set_attention: Option<extern "C" fn(Address, u32)> = "join_set_attention";
@@ -6725,6 +6750,18 @@ x4::c_api! {
         bul_missing: u64 = "join_bul_missing";
         bul_extra: u64 = "join_bul_extra";
         bul_apart: u64 = "join_bul_apart";
+        bul_clock: u64 = "join_bul_clock";
+        bul_clock_missing: u64 = "join_bul_clock_missing";
+        bul_flight: u64 = "join_bul_flight";
+        bul_flight_missing: u64 = "join_bul_flight_missing";
+        noticed_written: u64 = "join_noticed_written";
+        noticed_missing: u64 = "join_noticed_missing";
+        noticed_unkeyed: u64 = "join_noticed_unkeyed";
+        gun_target: u64 = "join_gun_target";
+        gun_target_missing: u64 = "join_gun_target_missing";
+        gun_aim: u64 = "join_gun_aim";
+        gun_aim_missing: u64 = "join_gun_aim_missing";
+        gun_unkeyed: u64 = "join_gun_unkeyed";
         attn_set_on: c_int = "join_attn_set_on";
         attn_states_on: c_int = "join_attn_states_on";
         attn_leave_on: c_int = "join_attn_leave_on";
@@ -6921,6 +6958,7 @@ x4::c_api! {
         bclk_on: c_int = "join_bclk_on";
         bclk_written: u64 = "join_bclk_written";
         bclk_own: u64 = "join_bclk_own";
+        bclk_carried_left: c_int = "bclk_carried_left";
         defr_on: c_int = "join_defr_on";
         defr_posted: u64 = "join_defr_posted";
         defr_unmatched: u64 = "join_defr_unmatched";
@@ -7004,6 +7042,9 @@ x4::c_api! {
         rcnt_missing: u64 = "join_rcnt_missing";
         rcnt_held_objects: u64 = "join_rcnt_held_objects";
         rcnt_held_refs: u64 = "join_rcnt_held_refs";
+        rcnt_event_objects: u64 = "join_rcnt_event_objects";
+        rcnt_event_refs: u64 = "join_rcnt_event_refs";
+        rcnt_event_alone: u64 = "join_rcnt_event_alone";
         agcb_nav_on: c_int = "join_agcb_nav_on";
         probe_roles_on: c_int = "join_probe_roles_on";
         ares_on: c_int = "join_ares_on";
@@ -7106,7 +7147,7 @@ x4::c_api! {
         JOIN_ATTN_SETTLED = attention::SETTLED;
         JOIN_ATTN_DUE = attention::DUE;
         // admit/ (cx-join2)
-        #[c_define = "16u"] JOIN_GRAVN_EXTRA_MAX = grav::EXTRA_MAX;
+        #[c_define = "256u"] JOIN_GRAVN_EXTRA_MAX = grav::EXTRA_MAX;
 
         // admit/ (cx-join)
         WORLD_KEY_CREATED = cp::KEY_CREATED;
@@ -7192,7 +7233,7 @@ x4::c_api! {
         #[c_define = "0x2c4e9c8u"] JOIN_STEER_VTABLE = STEER_VTABLE;
         #[c_define = "2u"] JOIN_STEER_LIST = STEER_LIST;
         #[c_define = "14u"] JOIN_STEER_NRANGES = STEER_NRANGES;
-        #[c_define = "13u"] JOIN_STEER_NCLASSES = STEER_NCLASSES;
+        #[c_define = "47u"] JOIN_STEER_NCLASSES = STEER_NCLASSES;
         JOIN_SOLVER_BYTES = SOLVER_BYTES;
         JOIN_SOLVER_POINTERS = SOLVER_POINTERS;
         JOIN_SOLVER_OVERFLOW = SOLVER_OVERFLOW;
@@ -7202,6 +7243,7 @@ x4::c_api! {
         JOIN_BULLET_NO_SHOOTER = BULLET_NO_SHOOTER;
         JOIN_BULLET_NO_MACRO = BULLET_NO_MACRO;
         JOIN_BULLET_NO_MOTION = BULLET_NO_MOTION;
+        JOIN_BULLET_BEAM = BULLET_BEAM;
         JOIN_GRAV_BYTES = GRAV_BYTES;
         JOIN_GRAV_LISTS = GRAV_LISTS;
         JOIN_GRAV_ACTIVE = GRAV_ACTIVE;
@@ -7357,6 +7399,10 @@ x4::c_api! {
         #[c_define = "0x2c42ac8u"] JOIN_BULLET_VTABLE = solver_capture::BULLET_VTABLE;
         #[c_define = "0x2a0u"] JOIN_BULLET_SHOOTER = solver_capture::BULLET_SHOOTER;
         #[c_define = "0x2c3f7c0u"] JOIN_BULLET_LINEAR = solver_capture::BULLET_LINEAR;
+        #[c_define = "0x2a34b38u"] JOIN_BULLET_STATIC = solver_capture::BULLET_STATIC;
+        #[c_define = "0x2c3f258u"] JOIN_BULLET_SCALE = solver_capture::BULLET_SCALE;
+        #[c_define = "0x2ab0ea0u"] JOIN_BULLET_SWEEP = solver_capture::BULLET_SWEEP;
+        #[c_define = "0x80u"] JOIN_BULLET_INNER = solver_capture::BULLET_INNER;
         #[c_define = "0x2ba5430u"] JOIN_MACRO_VTABLE = solver_capture::MACRO_VTABLE;
         #[c_define = "0x70u"] JOIN_PARENT = solver_capture::PARENT;
         #[c_define = "0x6cf1500u"] JOIN_REGISTRY = solver_capture::REGISTRY;
@@ -7402,6 +7448,8 @@ x4::c_api! {
         #[c_define = "0x2a36518u"] JOIN_EVQT_KILLCHECK = events_capture::EVQT_KILLCHECK;
         #[c_define = "0x2baa930u"] JOIN_NPC_CREATED_EVENT = events_capture::NPC_CREATED_EVENT;
         #[c_define = "0x18u"] JOIN_NPC_CREATED_NPC = events_capture::NPC_CREATED_NPC;
+        #[c_define = "0x2ba69f8u"] JOIN_TURRET_OFF_EVENT = events_capture::TURRET_OFF_EVENT;
+        #[c_define = "0x18u"] JOIN_TURRET_OFF_TURRET = events_capture::TURRET_OFF_TURRET;
         #[c_define = "0x2c80470u"] JOIN_ANIT_EVENT = events_capture::ANIT_EVENT;
         #[c_define = "19u"] JOIN_ANIT_TYPE = events_capture::ANIT_TYPE;
         #[c_define = "0x48u"] JOIN_ANIT_SIZE = events_capture::ANIT_SIZE;
@@ -7433,6 +7481,19 @@ x4::c_api! {
         #[c_define = "0x298u"] JOIN_ATTK_ATTACKER = views_weapons::ATTK_ATTACKER;
         #[c_define = "0x2a8u"] JOIN_ATTK_METHOD = views_weapons::ATTK_METHOD;
         #[c_define = "0x2b0u"] JOIN_ATTK_TIMES = views_weapons::ATTK_TIMES;
+        #[c_define = "0xafcu"] JOIN_EVADE_VALUE = views_weapons::EVADE_VALUE;
+        #[c_define = "0xb00u"] JOIN_EVADE_AT = views_weapons::EVADE_AT;
+        JOIN_ATTK_EVASION = views_weapons::ATTK_EVASION;
+        JOIN_ATTK_TARGET = views_weapons::ATTK_TARGET;
+        JOIN_ATTK_AIM = views_weapons::ATTK_AIM;
+        JOIN_ATTK_NOTICED = views_weapons::ATTK_NOTICED;
+        #[c_define = "0x2b329a8u"] JOIN_PLAYER_VT = views_weapons::PLAYER_VT;
+        #[c_define = "0x73c0u"] JOIN_NOTICED = views_weapons::NOTICED;
+        #[c_define = "0x20u"] JOIN_NOTICED_KEY = views_weapons::NOTICED_KEY;
+        #[c_define = "0x40u"] JOIN_NOTICED_CLEANED = views_weapons::NOTICED_CLEANED;
+        #[c_define = "4096u"] JOIN_NOTICED_MAX = views_weapons::NOTICED_MAX;
+        #[c_define = "0xc0u"] JOIN_GUN_CHOSEN = views_weapons::GUN_CHOSEN;
+        #[c_define = "0xa0u"] JOIN_GUN_AIM = views_weapons::GUN_AIM;
         #[c_define = "0x1e4u"] JOIN_LIVEF_FLAGS = views_weapons::LIVEF_FLAGS;
         #[c_define = "0xd8u"] JOIN_SPEC_LIST = views_weapons::SPEC_LIST;
         #[c_define = "32u"] JOIN_SPEC_MAX = views_weapons::SPEC_MAX;
@@ -7749,7 +7810,7 @@ x4::c_api! {
                                           flags: flags, reserved: reserved };
         #[c_typedef] type join_srcs_set = SrcsSet { slot: slot as *mut uintptr_t, cap: cap, n: n };
         type bclk_entry_t = BclkEntry { id: id, over_tick: over_tick, motion: motion, used: used, start: start,
-                                        whole: whole, observed: observed, seen: seen };
+                                        whole: whole, observed: observed, carried: carried, seen: seen };
         type join_bclk_rec = BclkRecord { id: id, over_tick: over_tick, motion: motion, slot: slot, start: start,
                                           whole: whole };
         type join_defr_rec = DefrRecord { portable: portable, cls: cls, index: index, time: time, stamp: stamp,

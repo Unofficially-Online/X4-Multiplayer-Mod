@@ -151,7 +151,7 @@ class LongSession(unittest.TestCase):
     def test_another_runtime_id_stop_keeps_its_words(self):
         self.g.ids.stage = 'local_exhausted'
         ended = self.g.mp_menu.end_session('stop', 130)
-        self.assertEqual(ended.text, 'This game stopped taking part: one of the multiplayer checks failed.')
+        self.assertEqual(ended.text, 'This game stopped taking part: one of the multiplayer checks failed (130).')
         self.assertEqual(len(self.g.local_saves), 0)
 
     def test_a_failed_check_names_itself_on_the_ended_page(self):
@@ -170,7 +170,28 @@ class LongSession(unittest.TestCase):
         self.lua.execute("gate.pilot_why = function() return 'reason=157 pilot=live native=failed fail=- arm_why=-' end")
         self.g.mp_menu.ended = None
         ended = self.g.mp_menu.end_session('stop', 157)
-        self.assertEqual(ended.text, 'This game stopped taking part: one of the multiplayer checks failed.')
+        self.assertEqual(ended.text, 'This game stopped taking part: one of the multiplayer checks failed (157).')
+
+    def test_a_check_with_no_why_at_all_still_says_which_one(self):
+        """24 Dec, the players' reports: seven games stopped with 102 and five with 185, and the page said only 'one of the
+        multiplayer checks failed'."""
+        self.lua.execute("X4LAN_NATIVE_GATE_DEFAULTS.STOP_REASONS = {[102] = 'lookahead ahead', [185] = 'on foot'}")
+        ended = self.g.mp_menu.end_session('stop', 102)
+        self.assertTrue(ended.text.endswith(' failed (102 lookahead ahead).'), ended.text)
+        self.g.mp_menu.ended = None
+        self.lua.execute("gate.pilot_why = function() return 'reason=185 pilot=foot_controller fail=- foot=failed "
+                         "foot_why=foot_controller foot_state=2' end")
+        ended = self.g.mp_menu.end_session('stop', 185)
+        self.assertTrue(ended.text.endswith(' failed (185 on foot: foot_controller).'), ended.text)
+
+    def test_an_end_that_is_no_failed_check_does_not_say_so(self):
+        for reason, words in ((6, "X4's window was closed on this PC"), (2, 'X4 was loading when the next step'),
+                              (26, 'This game did not get ready in time')):
+            with self.subTest(reason=reason):
+                self.g.mp_menu.ended = None
+                ended = self.g.mp_menu.end_session('stop', reason)
+                self.assertTrue(ended.text.startswith(words), ended.text)
+                self.assertNotIn('check', ended.text)
 
     def test_the_hosts_resync_ui_knows_the_long_session_and_a_press_in_sync_says_resync(self):
         ui = self.g.X4LAN_RESYNC_UI

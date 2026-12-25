@@ -156,7 +156,7 @@
 #define JOIN_ATTN_NEAR 9u
 #endif
 #ifndef JOIN_GRAVN_EXTRA_MAX
-#define JOIN_GRAVN_EXTRA_MAX 16u
+#define JOIN_GRAVN_EXTRA_MAX 256u
 #endif
 #ifndef JOIN_REGION_VTABLE
 #define JOIN_REGION_VTABLE 0x2b2ad60u
@@ -276,7 +276,7 @@
 #define JOIN_STEER_NRANGES 14u
 #endif
 #ifndef JOIN_STEER_NCLASSES
-#define JOIN_STEER_NCLASSES 13u
+#define JOIN_STEER_NCLASSES 47u
 #endif
 #ifndef JOIN_GRAV_ACTIVE_VT
 #define JOIN_GRAV_ACTIVE_VT 0x2c67610u
@@ -569,6 +569,18 @@
 #ifndef JOIN_BULLET_LINEAR
 #define JOIN_BULLET_LINEAR 0x2c3f7c0u
 #endif
+#ifndef JOIN_BULLET_STATIC
+#define JOIN_BULLET_STATIC 0x2a34b38u
+#endif
+#ifndef JOIN_BULLET_SCALE
+#define JOIN_BULLET_SCALE 0x2c3f258u
+#endif
+#ifndef JOIN_BULLET_SWEEP
+#define JOIN_BULLET_SWEEP 0x2ab0ea0u
+#endif
+#ifndef JOIN_BULLET_INNER
+#define JOIN_BULLET_INNER 0x80u
+#endif
 #ifndef JOIN_MACRO_VTABLE
 #define JOIN_MACRO_VTABLE 0x2ba5430u
 #endif
@@ -677,6 +689,12 @@
 #ifndef JOIN_NPC_CREATED_NPC
 #define JOIN_NPC_CREATED_NPC 0x18u
 #endif
+#ifndef JOIN_TURRET_OFF_EVENT
+#define JOIN_TURRET_OFF_EVENT 0x2ba69f8u
+#endif
+#ifndef JOIN_TURRET_OFF_TURRET
+#define JOIN_TURRET_OFF_TURRET 0x18u
+#endif
 #ifndef JOIN_ANIT_EVENT
 #define JOIN_ANIT_EVENT 0x2c80470u
 #endif
@@ -751,6 +769,33 @@
 #endif
 #ifndef JOIN_ATTK_TIMES
 #define JOIN_ATTK_TIMES 0x2b0u
+#endif
+#ifndef JOIN_EVADE_VALUE
+#define JOIN_EVADE_VALUE 0xafcu
+#endif
+#ifndef JOIN_EVADE_AT
+#define JOIN_EVADE_AT 0xb00u
+#endif
+#ifndef JOIN_PLAYER_VT
+#define JOIN_PLAYER_VT 0x2b329a8u
+#endif
+#ifndef JOIN_NOTICED
+#define JOIN_NOTICED 0x73c0u
+#endif
+#ifndef JOIN_NOTICED_KEY
+#define JOIN_NOTICED_KEY 0x20u
+#endif
+#ifndef JOIN_NOTICED_CLEANED
+#define JOIN_NOTICED_CLEANED 0x40u
+#endif
+#ifndef JOIN_NOTICED_MAX
+#define JOIN_NOTICED_MAX 4096u
+#endif
+#ifndef JOIN_GUN_CHOSEN
+#define JOIN_GUN_CHOSEN 0xc0u
+#endif
+#ifndef JOIN_GUN_AIM
+#define JOIN_GUN_AIM 0xa0u
 #endif
 #ifndef JOIN_LIVEF_FLAGS
 #define JOIN_LIVEF_FLAGS 0x1e4u
@@ -1321,6 +1366,7 @@ typedef int (*join_ks_isa_fn)(unsigned char *, uint32_t);
 typedef void (*join_anis_set_fn)(unsigned char *, unsigned char *, unsigned char *);
 typedef void (*join_anis_push_fn)(unsigned char *, size_t);
 typedef int (*join_anil_make_fn)(unsigned char *, uint32_t, unsigned char *, unsigned);
+typedef void (*join_noticed_add_fn)(unsigned char *, uint64_t, uint64_t);
 typedef void (*join_defr_post_fn)(void *, void *, double);
 typedef void (*join_need_fill_fn)(void *);
 typedef void (*join_npca_start_fn)(void *);
@@ -1536,7 +1582,19 @@ extern _Alignas(16) uint32_t join_viewf_nkeep;
 extern _Alignas(16) unsigned join_viewf_hist_n;
 extern _Alignas(16) uint64_t join_viewf_hist_other;
 extern _Alignas(16) size_t join_viewk_want[65536];
+extern _Alignas(16) uint64_t join_noticed_written;
+extern _Alignas(16) uint64_t join_noticed_missing;
+extern _Alignas(16) uint64_t join_noticed_unkeyed;
+extern _Alignas(16) uint64_t join_gun_target;
+extern _Alignas(16) uint64_t join_gun_target_missing;
+extern _Alignas(16) uint64_t join_gun_aim;
+extern _Alignas(16) uint64_t join_gun_aim_missing;
+extern _Alignas(16) uint64_t join_gun_unkeyed;
 extern _Alignas(16) uint64_t join_bul_apart;
+extern _Alignas(16) uint64_t join_bul_clock;
+extern _Alignas(16) uint64_t join_bul_clock_missing;
+extern _Alignas(16) uint64_t join_bul_flight;
+extern _Alignas(16) uint64_t join_bul_flight_missing;
 extern _Alignas(16) uint64_t join_bul_extra;
 extern _Alignas(16) uint64_t join_bul_missing;
 extern _Alignas(16) uint64_t join_bul_own;
@@ -1795,6 +1853,9 @@ extern _Alignas(16) uint64_t join_viewm_zeroed;
 extern _Alignas(16) uint64_t join_viewm_missing;
 extern _Alignas(16) uint64_t join_rcnt_held_objects;
 extern _Alignas(16) uint64_t join_rcnt_held_refs;
+extern _Alignas(16) uint64_t join_rcnt_event_objects;
+extern _Alignas(16) uint64_t join_rcnt_event_refs;
+extern _Alignas(16) uint64_t join_rcnt_event_alone;
 extern _Alignas(16) int join_shoot_far_on;
 extern _Alignas(16) uint64_t join_shoot_far_written;
 extern _Alignas(16) uint32_t join_shoot_latecap;
@@ -1927,6 +1988,7 @@ extern _Alignas(16) uint32_t (*join_read_selector)(void);
 extern _Alignas(16) join_anis_set_fn join_anis_set;
 extern _Alignas(16) join_anis_push_fn join_anis_push;
 extern _Alignas(16) join_anil_make_fn join_anil_make;
+extern _Alignas(16) join_noticed_add_fn join_noticed_add;
 extern _Alignas(16) int (*join_acct_known)(uint64_t);
 extern _Alignas(16) void (*join_door_free)(void *, size_t);
 extern _Alignas(16) void (*join_dkey_remove)(uint8_t *, uint64_t);
@@ -1993,6 +2055,8 @@ void x4jwd_join_anis_push_native(unsigned char *seq, size_t stage);
 #define join_anis_push_native x4jwd_join_anis_push_native
 int x4jwd_join_anil_make_native(unsigned char *unit, uint32_t cls, unsigned char *target, unsigned flags);
 #define join_anil_make_native x4jwd_join_anil_make_native
+void x4jwd_join_noticed_add_native(unsigned char *map, uint64_t shooter, uint64_t until);
+#define join_noticed_add_native x4jwd_join_noticed_add_native
 void x4jwd_join_spec_add_native(unsigned char *object, const join_spec_rec *r);
 #define join_spec_add_native x4jwd_join_spec_add_native
 void x4jwd_join_event_destroy_native(unsigned char *event);

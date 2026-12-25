@@ -1,5 +1,7 @@
 //! A vtable's class bitmap, read from its pure IsRealClass stub without calling it (C: world_class_words,
 //! world_class_has, world_class_flags).
+use core::sync::atomic::{AtomicBool, Ordering};
+
 use x4::data::{class_id, component, image as image_facts};
 use x4::{Address, Cell, image, mem};
 
@@ -15,6 +17,10 @@ const CLASS_HINT_SLOTS: usize = 1024;
 const CLASS_HINT_MIX: u64 = 0x9e37_79b9_7f4a_7c15;
 /// Direct-mapped index hints into `STATE.classes.cache`; always validated against `STATE.classes`.
 static CLASS_HINT: Cell<[u16; CLASS_HINT_SLOTS]> = Cell::new([0; CLASS_HINT_SLOTS]);
+
+/// A thread is adding to `STATE.classes`: the census may run beside the frame thread (perf/pipe_checks), whose join
+/// capture asks for classes too. The other one leaves its entry out; the flags are the same either way.
+static ADDING: AtomicBool = AtomicBool::new(false);
 
 /// Bytes of the stub body the pin covers.
 const STUB_BYTES: usize = component::proposed::IS_REAL_CLASS_STUB_SIZE as usize;
@@ -107,10 +113,15 @@ pub fn flags(vtable: usize) -> u32 {
             }
         }
     }
-    if count < CLASS_CACHE {
-        STATE.classes.cache.set_at(count, ClassCache { vtable, flags });
-        STATE.classes.count.set(count as u32 + 1);
-        CLASS_HINT.set_at(slot, count as u16);
+    if !ADDING.swap(true, Ordering::Acquire) {
+        // The count may have grown since the search: an entry twice is harmless, one written over is not.
+        let count = STATE.classes.count.get() as usize;
+        if count < CLASS_CACHE {
+            STATE.classes.cache.set_at(count, ClassCache { vtable, flags });
+            STATE.classes.count.set(count as u32 + 1);
+            CLASS_HINT.set_at(slot, count as u16);
+        }
+        ADDING.store(false, Ordering::Release);
     }
     flags
 }

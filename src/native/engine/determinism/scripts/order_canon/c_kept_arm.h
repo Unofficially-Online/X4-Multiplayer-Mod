@@ -6,6 +6,8 @@ static void oc_write_code(void) {
     oc_write_pick_stub(oc_page + OC_STUB_PICK);
     oc_write_less_stub(oc_page + OC_STUB_LESS, X4P(OC_LESS_BACK));
     oc_prod_write_code();
+    oc_patch_write_code();
+    oc_orgsub_write_code();
 }
 /* The less stub's unwind entry (x4/unwind.h): it runs in the sort's frame, jumped to from OC_LESS_SITE,
  * and its moves are followed by sub rsp,0x20. */
@@ -90,6 +92,8 @@ static int oc_arm(int mode) {
     }
     oc_done |= 1u << OC_PICKS;
     oc_prod_arm();
+    oc_patch_arm();
+    oc_orgsub_arm();
     oc_stage = "armed";
     return 1;
 }
@@ -110,7 +114,7 @@ static int oc_owned(void) {
             return 0;
         }
     }
-    if (!oc_prod_owned()) {
+    if (!oc_prod_owned() || !oc_patch_owned() || !oc_orgsub_owned()) {
         return 0;
     }
     return 1;

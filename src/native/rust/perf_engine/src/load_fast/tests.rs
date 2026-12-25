@@ -315,85 +315,87 @@ fn patch_hook_verify_and_active_short_circuit() {
         set_mode,
     };
 
-    reset_stats();
-    let count = populate_live_catalog(
-        b"c:/x4/extensions/",
-        &[(b"ego_dlc_terran", FILE_ATTRIBUTE_DIRECTORY), (b"ego_dlc_terran/libraries/wares.xml", 0x20)],
-    );
-    assert_eq!(count, 2);
+    crate::with_runtime_lock(|| {
+        reset_stats();
+        let count = populate_live_catalog(
+            b"c:/x4/extensions/",
+            &[(b"ego_dlc_terran", FILE_ATTRIBUTE_DIRECTORY), (b"ego_dlc_terran/libraries/wares.xml", 0x20)],
+        );
+        assert_eq!(count, 2);
 
-    let (w_hit, l_hit) = to_wide::<128>(b"C:\\X4\\extensions\\ego_dlc_terran\\libraries\\wares.xml");
-    let (w_miss, l_miss) = to_wide::<128>(b"C:\\X4\\extensions\\ego_dlc_terran\\libraries\\absent.xml");
-    let (w_other, l_other) = to_wide::<128>(b"C:\\Users\\player\\save.xml.gz");
+        let (w_hit, l_hit) = to_wide::<128>(b"C:\\X4\\extensions\\ego_dlc_terran\\libraries\\wares.xml");
+        let (w_miss, l_miss) = to_wide::<128>(b"C:\\X4\\extensions\\ego_dlc_terran\\libraries\\absent.xml");
+        let (w_other, l_other) = to_wide::<128>(b"C:\\Users\\player\\save.xml.gz");
 
-    // Verify mode (=1): calls OS query and confirms zero mismatches on exact parity.
-    set_mode(MODE_VERIFY);
-    let mut os_calls = 0u32;
-    let mut last_err = 0u32;
-    let a1 = dispatch_file_attributes(
-        &w_hit[..l_hit],
-        |_| {
-            os_calls += 1;
-            Some(0x20)
-        },
-        |e| last_err = e,
-    );
-    assert_eq!(a1, 0x20);
-    let a2 = dispatch_file_attributes(
-        &w_miss[..l_miss],
-        |_| {
-            os_calls += 1;
-            None
-        },
-        |e| last_err = e,
-    );
-    assert_eq!(a2, INVALID_FILE_ATTRIBUTES);
-    assert_eq!(os_calls, 2);
-    assert_eq!(patch_mismatches(), 0);
-    assert_eq!(patch_saved_stats(), 0);
+        // Verify mode (=1): calls OS query and confirms zero mismatches on exact parity.
+        set_mode(MODE_VERIFY);
+        let mut os_calls = 0u32;
+        let mut last_err = 0u32;
+        let a1 = dispatch_file_attributes(
+            &w_hit[..l_hit],
+            |_| {
+                os_calls += 1;
+                Some(0x20)
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(a1, 0x20);
+        let a2 = dispatch_file_attributes(
+            &w_miss[..l_miss],
+            |_| {
+                os_calls += 1;
+                None
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(a2, INVALID_FILE_ATTRIBUTES);
+        assert_eq!(os_calls, 2);
+        assert_eq!(patch_mismatches(), 0);
+        assert_eq!(patch_saved_stats(), 0);
 
-    // Active mode (=2): both hit and miss under extensions/ short-circuit with ZERO OS calls.
-    set_mode(MODE_ACTIVE);
-    os_calls = 0;
-    let b1 = dispatch_file_attributes(
-        &w_hit[..l_hit],
-        |_| {
-            os_calls += 1;
-            Some(0x99)
-        },
-        |e| last_err = e,
-    );
-    assert_eq!(b1, 0x20);
-    assert_eq!(os_calls, 0);
+        // Active mode (=2): both hit and miss under extensions/ short-circuit with ZERO OS calls.
+        set_mode(MODE_ACTIVE);
+        os_calls = 0;
+        let b1 = dispatch_file_attributes(
+            &w_hit[..l_hit],
+            |_| {
+                os_calls += 1;
+                Some(0x99)
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(b1, 0x20);
+        assert_eq!(os_calls, 0);
 
-    let b2 = dispatch_file_attributes(
-        &w_miss[..l_miss],
-        |_| {
-            os_calls += 1;
-            Some(0x20)
-        },
-        |e| last_err = e,
-    );
-    assert_eq!(b2, INVALID_FILE_ATTRIBUTES);
-    assert_eq!(last_err, ERROR_FILE_NOT_FOUND);
-    assert_eq!(os_calls, 0);
-    assert_eq!(patch_saved_stats(), 2);
+        let b2 = dispatch_file_attributes(
+            &w_miss[..l_miss],
+            |_| {
+                os_calls += 1;
+                Some(0x20)
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(b2, INVALID_FILE_ATTRIBUTES);
+        assert_eq!(last_err, ERROR_FILE_NOT_FOUND);
+        assert_eq!(os_calls, 0);
+        assert_eq!(patch_saved_stats(), 2);
 
-    // Paths outside extensions/ always pass straight through to OS.
-    let b3 = dispatch_file_attributes(
-        &w_other[..l_other],
-        |_| {
-            os_calls += 1;
-            Some(0x20)
-        },
-        |e| last_err = e,
-    );
-    assert_eq!(b3, 0x20);
-    assert_eq!(os_calls, 1);
+        // Paths outside extensions/ always pass straight through to OS.
+        let b3 = dispatch_file_attributes(
+            &w_other[..l_other],
+            |_| {
+                os_calls += 1;
+                Some(0x20)
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(b3, 0x20);
+        assert_eq!(os_calls, 1);
 
-    set_mode(MODE_OFF);
-    clear_live_catalog();
-    reset_stats();
+        set_mode(MODE_OFF);
+        clear_live_catalog();
+        reset_stats();
+    });
 }
 
 /// Verify `has_elf64_x86_64_header_in_slice` recognizes valid ELF64 x86-64 binaries and rejects non-ELF inputs.
@@ -416,4 +418,282 @@ fn patch_hook_detects_elf64_x86_64_header() {
     let pe = [b'M', b'Z', 0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x3e, 0];
     assert!(!has_elf64_x86_64_header_in_slice(&pe));
     assert!(!has_elf64_x86_64_header_in_slice(&elf[..12]));
+}
+
+/// Verify `x4_lan_lab` dynamic runtime paths always bypass `PatchIndex` while static extensions match.
+#[test]
+fn patch_hook_excludes_dynamic_x4_lan_lab_and_accepts_nt_prefix() {
+    use super::{extract_ext_rel_path, is_dynamic_ext_path};
+
+    assert!(is_dynamic_ext_path(b"x4_lan_lab"));
+    assert!(is_dynamic_ext_path(b"x4_lan_lab/native/join-ready.lua"));
+    assert!(!is_dynamic_ext_path(b"x4_lan_lab_other/file.xml"));
+    assert!(!is_dynamic_ext_path(b"ego_dlc_terran/libraries/wares.xml"));
+
+    let root = b"c:/games/x4/extensions/";
+    let mut out = [0u8; 128];
+
+    let (w_dyn, l_dyn) = to_wide::<128>(b"C:\\Games\\X4\\extensions\\x4_lan_lab\\native\\join-ready.lua");
+    assert!(extract_ext_rel_path(&w_dyn[..l_dyn], root, &mut out).is_none());
+
+    let (w_rel_dyn, l_rel_dyn) = to_wide::<128>(b"extensions\\x4_lan_lab\\ui\\config.lua");
+    assert!(extract_ext_rel_path(&w_rel_dyn[..l_rel_dyn], root, &mut out).is_none());
+
+    let (w_nt, l_nt) = to_wide::<128>(b"\\??\\C:\\Games\\X4\\extensions\\ego_dlc_boron\\md\\setup.xml");
+    let n_nt = extract_ext_rel_path(&w_nt[..l_nt], root, &mut out).expect("NT prefix match");
+    assert_eq!(&out[..n_nt], b"ego_dlc_boron/md/setup.xml");
+}
+
+/// Verify `GetFileAttributesExW` and read-only `CreateFileW` dispatchers short-circuit misses and preserve safety.
+#[test]
+fn patch_hook_attr_ex_and_create_file_dispatch() {
+    use super::{
+        ERROR_FILE_NOT_FOUND, GET_FILE_EX_INFO_STANDARD, INVALID_HANDLE_VALUE, OPEN_EXISTING,
+        Win32FileAttrData, clear_live_catalog, dispatch_create_file_read, dispatch_file_attributes_ex,
+        live_authoritative, patch_mismatches, patch_saved_stats, populate_live_catalog_meta, reset_stats,
+        set_mode,
+    };
+
+    crate::with_runtime_lock(|| {
+        reset_stats();
+        let meta = Win32FileAttrData {
+            dw_file_attributes: 0x20,
+            ft_creation_time: [100, 200],
+            ft_last_access_time: [300, 400],
+            ft_last_write_time: [500, 600],
+            n_file_size_high: 0,
+            n_file_size_low: 4096,
+        };
+        let count = populate_live_catalog_meta(
+            b"c:/x4/extensions/",
+            &[(b"ego_dlc_split/libraries/wares.xml", meta)],
+        );
+        assert_eq!(count, 1);
+        assert!(live_authoritative());
+        set_mode(MODE_ACTIVE);
+
+        let (w_hit, l_hit) = to_wide::<128>(b"C:\\X4\\extensions\\ego_dlc_split\\libraries\\wares.xml");
+        let (w_miss, l_miss) = to_wide::<128>(b"C:\\X4\\extensions\\ego_dlc_split\\libraries\\missing.xml");
+
+        // GetFileAttributesExW hit: copies exact 36-byte WIN32_FILE_ATTRIBUTE_DATA with 0 OS calls.
+        let mut os_calls = 0u32;
+        let mut written = [0u8; 36];
+        let mut last_err = 0u32;
+        let ok_hit = dispatch_file_attributes_ex(
+            &w_hit[..l_hit],
+            GET_FILE_EX_INFO_STANDARD,
+            |b| {
+                written = *b;
+                true
+            },
+            || {
+                os_calls += 1;
+                Some(0x20)
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(ok_hit, 1);
+        assert_eq!(os_calls, 0);
+        assert_eq!(written, meta.to_le_bytes());
+
+        // GetFileAttributesExW miss: returns 0 + ERROR_FILE_NOT_FOUND with 0 OS calls.
+        let ok_miss = dispatch_file_attributes_ex(
+            &w_miss[..l_miss],
+            GET_FILE_EX_INFO_STANDARD,
+            |_| true,
+            || {
+                os_calls += 1;
+                Some(0x20)
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(ok_miss, 0);
+        assert_eq!(last_err, ERROR_FILE_NOT_FOUND);
+        assert_eq!(os_calls, 0);
+
+        // CreateFileW read-only OPEN_EXISTING miss: returns INVALID_HANDLE_VALUE with 0 OS calls.
+        last_err = 0;
+        let h_miss = dispatch_create_file_read(
+            &w_miss[..l_miss],
+            0x8000_0000, // GENERIC_READ
+            OPEN_EXISTING,
+            || {
+                os_calls += 1;
+                0x1234
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(h_miss, INVALID_HANDLE_VALUE);
+        assert_eq!(last_err, ERROR_FILE_NOT_FOUND);
+        assert_eq!(os_calls, 0);
+
+        // CreateFileW read-only OPEN_EXISTING hit: MUST call OS to obtain a real handle.
+        let h_hit = dispatch_create_file_read(
+            &w_hit[..l_hit],
+            0x8000_0000,
+            OPEN_EXISTING,
+            || {
+                os_calls += 1;
+                0x1234
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(h_hit, 0x1234);
+        assert_eq!(os_calls, 1);
+
+        // CreateFileW write/create flags: MUST bypass fast path even on missing files.
+        let h_write = dispatch_create_file_read(
+            &w_miss[..l_miss],
+            0x4000_0000, // GENERIC_WRITE
+            OPEN_EXISTING,
+            || {
+                os_calls += 1;
+                0x5678
+            },
+            |e| last_err = e,
+        );
+        assert_eq!(h_write, 0x5678);
+        assert_eq!(os_calls, 2);
+
+        assert_eq!(patch_saved_stats(), 3);
+        assert_eq!(patch_mismatches(), 0);
+
+        set_mode(MODE_OFF);
+        clear_live_catalog();
+        reset_stats();
+    });
+}
+
+/// Verify `MAX_WALK_DIRS` and `LIVE_PATCH_SLOTS` comfortably exceed modded X4 extension trees (preventing the
+/// former 12-frame DFS stack overflow that left `LIVE_SEALED=false` and caused `lf_patch_hits=0`), and exercise
+/// 6,400 indexed entries across 80 top-level mods with 50,000 dispatch probes across all 3 hooked Win32 APIs.
+#[test]
+fn patch_hook_capacity_handles_wide_extension_trees() {
+    extern crate std;
+    use super::{
+        clear_live_catalog, dispatch_create_file_read, dispatch_file_attributes,
+        dispatch_file_attributes_ex, live_authoritative, patch_saved_stats,
+        populate_live_catalog_meta, reset_stats, set_mode, Win32FileAttrData,
+        GET_FILE_EX_INFO_STANDARD, INVALID_FILE_ATTRIBUTES, INVALID_HANDLE_VALUE, LIVE_PATCH_SLOTS,
+        MAX_WALK_DIRS, MODE_ACTIVE, OPEN_EXISTING,
+    };
+
+    assert!(MAX_WALK_DIRS >= 4_096);
+    assert!(LIVE_PATCH_SLOTS >= 65_536);
+
+    crate::with_runtime_lock(|| {
+        reset_stats();
+        clear_live_catalog();
+
+        let attr_file = Win32FileAttrData {
+            dw_file_attributes: 0x20,
+            ft_creation_time: [0, 0],
+            ft_last_access_time: [0, 0],
+            ft_last_write_time: [0, 0],
+            n_file_size_high: 0,
+            n_file_size_low: 4096,
+        };
+        let mut owned_paths = std::vec::Vec::with_capacity(6_400);
+        for m in 0..80usize {
+            for f in 0..80usize {
+                owned_paths.push(std::format!("mod_{m:02}/libraries/asset_{f:02}.xml").into_bytes());
+            }
+        }
+        let entries: std::vec::Vec<(&[u8], Win32FileAttrData)> = owned_paths
+            .iter()
+            .map(|p| (p.as_slice(), attr_file))
+            .collect();
+        let count = populate_live_catalog_meta(b"c:/x4/extensions/", &entries);
+        assert_eq!(count, 6_400);
+        assert!(live_authoritative());
+        set_mode(MODE_ACTIVE);
+
+        let (w_miss, l_miss) = to_wide::<128>(b"C:\\X4\\extensions\\mod_42\\libraries\\absent_file.xml");
+        let (w_hit, l_hit) = to_wide::<128>(b"C:\\X4\\extensions\\mod_42\\libraries\\asset_37.xml");
+        let mut os_calls = 0u64;
+        let mut written = [0u8; 36];
+
+        let t0 = std::time::Instant::now();
+        for _ in 0..50_000 {
+            let r = dispatch_file_attributes(
+                &w_miss[..l_miss],
+                |_| {
+                    os_calls += 1;
+                    None
+                },
+                |_| {},
+            );
+            assert_eq!(r, INVALID_FILE_ATTRIBUTES);
+        }
+        let d_attr_miss = t0.elapsed();
+
+        let t1 = std::time::Instant::now();
+        for _ in 0..50_000 {
+            let ok = dispatch_file_attributes_ex(
+                &w_miss[..l_miss],
+                GET_FILE_EX_INFO_STANDARD,
+                |b| {
+                    written = *b;
+                    true
+                },
+                || {
+                    os_calls += 1;
+                    None
+                },
+                |_| {},
+            );
+            assert_eq!(ok, 0);
+        }
+        let d_ex_miss = t1.elapsed();
+
+        let t2 = std::time::Instant::now();
+        for _ in 0..50_000 {
+            let h = dispatch_create_file_read(
+                &w_miss[..l_miss],
+                0x8000_0000,
+                OPEN_EXISTING,
+                || {
+                    os_calls += 1;
+                    INVALID_HANDLE_VALUE
+                },
+                |_| {},
+            );
+            assert_eq!(h, INVALID_HANDLE_VALUE);
+        }
+        let d_create_miss = t2.elapsed();
+
+        let t3 = std::time::Instant::now();
+        for _ in 0..50_000 {
+            let ok = dispatch_file_attributes_ex(
+                &w_hit[..l_hit],
+                GET_FILE_EX_INFO_STANDARD,
+                |b| {
+                    written = *b;
+                    true
+                },
+                || {
+                    os_calls += 1;
+                    Some(0x20)
+                },
+                |_| {},
+            );
+            assert_eq!(ok, 1);
+        }
+        let d_ex_hit = t3.elapsed();
+
+        assert_eq!(os_calls, 0);
+        assert_eq!(patch_saved_stats(), 200_000);
+        assert_eq!(written, attr_file.to_le_bytes());
+        std::eprintln!(
+            "load_fast 50k dispatch (6400 entries): attr_miss={:.2}ms ex_miss={:.2}ms create_miss={:.2}ms ex_hit={:.2}ms",
+            d_attr_miss.as_secs_f64() * 1e3,
+            d_ex_miss.as_secs_f64() * 1e3,
+            d_create_miss.as_secs_f64() * 1e3,
+            d_ex_hit.as_secs_f64() * 1e3,
+        );
+
+        set_mode(MODE_OFF);
+        clear_live_catalog();
+        reset_stats();
+    });
 }

@@ -185,6 +185,14 @@ pub fn run(slot: u32, data: &[u8], why: Why) -> bool {
         super::parts_apply::run(slot, component, c_api::buffer_text(&name));
         return true;
     }
+    if slot >= 2 && class == CLASS_CONTROL {
+        // a seat in another ship than its own (c_kept_seat.h)
+        if c_api::seat_walked_run(slot, component, c_api::buffer_text(&name), length as u32) == 0 {
+            why.set(c"ui_compslot_seat");
+            return false;
+        }
+        return true;
+    }
     // Never X4's action for another player than its own: the slot's way out is the death module's.
     if slot >= 2 {
         let applied = slot_airlock(slot, class, component) && c_api::vehicle_ask(slot, c_api::issued()) != 0;
@@ -217,7 +225,8 @@ pub fn run(slot: u32, data: &[u8], why: Why) -> bool {
         }
         return true;
     }
-    if !call(MODE_APPLY, runtime, c_api::buffer_text(&name), u32::from(data[REF]), class) {
+    let action = c_api::seat_heard(class, u32::from(data[REF]), component);
+    if !call(MODE_APPLY, runtime, c_api::buffer_text(&name), action, class) {
         why.set(c"ui_compslot_fault");
         return false;
     }

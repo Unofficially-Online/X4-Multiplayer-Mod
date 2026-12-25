@@ -57,3 +57,43 @@ slot's seats.
 - Pins at the arming: 0xd895a0's first 0x40 bytes (of 0x29a: a pinned allocation site lies further in), 0xd89840 and
   0x9828a0 whole. Both hooks are checked every gate tick (lost: stop reason 263) and restored at the stop. Another
   module's pin of these functions sees X4's own bytes through `hown_pin_view` (fpc_base's `fpcb_pin_hash`).
+
+## 24 Dec: a head's draws are taken back
+
+Two games of 14,000 and 5,800 steps stayed equal, but player 1's client had drawn two numbers more in two places: its own
+ship's warp out of a dock (7 against 5) and the dock's DetachShipFromDockEvent (3 against 1). At the end of an undocking
+(0x5423c0) X4 gives its own player's ship a new PlayerController; with the camera in the cockpit view (camera +0x868 = 0)
+its constructor calls 0xd895a0, and the head's Shaking links (0x987b20) draw one number per swaying axis for their phase
+from the thread's word: two. This module lets only that client make the head, so only that client drew them.
+
+What draws behind the head in the same scope takes other numbers on that client. In the warp four draws did (measured:
+the display draws of that step found the word after draw 1 on client 2 and after draw 3 on client 1; both drew four
+more): a ship's OnWarpEvent (0x7ce400) first takes the ship off its dock, which makes the head, and then asks
+0x835b80 for a free place, whose two draws are the direction it is pushed to when the place is taken. So a script's warp
+of a docked player's ship (Scripts::WarpAction) onto a taken place would have put it metres apart on the clients; in both
+games the place was free and nothing parted. In the dock's event the one shared draw comes before the head (read), but
+the push angle of a dock without a launch speed of its own (0x5423c0's last part) would come behind it.
+
+So with the module on, the thread's word is put back when the head is made (`dice` counts them). The phase itself still
+differs from head to head, as in X4.
+
+## 24 Dec: a camera hung on a slot's own player object
+
+A crash report: player 2 on foot in its flying ship; X4 read address 0 at 0x3dde8b for the interface's places on the
+screen. X4's log of that step: a second request for INPUT_CONTEXT_CAMERA_COCKPIT by the PlayerController, and a camera
+hanging on player 2's own object, which had no published parent.
+
+- The camera in use hangs on X4's own player's object (slot 1's) on every client; the presentation scope lends that
+  object the slot's room. Inside slot k's scope the universe's player is P_k.
+- X4 prints that line for these names in two places. A new player object (0x6fa8e0) prints it between two others,
+  CAMERA and PLAYER. Alone it comes from 0x71abd0, called when the camera in use is hung on something else: the new
+  thing is the universe's player, the old one is not, and the cockpit's keys were active already. So the view was the
+  cockpit, on P_1, and went to P_2 (this assumes that the line stood alone in the report).
+- That is X4's way back to the cockpit (0x9f9fe0) inside slot 2's scope. Eleven functions of X4 ask for it, and this
+  module judges four of them. Who asked in the report is not known. In the cockpit view the player's Move asks
+  only while a scene with a letterbox, not a cinematic one, is active (0x10f2110, the manager's +0x48).
+
+The cure is not here but in perf/space_guard/view_player.rs, at the two calls of which all of them pass one (0x8e7730, or
+SetAnchor straight while a full-screen scene runs: the manager 0x3d19900, +0xb0): the camera is hung as X4
+does it outside every scope, on X4's own player. Only with the universe's player set for that call do the keys' context
+and the listener at the thing looked at follow. The row names the asker (`sv_by`).

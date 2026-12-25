@@ -350,6 +350,8 @@ static int lxwl_armed;
 /* Pilot flight inputs, stock replay, weapons & pilot_early pass before MoveWorker runs Steering. */
 static int lx_pilot_play_pass(void);
 static void lxp_path_release(void *semaphore, unsigned count) {
+    LARGE_INTEGER lxp_sb_t0, lxp_sb_t1;
+    QueryPerformanceCounter(&lxp_sb_t0);
     const lxp_release_fn release = (lxp_release_fn)(void *)LX(LX_SEM_RELEASE_VA);
     lxwl_wake();
     if (boot_mode && boot_phase < 3) {
@@ -520,6 +522,8 @@ static void lxp_path_release(void *semaphore, unsigned count) {
     if (stats.active && !lxsp_drain()) {
         finish(199);
     }
+    QueryPerformanceCounter(&lxp_sb_t1);
+    lx_sb_add_path_us(ft_us(lxp_sb_t0, lxp_sb_t1));
 }
 /* The word holding the call: one aligned compare-exchange, the first 3 bytes kept. */
 static uint64_t lxp_patched_word(void) {

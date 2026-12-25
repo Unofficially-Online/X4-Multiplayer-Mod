@@ -63,8 +63,283 @@ static double test_seta_word(void) {
 static void test_seta_word_set(double w) {
     memcpy(X4P(SPEED_RVA), &w, 8);
 }
+/* Sector loading on: each PC's world holds the shots and enemies of its own sectors, so X4 answers for one player
+ * differently on two PCs. Played here with one state as either PC: this PC's own slot is 1, then 2. Armed, two present,
+ * nobody asking, speed 1. */
+static void test_seta_frames(uint64_t tick) {
+    stats.issued = tick;
+    seta_frame(test_seta_p1);
+    seta_frame(test_seta_p2);
+}
+/* The step on player k's own PC while the players are apart: the Move of player k alone, the replay as on every PC. */
+static void test_seta_frame_on(unsigned k, uint64_t tick) {
+    stats.issued = tick;
+    seta_end_votes();
+    seta_frame(k == 1 ? test_seta_p1 : test_seta_p2);
+}
+static void test_seta_both(int activity) {
+    test_seta_activity_set(test_seta_p1, activity);
+    test_seta_activity_set(test_seta_p2, activity);
+}
+/* Player k's activity and its vote as every PC hears it from that player's own PC. */
+static void test_seta_vote(unsigned k, int on) {
+    test_seta_activity_set(k == 1 ? test_seta_p1 : test_seta_p2, on ? 4 : 0);
+    seta_told(k, on ? SETA_TELL_ON : SETA_TELL_OFF);
+}
+/* The votes: read on the voter's own PC alone, counted on every PC from the records. This PC is player 2's at the start
+ * and at the end; at rest both times. */
+static void test_seta_apart_votes(uint64_t *at) {
+    uint64_t t = *at;
+    const uint64_t ended = seta_own_ended;
+    const unsigned charges = test_seta_charges;
+    const int reason2 = test_seta_reason2;
+    test_seta_reason2 = 0;
+    test_seta_activity_set(test_seta_p2, 4); /* its key */
+    test_seta_frame_on(2, ++t);
+    assert(!seta_book && seta_take() == SETA_TELL_ON && !seta_take() && seta_own_votes == 1);
+    seta_step(++t);
+    assert(!seta_request_mask); /* on its way */
+    test_seta_frame_on(2, t);
+    assert(!seta_take());
+    seta_told(2, SETA_TELL_ON);
+    test_seta_vote(1, 1);
+    for (const uint64_t until = t + 80; t < until;) {
+        seta_step(++t);
+        test_seta_frame_on(2, t);
+    }
+    assert(seta_engaged && seta_speed == 6.0 && seta_book == 3 && test_seta_charges == charges + 1 &&
+           !seta_take());
+    /* The autopilot takes the travel drive, which takes the activity, on player 1's PC first: nothing happens there. */
+    pstk_capture_slot = 1;
+    test_seta_activity_set(test_seta_p2, 1);
+    seta_step(++t);
+    test_seta_frame_on(1, t);
+    assert(seta_engaged && seta_speed == 6.0 && seta_request_mask == 3 && !seta_take());
+    /* Later on player 2's own PC: told, and over on both at the replay's step. */
+    pstk_capture_slot = 2;
+    test_seta_frame_on(2, t);
+    assert(seta_take() == SETA_TELL_OFF && !seta_take() && seta_own_votes == 2);
+    seta_step(++t);
+    assert(seta_engaged && seta_speed == 6.0);
+    seta_told(2, SETA_TELL_OFF);
+    seta_step(++t);
+    assert(!seta_engaged && seta_cause == SETA_CAUSE_WITHDREW && seta_cause_mask == 2 && seta_veto == 1);
+    test_seta_frame_on(2, t);
+    assert(seta_own_ended == ended + 1 && !seta_told_ends && !seta_book);
+    test_seta_both(0);
+    for (const uint64_t until = t + 80; t < until;) {
+        seta_step(++t);
+        test_seta_frame_on(2, t);
+    }
+    assert(seta_at_rest() && seta_speed == 1.0 && !seta_take());
+    /* A PC that still shows the vote of another PC's player ends that activity; the player's own PC leaves it. */
+    test_seta_activity_set(test_seta_p2, 4);
+    pstk_capture_slot = 1;
+    test_seta_stops = 0;
+    seta_told(2, SETA_TELL_OFF);
+    test_seta_frame_on(1, t);
+    assert(test_seta_stops == 1);
+    pstk_capture_slot = 2;
+    seta_told(2, SETA_TELL_OFF);
+    test_seta_frame_on(2, t);
+    assert(test_seta_stops == 1 && seta_take() == SETA_TELL_ON);
+    test_seta_activity_set(test_seta_p2, 0);
+    /* The own vote ended by a cancel: MD ends player 1's activity some frames later, no new vote until then. */
+    test_seta_frame_on(2, t);
+    test_seta_vote(2, 1);
+    seta_told(2, 7);
+    test_seta_frame_on(2, t);
+    assert(seta_own_held && !seta_book && !seta_take());
+    test_seta_activity_set(test_seta_p2, 0);
+    test_seta_frame_on(2, t);
+    assert(!seta_own_held && !seta_take());
+    seta_step(++t); /* the cancel noted above */
+    test_seta_frame_on(2, t);
+    assert(seta_at_rest());
+    test_seta_reason2 = reason2;
+    *at = t;
+}
+static void test_seta_apart(void) {
+    const int loading_was = seta_loading_test;
+    const int capturing_was = pstk_capturing;
+    const unsigned slot_was = pstk_capture_slot;
+    uint64_t t = 6000;
+    test_seta_reason1 = test_seta_reason2 = 0;
+    seta_loading_test = 1;
+    pstk_capturing = 1;
+    pstk_capture_slot = 1;
+    test_seta_vote(1, 1);
+    test_seta_vote(2, 1);
+    for (; t < 6080; t++) {
+        seta_step(t);
+    }
+    assert(seta_speed == 6.0 && seta_engaged && seta_book == 3);
+    /* Player 2 is under fire. Loading off: every PC asks X4 about every player and ends it at once; so two PCs whose
+     * worlds differ would run at two speeds. */
+    test_seta_reason2 = 10;
+    test_seta_conds = test_seta_stops = 0;
+    test_seta_frames(t);
+    assert(test_seta_conds == 1 && !seta_cancel_mask && !test_seta_stops && !seta_own_reason &&
+           !seta_take()); /* player 1's PC asks about player 1 alone */
+    pstk_capture_slot = 2;
+    test_seta_frames(t);
+    assert(test_seta_conds == 2 && !seta_cancel_mask && !test_seta_stops && seta_own_reason == 10);
+    assert(seta_take() == 10 && !seta_take() && seta_own_asks == 1); /* its record carries the reason, once */
+    test_seta_frames(++t);
+    assert(!seta_take()); /* on its way */
+    test_seta_frames(t + SETA_ASK_AGAIN);
+    assert(seta_take() == 10 && seta_own_asks == 2); /* no answer: once more */
+    seta_step(++t);
+    assert(seta_speed == 6.0 && seta_engaged); /* nothing has ended on either PC yet */
+    /* The record's replay, on every PC at the same step: noted for the boundary, the activity ends behind it, also on
+     * the PC that never runs player 2's Move. */
+    stats.issued = t;
+    seta_told(2, 10);
+    assert(seta_cancel_mask == 2 && seta_last_slot == 2 && seta_last_reason == 10 && seta_own_told == 1 &&
+           seta_told_ends == 2);
+    test_seta_frames(t);
+    assert(!test_seta_stops &&
+           seta_told_ends == 2); /* a Move ends nothing: two PCs do not run the same ones */
+    test_seta_frame_on(1, t);
+    assert(test_seta_stops == 1 && test_seta_stopped[2] && !seta_told_ends && seta_own_ended == 1);
+    test_seta_activity_set(test_seta_p2, 0);
+    seta_step(++t);
+    assert(seta_speed == 1.0 && !seta_engaged && seta_clear && seta_cause == SETA_CAUSE_INTERRUPT &&
+           seta_cause_mask == 2 && seta_veto == 1 && seta_told_ends == 3 && !seta_at_rest());
+    test_seta_frame_on(2, t); /* player 1's vote, on the PC that never runs its Move */
+    assert(test_seta_stops == 2 && test_seta_stopped[1] && !seta_told_ends && seta_own_ended == 2);
+    test_seta_both(0);
+    seta_step(++t);
+    test_seta_frames(t);
+    assert(!seta_veto && !seta_own_asked && seta_at_rest());
+    seta_told(2, 10); /* a second one that was on its way: the vote is over */
+    assert(!seta_cancel_mask && seta_own_stale == 1 && seta_own_told == 1);
+    test_seta_apart_votes(&t);
+    /* A vote that waits for the others ends the same way; no join save is taken between the two. */
+    test_seta_vote(2, 1);
+    seta_step(++t);
+    test_seta_stops = 0;
+    seta_told(2, 7);
+    assert(seta_told_ends == 2 && !seta_at_rest());
+    seta_step(++t);
+    assert(!seta_engaged && !seta_clear && seta_veto == 2 && seta_speed == 1.0);
+    test_seta_frame_on(1, t);
+    assert(test_seta_stops == 1);
+    test_seta_frame_on(1, t);
+    assert(test_seta_stops == 1 && !seta_told_ends); /* once */
+    test_seta_both(0);
+    seta_step(++t);
+    /* The host alone decides: a player who has not voted ends a running SETA in danger only, told by its own PC. */
+    seta_rule = SETA_RULE_HOST;
+    test_seta_vote(1, 1);
+    seta_step(++t);
+    assert(seta_engaged);
+    test_seta_reason2 = 12;
+    test_seta_frames(t);
+    assert(!seta_take());
+    seta_told(2, 12);
+    assert(!seta_cancel_mask);
+    test_seta_reason2 = 7;
+    test_seta_frames(t);
+    assert(!seta_cancel_mask && seta_take() == 7);
+    seta_told(2, 7);
+    assert(seta_cancel_mask == 2 && !seta_told_ends);
+    seta_step(++t);
+    assert(!seta_engaged && seta_cause == SETA_CAUSE_INTERRUPT);
+    test_seta_both(0);
+    seta_step(++t);
+    test_seta_frame_on(1, t);
+    seta_rule = SETA_RULE_ALL;
+    /* The start: the asking player's PC does not send it while X4 refuses it for its world; what was sent starts on
+     * every PC, whatever X4 says of that player there. No SETA and no controls refuse on every PC as ever. */
+    test_seta_reason2 = 12;
+    test_seta_frames(t);
+    {
+        const LONG64 refused = seta_refused;
+        const uint64_t kept = seta_own_kept;
+        assert(seta_start_kept() && seta_own_kept == kept + 1 && seta_refused == refused + 1);
+        assert(seta_may_start(test_seta_p2) && !seta_md_available(test_seta_p2, NULL, 1));
+        test_seta_activity_set(test_seta_p2, 4);
+        assert(!seta_start_kept()); /* the key turns it off */
+        test_seta_activity_set(test_seta_p2, 0);
+        const int own_was[2] = {1, 4};
+        for (unsigned i = 0; i < 2; i++) {
+            test_seta_reason2 = own_was[i];
+            test_seta_frames(t);
+            assert(!seta_start_kept() && !seta_may_start(test_seta_p2) &&
+                   seta_md_available(test_seta_p2, NULL, 1) == own_was[i]);
+        }
+        test_seta_reason2 = -1; /* a fault: not available */
+        assert(!seta_may_start(test_seta_p2) && seta_md_available(test_seta_p2, NULL, 1) == 1);
+        test_seta_reason2 = 12;
+        test_seta_frames(t);
+        seta_loading_test = 0; /* loading off: as ever */
+        assert(!seta_start_kept() && !seta_may_start(test_seta_p2) &&
+               seta_md_available(test_seta_p2, NULL, 1) == 12);
+        seta_loading_test = 1;
+    }
+    {
+        char status[768];
+        assert(seta_status(status, sizeof(status)) > 0 &&
+               strstr(status, " own=12 asks=3 told=4 stale=2 kept=1 ended=6 book=0x0 votes=3 restored="));
+        seta_loading_test = 0;
+        assert(seta_status(status, sizeof(status)) > 0 && !strstr(status, " asks="));
+        seta_loading_test = 1;
+    }
+    /* The record: the SETA key's event with a reason, for every slot; taken out at the replay, so no handler sees it. */
+    {
+        pstk_record r, d;
+        unsigned char b[PSTK_BYTES_MAX];
+        memset(&r, 0, sizeof(r));
+        r.count = 3;
+        r.events[0] = (pstk_event){PSTK_STATE, 0x11, 1};
+        r.events[1] = (pstk_event){PSTK_ACTION, PSTK_ACTION_SETA, 10};
+        r.events[2] = (pstk_event){PSTK_ACTION, PSTK_ACTION_SETA, 0};
+        const unsigned n = pstk_encode(&r, b);
+        assert(pstk_decode(b, n, &d) && d.count == 3 && d.events[1].value == 10 &&
+               pstk_slot_record_ok(&d, 1) && pstk_slot_record_ok(&d, 2));
+        test_seta_vote(1, 1);
+        pstk_seta_told(1, &d);
+        assert(d.count == 2 && d.events[0].id == 0x11 && d.events[1].id == PSTK_ACTION_SETA &&
+               !d.events[1].value && seta_cancel_mask == 1 && seta_last_slot == 1);
+        test_seta_activity_set(test_seta_p1, 0);
+        seta_step(++t);
+        test_seta_frame_on(1, t);
+        r.events[1].value = PSTK_SETA_REASONS + 1;
+        assert(!pstk_decode(b, pstk_encode(&r, b), &d));
+        r.events[1] = (pstk_event){PSTK_ACTION, 0x12f, 10};
+        assert(!pstk_decode(b, pstk_encode(&r, b), &d)); /* no other key carries a value */
+    }
+    /* A save that holds votes: every PC loaded the same ones; cleared at the first step, before any record. */
+    test_seta_both(4);
+    seta_present_seen = 0;
+    seta_step(1);
+    assert(seta_clear && seta_cause == SETA_CAUSE_START && seta_book == 3 && seta_veto == 3 &&
+           !seta_at_rest());
+    seta_step(2);
+    assert(!seta_engaged && seta_told_ends == 3);
+    test_seta_stops = 0;
+    test_seta_frame_on(1, 2);
+    assert(test_seta_stops == 2 && !seta_book && !seta_take());
+    test_seta_both(0);
+    seta_step(++t);
+    test_seta_frame_on(1, t);
+    assert(seta_at_rest());
+    seta_loading_test = 0;
+    seta_told(1, 10);
+    assert(!seta_cancel_mask); /* loading off: nobody tells */
+    seta_loading_test = loading_was;
+    pstk_capturing = capturing_was;
+    pstk_capture_slot = slot_was;
+    test_seta_reason1 = test_seta_reason2 = 0;
+    test_seta_both(0);
+    seta_step(++t);
+    assert(seta_at_rest());
+}
 static void test_seta(void) {
     const uint64_t issued_was = stats.issued;
+    const int loading_was = seta_loading_test;
+    seta_loading_test = 0; /* sector loading off, but in test_seta_apart */
     const DWORD ui_was = ui_thread;
     const uint32_t active_was = stats.active;
     const int pnat_was = pnat_armed, mode_was = pnat_mode, uirep_was = uirep_armed, pilot_was = pilot_armed,
@@ -566,6 +841,7 @@ static void test_seta(void) {
     }
     test_seta_activity_set(test_seta_p1, 0);
     seta_step(5001);
+    test_seta_apart();
     /* The stall mark itself: a stock record of tick t that says its client stood still (PSTK_FLAG_HITCH), consumed or not;
      * another tick's record or one without the flag is none; a slot outside the stock mask is not read. */
     {
@@ -632,10 +908,11 @@ static void test_seta(void) {
     stats.issued = issued_was;
     ui_thread = ui_was;
     stats.active = active_was;
+    seta_loading_test = loading_was;
     printf("seta: the key and the activity for every slot when armed, the arming's refusals, the speed at the boundary "
            "(waiting, ramp up, 6x, a voter's off, an interruption, X4's cancel, a join and a leave, the relay's stall, a save's votes: "
            "each a cancel of every vote; the rules all, majority, host, off; the receipt's part), the conditions, "
-           "the adapter's start, the sites, the checks, the restore PASS\n");
+           "the adapter's start, sector loading on (each PC judges its own player), the sites, the checks, the restore PASS\n");
 }
 /* The image: the pinned code, each site a call of its target, X4's own numbers (6.0, 2.5 s up, 0.5 s down), the
  * conditions' reason codes where docs/SETA.md names them, and FrameTick's dt * speed. */

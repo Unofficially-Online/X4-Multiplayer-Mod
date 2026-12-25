@@ -1,4 +1,4 @@
-//! The apply of a captured answer, every client at one tick: the question of notification `seq` is answered as
+//! The apply of a captured answer, every client at one tick: the question of notification `seq` (questions_name) is answered as
 //! the UI's call does (X4's raise of the interaction).
 use core::sync::atomic::Ordering::SeqCst;
 
@@ -9,6 +9,7 @@ use x4::image;
 use super::c_api;
 use super::pictures_find::{live, valid};
 use super::questions_find::interaction_id;
+use super::questions_name;
 use super::state::STATE;
 use super::types::Picture;
 
@@ -22,7 +23,7 @@ pub fn answer(seq: u32, slot: u32) -> i32 {
     let Some(notes) = notes.filter(|notes| !notes.is_null()) else {
         return 0;
     };
-    if let Some(picture) = STATE.pictures.iter().find(|e| e.used.get() != 0 && e.seq.get() == seq) {
+    if let Some(picture) = questions_name::find(seq) {
         let id = valid(picture).map_or(0, interaction_id);
         let scope = Picture::answer_scope(u32::from(picture.scope.get()), c_api::player_slots());
         let result = picture.take_answer(id, || {

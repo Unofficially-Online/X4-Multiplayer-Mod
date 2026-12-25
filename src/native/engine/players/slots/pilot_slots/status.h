@@ -601,6 +601,7 @@ static int pslot_arm_using(unsigned mask) {
     pslot_canonical_gone = 0;
     pslot_leave_last = NULL;
     pslot_leave_fails = 0;
+    pslot_leave_seatless = 0;
     pslot_leave_slot = 0;
     pslot_leave_parent_id = pslot_leave_at_id = 0;
     pslot_unseat_kept = 0;
@@ -775,13 +776,15 @@ static int pslot_status(char *out, size_t capacity) {
             n += more;
         }
     }
-    { /* failed leaves/the last check/its slot/the parent's ID and the seat's; seats that kept P_k's parent */
+    { /* failed leaves/the last check/its slot/the parent's ID and the seat's; seats that kept P_k's parent;
+         * leaves of a player without a seat */
         int more = n > 0 && (size_t)n < capacity
                            ? snprintf(out + n, capacity - (size_t)n,
-                                      " leave=%lld/%s/%u/%llx/%llx unseat_kept=%lld",
+                                      " leave=%lld/%s/%u/%llx/%llx unseat_kept=%lld leave_seatless=%lld",
                                       (long long)pslot_leave_fails, pslot_leave_last ? pslot_leave_last : "-",
                                       pslot_leave_slot, (unsigned long long)pslot_leave_parent_id,
-                                      (unsigned long long)pslot_leave_at_id, (long long)pslot_unseat_kept)
+                                      (unsigned long long)pslot_leave_at_id, (long long)pslot_unseat_kept,
+                                      (long long)pslot_leave_seatless)
                            : -1;
         if (more < 0) {
             return 0;

@@ -32,6 +32,8 @@ field refreshed_time  0xc0  status=proposed  -- the game time of the controller'
 area nav_view
 site view_ask_call  0x5797ab  bytes=41b001488d9560030000488bcbff90d81b0000  -- a display path's octree lookup (the processing module's route to a docked player's station): mov r8b,1 (ask); lea rdx,[rbp+0x360]; mov rcx,rbx; call [rax+0x1bd8]
 const view_ask_flag_at  2  -- the ask flag's byte in view_ask_call (the mov r8b immediate): 1 asks for a missing octree, 0 only reads one
+site dock_line_ask_call  0x53b82e  bytes=4c8b89d81b000041b001488d95b0000000488bc841ffd1  -- a display path's octree lookup (the approach line a docking bay draws for this PC's own player, 0x536530): mov r9,[rcx+0x1bd8]; mov r8b,1 (ask); lea rdx,[rbp+0xb0]; mov rcx,rax; call r9
+const dock_line_ask_flag_at  9  -- the ask flag's byte in dock_line_ask_call (the mov r8b immediate): 1 asks for a missing octree, 0 only reads one
 
 class dock_path_behaviour_base
 site dock_path_base_call  0xed310b  kind=call  target=0x3dde10  -- U::Path::DockPathBehaviourBase::vfunc17 call to GetWorldTransform (site 'dock_path_base')

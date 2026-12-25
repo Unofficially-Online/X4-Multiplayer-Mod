@@ -104,8 +104,19 @@ static unsigned char uics_perform(unsigned which, unsigned char *container, unsi
         return 0; /* another action now: nothing on any client */
     }
     uics_ran = 1;
-    return klass == UICS_CLASS_CONTROL ? uics_perform_seat(original, container, index, (int)which)
-                                       : original(container, index);
+    if (klass != UICS_CLASS_CONTROL) {
+        return original(container, index);
+    }
+    unsigned char done = 0;
+    const int way = uics_seat_way(); /* UICS_SEAT_CLICK: X4's click, always so with sector loading off */
+    if (way & UICS_SEAT_CLICK) {
+        done = uics_perform_seat(original, container, index, (int)which);
+    }
+    if (way & UICS_SEAT_HIDDEN && uics_seat_hide(uics_action(container, index, (int)which))) {
+        done = uics_perform_seat(original, container, index, (int)which);
+        uics_seat_unhide();
+    }
+    return done;
 }
 static unsigned char uics_perform_single(void *container, unsigned index) {
     return uics_perform(0, container, index);
@@ -138,6 +149,7 @@ static int uics_call(LONG mode, uint64_t component, const char *connection, uint
     }
     InterlockedExchange(&uics_mode, UICS_PASS);
     uics_shadow_restore(); /* a fault inside a seat's apply: the action still has its own vtable after */
+    uics_seat_unhide();
     if (fault) {
         InterlockedIncrement64(&uics_faults);
     }

@@ -17,7 +17,9 @@
  *   then     the pick (PSTK_FLAG_PICK, PSTK_PICK bytes: ID, point, vector, distance), then the ledger
  * Event values: state and SPACE 0|1, range float32 bits (finite), action 0. GET_UP may carry
  * PFOOT_SEAT_CLICK (a slot 2..N's click on its own seat) with the seat's control position + 1 above the low
- * byte (ui_compslot). */
+ * byte, or PFOOT_SEAT_TOLD + 1..3, the pilot's seat as this PC has it (ui_compslot). The SETA key may carry
+ * X4's reason (1..PSTK_SETA_REASONS) or the vote: no key, the player's own PC says that X4 ends its SETA, or that
+ * its vote is on or off (sector loading on; session/seta/own_tell.h). */
 static unsigned pstk_encode(const pstk_record *r, unsigned char *out) {
     out[0] = PSTK_VERSION;
     out[1] = r->flags;
@@ -168,7 +170,8 @@ static int pstk_decode(const unsigned char *in, unsigned length, pstk_record *r)
         if (x->id >= 512) {
             return 0;
         }
-        if (x->kind == PSTK_ACTION && v && (x->id != PFOOT_GET_UP || (v & 0xffu) != PFOOT_SEAT_CLICK)) {
+        if (x->kind == PSTK_ACTION && v && (x->id != PFOOT_GET_UP || (v & 0xffu) != PFOOT_SEAT_CLICK) &&
+            (x->id != PSTK_ACTION_SETA || v > PSTK_SETA_REASONS)) {
             return 0;
         }
         if ((x->kind == PSTK_STATE || x->kind == PSTK_SPACE) && v > 1) {

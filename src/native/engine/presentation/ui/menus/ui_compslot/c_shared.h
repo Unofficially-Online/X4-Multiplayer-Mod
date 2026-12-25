@@ -2,6 +2,12 @@
  * entry of type uint64_t *, RESHAPE CORE-REQUESTS.md). Included at its old place in classes.h and by
  * rust.h. */
 static uint64_t *uics_shadow_vtable; /* the action's own vtable while it points at the shadow */
+/* Slot 1's click on the pilot's seat at the apply (c_kept_seat.h). */
+#define UICS_SEAT_CLICK 1 /* X4's click as it is */
+#define UICS_SEAT_HIDDEN 2 /* X4's click with the NPC pilot hidden from it: it seats the player */
+static int uics_seat_way(void);
+static int uics_seat_hide(unsigned char *action);
+static void uics_seat_unhide(void);
 
 /* Shared ABI for the four pinned engine calls, test doubles and status counters. */
 typedef void *uics_part_object;

@@ -19,20 +19,17 @@ pub fn is_class(component: Address, class_id: c_int) -> bool {
     }
 }
 
-/// The NPC in the pilot seat of slot `slot`'s ship: the ship's own seat, else the seat of the room the slot sits
-/// in when that is a room; an entity of class npc, else NULL (phelm_in_seat).
-pub fn in_seat(slot: u32) -> Address {
+/// The NPC in the pilot seat of a ship: the ship's own seat, else the seat of the room the player sits in when that
+/// is a room; an entity of class npc, else NULL (phelm_in_seat).
+pub fn in_seat(ship: Address, room: Address) -> Address {
     let mut out = Address::NULL;
-    let ship = c_api::slot_ship(slot);
     c_api::occupant(ship, &mut out, PILOT_TYPE);
-    if out.is_null() {
-        let room = c_api::slot_room(slot);
-        if !room.is_null()
-            && room != c_api::slot_ship(slot)
-            && is_class(room, data::class_id::proposed::ROOM as c_int)
-        {
-            c_api::room_occupant(room, &mut out, PILOT_TYPE);
-        }
+    if out.is_null()
+        && !room.is_null()
+        && room != ship
+        && is_class(room, data::class_id::proposed::ROOM as c_int)
+    {
+        c_api::room_occupant(room, &mut out, PILOT_TYPE);
     }
     if !out.is_null() && is_class(out, data::class_id::proposed::NPC as c_int) { out } else { Address::NULL }
 }

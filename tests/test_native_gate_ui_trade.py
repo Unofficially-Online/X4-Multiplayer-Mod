@@ -826,6 +826,53 @@ class FrameTests(unittest.TestCase):
             self.assertTrue(any(call.startswith('SetVirtualCargoMode(id:300;true;-1)@') for call in values(g.stock_calls)),
                             values(g.stock_calls))
 
+    def sale_and_trade(self, clients):
+        """Player 2's ship goes to the yard, then player 2's trade event for its own station runs on every client: the results."""
+        for lua, _ in clients:
+            lua.execute("OWNERS['200']='terran'")
+        lua, g = clients[1]   # player 2's PC
+        lua.execute("LOCAL=1;env.SetVirtualCargoMode(make_id('300'),true,-1);LOCAL=0")
+        pushed = values(g.pushed)
+        for lua, _ in clients:
+            lua.execute(f"DUE={{[20]='2:{pushed[-1][1]}:{pushed[-1][2]}'}};S.frame(20)")
+        return [values(g.results) for _, g in clients]
+
+    def test_the_company_kept_is_the_one_of_the_last_step(self):
+        """The slot's ship had another company's owner once (another player's ship): every PC keeps the last one, a PC that
+        came later too (24 Dec: the first one stayed kept until the slot's next trade)."""
+        clients = [client(), client(), client()]
+        for slot, (lua, _) in enumerate(clients[:2], 1):
+            lua.execute(f"OWNERS['200']='player';S=trade_session({slot});S.frame(10);OWNERS['200']='x4lan_player2';S.frame(11)")
+        clients[2][0].execute('S=trade_session(1);S.frame(12)')
+        self.assertEqual(self.sale_and_trade(clients), [['20:1']] * 3)
+
+    def test_a_joiner_after_the_sale_has_the_company_the_others_kept(self):
+        """Player 2 sold their ship, then a third PC joins: the join package brings the kept company, for the Lua families and
+        the native one, so player 2's trade runs on every PC (24 Dec: the joiner refused it, a desync)."""
+        clients = [client(), client(), client()]
+        for slot, (lua, _) in enumerate(clients[:2], 1):
+            lua.execute(f"S=trade_session({slot});S.frame(10);OWNERS['200']='terran';S.frame(11);TEXT=S.companies.state()")
+        texts = [g.TEXT for _, g in clients[:2]]
+        self.assertEqual(texts, ['v1|1:player,2:x4lan_player2'] * 2)
+        joiner, g = clients[2]
+        joiner.execute(f"""OWNERS['200']='terran';natives={{}}
+          gate.ui_trade_company=function(slot,id) natives[#natives+1]=slot..':'..id return 1 end
+          S=trade_session(1);S.companies.restore('{texts[0]}');S.frame(12)""")
+        self.assertEqual(values(g.natives), ['1:player', '2:x4lan_player2'])
+        self.assertEqual(self.sale_and_trade(clients), [['20:1']] * 3)
+        self.assertEqual(joiner.eval('S.companies.state()'), texts[0])   # and it can be the next joiner's source
+
+    def test_the_kept_companies_text(self):
+        lua, g = client()
+        lua.execute('S=trade_session(1)')
+        self.assertEqual(lua.eval('S.companies.state()'), 'v1|')   # nothing kept yet
+        lua.execute("S.companies.restore('v1|')")
+        lua.execute("S.companies.restore('v1|3:x4lan_player3,1:player')")   # a gate without the native setter
+        self.assertEqual(lua.eval('S.companies.state()'), 'v1|1:player,3:x4lan_player3')
+        for bad in ('', 'v2|', 'v1|2:terran', 'v1|x4lan_player2', 'v1|2:x4lan_player2;3:player'):
+            with self.assertRaises(Exception, msg=bad):
+                lua.execute(f"S.companies.restore('{bad}')")
+
 
 class ScriptTests(unittest.TestCase):
     def test_the_ops_call_the_stock_entries_as_the_menus_do(self):

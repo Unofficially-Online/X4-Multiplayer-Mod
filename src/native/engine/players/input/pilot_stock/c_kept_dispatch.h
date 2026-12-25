@@ -10,7 +10,8 @@ static int cvc_dialog_key(const void *handler, int id);
 /* One handler of an id, called with the value the way X4's dispatcher of its kind passes it. */
 static void pstk_call(void *handler, unsigned kind, int id, uint32_t value) {
     if (kind == PSTK_ACTION) {
-        if (cvc_dialog_key(handler, id)) {
+        if (cvc_dialog_key(handler, id) || uics_comm_key(handler, id) || uics_repeat_key(handler, id) ||
+            uics_wing_key(handler, id)) {
             return;
         }
         ((void (*)(int))handler)(id);
@@ -115,6 +116,10 @@ static void pstk_replay_walk(unsigned char *header, unsigned kind, int id, uint3
     if (!n) {
         return;
     }
+    pkey_press press;
+    if (!pkey_begin(kind, id, &press)) {
+        return; /* flares pressed again too early */
+    }
     unsigned char was = 1, *input = pstk_throttle_two_way(kind, id, &was);
     while (n != upper) {
         pnat_node *next = pnat_next(n);
@@ -139,6 +144,7 @@ static void pstk_replay_walk(unsigned char *header, unsigned kind, int id, uint3
         }
         n = next;
     }
+    pkey_end(&press);
     if (input) {
         input[PSTK_THROTTLE_TWO_WAY] = was;
     }

@@ -34,6 +34,26 @@ pub fn reset() {
     STATE.cause_tick.set(0);
     STATE.clears.set(0);
     STATE.skip.set(0);
+    STATE.told_ends.store(0, Ordering::SeqCst);
+    let own = &STATE.own;
+    own.reason.set(0);
+    own.wanted.set(0);
+    own.held.set(0);
+    own.vote.set(0);
+    STATE.book.set(0);
+    STATE.book_off.set(0);
+    for counter in [
+        &own.asked_tick,
+        &own.asks,
+        &own.told,
+        &own.stale,
+        &own.kept,
+        &own.ended,
+        &own.vote_asked_tick,
+        &own.votes,
+    ] {
+        counter.set(0);
+    }
     for counter in [
         &boundary.steps,
         &boundary.fast_steps,

@@ -94,6 +94,10 @@ static void animc_hold_note(void *unit, uint64_t fn, uint64_t end_bits, unsigned
 
 /* ---- The advance: the stub's target ---- */
 
+#include "core/own_trim.h"
+/* One more: `plain` without the bus lock (X4MP_OWN_TRIM; thousands of calls a step). */
+#define ANIMC_COUNT(n, plain) ((plain) ? (void)++(n) : (void)InterlockedIncrement64(&(n)))
+
 /* The stub's target, on whatever thread samples: the unit's slot 6 with the thread's game time at the end of
  * the finished stages for the call. Returns the slot's answer. sequence: the sampled sequence. */
 static uint64_t animc_advance(void *unit, unsigned char *sequence, uint64_t fn, uint64_t end_bits) {
@@ -101,7 +105,8 @@ static uint64_t animc_advance(void *unit, unsigned char *sequence, uint64_t fn, 
     double end;
     memcpy(&end, &end_bits, 8);
     double *now = animc_installed ? animc_now() : NULL;
-    InterlockedIncrement64(&animc_calls);
+    const int plain = (x4_own_trim() & OWN_TRIM_COUNTS) != 0;
+    ANIMC_COUNT(animc_calls, plain);
     if (!now || !isfinite(end)) {
         InterlockedIncrement64(&animc_native);
         return next(unit, 1, NULL);
@@ -109,7 +114,7 @@ static uint64_t animc_advance(void *unit, unsigned char *sequence, uint64_t fn, 
     /* X4 was about to call the unit's slot 6, which reads this word first. */
     if (animc_rest && fn == (uint64_t)(uintptr_t)(X4P(ANIMC_SEQ_SLOT6)) &&
         !*(void *volatile *)((unsigned char *)unit + ANIMC_UNIT_NEXT)) {
-        InterlockedIncrement64(&animc_rests);
+        ANIMC_COUNT(animc_rests, plain);
         animc_uncache(sequence);
         return 0;
     }
@@ -122,6 +127,9 @@ static uint64_t animc_advance(void *unit, unsigned char *sequence, uint64_t fn, 
         animc_uncache(sequence);
         animc_hold_note(unit, fn, end_bits, 'a', 0);
         return 0;
+    }
+    if (fight_guns.animation) {
+        fight_guns.animation();
     }
     /* Listeners wait on it, or with rule 'events' its state machine takes events, and this is a client's own
      * sample: the simulation's sample goes on, on every client. */

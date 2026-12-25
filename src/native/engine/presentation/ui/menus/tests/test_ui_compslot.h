@@ -215,7 +215,8 @@ static void test_ui_compslot_goto(void) {
             assert(!uics_goto_may(k, 1) && !uics_goto_may(k, 0)); /* docked: a board due */
             ptele_slots[k].board = 0;
             d->home = 0;
-            assert(uics_goto_suited(k) && uics_goto_may(k, 1) && uics_goto_may(k, 0)); /* no home ship still allowed */
+            assert(uics_goto_suited(k) && uics_goto_may(k, 1) &&
+                   uics_goto_may(k, 0)); /* no home ship still allowed */
             d->home = 0x2005;
             pilot_slots[k - 1].dead = 1;
             assert(!uics_goto_may(k, 1) && !uics_goto_may(k, 0)); /* dead */
@@ -1592,7 +1593,8 @@ static void test_ui_compslot_group(void) {
         unsigned char *const p2_door = test_uicsg_entry(2, 2);
         unsigned char *const p2_hatch = test_uicsg_entry(2, 3);
         const LONG64 rested_before = uics_update_rested;
-        uics_entry_rest(test_uicsg_entry(1, 0), 4); /* P1 elevator closed/up (e.g. UndockCloseInteractables) */
+        uics_entry_rest(test_uicsg_entry(1, 0),
+                        4); /* P1 elevator closed/up (e.g. UndockCloseInteractables) */
         uics_entry_rest(test_uicsg_entry(1, 1), 4); /* P1 call button closed/up */
         uics_entry_rest(test_uicsg_entry(1, 3), 2); /* P1 hatch open */
         /* Guest platform stale at state=2 (post-undock drift), button stuck at state=3 with leaked count=2 */
@@ -2023,10 +2025,10 @@ static void test_ui_compslot(void) {
     memcpy(multi + 0x18, &p, 8);
     assert(uics_class(single, 0, 0) == 0x10 && !uics_class(single, 1, 0) && !uics_class(NULL, 0, 0));
     assert(uics_class(multi, 0, 1) == 0x20 && uics_class(multi, 1, 1) == 0x30 && !uics_class(multi, 2, 1));
-    /* the table: slot 1's airlock and control position; nothing else, nobody else */
+    /* the table: the airlock and the control position, every slot; nothing else */
     assert(!uics_verdict(1, 0x10) && !uics_verdict(2, 0x10) && !uics_verdict(1, 0));
     assert(uics_verdict(1, UICS_CLASS_AIRLOCK) && uics_verdict(1, UICS_CLASS_CONTROL) &&
-           uics_verdict(2, UICS_CLASS_AIRLOCK) && !uics_verdict(8, UICS_CLASS_CONTROL));
+           uics_verdict(2, UICS_CLASS_AIRLOCK) && uics_verdict(8, UICS_CLASS_CONTROL));
     /* slot 1's vehicle (players/slots/pilot_death.h): another ship is expected with no ship of its own, or inside the window of an
      * applied action; never without the death module */
     {
@@ -2174,12 +2176,15 @@ static void test_ui_compslot(void) {
         {
             const LONG live = pnat_live;
             const pstk_record build = pstk_build;
+            const int talk_was = cvo_talk_local_test;
+            cvo_talk_local_test = 0; /* sector loading off: the click says nothing of the seat */
             memset(&pstk_build, 0, sizeof(pstk_build));
             pnat_live = 0;
             assert(!uics_seat_record() && !pstk_build.count);
             pnat_live = 1;
             assert(uics_seat_record() && pstk_build.count == 1 && pstk_build.events[0].kind == PSTK_ACTION &&
                    pstk_build.events[0].id == PFOOT_GET_UP && pstk_build.events[0].value == PFOOT_SEAT_CLICK);
+            cvo_talk_local_test = talk_was;
             pnat_live = live;
             pstk_build = build;
         }
@@ -2235,6 +2240,7 @@ static void test_ui_compslot(void) {
         memset(vt, 0, sizeof(vt));
         vt[1 + 1] = region + UICS_CONTROL_POSSIBLE;
         vt[1 + 2] = region + UICS_CONTROL_EXECUTE; /* compared, never called */
+        vt[1 + 18] = region; /* X4's class has 19: the last gives a text */
         q = &vt[1];
         memcpy(act, &q, 8);
         q = act;
@@ -2243,6 +2249,7 @@ static void test_ui_compslot(void) {
         uics_seat_pinned = 1;
         assert(uics_perform_seat(test_uics_original_seat, cont, 0, 0) == 1 && uics_test.seat_asked == 1 &&
                uics_test.seat_answer == 1);
+        assert(UICS_SHADOW_SLOTS == 19u && ((uint64_t *)uics_shadow)[1 + 18] == (uint64_t)(uintptr_t)region);
         memcpy(&now, act, 8);
         assert(now == (void *)&vt[1] && !uics_shadow_action && uics_seat_forced == forced + 1 &&
                uics_seat_plain == plain);

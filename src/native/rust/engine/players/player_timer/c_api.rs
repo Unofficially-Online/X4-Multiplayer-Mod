@@ -23,6 +23,16 @@ pub fn move_keyed(original: MoveFn, object: Opaque, stand_in: u64) {
     mrng_player_c(Some(original), object, stand_in);
 }
 
+/// X4's player faction: the company of its own player outside every scope.
+pub fn player_faction() -> Address {
+    x4::image::load_value::<Address>(&x4::data::faction::global::PLAYER_FACTION)
+}
+
+/// The portable ID of an object, 0 none (world_identity).
+pub fn portable_id(runtime: u64) -> u64 {
+    world_identity_key_c(runtime, &mut 0)
+}
+
 /// C's pt_run for the tests (a stand-in Move, a stand-in TLS block).
 fn run_c(original: Option<MoveFn>, object: Opaque, tls_block: *const u8) {
     move_run::run(original.expect("pt_run: original"), object, Address::new(tls_block as usize));
@@ -65,6 +75,7 @@ x4::c_api! {
         fn pt_move(object: Opaque) = move_run::entry(object);
         fn pt_run(original: Option<extern "C" fn(Opaque)>, object: Opaque, tls: *const u8) =
             run_c(original, object, tls);
+        fn pt_parked_moves() = move_run::parked_moves();
         fn pt_arm() -> c_int = timer_arm::arm();
         fn pt_check() -> c_int = flag(timer_arm::check());
         fn pt_owned() -> c_int = flag(timer_arm::owned());
@@ -86,6 +97,13 @@ x4::c_api! {
         fn entry_to_hook() -> c_int = "script_rng_slot_swap(PT_ENTRY, X4P(PT_MOVE), (void *)pt_move)";
         fn entry_to_x4() -> c_int = "script_rng_slot_swap(PT_ENTRY, (void *)pt_move, X4P(PT_MOVE))";
         fn move_entry_c() -> Address = "(unsigned char *)(void *)pt_move";
+        fn scope_enter(k: c_uint) -> c_int = "pslot_enter(k)";
+        fn scope_leave(k: c_uint) = "(void)pslot_leave(k)";
+        fn faction_enter(k: c_uint) -> c_int = "mpp_faction_enter(k)";
+        fn faction_leave(k: c_uint) = "mpp_faction_leave(k)";
+        fn slot_player(k: c_uint) -> Address = "(unsigned char *)pslots[k].player";
+        fn slot_faction(k: c_uint) -> Address = "(unsigned char *)uitrade_slot_faction(k)";
+        fn world_identity_key_c(runtime: u64, klass: &mut c_uint) -> u64 = "world_identity_key(runtime, klass)";
         fn mrng_player_c(original: Option<extern "C" fn(Opaque)>, object: Opaque, stand_in: u64) =
             "mrng_player(original, object, stand_in)";
     }

@@ -24,3 +24,8 @@ mod step_hold;
 mod types;
 
 pub use state::STATE;
+
+/// The calling thread is in one of this PC's own phases: HUD, menus, view or picture.
+pub(crate) fn own_phase() -> bool {
+    phases_find::phase() != types::Scope::NONE
+}

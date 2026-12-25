@@ -69,6 +69,11 @@ pub fn enter_as(force: bool) -> bool {
 pub fn enter() -> bool {
     if c_api::in_ui() != 0 && crate::presentation::render::render_rng::early::presenting_other() {
         super::scope_restore::reset_lua_leave();
+        if crate::presentation::ui::replay::ui_replay::ui_thread::on_move_thread()
+            && crate::presentation::render::render_display::step_frame()
+        {
+            crate::perf::step_breakdown::begin_ui();
+        }
         crate::perf::background::window::ui_entry();
         PRES_UI_ENTERED.set(true);
     }
@@ -81,6 +86,11 @@ pub extern "C" fn ui_move(controller: Option<Component>) {
     let original =
         image::address(ui_controller::function::MOVE.rva).as_c_fn::<UiMove>().expect("ui_controller move");
     STATE.ui_calls.bump();
+    let time_ui = crate::presentation::ui::replay::ui_replay::ui_thread::on_move_thread()
+        && crate::presentation::render::render_display::step_frame();
+    if time_ui {
+        crate::perf::step_breakdown::begin_ui();
+    }
     // X4MP_PICTURE_WINDOW: the window's job holds the same display scopes on a helper; it closes first (modes 3..=6:
     // it stays open: enter_as takes the scopes' one owner instead).
     crate::perf::background::window::ui_entry();
@@ -88,6 +98,7 @@ pub extern "C" fn ui_move(controller: Option<Component>) {
     c_api::set_in_ui(1);
     enter_as(false);
     c_api::view_mark(c_api::local_slot()); // this client's company view (company vision's map)
+    c_api::first_rooms(); // the rooms of a dock player 1 reached in another player's ship
     guard::finally(
         || original(controller),
         || {
@@ -95,6 +106,9 @@ pub extern "C" fn ui_move(controller: Option<Component>) {
             leave_scope();
             c_api::set_in_ui(0);
             c_api::frame_word_leave(word);
+            if time_ui {
+                crate::perf::step_breakdown::end_ui();
+            }
             // X4MP_PICTURE_WINDOW=2|5|6: the step's window opens here if deferred, after the display scope closed.
             crate::perf::background::window::ui_exit();
         },

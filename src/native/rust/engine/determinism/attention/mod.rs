@@ -7,6 +7,7 @@ pub mod attention;
 pub mod cutscene_ready;
 pub mod field_scan;
 pub mod mining_near;
+pub mod network_mend;
 pub mod quiet_cells;
 pub mod region_camera;
 pub mod ship_bodies;

@@ -182,3 +182,46 @@ replay's generic call StartScan: captured on the clicking client, run by every c
 scope. The class had no row, so the menu's "Scan" was refused for every player while the key worked (in a game of 7 Dec
 player 2's three interact-menu performs in scan mode did nothing). Now the menu's click runs X4's own perform on the
 clicking client, as the key does (no event of this module; X4's own tests in the start decide at the apply).
+
+## Player 1's seat with sector loading on (24 Dec 2026)
+
+Player 1's click on the pilot's seat is X4's own click, run on every PC. X4 looks for the occupant in each PC's own world,
+and with sector loading on the ship's pilot walks on each PC by itself (docs/native/history/pilot_helm.md), so one PC could
+seat player 1 and the other tell the pilot to leave. Now the clicking PC puts what it found into the two high bits of the
+event's action byte (`c_kept_seat.h`; an action's number in its menu stays below 64, a higher one is refused).
+
+At the apply a PC whose own world agrees runs X4's click as before. Where it does not agree:
+
+- told free: X4's click runs so that the pilot is told to leave, then once more with the action's seat type set to one
+  nobody has. X4 looks the occupant up by that type and seats the player by the control position, which stays.
+- told taken or refused: nothing runs; the player stays on foot, as on the clicking PC.
+
+With sector loading off the byte is the action's number alone, as before.
+
+## A seat in another ship, slots 2..N, with sector loading on (24 Dec 2026)
+
+A walker's room changes are found in its player's Move (`pfbody_move_drive`). With sector loading on that runs only on the
+PCs that have the player in their world, so another PC still has it in the ship it got up in. The seat click of the stock
+record carries a position and no ship: a player who walked into another ship of their own and sat down there was seated in
+the first ship on every other PC.
+
+Now such a click goes as an event of this module (class ControlPositionAction, the ship's ID, the position as four bytes;
+`c_kept_seat.h`). Every PC first puts the player into that ship's cockpit room if it has it elsewhere, then sits it down.
+The record's click means the slot's own ship on every PC (`pfslot_get_up`): a PC that has the player in another ship puts
+it back first.
+
+`UI_REPLAY` status, only once there was one: `seat_walked=A/B/C`. A clicks carried out, equal on all PCs; B the player was
+brought to the ship first, each PC's own; C it could not be, always 0.
+
+Open: who holds a post other than the pilot's is still asked in each PC's own world. When two players meet while one is on
+foot in another ship, the other PC draws the walker in the room it knew until the next seat click. With sector loading off
+nothing changed.
+
+Test: scenario `seatwalked` (`tools/dev/action_tests.py`). Its op `walk_back` (`gate.ui_compslot_walk_back`) puts the walker
+back into its first ship on the other player's PC alone, the state a walk leaves there; nothing but test scripts calls it.
+
+## 24 Dec: the comm key
+
+`c_kept_comm.h`: the key's handler on the player's own PC asks X4 (the offered action's check) and keeps the target's
+pilot in `uics_talk`; the Lua core's next frame starts the conversation for everybody (`S.talk_click`). Details:
+`docs/native/history/pilot_stock.md`, the same day.

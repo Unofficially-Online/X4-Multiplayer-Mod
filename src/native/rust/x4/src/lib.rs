@@ -17,6 +17,7 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 
 pub mod address;
+pub mod ahead;
 pub mod bridge;
 pub mod c;
 pub mod call;
@@ -31,9 +32,11 @@ pub mod gate;
 pub mod generated;
 pub mod global;
 pub mod guard;
+pub mod guard_small;
 pub mod handle;
 pub mod hook;
 pub mod image;
+pub mod lanes;
 pub mod lockstep;
 pub mod lua;
 pub mod math;
@@ -42,6 +45,7 @@ pub mod module;
 pub mod net;
 pub mod os;
 pub mod own;
+pub mod own_trim;
 pub mod patch;
 pub mod perf_hooks;
 #[cfg(not(windows))]
@@ -57,6 +61,8 @@ pub mod sync;
 pub mod thread;
 pub mod thunk;
 pub mod tls;
+pub mod v3_probe;
+pub mod wall;
 
 pub use address::Address;
 /// Atomics for the state C changes with Interlocked* (`volatile LONG` = AtomicI32, `volatile LONG64` = AtomicI64).

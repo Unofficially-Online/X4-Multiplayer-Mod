@@ -209,25 +209,47 @@ static int join_attn_was_seen(unsigned char *ev) {
     }
     return lo < join_attn_nseen && join_attn_seen[lo] == ev;
 }
-static int join_evqt_session_due(uint64_t portable, uint32_t cls, double now) {
+/* Whether an event of the source `value` was due at T on the session: of class cls (0: any but the rebuilt
+ * ones, join_evqt_is_rebuilt), the value a portable ID or, with runtime, the session's runtime ID. A portable ID and a runtime ID of two objects can be
+ * the same number, so the record's flag must agree. */
+static int join_evqt_source_due(uint64_t value, int runtime, uint32_t cls, double now) {
     uint32_t lo = 0, hi = join_rx.t.nevqt;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
-        if (join_rx.t.evqt[mid].portable < portable) {
+        if (join_rx.t.evqt[mid].portable < value) {
             lo = mid + 1;
         } else {
             hi = mid;
         }
     }
-    for (uint32_t i = lo; i < join_rx.t.nevqt && join_rx.t.evqt[i].portable == portable; i++) {
+    for (uint32_t i = lo; i < join_rx.t.nevqt && join_rx.t.evqt[i].portable == value; i++) {
+        const join_evqt_rec *r = &join_rx.t.evqt[i];
         double t;
-        memcpy(&t, &join_rx.t.evqt[i].time, 8);
-        if (join_rx.t.evqt[i].cls == cls && !(join_rx.t.evqt[i].flags & JOIN_EVQT_PAYLOAD) &&
-            t <= now + 1e-9) {
+        memcpy(&t, &r->time, 8);
+        if ((cls ? r->cls == cls : !join_evqt_is_rebuilt(r->cls)) && !(r->flags & JOIN_EVQT_PAYLOAD) &&
+            !(r->flags & JOIN_EVQT_RUNTIME) == !runtime && t <= now + 1e-9) {
             return 1;
         }
     }
     return 0;
+}
+static int join_evqt_session_due(uint64_t portable, uint32_t cls, double now) {
+    return join_evqt_source_due(portable, 0, cls, now);
+}
+static int join_evqt_runtime_named(uint64_t saved, double now) {
+    return saved && join_evqt_source_due(saved, 1, 0, now);
+}
+/* How many due events the session names by a runtime ID and the repost has to bring back. */
+static uint32_t join_evqt_runtime_dues(double now) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < join_rx.t.nevqt; i++) {
+        const join_evqt_rec *r = &join_rx.t.evqt[i];
+        double t;
+        memcpy(&t, &r->time, 8);
+        n += (r->flags & JOIN_EVQT_RUNTIME) && !(r->flags & JOIN_EVQT_PAYLOAD) && t <= now + 1e-9 &&
+             !join_evqt_is_rebuilt(r->cls);
+    }
+    return n;
 }
 /* The NPC created events the session had due at T, by their NPC: an EVQT PAYLOAD record of that class due at
  * T whose value is the NPC's portable ID, or, flagged RUNTIME, its runtime ID. */

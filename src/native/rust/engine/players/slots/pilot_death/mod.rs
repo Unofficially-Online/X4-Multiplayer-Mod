@@ -57,3 +57,5 @@ mod types;
 mod vehicle1;
 mod x4_needs;
 mod zone;
+
+pub(crate) use arm::suit_die;

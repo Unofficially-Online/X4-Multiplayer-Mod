@@ -35,8 +35,7 @@ static int pfslot_may_post(unsigned k, unsigned char *ship) {
         !read_local(ship + PFBODY_LIFECYCLE, &life, 1) || life) {
         return 0;
     }
-    return pfslot_owner_test ? pfslot_owner_test(ship, s->ship)
-                             : (uitrade_owner(ship) && uitrade_owner(ship) == uitrade_owner(s->ship));
+    return pfslot_same_company(k, ship);
 }
 static int pfslot_sit_post_aboard(unsigned k, int position, unsigned char *ship) {
     pslot_slot *s = &pslots[k];

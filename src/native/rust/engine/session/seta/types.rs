@@ -14,6 +14,19 @@ pub const SITES: u32 = 6;
 /// Ticks per second when the gate has no tick rate yet.
 pub const DEFAULT_TICK_HZ: u32 = 30;
 
+/// X4's conditions' reason "no SETA" (the player's own state, the same on every PC).
+pub const REASON_NO_SETA: i32 = 1;
+/// X4's conditions' reason "not at the controls" (the player's own state, the same on every PC).
+pub const REASON_NO_CONTROLS: i32 = 4;
+/// The largest reason a stock record carries (X4's conditions answer 1 to 13).
+pub const REASON_MAX: i32 = 31;
+/// Sector loading on, beside X4's reasons in the player's record: its vote is on.
+pub const TELL_ON: i32 = 30;
+/// Its vote is off.
+pub const TELL_OFF: i32 = 31;
+/// Sector loading on: ticks after which an unanswered interruption is told again.
+pub const ASK_AGAIN_TICKS: u64 = 90;
+
 x4::c_enum! {
     /// The session's rule (native_gate_seta, the host's choice, the same on every client): who has to ask.
     pub Rule: c_int {

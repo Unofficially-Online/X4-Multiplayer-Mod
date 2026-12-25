@@ -20,6 +20,12 @@ int *x4srng_state_spawn_rng_armed(void);
 #define spawn_rng_armed (*x4srng_state_spawn_rng_armed())
 int *x4srng_state_spawn_rng_installed(void);
 #define spawn_rng_installed (*x4srng_state_spawn_rng_installed())
+int *x4srng_state_spawn_rng_station_installed(void);
+#define spawn_rng_station_installed (*x4srng_state_spawn_rng_station_installed())
+int *x4srng_state_spawn_rng_resarea_installed(void);
+#define spawn_rng_resarea_installed (*x4srng_state_spawn_rng_resarea_installed())
+int *x4srng_state_spawn_rng_mt_installed(void);
+#define spawn_rng_mt_installed (*x4srng_state_spawn_rng_mt_installed())
 int *x4srng_state_spawn_rng_restored(void);
 #define spawn_rng_restored (*x4srng_state_spawn_rng_restored())
 int *x4srng_state_spawn_rng_mode(void);
@@ -28,6 +34,34 @@ uint64_t *x4srng_state_spawn_rng_original_word(void);
 #define spawn_rng_original_word (*x4srng_state_spawn_rng_original_word())
 uint64_t *x4srng_state_spawn_rng_patched_word(void);
 #define spawn_rng_patched_word (*x4srng_state_spawn_rng_patched_word())
+uint64_t *x4srng_state_spawn_rng_station_original_word(void);
+#define spawn_rng_station_original_word (*x4srng_state_spawn_rng_station_original_word())
+uint64_t *x4srng_state_spawn_rng_station_patched_word(void);
+#define spawn_rng_station_patched_word (*x4srng_state_spawn_rng_station_patched_word())
+uint64_t *x4srng_state_spawn_rng_station_loadout_original_word(void);
+#define spawn_rng_station_loadout_original_word (*x4srng_state_spawn_rng_station_loadout_original_word())
+uint64_t *x4srng_state_spawn_rng_station_loadout_patched_word(void);
+#define spawn_rng_station_loadout_patched_word (*x4srng_state_spawn_rng_station_loadout_patched_word())
+uint64_t *x4srng_state_spawn_rng_god_prod_original_word(void);
+#define spawn_rng_god_prod_original_word (*x4srng_state_spawn_rng_god_prod_original_word())
+uint64_t *x4srng_state_spawn_rng_god_prod_patched_word(void);
+#define spawn_rng_god_prod_patched_word (*x4srng_state_spawn_rng_god_prod_patched_word())
+uint64_t *x4srng_state_spawn_rng_god_station_original_word(void);
+#define spawn_rng_god_station_original_word (*x4srng_state_spawn_rng_god_station_original_word())
+uint64_t *x4srng_state_spawn_rng_god_station_patched_word(void);
+#define spawn_rng_god_station_patched_word (*x4srng_state_spawn_rng_god_station_patched_word())
+uint64_t *x4srng_state_spawn_rng_resarea_original_word(void);
+#define spawn_rng_resarea_original_word (*x4srng_state_spawn_rng_resarea_original_word())
+uint64_t *x4srng_state_spawn_rng_resarea_patched_word(void);
+#define spawn_rng_resarea_patched_word (*x4srng_state_spawn_rng_resarea_patched_word())
+uint64_t *x4srng_state_spawn_rng_mt_move_original_word(void);
+#define spawn_rng_mt_move_original_word (*x4srng_state_spawn_rng_mt_move_original_word())
+uint64_t *x4srng_state_spawn_rng_mt_move_patched_word(void);
+#define spawn_rng_mt_move_patched_word (*x4srng_state_spawn_rng_mt_move_patched_word())
+uint64_t *x4srng_state_spawn_rng_mt_direct_original_word(void);
+#define spawn_rng_mt_direct_original_word (*x4srng_state_spawn_rng_mt_direct_original_word())
+uint64_t *x4srng_state_spawn_rng_mt_direct_patched_word(void);
+#define spawn_rng_mt_direct_patched_word (*x4srng_state_spawn_rng_mt_direct_patched_word())
 volatile int64_t *x4srng_state_spawn_rng_calls(void);
 #define spawn_rng_calls (*x4srng_state_spawn_rng_calls())
 volatile int64_t *x4srng_state_spawn_rng_keyed(void);
@@ -42,6 +76,10 @@ volatile int64_t *x4srng_state_spawn_rng_cursor(void);
 #define spawn_rng_cursor (*x4srng_state_spawn_rng_cursor())
 volatile int64_t *x4srng_state_spawn_rng_boot_calls(void);
 #define spawn_rng_boot_calls (*x4srng_state_spawn_rng_boot_calls())
+volatile int64_t *x4srng_state_spawn_rng_resarea_calls(void);
+#define spawn_rng_resarea_calls (*x4srng_state_spawn_rng_resarea_calls())
+volatile int64_t *x4srng_state_spawn_rng_mt_calls(void);
+#define spawn_rng_mt_calls (*x4srng_state_spawn_rng_mt_calls())
 spawn_rng_row_t (*x4srng_state_spawn_rng_ring(void))[1024];
 #define spawn_rng_ring (*x4srng_state_spawn_rng_ring())
 uint64_t (*(*x4srng_state_spawn_rng_job(void)))(size_t);
@@ -54,6 +92,18 @@ uint64_t *(*(*x4srng_state_spawn_rng_word(void)))(void);
 int x4srng_spawn_rng_begin(size_t state_pointer, spawn_rng_scope *s);
 static inline int spawn_rng_begin(size_t state_pointer, spawn_rng_scope *s) {
     return x4srng_spawn_rng_begin(state_pointer, s);
+}
+int x4srng_spawn_rng_begin_resarea(size_t yield_def, size_t sector, uint8_t randomize_yield, spawn_rng_scope *s);
+static inline int spawn_rng_begin_resarea(size_t yield_def, size_t sector, uint8_t randomize_yield, spawn_rng_scope *s) {
+    return x4srng_spawn_rng_begin_resarea(yield_def, sector, randomize_yield, s);
+}
+int x4srng_spawn_rng_begin_mt(size_t network, size_t site_rva, spawn_rng_scope *s);
+static inline int spawn_rng_begin_mt(size_t network, size_t site_rva, spawn_rng_scope *s) {
+    return x4srng_spawn_rng_begin_mt(network, site_rva, s);
+}
+void x4srng_spawn_rng_mt_ord_reset(void);
+static inline void spawn_rng_mt_ord_reset(void) {
+    x4srng_spawn_rng_mt_ord_reset();
 }
 void x4srng_spawn_rng_end(spawn_rng_scope *s, int normal);
 static inline void spawn_rng_end(spawn_rng_scope *s, int normal) {

@@ -450,6 +450,15 @@ static float test_xs_distance(void *ship) {
     (void)ship;
     return 7.0f;
 }
+static void *test_xs_from, *test_xs_space;
+static uint32_t test_xs_flag;
+static float test_xs_player(void *from, void *ship, void *space, uint32_t flag) {
+    (void)ship;
+    test_xs_from = from;
+    test_xs_space = space;
+    test_xs_flag = flag;
+    return 9.0f;
+}
 static float test_probe_value;
 static double test_probe_time;
 static float test_probe_distance(void *object, void *camera) {
@@ -1352,10 +1361,11 @@ static void test_region_camera(void) {
     assert(!rc_frame(10) && rc_failures == 1 && !strcmp(rc_stage, "frame_guard") && !rc_check());
     char text[4096];
     assert(rc_status(text, sizeof(text)) > 0);
+    /* Between the two parts: pin_fail=, the last pin an earlier part of this test made fail. */
+    assert(strstr(text, "mode=view installed=1 frame=11 viewpoint=5ca73 key=0000000000176a99 updates=5 native_frames=2 restored=0 stage=frame_guard failures=1 "));
     assert(strstr(
             text,
-            "mode=view installed=1 frame=11 viewpoint=5ca73 key=0000000000176a99 updates=5 native_frames=2 restored=0 stage=frame_guard failures=1 "
-            "groups=fields,traffic patched=fields,traffic stub_calls=1/2/2/0/2/1 install_tick=7 install_waits=0 join_install=0/0/0 effects=0/0 effect_rows=0"));
+            " groups=fields,traffic patched=fields,traffic stub_calls=1/2/2/0/2/1 install_tick=7 install_waits=0 join_install=0/0/0 effects=0/0 effect_rows=0"));
     /* Viewpoint 2 (the second latched view point): the second manager's stand-in camera, its zone (0x6d) and
      * class-0x58 ancestor for the scene choice's active-camera calls; gone when its ID no longer matches. */
     {
@@ -1415,7 +1425,7 @@ static void test_region_camera(void) {
         view_count = 1;
         view_points[1] = x4_component_none();
         view_ids[1] = 0;
-        char status[1024];
+        char status[3072];
         assert(rc_status(status, sizeof(status)) > 0 &&
                strstr(status, " key2=0000000000000000 scene_calls="));
     }
@@ -1447,7 +1457,7 @@ static void test_region_camera(void) {
         assert(test_rc_context_hits == 4 && rc_context_skipped == 1);
         memcpy(universe + 0x3d0, &live_camera, 8);
         assert(rc_stub_calls[RC_CONTEXT_CALL] == before + 5);
-        char status[1024];
+        char status[3072];
         assert(rc_status(status, sizeof(status)) > 0 && strstr(status, " context_calls=") &&
                strstr(status, " context_skipped=1"));
         rc_context_native = NULL;
@@ -1634,7 +1644,23 @@ static void test_region_camera(void) {
             memcpy(v, incoming, sizeof(v));
             assert(rc_traffic_rel0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == -9 &&
                    test_rcp_native_calls == 2);
+            /* A repair's box (call 103): policy off, X4's answer and nothing counted; on, the answer of calls 75..90,
+             * X4's asked once beside it and found elsewhere; the part being the ship itself, nothing to do. */
+            memcpy(v, incoming, sizeof(v));
+            assert(rc_repair_box(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == -9 &&
+                   test_rcp_native_calls == 3 && !rc_repair_boxes);
             rc_policy = 1;
+            const LONG64 box_calls = rc_stub_calls[RC_REPAIR_BOX_CALL], box_ours = rc_repair_ours;
+            memcpy(v, incoming, sizeof(v));
+            assert(((void *(*)(void *, float *, void *, unsigned char))(void *)rc_stub(RC_REPAIR_BOX_CALL))(
+                           test_rcp_ship_b, v, test_rcp_zone_b, 0) == v);
+            assert(!memcmp(v, expected_rel, sizeof(v)) && test_rcp_native_calls == 4 &&
+                   rc_stub_calls[RC_REPAIR_BOX_CALL] == box_calls + 1);
+            assert(rc_repair_boxes == 1 && rc_repair_apart == 1 && rc_repair_ours != box_ours &&
+                   rc_repair_x4 != rc_repair_ours);
+            memcpy(v, incoming, sizeof(v));
+            assert(rc_repair_box(test_rcp_zone_b, v, test_rcp_zone_b, 0) == v && !memcmp(v, incoming, sizeof(v)) &&
+                   test_rcp_native_calls == 4 && rc_repair_boxes == 1);
             rc_traffic_rel_native = NULL;
             rc_gtr_native = NULL;
             rc_zone_test_native = NULL;
@@ -2174,7 +2200,7 @@ static void test_region_camera(void) {
         memcpy(&shadow2_player, rc_page + RC_SHADOW2 + 0x230, 8);
         assert(shadow2_player == test_rcp_ship_a &&
                rc_pick(test_rcp_part_b, manager_site) == rc_page + RC_MANAGER);
-        char status[1024];
+        char status[3072];
         assert(rc_status(status, sizeof(status)) > 0 && strstr(status, " policy=sector picks="));
         rc_policy = 0;
         view_points[0] = x4_component_from_pointer(saved_points[0]);
@@ -2431,11 +2457,22 @@ static void test_region_camera(void) {
         assert(rc_xs_external() == 1);
         float d = rc_xs_distance(test_rcp_part_b);
         assert(d == 110.0f && rc_xs_near == 1); /* part_b (60,0,0), ship_b (65,6,7) in sector_b */
+        /* How far is a player: the same view point, whatever object X4 asks from and wherever its picture stands. */
+        rc_xs_players = 0;
+        {
+            const rc_xs_player_fn place = (rc_xs_player_fn)(void *)rc_stub(RC_XS_PLAYER_CALL),
+                                  other = (rc_xs_player_fn)(void *)rc_stub(RC_XS_PLAYER_CALL + 1u);
+            assert(rc_calls[RC_XS_PLAYER_CALL].rva == 0x7e5391u &&
+                   rc_calls[RC_XS_PLAYER_CALL + 1u].rva == 0x7e5404u);
+            assert(place(test_rcp_ship_a, test_rcp_part_b, NULL, 1) == 110.0f && rc_xs_players == 1);
+            assert(other(test_rcp_ship_b, test_rcp_part_b, NULL, 1) == 110.0f && rc_xs_players == 2);
+        }
         view_count = 1;
         stats.issued = 41;
         assert(rc_frame(41) && rc_shape_count == 1);
         d = rc_xs_distance(test_rcp_part_b);
         assert(d == 3.0e38f && rc_xs_far == 1); /* no view point in sector_b */
+        assert(rc_xs_player_place(test_rcp_ship_b, test_rcp_part_b, NULL, 1) == 3.0e38f && rc_xs_players == 2);
         assert(rc_pick_rows == 2 && rc_pick_row(0, row, sizeof(row)) > 0 && strstr(row, " site=10a two=1 ") &&
                rc_pick_row(1, row, sizeof(row)) > 0 && strstr(row, " two=0 "));
         rc_pick_rows = 0;
@@ -2446,7 +2483,11 @@ static void test_region_camera(void) {
         rc_shape_count = -1;
         rc_xs_external_native = test_xs_external;
         rc_xs_distance_native = test_xs_distance;
+        rc_xs_player_native = test_xs_player;
         assert(rc_xs_external() == 0 && rc_xs_distance(test_rcp_part_b) == 7.0f);
+        assert(rc_xs_player_place(test_rcp_ship_b, test_rcp_part_b, test_rcp_zone_b, 1) == 9.0f &&
+               test_xs_from == test_rcp_ship_b && test_xs_space == test_rcp_zone_b && test_xs_flag == 1);
+        rc_xs_player_native = NULL;
         rc_shape_count = latched;
         rc_xs_external_native = NULL;
         rc_xs_distance_native = NULL;
@@ -4896,6 +4937,13 @@ static void *test_tp_filter(void *a, void *b, double c, double d, double e, void
     ++test_tp_filters;
     return a;
 }
+static void *test_tp_near_zone;
+static int test_tp_near_copy;
+static char test_tp_near(void *zone, char copy) {
+    test_tp_near_zone = zone;
+    test_tp_near_copy = copy;
+    return 5;
+}
 static void test_tp_draw(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g,
                          uint64_t h) {
     (void)a;
@@ -5081,14 +5129,37 @@ static void test_rc_traffic_pass(void) {
     assert(tp_relative_c(test_tp_a, out, test_tp_b, 0) == out && test_tp_natives == 2);
     tp_thread = 0;
     test_tp_hook_code();
+    /* Is a player near this zone: the simulation asks the zone itself, whatever the picture's two copies of its level say
+     * (a late joiner's still held its load's); the picture's own question stays X4's. */
+    tp_near_native = test_tp_near;
+    for (unsigned apart = 0; apart < 3; apart++) {
+        *(int32_t *)(test_rc_zone + 0x118) = apart == 1 ? 4 : 8;
+        *(int32_t *)(test_rc_zone + 0x198) = apart == 2 ? 4 : 8;
+        const LONG64 calls = rc_stub_calls[TP_NEAR_CALL], tasks = rc_stub_calls[TP_NEAR_CALL + 1];
+        tp_mode = TP_VIEW;
+        tp_thread = GetCurrentThreadId();
+        test_tp_near_copy = 9;
+        assert(tp_near_view(test_rc_zone, 1) == 5 && test_tp_near_zone == test_rc_zone && !test_tp_near_copy);
+        tp_thread = 0;
+        assert(tp_near_view(test_rc_zone, 1) == 5 && test_tp_near_copy == 1);
+        test_tp_near_copy = 9;
+        assert(tp_near_task(test_rc_zone, 1) == 5 && !test_tp_near_copy);
+        tp_mode = TP_OFF;
+        assert(tp_near_task(test_rc_zone, 1) == 5 && test_tp_near_copy == 1);
+        assert(rc_stub_calls[TP_NEAR_CALL] == calls + 2 && rc_stub_calls[TP_NEAR_CALL + 1] == tasks + 2);
+        assert(tp_near == 2 * (LONG64)(apart + 1) && tp_near_apart == 2 * (LONG64)apart);
+    }
+    tp_near_native = NULL;
+    assert(rc_calls[TP_NEAR_CALL].rva == 0x82f207u && rc_calls[TP_NEAR_CALL + 1].rva == 0x8c0b0bu &&
+           rc_calls[TP_NEAR_CALL].target == 0x83ef20u && rc_calls[TP_NEAR_CALL + 1].target == 0x83ef20u);
     /* Status. */
     char status[400];
     tp_mode = TP_VIEW;
     tp_status(status, sizeof(status));
     assert(strstr(
             status,
-            "view,zones:5,calls:7,late:2/2,early:2/2,place:2/2/4,filter:1/1/2,draw_skip:2,relative:1,grown:0"));
-    assert(strstr(status, ",render:2/1/0,quiet:"));
+            "view,zones:5,calls:7,late:2/2,early:2/2,place:2/2/4,filter:1/1/2,draw_skip:2,relative:1,grown:0,near:6/4,"));
+    assert(strstr(status, ",render:2/1/0,still:2/0/0,quiet:"));
     tp_reset();
     tp_status(status, sizeof(status));
     assert(!strcmp(status, "off"));
@@ -5796,7 +5867,11 @@ static void test_region_camera_native_image(const char *path) {
     assert(!memcmp(X4P(0x8abd6f), "\x41\x0f\x28\xd4\x48\x8b\xd6\xff\x90\x80\x00\x00\x00", 13));
     assert(!memcmp(X4P(0x82f24f), "\x49\x39\x85\x90\x00\x00\x00", 7));
     assert(!memcmp(X4P(0x8acc97), "\xf2\x45\x0f\x11\xa7\xe8\x00\x00\x00",
-                   9)); /* the object's last update time */
+                   9)); /* the object's last update time: the end stub's site */
+    assert(!memcmp(X4P(TP_START_SITE),
+                   "\xf2\x41\x0f\x10\x97\xe8\x00\x00\x00\x66\x0f\x2f\x15", 13)); /* its read in the start test */
+    assert(!memcmp(X4P(TP_START_SKIP), "\x84\xd2\x74\x13\x66\x45\x0f\x2f\xe2", 9) &&
+           !memcmp(X4P(TP_END_AFTER), "\x48\x8b\x85\x58\x03\x00\x00\x48\x83\xf8\x06", 11));
     /* traffic_views: the two loads feed the compare with the view's camera (+0x90), whose result is the player-view flag. */
     assert(!memcmp(X4P(0xeec6f0), "\x48\x8b\x05", 3)); /* (field fill's load, unchanged) */
     assert(!memcmp(X4P(0x82f22b), "\x48\x85\xc0\x74\x0c\x48\x8b\x80\xb0\x00\x00\x00", 12));

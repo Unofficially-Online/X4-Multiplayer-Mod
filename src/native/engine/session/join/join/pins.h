@@ -315,7 +315,14 @@ static const join_pin join_pin_table[] = {
         {0x999ef0, 0xba,
          "f772f31784fdbe542b34a8fd0c32224e73484ef9c73fe763294f56ef9e7cc5ed"}, /* a listener dropped from a source */
         {0x99abe0, 0x86c,
-         "aa0a4bd8af4a026a868b5ac1fc810def6f9f3e547cdc0b984cc945fc4f10ec3e"}}; /* the pending listener changes */
+         "aa0a4bd8af4a026a868b5ac1fc810def6f9f3e547cdc0b984cc945fc4f10ec3e"}, /* the pending listener changes */
+        /* ATTK's list of a player's shooters: the three calls the joiner makes as X4 does. */
+        {0xb31e0, 250,
+         "58bbc23e192e54cd15b9fe09c57bbd832dd5a7c76869b8f7c3fe30a4778d22f8"}, /* a node for a map of number to time */
+        {0x345640, 180,
+         "95496d5b6c529b5bba53122b1e5ea48ef644c3d0daaaff45c522e3c705c37a51"}, /* a number's place in such a map */
+        {0xb32e0, 330,
+         "c99184f30576e70e6fb45c9a30770f58296bb49b398080d1f14f56dc604034f0"}}; /* the map's balance after a new node */
 #define JOIN_PINS (sizeof(join_pin_table) / sizeof(*join_pin_table))
 static unsigned char *join_pristine[JOIN_PINS];
 /* The pinned ranges as they were at the arming, about 30 ticks before T: every module has installed its

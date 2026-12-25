@@ -1,8 +1,33 @@
-/* Check both WM_SIZE paths and the suspension stores before changing the minimized branch. */
+/* X4's window procedure sets its suspend flag in two places a player can reach by leaving the game: WM_SIZE of a minimized
+ * window, and WM_ACTIVATEAPP when a window in full screen loses the focus. While the flag stands X4 starts no frame, and so
+ * no step. Check the ways there and every store before changing either. */
 #define MINIMIZE_SITE 0x12aed88u
 #define MINIMIZE_SUSPEND 0x38f52eeu
 static const unsigned char minimize_original[5] = {0xe9, 0x19, 6, 0, 0};
 static const unsigned char minimize_joined[5] = {0xe9, 0x27, 6, 0, 0};
+/* WM_ACTIVATEAPP without the focus, full screen: the value X4 writes into the suspend flag there, one byte. */
+#define LEAVE_BRANCH 0x12aefe0u
+#define LEAVE_SITE 0x12af001u
+#define LEAVE_SCREEN_MODE 0x6adfba4u /* 2: full screen */
+static const unsigned char leave_original[1] = {1};
+static const unsigned char leave_joined[1] = {0};
+static int leave_store(const unsigned char *at, const unsigned char *flag) {
+    int32_t to;
+    memcpy(&to, at + 2, 4);
+    return !memcmp(at, "\xc6\x05", 2) && at[6] == 1 && (!flag || to == flag - (at + 7));
+}
+static int leave_pins(void) {
+    const unsigned char *branch = X4P(LEAVE_BRANCH), *suspended = X4P(MINIMIZE_SUSPEND);
+    uint32_t handler;
+    int32_t mode;
+    memcpy(&handler, X4P(0x12af414u), 4);
+    memcpy(&mode, branch + 2, 4);
+    return X4P(0x12af424u)[WM_ACTIVATEAPP - 2] == 3 && handler == x4_rva(0x12aeef8u) &&
+           !memcmp(branch, "\x83\x3d", 2) && mode == X4P(LEAVE_SCREEN_MODE) - (branch + 7) &&
+           !memcmp(branch + 6, "\x02\x0f\x85\xc7\x03\x00\x00\x33\xd2\x48\x8b\x0d", 12) &&
+           branch[22] == 0xe8 && leave_store(branch + 27, suspended) && branch + 33 == X4P(LEAVE_SITE) &&
+           leave_store(branch + 34, suspended - 3) && leave_store(branch + 41, 0);
+}
 static int minimize_pins(void) {
     const unsigned char *size = X4P(0x12aed74u), *pause = X4P(0x12af3a6u), *epilogue = X4P(0x12af3b4u);
     const unsigned char *suspended = X4P(MINIMIZE_SUSPEND);
@@ -27,4 +52,7 @@ static int minimize_pins(void) {
 
 static unsigned char *minimize_site(void) {
     return X4P(MINIMIZE_SITE);
+}
+static unsigned char *leave_site(void) {
+    return X4P(LEAVE_SITE);
 }

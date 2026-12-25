@@ -108,3 +108,25 @@ records: "DEAL", the step, tasks and batches, per batch its kind byte and count,
 place after the cursor and cheap flag.
 On the Windows host of a mixed game with Linux players path_keyed is off too (from 7 Dec): the Linux gate has no twin,
 and the key is of the simulation, so it must be alike on every PC.
+
+## 2026-12-24: the ships that leave a dock go last (X4MP_UNDOCK_LAST = 2)
+"Agents of other groups do not see each other's writes" was not true for one write. Every agent has two copies of its
+state, one that all read in a pass and one its own update writes. A ship that lies in a dock holds its place relative
+to what it lies in (+0xf60). The update that finds a way for it (its own, +0x6a8, or a waiting one, +0x6c0) turns the
+place round to the ship's own frame and copies it into the state the others READ, in the middle of the pass (X4's
+0xe93e70, called at 0xe8f250). A neighbour on another thread that asks where that ship is, or how fast it flies, got
+the old form or the new one, by which thread was first. Both are the same place, but the old form goes through one
+frame more and is rounded once more, so the last bits may not be the same.
+
+Seen in the counters of view_state on two PCs with the same world: walk and walk_vel, the questions for a frame's
+parent and its speed, were apart by up to nine after some undockings, in both directions, while every world hash and
+both saves stayed equal for fifty minutes. No split is known to come from it; it could make one.
+
+With the switch a ship that lies in a dock and has a way is left out of its group; when every group is done, the
+pathing thread runs these ships one behind the other: by key with keyed turns, else in the order of the pass. Every
+neighbour gets the old form, on every client, with any number of helpers. X4's two other calls of this kind in the
+update are for an object that refers to its own part (X4 logs an error there), and those outside it run on the main
+thread between passes. It is a few updates in the steps in which ships leave docks. PATH_PARALLEL has
+ul_ships (the same number on every client), ul_passes, ul_most in one pass, ul_us their time and ul_full (must be
+0; above it the 8,192 places of a pass did not do and the threads' order decided again: red). 1 only counts. The rule is of the simulation: the host's value goes to every client, and a game with a
+native Linux X4 needs 0 on every PC until that gate has it too. The dock group's order check leaves these ships out.

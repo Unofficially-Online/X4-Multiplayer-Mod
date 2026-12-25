@@ -4,6 +4,7 @@ Covers the host and joiner flows, error mapping (JSON errors, a proxy's HTML pag
 their sha-256, downloads that resume with Range or restart and are checked before the rename, a path prefix as
 behind a reverse proxy, HTTPS with verification, echo_address() and master_url(). Nothing leaves this PC."""
 import hashlib
+import io
 import json
 import os
 import socket
@@ -13,6 +14,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
@@ -49,6 +51,67 @@ class Fixture(unittest.TestCase):
             path.write_bytes(data)
             self.client.upload(game['game_id'], game['secret'], 'session-save.xml.gz', path)
         return game
+
+
+class SlowDown(Fixture):
+    """The server's 'too many requests from your address; slow down' is waited for and asked again."""
+    REFUSED = MasterError('rate_limited', 'too many requests from your address; slow down', 429)
+
+    def setUp(self):
+        super().setUp()
+        self.waits = []
+        patched = mock.patch.object(masterclient.time, 'sleep', self.waits.append)
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def refuse(self, times, error=None):
+        """The next `times` requests are refused after their body was read, the later ones go to the fake server."""
+        real, bodies = self.client._open_once, []
+
+        def once(request, timeout=None):
+            if len(bodies) < times:
+                bodies.append(request.data.read() if hasattr(request.data, 'read') else request.data)
+                raise error or self.REFUSED
+            return real(request, timeout)
+        self.client._open_once = once
+        return bodies
+
+    def test_the_same_request_is_asked_again_after_growing_waits(self):
+        self.refuse(3)
+        self.assertTrue(self.client.health()['ok'])
+        self.assertEqual(len(self.waits), 3)
+        for wait, planned in zip(self.waits, masterclient.SLOW_DOWN_WAITS_S):
+            self.assertTrue(planned * 0.75 <= wait <= planned * 1.25, self.waits)
+
+    def test_a_file_sent_again_starts_at_its_first_byte(self):
+        game = self.host_game()
+        path = self.folder / 'session-save.xml.gz'
+        path.write_bytes(b'save' * 5000)
+        bodies = self.refuse(2)
+        self.client.upload(game['game_id'], game['secret'], 'session-save.xml.gz', path)   # checks size and sha-256
+        self.assertEqual(bodies, [b'save' * 5000] * 2)
+
+    def test_a_server_that_never_takes_it_is_an_error_in_the_end(self):
+        self.refuse(1000)
+        with self.assertRaises(MasterError) as caught:
+            self.client.health()
+        self.assertTrue(caught.exception.slow_down)
+        self.assertEqual(len(self.waits), len(masterclient.SLOW_DOWN_WAITS_S))
+
+    def test_the_clocks_probe_is_asked_once(self):
+        self.refuse(1)
+        with self.assertRaises(MasterError):
+            self.client.clock_probe()
+        self.assertEqual(self.waits, [])
+
+    def test_other_refusals_and_a_body_that_cannot_go_back_are_not_asked_again(self):
+        self.refuse(1, MasterError('rate_limited', 'too many joins from your address; wait a minute', 429))
+        with self.assertRaises(MasterError):
+            self.client.health()
+        self.refuse(1)
+        with self.assertRaises(MasterError):
+            self.client._open(self.client._request('PUT', '/health', data=masterclient.Throttled(io.BytesIO(b'x'), 0)))
+        self.assertEqual(self.waits, [])
 
 
 class Flows(Fixture):

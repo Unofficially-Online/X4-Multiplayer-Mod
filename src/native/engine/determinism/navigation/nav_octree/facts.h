@@ -13,11 +13,14 @@
 #define NOCT_EXISTING 0x1093e60u /* root-keyed octree already there (maps +0xa0/+0x120) */
 #define NOCT_SLOT1 0x1095830u /* ObjectNavOctreeBuilder slot 1: collects children, transforms, parts */
 #define NOCT_SLOT1_ENTRY 0x2c68f70u /* its vtable entry */
+#define NOCT_PART_POSE 0x74ccb0u /* (component, part): the published part pose, else the part's own at +0xf0 */
+#define NOCT_CHILD_PLACE 0x3dde10u /* (component, m, space, flag): the published place of a component in a space */
+#define NOCT_LIVE_PLACE X4_RVA_COMPONENT_TRANSFORM_RELATIVE_TO /* (component, m, time, space, flag): the live one */
 #define NOCT_LOOKUP 0x86fc70u /* object by ID, with a reference */
 #define NOCT_APPEND X4_RVA_PTR_TRANSFORM_VECTOR_EMPLACE_REALLOCATE /* the parts vector's grow-and-append */
 /* The call sites the stubs take over: the builder thread loop's two pops and build always; the rest with
  * 'deadline' or 'agreed', the requests and invalidations also for the snapshot. op: X4's call or jump. */
-#define NOCT_SITES 17u
+#define NOCT_SITES 19u
 #define NOCT_BASE_SITES 3u
 enum {
     NOCT_K_POP,
@@ -26,7 +29,9 @@ enum {
     NOCT_K_REQUEST,
     NOCT_K_INVALIDATE,
     NOCT_K_GET,
-    NOCT_K_EXISTING
+    NOCT_K_EXISTING,
+    NOCT_K_POSE,
+    NOCT_K_PLACE
 };
 static const noct_site noct_sites[NOCT_SITES] = {
         {0x1092233u, NOCT_POP, 0xe8, NOCT_K_POP NOCT_PADS_ZERO},
@@ -46,6 +51,8 @@ static const noct_site noct_sites[NOCT_SITES] = {
         {0x53fcfau, NOCT_GET, 0xe8, NOCT_K_GET NOCT_PADS_ZERO},
         {0x75b0dbu, NOCT_GET, 0xe8, NOCT_K_GET NOCT_PADS_ZERO},
         {0x10931c0u, NOCT_EXISTING, 0xe8, NOCT_K_EXISTING NOCT_PADS_ZERO},
+        {0x1095cd6u, NOCT_PART_POSE, 0xe8, NOCT_K_POSE NOCT_PADS_ZERO},
+        {0x1095a32u, NOCT_CHILD_PLACE, 0xe8, NOCT_K_PLACE NOCT_PADS_ZERO},
 };
 /* Pinned code blocks: these always; with 'deadline' or 'agreed' also noct_deadline_pins; with the snapshot
  * also noct_snapshot_pins. */

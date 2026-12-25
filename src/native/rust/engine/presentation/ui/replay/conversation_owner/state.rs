@@ -20,6 +20,14 @@ pub struct State {
     pub event_slot: Cell<c_uint>,
     /// The tick the owner took it (cvo_owner_tick).
     pub owner_tick: Cell<u64>,
+    /// The slot of the last click for the conversation that was applied, and its tick (cvo_click_slot).
+    pub click: Cell<c_uint>,
+    /// That tick (cvo_click_tick).
+    pub click_tick: Cell<u64>,
+    /// The slot whose next click for the conversation names a person whom not every PC has, 0 none (cvo_alone_slot).
+    pub next_alone: Cell<c_uint>,
+    /// The owner's talk is with such a person (cvo_talk_alone).
+    pub alone: Cell<c_int>,
     /// The owner's hold while the manager stays idle (cvo_owner_grace).
     pub owner_grace: Cell<c_uint>,
     /// Takes by the owner again before anything started (cvo_again).
@@ -103,6 +111,10 @@ pub static STATE: State = State {
     owner: Cell::new(0),
     event_slot: Cell::new(0),
     owner_tick: Cell::new(0),
+    click: Cell::new(0),
+    click_tick: Cell::new(0),
+    next_alone: Cell::new(0),
+    alone: Cell::new(0),
     owner_grace: Cell::new(GRACE),
     again: AtomicI64::new(0),
     md_taken: AtomicI64::new(0),

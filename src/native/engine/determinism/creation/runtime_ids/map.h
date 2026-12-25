@@ -86,74 +86,84 @@ static uint64_t rid_next(unsigned char *map) {
 
 /* Under the critical section: head and tail end up identical on every client. 0 with rid_stage set: nothing
  * changed. */
-/* At stop, put the skipped low slots back in front of the free list for menu allocations. At reuse,
- * preserve the menu objects and rebuild the first bank from the agreed base. Refuse live objects
- * beyond the base unless eviction was explicitly enabled. */
+/* At stop, put every free low slot in front of the free list for the menu. At reuse, leave the menu's low
+ * range alone and rebuild the first bank from the agreed base. Refuse live objects past the base unless
+ * eviction was explicitly enabled. */
 static int rid_again_on;
-static uint32_t rid_low_given, rid_again_used, rid_again_blocks;
+static uint32_t rid_low_given, rid_low_room, rid_again_used, rid_again_blocks;
 /* Test only. With native_gate_again_evict, detach any remaining occupied slots from the old session.
  * Keep the old storage allocated. */
 static int rid_again_evict;
 static uint32_t rid_again_evicted;
 /* native_gate_again_foreign: this X4 made a universe without runtime IDs before (the host's capture). A head
- * past the base restarts after the highest slot used below it. 1 asked, 2 head path ran, 3 floor path ran. */
+ * past the base restarts at the base when no slot up there is used. 1 asked, 2 head path ran, 3 floor path ran. */
 static int rid_again_foreign;
-static uint64_t rid_floor_heads; /* the free-list head before << 32 | the rebuild's head (0: refused) */
+static uint64_t rid_floor_heads; /* the free-list head before << 32 | the base (0: refused) */
+static void rid_link_next(volatile uint64_t *word, uint32_t next) {
+    *word = (*word & 0xffffffffULL) | ((uint64_t)next << 32);
+}
+/* At stop: every free slot below the base in front of the session's list, lowest first, its generation kept;
+ * once a session. Each return starts with the whole range again, not with what the return before left of it.
+ * None of them is on a list: the arm cut them off, and Remove takes a low slot off again while a session runs. */
 static int rid_give_low(unsigned char *map) {
-    if (!rid_again_on || rid_mode != RID_SET || !rid_skipped || rid_low_given) {
+    if (!rid_again_on || rid_mode != RID_SET || rid_base < 2u || rid_low_given) {
         return 0;
     }
-    const uint32_t low = rid_head_before, high = rid_base - 1u,
-                   head = *(volatile uint32_t *)(map + RID_F_HEAD);
-    volatile uint64_t *l = rid_slot(map, low), *h = rid_slot(map, high),
-                      *n = head > high ? rid_slot(map, head) : NULL;
-    if (!l || !h || !n || rid_slot_used(map, low) || rid_slot_used(map, high) || (uint32_t)*l ||
-        (uint32_t)(*h >> 32) != rid_base || (uint32_t)*n) {
+    const uint32_t head = *(volatile uint32_t *)(map + RID_F_HEAD);
+    volatile uint64_t *next = head >= rid_base ? rid_slot(map, head) : NULL;
+    if (!next || (uint32_t)*next || !rid_slot(map, rid_base - 1u)) {
         return 0;
     }
-    *h = (*h & 0xffffffffULL) | ((uint64_t)head << 32);
-    *n = (*n & 0xffffffff00000000ULL) | high;
-    *(volatile uint32_t *)(map + RID_F_HEAD) = low;
-    *(volatile uint32_t *)(map + RID_F_FREE) += rid_skipped;
-    rid_low_given = rid_skipped;
+    uint32_t last = 0, given = 0;
+    for (uint32_t slot = 1; slot < rid_base; slot++) {
+        if (rid_slot_used(map, slot)) {
+            continue;
+        }
+        *rid_slot(map, slot) = last;
+        if (last) {
+            rid_link_next(rid_slot(map, last), slot);
+        } else {
+            *(volatile uint32_t *)(map + RID_F_HEAD) = slot;
+        }
+        last = slot;
+        ++given;
+    }
+    if (!last) {
+        return 0;
+    }
+    rid_link_next(rid_slot(map, last), head);
+    *next = (*next & 0xffffffff00000000ULL) | last;
+    *(volatile uint32_t *)(map + RID_F_FREE) += given;
+    rid_low_given = given;
     return 1;
 }
-/* The head the rebuild starts from (0 with the stage: refused): today's, or after a foreign universe its
- * floor, 1 + the highest used slot below the base (1 when none). */
-static uint32_t rid_again_from(unsigned char *map, uint32_t base) {
-    uint32_t head = rid_counts(map).head;
-    if (rid_again_foreign) {
-        rid_floor_heads = (uint64_t)head << 32;
-        rid_again_foreign = ((!head || head > base) && base) ? 3 : 2;
+/* How many slots below the base stand in front of the list: the room the menu had left at this start. */
+static uint32_t rid_low_room_of(unsigned char *map, uint32_t base) {
+    uint32_t at = *(volatile uint32_t *)(map + RID_F_HEAD), room = 0;
+    while (at && at < base && room < base) {
+        ++room;
+        const volatile uint64_t *p = rid_slot(map, at);
+        at = p ? (uint32_t)(*p >> 32) : 0;
     }
-    if (rid_again_foreign == 3) {
-        rid_stage = "again_floor";
-        head = base - 1u < RID_BLOCK_LAST ? base - 1u : RID_BLOCK_LAST;
-        while (head && !rid_slot_used(map, head)) {
-            --head;
-        }
-        ++head;
+    return room;
+}
+/* The next session's start: the slots from the base up unused and in order again; below it nothing is written,
+ * the menu lives there. Refused when the menu's list ran past the base and a slot up there is used: it may be
+ * the menu's. */
+static int rid_again(unsigned char *map, uint32_t base) {
+    const uint32_t menu = *(volatile uint32_t *)(map + RID_F_HEAD), last = RID_BLOCK_LAST;
+    const int past = !menu || menu > base;
+    if (rid_again_foreign) {
+        rid_floor_heads = (uint64_t)menu << 32;
+        rid_again_foreign = past ? 3 : 2;
     }
     rid_stage = "again_head";
-    return head && head <= base && rid_slot(map, head) ? head : 0;
-}
-/* No refusal left: the heads for the status row; a floor becomes the head. */
-static void rid_again_mark(unsigned char *map, uint32_t head) {
-    if (rid_again_foreign > 1) {
-        rid_floor_heads |= head;
-    }
-    if (rid_again_foreign == 3) {
-        memcpy(map + RID_F_HEAD, &head, sizeof(head));
-    }
-}
-static int rid_again(unsigned char *map, uint32_t base) {
-    const uint32_t head = rid_again_from(map, base), last = RID_BLOCK_LAST;
-    if (!head) {
+    if (!base || (past && rid_again_foreign != 3) || !rid_slot(map, base)) {
         return 0;
     }
     rid_stage = "again_used";
     rid_again_used = rid_again_blocks = 0;
-    for (uint32_t slot = head; slot <= last; slot++) {
+    for (uint32_t slot = base; slot <= last; slot++) {
         if (rid_slot_used(map, slot)) {
             ++rid_again_used;
         }
@@ -169,13 +179,15 @@ static int rid_again(unsigned char *map, uint32_t base) {
             rid_again_used += (f & 1u) + ((f >> 4) & 1u) + ((f >> 8) & 1u);
         }
     }
-    if (rid_again_used && (!rid_again_evict || rid_again_foreign == 3)) { /* past a floor: never evicted */
+    if (rid_again_used && (!rid_again_evict || rid_again_foreign == 3)) { /* past the base: never evicted */
         rid_stage = rid_again_foreign == 3 ? "again_foreign_used" : rid_stage;
         return 0;
     }
-    rid_again_mark(map, head);
+    if (rid_again_foreign) {
+        rid_floor_heads |= base;
+    }
     if (rid_again_used) {
-        for (uint32_t slot = head; slot <= last; slot++) {
+        for (uint32_t slot = base; slot <= last; slot++) {
             if (rid_slot_used(map, slot)) {
                 unsigned entry;
                 unsigned char *b = rid_bucket(map, slot, &entry);
@@ -190,16 +202,17 @@ static int rid_again(unsigned char *map, uint32_t base) {
     for (unsigned b = 1; b < 32u; b++) {
         memcpy(map + RID_F_BLOCKS + b * 8u, &none, 8);
     }
-    for (uint32_t slot = head; slot <= last; slot++) {
+    for (uint32_t slot = base; slot <= last; slot++) {
         unsigned entry;
         unsigned char *b = rid_bucket(map, slot, &entry);
-        *(uint64_t *)(b + entry * 8u) = (slot == head ? 0ULL : (uint64_t)(slot - 1u)) |
+        *(uint64_t *)(b + entry * 8u) = (slot == base ? 0ULL : (uint64_t)(slot - 1u)) |
                                         ((uint64_t)(slot < last ? slot + 1u : 0u) << 32);
         *(volatile uint32_t *)(b + 0x18 + (entry >> 1) * 4u) &=
                 ~(0xffffu << ((entry & 1u) * 16u));   /* the generation */
     }
+    *(volatile uint32_t *)(map + RID_F_HEAD) = base;
     *(volatile uint32_t *)(map + RID_F_TAIL) = last;
-    *(volatile uint32_t *)(map + RID_F_FREE) = last - head + 1u;
+    *(volatile uint32_t *)(map + RID_F_FREE) = last - base + 1u;
     return 1;
 }
 static int rid_block_present(const unsigned char *map, unsigned offset) {
@@ -215,7 +228,7 @@ static int rid_any_later_bank(const unsigned char *map) {
     return 0;
 }
 
-static int rid_check_virgin(unsigned char *map, uint32_t base, rid_counts_t *out_counts, uint32_t *out_freed) {
+static int rid_check_virgin(unsigned char *map, uint32_t base, uint32_t *out_freed) {
     const rid_counts_t c = rid_counts(map);
     const uint32_t last = RID_BLOCK_LAST;
     rid_stage = "head_past_base";
@@ -266,19 +279,19 @@ static int rid_check_virgin(unsigned char *map, uint32_t base, rid_counts_t *out
     if (seen != freed) {
         return 0;
     }
-    *out_counts = c;
     *out_freed = freed;
     return 1;
 }
 
 static int rid_apply(unsigned char *map, uint32_t base) {
-    rid_counts_t c;
+    const uint32_t menu = *(volatile uint32_t *)(map + RID_F_HEAD);
     uint32_t freed;
-    if (!rid_check_virgin(map, base, &c, &freed)) {
+    rid_low_room = rid_low_room_of(map, base);
+    if (!rid_check_virgin(map, base, &freed)) {
         if (!rid_again_on || !rid_block_present(map, RID_F_BLOCKS) || !rid_again(map, base)) {
             return 0;
         }
-        if (!rid_check_virgin(map, base, &c, &freed)) {
+        if (!rid_check_virgin(map, base, &freed)) {
             return 0;
         }
     }
@@ -289,9 +302,9 @@ static int rid_apply(unsigned char *map, uint32_t base) {
     *(volatile uint32_t *)(map + RID_F_HEAD) = base;
     *(volatile uint32_t *)(map + RID_F_TAIL) = last;
     *(volatile uint32_t *)(map + RID_F_FREE) = last - base + 1u;
-    rid_head_before = c.head;
+    rid_head_before = menu && menu < base ? menu : base; /* the base when the menu's list stood past it */
     rid_cut = freed;
-    rid_skipped = base - c.head;
+    rid_skipped = base - rid_head_before;
     rid_stage = "set";
     return 1;
 }

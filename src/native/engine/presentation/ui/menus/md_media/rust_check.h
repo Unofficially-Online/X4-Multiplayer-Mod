@@ -7,6 +7,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mdv_base), unsigned char 
 _Static_assert(_Generic(&(mdv_base), volatile unsigned char **: 1, default: 0) == 0, "c_api.rs state mdv_base: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mdv), mdv_t[16]), "c_api.rs state mdv: not the C type");
 _Static_assert(_Generic(&(mdv), volatile mdv_t (*)[16]: 1, default: 0) == 0, "c_api.rs state mdv: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mdv_seq), unsigned), "c_api.rs state mdv_seq: not the C type");
+_Static_assert(_Generic(&(mdv_seq), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state mdv_seq: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mdv_armed), int), "c_api.rs state mdv_armed: not the C type");
 _Static_assert(_Generic(&(mdv_armed), volatile int *: 1, default: 0) == 0, "c_api.rs state mdv_armed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mdv_slot_installed), int), "c_api.rs state mdv_slot_installed: not the C type");
@@ -39,6 +41,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mdv_started), volatile in
 _Static_assert(_Generic(&(mdv_started), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mdv_started: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mdv_replaced), volatile int64_t), "c_api.rs state mdv_replaced: not the C type");
 _Static_assert(_Generic(&(mdv_replaced), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mdv_replaced: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mdv_same_key), volatile int64_t), "c_api.rs state mdv_same_key: not the C type");
+_Static_assert(_Generic(&(mdv_same_key), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mdv_same_key: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mdv_same_key_menu), volatile int64_t), "c_api.rs state mdv_same_key_menu: not the C type");
+_Static_assert(_Generic(&(mdv_same_key_menu), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mdv_same_key_menu: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mdv_failed), volatile int64_t), "c_api.rs state mdv_failed: not the C type");
 _Static_assert(_Generic(&(mdv_failed), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mdv_failed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mdv_interactive), volatile int64_t), "c_api.rs state mdv_interactive: not the C type");

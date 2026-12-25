@@ -10,7 +10,7 @@ pub const BUCKETS: usize = 4096;
 /// Largest entries retained from each table for the UI.
 pub const TOP: usize = 64;
 /// Number of named functions in the reference build.
-pub const MARKS: usize = 39;
+pub const MARKS: usize = 48;
 /// A call site or non-leaf gate frame uses the high bit.
 pub const SITE: u32 = 1 << 31;
 /// The sentinel for a PC outside the mapped modules.

@@ -53,7 +53,18 @@ static int sample_copy_guarded(uint8_t *dest, const unsigned char *source, size_
 #endif
 }
 #ifndef X4MP_RUST_GATE /* this part's C; Rust: src/native/rust/engine (memory_read, words_encode) */
+#ifdef X4_RUST_BRIDGE
+/* A small read outside the image's code by plain loads (x4::guard_small; X4MP_PIPE_CHECKS, owned_turns.h): 1 read,
+ * 0 a byte faulted, -1 not one for this way. */
+int x4_guard_direct(void *dest, const void *source, size_t n);
+#else
+#define x4_guard_direct(dest, source, n) (-1)
+#endif
 static int read_local(const void *source, void *dest, size_t bytes) {
+    const int direct = x4_guard_direct(dest, source, bytes);
+    if (direct >= 0) {
+        return direct;
+    }
     if (read_local_fast && bytes <= READ_LOCAL_FAST_MAX) {
         if (!source || !read_copy_guarded(dest, source, bytes)) {
             return 0;
@@ -71,6 +82,10 @@ static int read_local(const void *source, void *dest, size_t bytes) {
 }
 /* The probe's per-tick samplers (gate.actor, gate.body, shield state): always a guarded copy. */
 static int sample_read(const void *source, void *dest, size_t bytes) {
+    const int direct = x4_guard_direct(dest, source, bytes);
+    if (direct >= 0) {
+        return direct;
+    }
     if (!source || !sample_copy_guarded(dest, source, bytes)) {
         return 0;
     }

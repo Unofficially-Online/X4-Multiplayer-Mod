@@ -12,6 +12,7 @@
  *   pt_restore()             at the stop: the entry back by CAS; a foreign value stays
  *   pt_status(out, size)     gate.player_timer_status
  *   pt_move(self)            called by X4: U::Player vtable slot 674, every player's Move
+ *   pt_parked_moves()        players/slots/pilot_slots, once a step: the parked Moves with sector loading on
  * Hooks set by others at their arming: players/on_foot/pilot_foot_body.h (pt_slot_enter, _leave, _parked,
  * _drive), players/on_foot/pilot_foot_agent.h (pt_slot_agent), determinism/scripts/hazard_check.h
  * (pt_hazard_before, _after). The Linux gate shares this file (linux/gate_player_timer.h). */
@@ -78,8 +79,8 @@ static void (*pt_hazard_after)(void *self, uint64_t tick, unsigned index);
 
 /* tls: the calling thread's TLS block (slot 0), NULL when unset. */
 static void pt_run_one(pt_fn original, void *self, const unsigned char *tls);
-static void pt_run(pt_fn original, void *self, const unsigned char *tls) {
-    pt_run_one(original, self, tls);
+/* The Moves of the slots' players X4 does not reach: behind `self`, or (NULL) at the slots' updates. */
+static void pt_run_parked(pt_fn original, void *self, const unsigned char *tls) {
     if (pt_slot_parked && stats.active && boot_phase == 3 && stats.issued &&
         GetCurrentThreadId() == ui_thread) {
         void *more[PT_OBJECTS];
@@ -94,6 +95,10 @@ static void pt_run(pt_fn original, void *self, const unsigned char *tls) {
             pt_run_one(original, more[i], tls);
         }
     }
+}
+static void pt_run(pt_fn original, void *self, const unsigned char *tls) {
+    pt_run_one(original, self, tls);
+    pt_run_parked(original, self, tls);
 }
 static void pt_run_one(pt_fn original, void *self, const unsigned char *tls) {
     InterlockedIncrement64(&pt_calls);
@@ -180,6 +185,21 @@ static __attribute__((noinline)) void pt_move(void *self) {
     void **tls = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
     pt_run(pt_original_override ? pt_original_override : (pt_fn)(X4P(PT_MOVE)), self,
            tls ? (const unsigned char *)tls[0] : NULL);
+}
+#ifdef X4_RUST_BRIDGE
+extern uint32_t x4perf_satt_mode(void); /* sector loading: 2 on */
+#else
+static uint32_t x4perf_satt_mode(void);
+#endif
+/* Sector loading on: X4 reaches its own player's Move only on the PCs whose world that player is in, so the
+ * parked players' Moves cannot hang on it. They run here, once a step on every PC (pilot_slots' updates, frame
+ * thread, no scope open); pilot_foot_body names the players of this PC's world. */
+static __attribute__((noinline)) void pt_parked_moves(void) {
+    void **tls = *(void ***)((unsigned char *)NtCurrentTeb() + 0x58);
+    if (pt_installed && x4perf_satt_mode() == 2u) {
+        pt_run_parked(pt_original_override ? pt_original_override : (pt_fn)(X4P(PT_MOVE)), NULL,
+                      tls ? (const unsigned char *)tls[0] : NULL);
+    }
 }
 #endif
 

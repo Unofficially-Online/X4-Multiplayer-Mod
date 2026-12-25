@@ -26,6 +26,12 @@
 /* the notification manager: +0x50 the ID the UI says it shows (reason 6 reads it) */
 #define SETA_NOTES 0x6cf1798u
 #define SETA_NOTES_SHOWN 0x50u
+#define SETA_REASON_NONE 1 /* X4's conditions: no SETA; the player's own state, the same on every PC */
+#define SETA_REASON_SEAT 4 /* not at the controls; the same */
+#define SETA_ASK_AGAIN 90u /* sector loading on: ticks after which an unanswered interruption is told again */
+/* sector loading on, beside X4's reasons (1 to 13) in the player's record: its vote is on, off */
+#define SETA_TELL_ON 30
+#define SETA_TELL_OFF 31
 #define SETA_SITES 6u
 #define SETA_STUB 0x20u /* one stub per site on the page: mov rax,fn; jmp rax */
 enum {

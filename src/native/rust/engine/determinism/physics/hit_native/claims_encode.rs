@@ -16,6 +16,7 @@ pub fn add(kind: u32, bullet: Address, key: u64, target: u64, point: impl FnOnce
         return;
     }
     c_api::QUEUED.set(count + 1);
+    c_api::QUEUED_MAX.set(c_api::QUEUED_MAX.get().max(count + 1));
     c_api::clear_candidate(count);
     let entry = c_api::candidate(count);
     entry.claim.set(Claim {

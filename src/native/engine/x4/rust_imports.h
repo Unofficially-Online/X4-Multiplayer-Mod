@@ -584,6 +584,11 @@ X4_API uint64_t x4wc_c_world_identity_runtime_of(uint64_t key) {
     (void)key;
     return world_identity_runtime_of(key);
 }
+X4_API int x4wc_c_session_unkeyed(uint64_t runtime);
+X4_API int x4wc_c_session_unkeyed(uint64_t runtime) {
+    (void)runtime;
+    return join_import_active() && join_unmapped_has(runtime);
+}
 X4_API int x4wc_c_class_words_c(size_t vtable, uint32_t *words);
 X4_API int x4wc_c_class_words_c(size_t vtable, uint32_t *words) {
     (void)vtable;
@@ -2068,6 +2073,57 @@ X4_API int x4uics_c_seat_click_record(uint32_t value) {
     (void)value;
     return pstk_record_event(PSTK_ACTION, PFOOT_GET_UP, value);
 }
+X4_API uint32_t x4uics_c_seat_word(int position);
+X4_API uint32_t x4uics_c_seat_word(int position) {
+    (void)position;
+    return uics_seat_word(position);
+}
+X4_API unsigned x4uics_c_seat_tell(uint32_t klass, unsigned action, unsigned char *component);
+X4_API unsigned x4uics_c_seat_tell(uint32_t klass, unsigned action, unsigned char *component) {
+    (void)klass;
+    (void)action;
+    (void)component;
+    return uics_seat_tell(klass, action, component);
+}
+X4_API unsigned x4uics_c_seat_heard(uint32_t klass, unsigned action, unsigned char *component);
+X4_API unsigned x4uics_c_seat_heard(uint32_t klass, unsigned action, unsigned char *component) {
+    (void)klass;
+    (void)action;
+    (void)component;
+    return uics_seat_heard(klass, action, component);
+}
+X4_API int x4uics_c_seat_way(void);
+X4_API int x4uics_c_seat_way(void) {
+    return uics_seat_way();
+}
+X4_API int x4uics_c_seat_hide(unsigned char *action);
+X4_API int x4uics_c_seat_hide(unsigned char *action) {
+    (void)action;
+    return uics_seat_hide(action);
+}
+X4_API void x4uics_c_seat_unhide(void);
+X4_API void x4uics_c_seat_unhide(void) {
+    uics_seat_unhide();
+}
+X4_API int x4uics_c_seat_walked(int position, int fallback);
+X4_API int x4uics_c_seat_walked(int position, int fallback) {
+    (void)position;
+    (void)fallback;
+    return uics_seat_walked(position, fallback);
+}
+X4_API int x4uics_c_seat_walked_run(unsigned k, unsigned char *ship, const char *name, unsigned length);
+X4_API int x4uics_c_seat_walked_run(unsigned k, unsigned char *ship, const char *name, unsigned length) {
+    (void)k;
+    (void)ship;
+    (void)name;
+    (void)length;
+    return uics_seat_walked_run(k, ship, name, length);
+}
+X4_API int64_t x4uics_c_seat_walked_count(int which);
+X4_API int64_t x4uics_c_seat_walked_count(int which) {
+    (void)which;
+    return uics_walked_count(which);
+}
 X4_API int x4uics_c_own_walking(void);
 X4_API int x4uics_c_own_walking(void) {
     return pfslot_own_walking();
@@ -2257,6 +2313,10 @@ X4_API int x4seta_c_pilot_slot_silent(unsigned k, uint64_t t, unsigned delay) {
     (void)delay;
     return pilot_slot_silent(k, t, delay);
 }
+X4_API unsigned x4seta_c_own_slot(void);
+X4_API unsigned x4seta_c_own_slot(void) {
+    return (pstk_capturing ? pstk_capture_slot : 0u);
+}
 X4_API unsigned x4seta_c_wire_clients(void);
 X4_API unsigned x4seta_c_wire_clients(void) {
     return wire_clients;
@@ -2281,6 +2341,21 @@ X4_API int x4seta_c_activity_stop_ready(void) {
 X4_API void x4seta_c_activity_stop(void);
 X4_API void x4seta_c_activity_stop(void) {
     uirep_fn.stop(NULL, SETA_ACT, 1);
+}
+X4_API int x4seta_c_slot_enter(unsigned k);
+X4_API int x4seta_c_slot_enter(unsigned k) {
+    (void)k;
+    return pslot_enter(k);
+}
+X4_API int x4seta_c_slot_leave(unsigned k);
+X4_API int x4seta_c_slot_leave(unsigned k) {
+    (void)k;
+    return pslot_leave(k);
+}
+X4_API void x4seta_c_slot_async(const char *why);
+X4_API void x4seta_c_slot_async(const char *why) {
+    (void)why;
+    pslot_async(why);
 }
 X4_API void x4seta_c_slot_activity_off(unsigned k);
 X4_API void x4seta_c_slot_activity_off(unsigned k) {
@@ -4438,6 +4513,10 @@ X4_API int x4pjoinm5_c_hits_armed(void);
 X4_API int x4pjoinm5_c_hits_armed(void) {
     return hitn_armed;
 }
+X4_API int x4pjoinm5_c_hits_forgotten(void);
+X4_API int x4pjoinm5_c_hits_forgotten(void) {
+    return join_hits_forgotten();
+}
 X4_API int x4pjoinm5_c_room_attention(void);
 X4_API int x4pjoinm5_c_room_attention(void) {
     return prat_on;
@@ -4940,6 +5019,14 @@ X4_API int64_t x4pres_c_sound_listener(void) {
 X4_API int64_t x4pres_c_sound_faults(void);
 X4_API int64_t x4pres_c_sound_faults(void) {
     return pres_sound_faults;
+}
+X4_API void x4pres_c_sound_listen(void);
+X4_API void x4pres_c_sound_listen(void) {
+    pres_sound_listen();
+}
+X4_API void x4pres_c_sound_unlisten(void);
+X4_API void x4pres_c_sound_unlisten(void) {
+    pres_sound_unlisten();
 }
 X4_API int x4pres_c_source_on(void);
 X4_API int x4pres_c_source_on(void) {
@@ -5673,6 +5760,10 @@ X4_API int x4mrng_c_accept_ui_c(void);
 X4_API int x4mrng_c_accept_ui_c(void) {
     return accept_ui();
 }
+X4_API double x4mrng_c_step_dt_c(void);
+X4_API double x4mrng_c_step_dt_c(void) {
+    return gate_step_dt();
+}
 X4_API uint64_t x4mrng_c_body_npc_c(void);
 X4_API uint64_t x4mrng_c_body_npc_c(void) {
     return bclk_npc;
@@ -5903,19 +5994,59 @@ X4_API int x4srng_c_thunk_slot_ready_c(void);
 X4_API int x4srng_c_thunk_slot_ready_c(void) {
     return thunk_slot_ready(SPAWN_RNG_THUNK);
 }
+X4_API int x4srng_c_thunk_slot_ready_at_c(uint32_t slot);
+X4_API int x4srng_c_thunk_slot_ready_at_c(uint32_t slot) {
+    (void)slot;
+    return thunk_slot_ready(slot);
+}
 X4_API int x4srng_c_pins_c(void);
 X4_API int x4srng_c_pins_c(void) {
     return spawn_rng_pins();
 }
+X4_API int x4srng_c_station_pins_c(void);
+X4_API int x4srng_c_station_pins_c(void) {
+    return spawn_rng_station_pins();
+}
+X4_API int x4srng_c_resarea_pins_c(void);
+X4_API int x4srng_c_resarea_pins_c(void) {
+    return spawn_rng_resarea_pins();
+}
+X4_API int x4srng_c_mt_pins_c(void);
+X4_API int x4srng_c_mt_pins_c(void) {
+    return spawn_rng_mt_pins();
+}
 X4_API unsigned char *x4srng_c_thunk_target_c(void);
 X4_API unsigned char *x4srng_c_thunk_target_c(void) {
     return thunk + SPAWN_RNG_THUNK + 32;
+}
+X4_API unsigned char *x4srng_c_thunk_target_at_c(uint32_t slot);
+X4_API unsigned char *x4srng_c_thunk_target_at_c(uint32_t slot) {
+    (void)slot;
+    return thunk + slot + 32;
+}
+X4_API unsigned char *x4srng_c_thunk_jump_at_c(uint32_t slot);
+X4_API unsigned char *x4srng_c_thunk_jump_at_c(uint32_t slot) {
+    (void)slot;
+    return thunk + slot;
 }
 X4_API int x4srng_c_swap_c(uint64_t expected, uint64_t value);
 X4_API int x4srng_c_swap_c(uint64_t expected, uint64_t value) {
     (void)expected;
     (void)value;
     return spawn_rng_swap(expected, value);
+}
+X4_API int x4srng_c_swap_at_c(uint32_t rva, uint64_t expected, uint64_t value);
+X4_API int x4srng_c_swap_at_c(uint32_t rva, uint64_t expected, uint64_t value) {
+    (void)rva;
+    (void)expected;
+    (void)value;
+    return spawn_rng_swap_at(rva, expected, value);
+}
+X4_API uint64_t x4srng_c_resarea_world_identity_key_c(uint64_t runtime, unsigned *klass);
+X4_API uint64_t x4srng_c_resarea_world_identity_key_c(uint64_t runtime, unsigned *klass) {
+    (void)runtime;
+    (void)klass;
+    return world_identity_key(runtime, klass);
 }
 X4_API uint64_t (*x4srng_c_join_jobs_find_c(void))(size_t);
 X4_API uint64_t (*x4srng_c_join_jobs_find_c(void))(size_t) {
@@ -6686,10 +6817,29 @@ X4_API unsigned char *x4pfslot_c_trade_owner(unsigned char *object) {
     (void)object;
     return (unsigned char *)uitrade_owner(object);
 }
-X4_API int x4pfslot_c_helm_sit(unsigned k);
-X4_API int x4pfslot_c_helm_sit(unsigned k) {
+X4_API unsigned char *x4pfslot_c_slot_faction(unsigned k);
+X4_API unsigned char *x4pfslot_c_slot_faction(unsigned k) {
     (void)k;
-    return phelm_sit(k);
+    return (unsigned char *)uitrade_slot_faction(k);
+}
+X4_API int x4pfslot_c_company_named(unsigned char *faction);
+X4_API int x4pfslot_c_company_named(unsigned char *faction) {
+    (void)faction;
+    return fpres_named(faction, "player") || fpres_pool_faction(faction);
+}
+X4_API int x4pfslot_c_own_companies(void);
+X4_API int x4pfslot_c_own_companies(void) {
+    return uibuild_factions;
+}
+X4_API unsigned char *x4pfslot_c_player_faction_now(void);
+X4_API unsigned char *x4pfslot_c_player_faction_now(void) {
+    return (unsigned char *)*uitrade_player_faction();
+}
+X4_API int x4pfslot_c_helm_sit(unsigned k, int told);
+X4_API int x4pfslot_c_helm_sit(unsigned k, int told) {
+    (void)k;
+    (void)told;
+    return phelm_sit(k, told);
 }
 X4_API void x4pfslot_c_helm_stand(unsigned k);
 X4_API void x4pfslot_c_helm_stand(unsigned k) {
@@ -7525,16 +7675,21 @@ X4_API int x4ptf_c_view_cas_bytes_c(unsigned rva, const uint8_t (*expected)[4], 
     (void)value;
     return view_cas_bytes(rva, *expected, *value, 4);
 }
-X4_API int x4ptf_c_view_cas_bytes_avoid_walk_c(unsigned rva, const uint8_t (*expected)[12], const uint8_t (*value)[12]);
-X4_API int x4ptf_c_view_cas_bytes_avoid_walk_c(unsigned rva, const uint8_t (*expected)[12], const uint8_t (*value)[12]) {
+X4_API int x4ptf_c_view_cas_bytes_avoid_walk_c(unsigned rva, const uint8_t (*expected)[12], const uint8_t (*value)[12], unsigned n);
+X4_API int x4ptf_c_view_cas_bytes_avoid_walk_c(unsigned rva, const uint8_t (*expected)[12], const uint8_t (*value)[12], unsigned n) {
     (void)rva;
     (void)expected;
     (void)value;
-    return view_cas_bytes(rva, *expected, *value, 12);
+    (void)n;
+    return view_cas_bytes(rva, *expected, *value, n);
 }
 X4_API int x4ptf_c_walk_pinned_c(void);
 X4_API int x4ptf_c_walk_pinned_c(void) {
     return hash_ok(X4P(PTF_WALK), PTF_WALK_SIZE, PTF_WALK_SHA);
+}
+X4_API int x4ptf_c_live_motion_pinned_c(void);
+X4_API int x4ptf_c_live_motion_pinned_c(void) {
+    return hash_ok(X4P(PTF_LIVE_MOTION), PTF_LIVE_MOTION_SIZE, PTF_LIVE_MOTION_SHA);
 }
 X4_API int x4ptf_c_pin_holds_c(unsigned i);
 X4_API int x4ptf_c_pin_holds_c(unsigned i) {
@@ -9615,6 +9770,10 @@ X4_API void x4ophud_c_view_mark(uint32_t slot) {
     (void)slot;
     fpres_view_mark(slot);
 }
+X4_API void x4ophud_c_first_rooms(void);
+X4_API void x4ophud_c_first_rooms(void) {
+    phr_first_pass();
+}
 X4_API unsigned char *x4ophud_c_pnat_base(void);
 X4_API unsigned char *x4ophud_c_pnat_base(void) {
     return (unsigned char *)pnat_base;
@@ -10156,6 +10315,11 @@ X4_API void x4mdv_c_leave_answer(unsigned slot) {
 X4_API unsigned x4mdv_c_player_slots(void);
 X4_API unsigned x4mdv_c_player_slots(void) {
     return PILOT_SLOTS;
+}
+X4_API uint64_t x4mdv_c_portable_of(uint64_t runtime);
+X4_API uint64_t x4mdv_c_portable_of(uint64_t runtime) {
+    (void)runtime;
+    return uirep_fn.portable ? uirep_fn.portable(runtime) : 0;
 }
 X4_API int x4mdv_c_world_frame(void);
 X4_API int x4mdv_c_world_frame(void) {
@@ -11326,6 +11490,10 @@ X4_API unsigned x4uimis_c_capture_slot(void);
 X4_API unsigned x4uimis_c_capture_slot(void) {
     return pstk_capture_slot;
 }
+X4_API unsigned x4uimis_c_played_slots(void);
+X4_API unsigned x4uimis_c_played_slots(void) {
+    return pilot_slots_played((uint64_t)stats.issued);
+}
 X4_API int x4uimis_c_unhex_raw(const char *text, size_t length, uint8_t *out, unsigned capacity, uint32_t *n);
 X4_API int x4uimis_c_unhex_raw(const char *text, size_t length, uint8_t *out, unsigned capacity, uint32_t *n) {
     (void)text;
@@ -11355,6 +11523,11 @@ X4_API unsigned x4uimis_c_mission_owner(uint64_t id) {
     (void)id;
     return mpp_mission_owner(id);
 }
+X4_API int x4uimis_c_slot_dead(unsigned slot);
+X4_API int x4uimis_c_slot_dead(unsigned slot) {
+    (void)slot;
+    return pilot_slots[slot - 1].dead != 0;
+}
 X4_API int x4uimis_c_call_enter(unsigned slot);
 X4_API int x4uimis_c_call_enter(unsigned slot) {
     (void)slot;
@@ -11373,6 +11546,25 @@ X4_API int x4uimis_c_owner_may(unsigned slot);
 X4_API int x4uimis_c_owner_may(unsigned slot) {
     (void)slot;
     return cvo_may(slot);
+}
+X4_API int x4uimis_c_talk_is_free(void);
+X4_API int x4uimis_c_talk_is_free(void) {
+    return cvo_free();
+}
+X4_API unsigned x4uimis_c_talk_clicked_since(uint64_t tick);
+X4_API unsigned x4uimis_c_talk_clicked_since(uint64_t tick) {
+    (void)tick;
+    return cvo_clicked_since(tick);
+}
+X4_API void x4uimis_c_next_talk_alone(unsigned slot);
+X4_API void x4uimis_c_next_talk_alone(unsigned slot) {
+    (void)slot;
+    cvo_next_alone(slot);
+}
+X4_API int x4uimis_c_talk_is_alone(unsigned slot);
+X4_API int x4uimis_c_talk_is_alone(unsigned slot) {
+    (void)slot;
+    return cvo_alone(slot);
 }
 X4_API unsigned x4uimis_c_interaction_seq(int id);
 X4_API unsigned x4uimis_c_interaction_seq(int id) {
@@ -11418,6 +11610,13 @@ X4_API const char *x4uimis_c_conversation_name_raw(unsigned k);
 X4_API const char *x4uimis_c_conversation_name_raw(unsigned k) {
     (void)k;
     return uimis_conv_names[k];
+}
+X4_API int x4uimis_c_component_raw(const uint8_t *reference, uint64_t *runtime, unsigned char **component);
+X4_API int x4uimis_c_component_raw(const uint8_t *reference, uint64_t *runtime, unsigned char **component) {
+    (void)reference;
+    (void)runtime;
+    (void)component;
+    return uirep_resolve(reference, runtime, component);
 }
 X4_API uint64_t x4uimis_c_parse_decimal_raw(const char *text);
 X4_API uint64_t x4uimis_c_parse_decimal_raw(const char *text) {
@@ -12427,6 +12626,11 @@ X4_API int x4uitrade_c_faction_held(unsigned char *faction);
 X4_API int x4uitrade_c_faction_held(unsigned char *faction) {
     (void)faction;
     return fpres_holds(faction);
+}
+X4_API unsigned char *x4uitrade_c_company_by_id_c(const char *id);
+X4_API unsigned char *x4uitrade_c_company_by_id_c(const char *id) {
+    (void)id;
+    return (unsigned char *)fpres_company(id);
 }
 X4_API uint32_t x4uitrade_c_check_of(uint64_t runtime);
 X4_API uint32_t x4uitrade_c_check_of(uint64_t runtime) {
@@ -15186,7 +15390,7 @@ X4_API int x4pnat_c_stock_status(char *out, size_t capacity);
 X4_API int x4pnat_c_stock_status(char *out, size_t capacity) {
     (void)out;
     (void)capacity;
-    return pstk_status(out, capacity);
+    return pkey_stock_status(out, capacity);
 }
 X4_API void x4pnat_c_stock_local_drain(void);
 X4_API void x4pnat_c_stock_local_drain(void) {
@@ -16283,11 +16487,15 @@ X4_API void x4pnat_c_set_view_own_portable(void) {
 }
 X4_API void x4pnat_c_set_stock_handler_addresses(void);
 X4_API void x4pnat_c_set_stock_handler_addresses(void) {
-    for (unsigned i = 0; i < PSTK_HANDLERS; i++) { pstk_handler_ptrs[i] = X4P(pstk_handlers[i]); };
+    for (unsigned i = 0; i < PSTK_HANDLERS; i++) { pstk_handler_ptrs[i] = X4P(pstk_handlers[i]); } pkey_use_image();;
 }
 X4_API void x4pnat_c_slots_use_image(void);
 X4_API void x4pnat_c_slots_use_image(void) {
     pslot_use_image();
+}
+X4_API int x4pnat_c_item_key_pins(void);
+X4_API int x4pnat_c_item_key_pins(void) {
+    return pkey_pins();
 }
 X4_API int x4pnat_c_slots_pins(void);
 X4_API int x4pnat_c_slots_pins(void) {
@@ -16477,7 +16685,7 @@ X4_API long x4gsh_c_marking_exchange(long value) {
 }
 X4_API void x4gsh_c_table_restart(void);
 X4_API void x4gsh_c_table_restart(void) {
-    (AcquireSRWLockExclusive(&gshadow_lock), (void)(++gshadow_gen || (gshadow_gen = 1)), gshadow_chunk_now = NULL, gshadow_entries = gshadow_ids = 0, ReleaseSRWLockExclusive(&gshadow_lock));
+    (AcquireSRWLockExclusive(&gshadow_lock), (void)(++gshadow_gen || (memset(gshadow_table, 0, GSHADOW_BUCKETS * sizeof(gshadow_bucket)), gshadow_gen = 1)), gshadow_chunk_now = NULL, gshadow_entries = gshadow_ids = 0, gshadow_pins_window = 0, ReleaseSRWLockExclusive(&gshadow_lock));
 }
 X4_API int x4gsh_c_view_cas4(unsigned rva, const uint8_t (*expected)[4], const uint8_t (*value)[4]);
 X4_API int x4gsh_c_view_cas4(unsigned rva, const uint8_t (*expected)[4], const uint8_t (*value)[4]) {
@@ -16660,6 +16868,11 @@ X4_API int x4pfbody_c_slot_ship_dying(unsigned k);
 X4_API int x4pfbody_c_slot_ship_dying(unsigned k) {
     (void)k;
     return pslot_ship_dying(&pslots[k]);
+}
+X4_API int x4pfbody_c_view_index(unsigned k);
+X4_API int x4pfbody_c_view_index(unsigned k) {
+    (void)k;
+    return view_index_of_slot(k);
 }
 X4_API unsigned x4pfbody_c_slot_mask(void);
 X4_API unsigned x4pfbody_c_slot_mask(void) {
@@ -16938,6 +17151,10 @@ X4_API int x4pfbody_c_slot_swap(unsigned rva, unsigned char *expected, unsigned 
 X4_API unsigned char *x4pfbody_c_room_hook(void);
 X4_API unsigned char *x4pfbody_c_room_hook(void) {
     return (unsigned char *)(void *)pfbody_room;
+}
+X4_API unsigned char *x4pfbody_c_parent_hook(void);
+X4_API unsigned char *x4pfbody_c_parent_hook(void) {
+    return (unsigned char *)(void *)pfbody_parent_change;
 }
 X4_API unsigned char *x4pfbody_c_slot_page_c(void);
 X4_API unsigned char *x4pfbody_c_slot_page_c(void) {
@@ -20079,6 +20296,41 @@ X4_API uint64_t x4join_c_unmapped_at_c(uint32_t s);
 X4_API uint64_t x4join_c_unmapped_at_c(uint32_t s) {
     (void)s;
     return (uint64_t)join_rx.unmapped_ids[s];
+}
+X4_API int64_t x4join_c_named_claim_c(uint32_t s, uint64_t runtime);
+X4_API int64_t x4join_c_named_claim_c(uint32_t s, uint64_t runtime) {
+    (void)s;
+    (void)runtime;
+    return InterlockedCompareExchange64(&join_rx.named_ids[s], (LONG64)runtime, 0);
+}
+X4_API uint64_t x4join_c_named_at_c(uint32_t s);
+X4_API uint64_t x4join_c_named_at_c(uint32_t s) {
+    (void)s;
+    return (uint64_t)join_rx.named_ids[s];
+}
+X4_API uint64_t x4join_c_named_saved_at_c(uint32_t s);
+X4_API uint64_t x4join_c_named_saved_at_c(uint32_t s) {
+    (void)s;
+    return join_rx.named_saved[s];
+}
+X4_API void x4join_c_named_saved_set_c(uint32_t s, uint64_t saved);
+X4_API void x4join_c_named_saved_set_c(uint32_t s, uint64_t saved) {
+    (void)s;
+    (void)saved;
+    (void)(join_rx.named_saved[s] = saved);
+}
+X4_API void x4join_c_named_found_bump_c(void);
+X4_API void x4join_c_named_found_bump_c(void) {
+    (void)InterlockedIncrement64(&join_rx.named_found);
+}
+X4_API void x4join_c_named_begin_c(uint32_t due);
+X4_API void x4join_c_named_begin_c(uint32_t due) {
+    (void)due;
+    (void)(join_rx.named_due = due, join_rx.named_back = 0);
+}
+X4_API void x4join_c_named_back_bump_c(void);
+X4_API void x4join_c_named_back_bump_c(void) {
+    (void)++join_rx.named_back;
 }
 X4_API void x4join_c_jobe_hold_c(void);
 X4_API void x4join_c_jobe_hold_c(void) {
@@ -25659,6 +25911,10 @@ X4_API int (*x4cvo_c_manager_state_reader(void))(int *, int *);
 X4_API int (*x4cvo_c_manager_state_reader(void))(int *, int *) {
     return uimis_conv_state;
 }
+X4_API int x4cvo_c_talk_local(void);
+X4_API int x4cvo_c_talk_local(void) {
+    return cvo_talk_local();
+}
 X4_API int x4cvo_c_conv_state(int *state, int *current);
 X4_API int x4cvo_c_conv_state(int *state, int *current) {
     (void)state;
@@ -26500,6 +26756,12 @@ X4_API int x4scw_c_switch_c(void);
 X4_API int x4scw_c_switch_c(void) {
     return SwitchToThread();
 }
+X4_API uint64_t x4scw_c_world_identity_key_c(uint64_t runtime, unsigned *klass);
+X4_API uint64_t x4scw_c_world_identity_key_c(uint64_t runtime, unsigned *klass) {
+    (void)runtime;
+    (void)klass;
+    return world_identity_key(runtime, klass);
+}
 #endif
 
 /* ---- determinism/physics/contact_orient ---- */
@@ -27045,6 +27307,11 @@ X4_API int x4pfire_c_scan_long_on_c(unsigned slot);
 X4_API int x4pfire_c_scan_long_on_c(unsigned slot) {
     (void)slot;
     return scl_mode_on(slot);
+}
+X4_API int x4pfire_c_unguided_c(unsigned char *launcher);
+X4_API int x4pfire_c_unguided_c(unsigned char *launcher) {
+    (void)launcher;
+    return pfire_unguided(launcher);
 }
 X4_API int x4pfire_c_replay_missiles_c(void);
 X4_API int x4pfire_c_replay_missiles_c(void) {
@@ -28094,6 +28361,11 @@ X4_API int x4uirep_c_slot_present_c(unsigned slot, uint64_t tick) {
     (void)tick;
     return pilot_slot_present(slot, tick);
 }
+X4_API int x4uirep_c_split_dropped_c(uint64_t tick);
+X4_API int x4uirep_c_split_dropped_c(uint64_t tick) {
+    (void)tick;
+    return pilot_split_dropped(tick);
+}
 X4_API unsigned long x4uirep_c_ui_thread(void);
 X4_API unsigned long x4uirep_c_ui_thread(void) {
     return ui_thread;
@@ -28438,6 +28710,10 @@ X4_API int x4uirep_c_seta_may_start_c(unsigned char *player) {
     (void)player;
     return seta_may_start(player);
 }
+X4_API int x4uirep_c_seta_start_kept_c(void);
+X4_API int x4uirep_c_seta_start_kept_c(void) {
+    return seta_start_kept();
+}
 X4_API void x4uirep_c_scan_mode_unavailable_bump(void);
 X4_API void x4uirep_c_scan_mode_unavailable_bump(void) {
     (void)++scm_unavailable;
@@ -28605,6 +28881,32 @@ X4_API long x4uirep_c_ui_depth_enter(void) {
 X4_API long x4uirep_c_ui_depth_leave(void);
 X4_API long x4uirep_c_ui_depth_leave(void) {
     return InterlockedDecrement(&uirep_ui_depth);
+}
+X4_API int x4uirep_c_pres_ui_lend(void);
+X4_API int x4uirep_c_pres_ui_lend(void) {
+    return pres_ui_lend();
+}
+X4_API void x4uirep_c_pres_ui_lent(int sent);
+X4_API void x4uirep_c_pres_ui_lent(int sent) {
+    (void)sent;
+    pres_ui_lent(sent);
+}
+X4_API void x4uirep_c_pres_ui_mine(void);
+X4_API void x4uirep_c_pres_ui_mine(void) {
+    pres_ui_mine();
+}
+X4_API void x4uirep_c_pres_ui_back(void);
+X4_API void x4uirep_c_pres_ui_back(void) {
+    pres_ui_back();
+}
+X4_API int x4uirep_c_pres_ui_share(void);
+X4_API int x4uirep_c_pres_ui_share(void) {
+    return pres_ui_share();
+}
+X4_API void x4uirep_c_pres_ui_unshare(int shared);
+X4_API void x4uirep_c_pres_ui_unshare(int shared) {
+    (void)shared;
+    pres_ui_unshare(shared);
 }
 X4_API int x4uirep_c_slot_resolved_c(unsigned i);
 X4_API int x4uirep_c_slot_resolved_c(unsigned i) {
@@ -29476,6 +29778,14 @@ X4_API int x4pstk_c_scan_long_armed_c(void);
 X4_API int x4pstk_c_scan_long_armed_c(void) {
     return scl_armed != 0;
 }
+X4_API int x4pstk_c_comm_on_c(void);
+X4_API int x4pstk_c_comm_on_c(void) {
+    return uics_comm_on();
+}
+X4_API int x4pstk_c_wing_on_c(void);
+X4_API int x4pstk_c_wing_on_c(void) {
+    return uics_wing_on();
+}
 X4_API int x4pstk_c_aim_armed_c(void);
 X4_API int x4pstk_c_aim_armed_c(void) {
     return paim_armed != 0;
@@ -29840,6 +30150,15 @@ X4_API void x4rrng_c_slot10_done(int64_t ticks) {
 X4_API int x4rrng_c_accept_ui(void);
 X4_API int x4rrng_c_accept_ui(void) {
     return accept_ui();
+}
+X4_API int x4rrng_c_watched(void);
+X4_API int x4rrng_c_watched(void) {
+    return pcen_watching();
+}
+X4_API void x4rrng_c_watch(int on);
+X4_API void x4rrng_c_watch(int on) {
+    (void)on;
+    pcen_watch(on);
 }
 #endif
 
@@ -30662,6 +30981,16 @@ X4_API unsigned x4rc_c_traffic_jump(unsigned char *out) {
     (void)out;
     return tp_hook_stub_bytes(out);
 }
+X4_API unsigned x4rc_c_traffic_start_jump(unsigned char *out);
+X4_API unsigned x4rc_c_traffic_start_jump(unsigned char *out) {
+    (void)out;
+    return tp_start_stub_bytes(out);
+}
+X4_API unsigned x4rc_c_traffic_end_jump(unsigned char *out);
+X4_API unsigned x4rc_c_traffic_end_jump(unsigned char *out) {
+    (void)out;
+    return tp_end_stub_bytes(out);
+}
 X4_API unsigned char *x4rc_c_entry_vsc_step(void);
 X4_API unsigned char *x4rc_c_entry_vsc_step(void) {
     return (unsigned char *)(void *)vsc_step;
@@ -30725,6 +31054,14 @@ X4_API unsigned char *x4rc_c_entry_tk_distance(void) {
 X4_API unsigned char *x4rc_c_entry_tp_render(void);
 X4_API unsigned char *x4rc_c_entry_tp_render(void) {
     return (unsigned char *)(void *)tp_render;
+}
+X4_API unsigned char *x4rc_c_entry_tp_near_view(void);
+X4_API unsigned char *x4rc_c_entry_tp_near_view(void) {
+    return (unsigned char *)(void *)tp_near_view;
+}
+X4_API unsigned char *x4rc_c_entry_tp_near_task(void);
+X4_API unsigned char *x4rc_c_entry_tp_near_task(void) {
+    return (unsigned char *)(void *)tp_near_task;
 }
 X4_API void x4rc_c_set_hook_only(unsigned long thread);
 X4_API void x4rc_c_set_hook_only(unsigned long thread) {
@@ -31559,6 +31896,11 @@ X4_API int x4bpose_c_dock_restore_c(void) {
 X4_API void x4bpose_c_dock_reset_c(void);
 X4_API void x4bpose_c_dock_reset_c(void) {
     bpose_dock_reset();
+}
+X4_API int x4bpose_c_dock_leaving_c(const uint8_t *ship);
+X4_API int x4bpose_c_dock_leaving_c(const uint8_t *ship) {
+    (void)ship;
+    return bpose_dock_leaving(ship);
 }
 X4_API int x4bpose_c_dock_overlaps_c(size_t a, size_t b);
 X4_API int x4bpose_c_dock_overlaps_c(size_t a, size_t b) {
@@ -38499,6 +38841,14 @@ X4_API int (*(*x4jwd_c_attach_listener_at(void)))(unsigned char *, uint32_t, uns
     (void)typed;
     return (void *)&(join_anil_make);
 }
+X4_API void (*(*x4jwd_c_put_shooter_at(void)))(unsigned char *, uint64_t, uint64_t);
+X4_API void (*(*x4jwd_c_put_shooter_at(void)))(unsigned char *, uint64_t, uint64_t) {
+    void (*(*typed))(unsigned char *, uint64_t, uint64_t) = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_noticed_add), __typeof__(*typed)),
+                   "c_api.rs c_vars put_shooter: not the type of join_noticed_add");
+    (void)typed;
+    return (void *)&(join_noticed_add);
+}
 X4_API void (*(*x4jwd_c_add_spec_at(void)))(unsigned char *, const join_spec_rec *);
 X4_API void (*(*x4jwd_c_add_spec_at(void)))(unsigned char *, const join_spec_rec *) {
     void (*(*typed))(unsigned char *, const join_spec_rec *) = 0;
@@ -38994,6 +39344,102 @@ X4_API uint64_t *x4jwd_c_bul_apart_at(void) {
                    "c_api.rs c_vars bul_apart: not the type of join_bul_apart");
     (void)typed;
     return (void *)&(join_bul_apart);
+}
+X4_API uint64_t *x4jwd_c_bul_clock_at(void);
+X4_API uint64_t *x4jwd_c_bul_clock_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_bul_clock), __typeof__(*typed)),
+                   "c_api.rs c_vars bul_clock: not the type of join_bul_clock");
+    (void)typed;
+    return (void *)&(join_bul_clock);
+}
+X4_API uint64_t *x4jwd_c_bul_clock_missing_at(void);
+X4_API uint64_t *x4jwd_c_bul_clock_missing_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_bul_clock_missing), __typeof__(*typed)),
+                   "c_api.rs c_vars bul_clock_missing: not the type of join_bul_clock_missing");
+    (void)typed;
+    return (void *)&(join_bul_clock_missing);
+}
+X4_API uint64_t *x4jwd_c_bul_flight_at(void);
+X4_API uint64_t *x4jwd_c_bul_flight_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_bul_flight), __typeof__(*typed)),
+                   "c_api.rs c_vars bul_flight: not the type of join_bul_flight");
+    (void)typed;
+    return (void *)&(join_bul_flight);
+}
+X4_API uint64_t *x4jwd_c_bul_flight_missing_at(void);
+X4_API uint64_t *x4jwd_c_bul_flight_missing_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_bul_flight_missing), __typeof__(*typed)),
+                   "c_api.rs c_vars bul_flight_missing: not the type of join_bul_flight_missing");
+    (void)typed;
+    return (void *)&(join_bul_flight_missing);
+}
+X4_API uint64_t *x4jwd_c_noticed_written_at(void);
+X4_API uint64_t *x4jwd_c_noticed_written_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_noticed_written), __typeof__(*typed)),
+                   "c_api.rs c_vars noticed_written: not the type of join_noticed_written");
+    (void)typed;
+    return (void *)&(join_noticed_written);
+}
+X4_API uint64_t *x4jwd_c_noticed_missing_at(void);
+X4_API uint64_t *x4jwd_c_noticed_missing_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_noticed_missing), __typeof__(*typed)),
+                   "c_api.rs c_vars noticed_missing: not the type of join_noticed_missing");
+    (void)typed;
+    return (void *)&(join_noticed_missing);
+}
+X4_API uint64_t *x4jwd_c_noticed_unkeyed_at(void);
+X4_API uint64_t *x4jwd_c_noticed_unkeyed_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_noticed_unkeyed), __typeof__(*typed)),
+                   "c_api.rs c_vars noticed_unkeyed: not the type of join_noticed_unkeyed");
+    (void)typed;
+    return (void *)&(join_noticed_unkeyed);
+}
+X4_API uint64_t *x4jwd_c_gun_target_at(void);
+X4_API uint64_t *x4jwd_c_gun_target_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_gun_target), __typeof__(*typed)),
+                   "c_api.rs c_vars gun_target: not the type of join_gun_target");
+    (void)typed;
+    return (void *)&(join_gun_target);
+}
+X4_API uint64_t *x4jwd_c_gun_target_missing_at(void);
+X4_API uint64_t *x4jwd_c_gun_target_missing_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_gun_target_missing), __typeof__(*typed)),
+                   "c_api.rs c_vars gun_target_missing: not the type of join_gun_target_missing");
+    (void)typed;
+    return (void *)&(join_gun_target_missing);
+}
+X4_API uint64_t *x4jwd_c_gun_aim_at(void);
+X4_API uint64_t *x4jwd_c_gun_aim_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_gun_aim), __typeof__(*typed)),
+                   "c_api.rs c_vars gun_aim: not the type of join_gun_aim");
+    (void)typed;
+    return (void *)&(join_gun_aim);
+}
+X4_API uint64_t *x4jwd_c_gun_aim_missing_at(void);
+X4_API uint64_t *x4jwd_c_gun_aim_missing_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_gun_aim_missing), __typeof__(*typed)),
+                   "c_api.rs c_vars gun_aim_missing: not the type of join_gun_aim_missing");
+    (void)typed;
+    return (void *)&(join_gun_aim_missing);
+}
+X4_API uint64_t *x4jwd_c_gun_unkeyed_at(void);
+X4_API uint64_t *x4jwd_c_gun_unkeyed_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_gun_unkeyed), __typeof__(*typed)),
+                   "c_api.rs c_vars gun_unkeyed: not the type of join_gun_unkeyed");
+    (void)typed;
+    return (void *)&(join_gun_unkeyed);
 }
 X4_API int *x4jwd_c_attn_set_on_at(void);
 X4_API int *x4jwd_c_attn_set_on_at(void) {
@@ -40531,6 +40977,14 @@ X4_API uint64_t *x4jwd_c_bclk_own_at(void) {
     (void)typed;
     return (void *)&(join_bclk_own);
 }
+X4_API int *x4jwd_c_bclk_carried_left_at(void);
+X4_API int *x4jwd_c_bclk_carried_left_at(void) {
+    int *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(bclk_carried_left), __typeof__(*typed)),
+                   "c_api.rs c_vars bclk_carried_left: not the type of bclk_carried_left");
+    (void)typed;
+    return (void *)&(bclk_carried_left);
+}
 X4_API int *x4jwd_c_defr_on_at(void);
 X4_API int *x4jwd_c_defr_on_at(void) {
     int *typed = 0;
@@ -41194,6 +41648,30 @@ X4_API uint64_t *x4jwd_c_rcnt_held_refs_at(void) {
                    "c_api.rs c_vars rcnt_held_refs: not the type of join_rcnt_held_refs");
     (void)typed;
     return (void *)&(join_rcnt_held_refs);
+}
+X4_API uint64_t *x4jwd_c_rcnt_event_objects_at(void);
+X4_API uint64_t *x4jwd_c_rcnt_event_objects_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_rcnt_event_objects), __typeof__(*typed)),
+                   "c_api.rs c_vars rcnt_event_objects: not the type of join_rcnt_event_objects");
+    (void)typed;
+    return (void *)&(join_rcnt_event_objects);
+}
+X4_API uint64_t *x4jwd_c_rcnt_event_refs_at(void);
+X4_API uint64_t *x4jwd_c_rcnt_event_refs_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_rcnt_event_refs), __typeof__(*typed)),
+                   "c_api.rs c_vars rcnt_event_refs: not the type of join_rcnt_event_refs");
+    (void)typed;
+    return (void *)&(join_rcnt_event_refs);
+}
+X4_API uint64_t *x4jwd_c_rcnt_event_alone_at(void);
+X4_API uint64_t *x4jwd_c_rcnt_event_alone_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(join_rcnt_event_alone), __typeof__(*typed)),
+                   "c_api.rs c_vars rcnt_event_alone: not the type of join_rcnt_event_alone");
+    (void)typed;
+    return (void *)&(join_rcnt_event_alone);
 }
 X4_API int *x4jwd_c_agcb_nav_on_at(void);
 X4_API int *x4jwd_c_agcb_nav_on_at(void) {
@@ -42038,6 +42516,10 @@ X4_API int x4pearly_c_early_c(void);
 X4_API int x4pearly_c_early_c(void) {
     return pilot_early != 0;
 }
+X4_API int x4pearly_c_pass_dropped_c(void);
+X4_API int x4pearly_c_pass_dropped_c(void) {
+    return gate_split.dropped != 0;
+}
 X4_API void x4pearly_c_early_set_c(int on);
 X4_API void x4pearly_c_early_set_c(int on) {
     (void)on;
@@ -42125,6 +42607,13 @@ X4_API unsigned x4pearly_c_wire_clients(void) {
 X4_API unsigned x4pearly_c_lookahead(void);
 X4_API unsigned x4pearly_c_lookahead(void) {
     return wire_lookahead;
+}
+X4_API int x4pearly_c_abort_apply(unsigned slot, uint64_t tick, unsigned lookahead);
+X4_API int x4pearly_c_abort_apply(unsigned slot, uint64_t tick, unsigned lookahead) {
+    (void)slot;
+    (void)tick;
+    (void)lookahead;
+    return pilot_abort_apply(slot, tick, lookahead);
 }
 X4_API const char *x4pearly_c_blob_input_c(unsigned i);
 X4_API const char *x4pearly_c_blob_input_c(unsigned i) {
@@ -43524,6 +44013,10 @@ X4_API void x4pslot_c_update_orphans_add(void);
 X4_API void x4pslot_c_update_orphans_add(void) {
     (void)InterlockedIncrement64(&pslot_update_orphans);
 }
+X4_API void x4pslot_c_parked_moves(void);
+X4_API void x4pslot_c_parked_moves(void) {
+    pt_parked_moves();
+}
 X4_API void x4pslot_c_hook_calls_add(void);
 X4_API void x4pslot_c_hook_calls_add(void) {
     (void)InterlockedIncrement64(&pslot_hook_calls);
@@ -43756,6 +44249,10 @@ X4_API int64_t x4pslot_c_unseat_kept(void);
 X4_API int64_t x4pslot_c_unseat_kept(void) {
     return pslot_unseat_kept;
 }
+X4_API int64_t x4pslot_c_leave_seatless(void);
+X4_API int64_t x4pslot_c_leave_seatless(void) {
+    return pslot_leave_seatless;
+}
 X4_API unsigned x4pslot_c_region_count(void);
 X4_API unsigned x4pslot_c_region_count(void) {
     return (unsigned)VPL_REGION_COUNT;
@@ -43924,6 +44421,10 @@ X4_API void x4pslot_c_leave_last_set(const char *why) {
 X4_API void x4pslot_c_leave_fails_add(void);
 X4_API void x4pslot_c_leave_fails_add(void) {
     (void)InterlockedIncrement64(&pslot_leave_fails);
+}
+X4_API void x4pslot_c_leave_seatless_add(void);
+X4_API void x4pslot_c_leave_seatless_add(void) {
+    (void)InterlockedIncrement64(&pslot_leave_seatless);
 }
 X4_API void x4pslot_c_leave_slot_set(unsigned k);
 X4_API void x4pslot_c_leave_slot_set(unsigned k) {
@@ -44737,6 +45238,10 @@ X4_API void x4pslot_c_canonical_gone_clear(void) {
 X4_API void x4pslot_c_leave_fails_clear(void);
 X4_API void x4pslot_c_leave_fails_clear(void) {
     (void)(pslot_leave_fails = 0);
+}
+X4_API void x4pslot_c_leave_seatless_clear(void);
+X4_API void x4pslot_c_leave_seatless_clear(void) {
+    (void)(pslot_leave_seatless = 0);
 }
 X4_API void x4pslot_c_unseat_kept_clear(void);
 X4_API void x4pslot_c_unseat_kept_clear(void) {
@@ -45768,6 +46273,42 @@ X4_API unsigned char *x4pt_c_move_entry_c(void);
 X4_API unsigned char *x4pt_c_move_entry_c(void) {
     return (unsigned char *)(void *)pt_move;
 }
+X4_API int x4pt_c_scope_enter(unsigned k);
+X4_API int x4pt_c_scope_enter(unsigned k) {
+    (void)k;
+    return pslot_enter(k);
+}
+X4_API void x4pt_c_scope_leave(unsigned k);
+X4_API void x4pt_c_scope_leave(unsigned k) {
+    (void)k;
+    (void)pslot_leave(k);
+}
+X4_API int x4pt_c_faction_enter(unsigned k);
+X4_API int x4pt_c_faction_enter(unsigned k) {
+    (void)k;
+    return mpp_faction_enter(k);
+}
+X4_API void x4pt_c_faction_leave(unsigned k);
+X4_API void x4pt_c_faction_leave(unsigned k) {
+    (void)k;
+    mpp_faction_leave(k);
+}
+X4_API unsigned char *x4pt_c_slot_player(unsigned k);
+X4_API unsigned char *x4pt_c_slot_player(unsigned k) {
+    (void)k;
+    return (unsigned char *)pslots[k].player;
+}
+X4_API unsigned char *x4pt_c_slot_faction(unsigned k);
+X4_API unsigned char *x4pt_c_slot_faction(unsigned k) {
+    (void)k;
+    return (unsigned char *)uitrade_slot_faction(k);
+}
+X4_API uint64_t x4pt_c_world_identity_key_c(uint64_t runtime, unsigned *klass);
+X4_API uint64_t x4pt_c_world_identity_key_c(uint64_t runtime, unsigned *klass) {
+    (void)runtime;
+    (void)klass;
+    return world_identity_key(runtime, klass);
+}
 X4_API void x4pt_c_mrng_player_c(void (*original)(void *), void *object, uint64_t stand_in);
 X4_API void x4pt_c_mrng_player_c(void (*original)(void *), void *object, uint64_t stand_in) {
     (void)original;
@@ -45928,6 +46469,27 @@ X4_API int x4ppar_c_ppass_owned(void);
 X4_API int x4ppar_c_ppass_owned(void) {
     return ppass_owned();
 }
+X4_API void x4ppar_c_gate_finish(unsigned reason);
+X4_API void x4ppar_c_gate_finish(unsigned reason) {
+    (void)reason;
+    finish(reason);
+}
+X4_API int x4ppar_c_pipe_token(unsigned char *manager);
+X4_API int x4ppar_c_pipe_token(unsigned char *manager) {
+    (void)manager;
+    return path_pipe_token(manager);
+}
+X4_API int x4ppar_c_pipe_join(unsigned char *manager, int stopping);
+X4_API int x4ppar_c_pipe_join(unsigned char *manager, int stopping) {
+    (void)manager;
+    (void)stopping;
+    return path_pipe_join(manager, stopping);
+}
+X4_API void x4ppar_c_pipe_post(unsigned char *manager);
+X4_API void x4ppar_c_pipe_post(unsigned char *manager) {
+    (void)manager;
+    path_pipe_post(manager);
+}
 X4_API int x4ppar_c_travel_installed(void);
 X4_API int x4ppar_c_travel_installed(void) {
     return travel_installed;
@@ -45983,6 +46545,19 @@ X4_API void x4ppar_c_dock_set(uint32_t i, uint8_t value) {
     (void)value;
     (void)(pdock_flag[i] = value);
 }
+X4_API void x4ppar_c_dock_last(uint32_t i);
+X4_API void x4ppar_c_dock_last(uint32_t i) {
+    (void)i;
+    (void)(pdock_flag[i] |= pdock_flag[i] ? PDOCK_FLAG_LAST : 0);
+}
+X4_API unsigned char *x4ppar_c_dock_flag_base(void);
+X4_API unsigned char *x4ppar_c_dock_flag_base(void) {
+    return (unsigned char *)pdock_flag;
+}
+X4_API unsigned char *x4ppar_c_dock_steer_base(void);
+X4_API unsigned char *x4ppar_c_dock_steer_base(void) {
+    return (unsigned char *)pdock_steer;
+}
 X4_API uint8_t x4ppar_c_dock_flag(uint32_t i);
 X4_API uint8_t x4ppar_c_dock_flag(uint32_t i) {
     (void)i;
@@ -45998,7 +46573,7 @@ X4_API void x4ppar_c_dock_counts(uint32_t count, uint32_t risk, uint32_t merged)
     (void)count;
     (void)risk;
     (void)merged;
-    (void)(pdock_flagged += count, pdock_at_risk += risk, pdock_merged += merged, ++pdock_passes);
+    (void)(pdock_last_pass_count = count, pdock_flagged += count, pdock_at_risk += risk, pdock_merged += merged, ++pdock_passes);
 }
 X4_API void x4ppar_c_dock_enter(uint32_t i, unsigned char *agent);
 X4_API void x4ppar_c_dock_enter(uint32_t i, unsigned char *agent) {
@@ -48415,6 +48990,10 @@ X4_API void x4gate_c_join_bootev_restore_c(void) {
 X4_API void x4gate_c_join_pcf_restore_c(void);
 X4_API void x4gate_c_join_pcf_restore_c(void) {
     join_pcf_restore();
+}
+X4_API void x4gate_c_join_crowd_restore_c(void);
+X4_API void x4gate_c_join_crowd_restore_c(void) {
+    join_crowd_restore();
 }
 X4_API void x4gate_c_join_fmt_restore_c(void);
 X4_API void x4gate_c_join_fmt_restore_c(void) {
@@ -51469,6 +52048,10 @@ X4_API void x4gate_c_join_boundary_c(void);
 X4_API void x4gate_c_join_boundary_c(void) {
     join_boundary(stats.completed);
 }
+X4_API void x4gate_c_join_pool_step_c(void);
+X4_API void x4gate_c_join_pool_step_c(void) {
+    join_pool_step(stats.issued);
+}
 X4_API void x4gate_c_psave_boundary_c(void);
 X4_API void x4gate_c_psave_boundary_c(void) {
     psave_boundary(stats.completed);
@@ -51584,7 +52167,7 @@ X4_API void x4gate_c_swatch_waited_c(void) {
 }
 X4_API int x4gate_c_receive_failed_c(void);
 X4_API int x4gate_c_receive_failed_c(void) {
-    return ({ int error = WSAGetLastError(); error != WSAETIMEDOUT && error != WSAEWOULDBLOCK && error != WSAEINTR && error != WSAEMSGSIZE && error != WSAENETDOWN && error != WSAENETUNREACH && error != WSAENETRESET && error != WSAECONNABORTED && error != WSAECONNRESET && error != WSAENOBUFS && error != WSAECONNREFUSED && error != WSAEHOSTUNREACH; });
+    return ({ int error = WSAGetLastError(); error != WSAETIMEDOUT && error != WSAEWOULDBLOCK && error != WSAEINTR && error != WSA_IO_PENDING && error != WSAEMSGSIZE && error != WSAENETDOWN && error != WSAENETUNREACH && error != WSAENETRESET && error != WSAECONNABORTED && error != WSAECONNRESET && error != WSAENOBUFS && error != WSAECONNREFUSED && error != WSAEHOSTUNREACH; });
 }
 X4_API unsigned x4gate_c_wcg_stop_c(void);
 X4_API unsigned x4gate_c_wcg_stop_c(void) {
@@ -51799,10 +52382,10 @@ X4_API int *x4gate_c_boot_adopted_at(void) {
 X4_API unsigned long *x4gate_c_ui_thread_at(void);
 X4_API unsigned long *x4gate_c_ui_thread_at(void) {
     unsigned long *typed = 0;
-    _Static_assert(__builtin_types_compatible_p(__typeof__(ui_thread), __typeof__(*typed)),
-                   "c_api.rs c_vars ui_thread: not the type of ui_thread");
+    _Static_assert(__builtin_types_compatible_p(__typeof__(ui_thread_move), __typeof__(*typed)),
+                   "c_api.rs c_vars ui_thread: not the type of ui_thread_move");
     (void)typed;
-    return (void *)&(ui_thread);
+    return (void *)&(ui_thread_move);
 }
 X4_API unsigned long *x4gate_c_main_thread_at(void);
 X4_API unsigned long *x4gate_c_main_thread_at(void) {
@@ -52917,6 +53500,10 @@ X4_API int x4pfg_c_slot_ready(unsigned k) {
     (void)k;
     return pfslot_claim_ok(k);
 }
+X4_API int x4pfg_c_talk_keeps(void);
+X4_API int x4pfg_c_talk_keeps(void) {
+    return cvo_key_kept(pstk_capture_slot, PFOOT_GET_UP);
+}
 X4_API int x4pfg_c_record_key(void);
 X4_API int x4pfg_c_record_key(void) {
     return pstk_record_event(0u, PFOOT_GET_UP, 0u);
@@ -53562,6 +54149,11 @@ X4_API unsigned x4pdeath_c_retired(void) {
 X4_API unsigned x4pdeath_c_slot_count(void);
 X4_API unsigned x4pdeath_c_slot_count(void) {
     return pilot_slot_count;
+}
+X4_API int x4pdeath_c_slot_dead(unsigned k);
+X4_API int x4pdeath_c_slot_dead(unsigned k) {
+    (void)k;
+    return pilot_slots[k - 1].dead != 0;
 }
 X4_API unsigned x4pdeath_c_slot_state(unsigned k);
 X4_API unsigned x4pdeath_c_slot_state(unsigned k) {
@@ -62810,6 +63402,14 @@ X4_API unsigned char *x4noct_c_existing_address(void);
 X4_API unsigned char *x4noct_c_existing_address(void) {
     return (unsigned char *)(void *)noct_existing;
 }
+X4_API unsigned char *x4noct_c_part_pose_address(void);
+X4_API unsigned char *x4noct_c_part_pose_address(void) {
+    return (unsigned char *)(void *)noct_part_pose;
+}
+X4_API unsigned char *x4noct_c_child_place_address(void);
+X4_API unsigned char *x4noct_c_child_place_address(void) {
+    return (unsigned char *)(void *)noct_child_place;
+}
 X4_API int x4noct_c_replace_bytes(unsigned rva, const uint8_t *before, const uint8_t *after);
 X4_API int x4noct_c_replace_bytes(unsigned rva, const uint8_t *before, const uint8_t *after) {
     (void)rva;
@@ -63219,6 +63819,10 @@ X4_API uint64_t x4noct_c_add_rerequest(void);
 X4_API uint64_t x4noct_c_add_rerequest(void) {
     return ++noct_rerequests;
 }
+X4_API uint64_t x4noct_c_add_view_ask(void);
+X4_API uint64_t x4noct_c_add_view_ask(void) {
+    return ++noct_view_asks;
+}
 X4_API uint64_t x4noct_c_unheard(void);
 X4_API uint64_t x4noct_c_unheard(void) {
     return noct_unheard;
@@ -63574,6 +64178,10 @@ X4_API uint64_t x4noct_c_rerequests(void);
 X4_API uint64_t x4noct_c_rerequests(void) {
     return noct_rerequests;
 }
+X4_API uint64_t x4noct_c_view_asks(void);
+X4_API uint64_t x4noct_c_view_asks(void) {
+    return noct_view_asks;
+}
 X4_API uint64_t x4noct_c_invalidations(void);
 X4_API uint64_t x4noct_c_invalidations(void) {
     return noct_invalidations;
@@ -63837,6 +64445,14 @@ X4_API uint64_t *x4noct_c_rerequest_total_at(void) {
                    "c_api.rs c_vars rerequest_total: not the type of noct_rerequests");
     (void)typed;
     return (void *)&(noct_rerequests);
+}
+X4_API uint64_t *x4noct_c_view_ask_total_at(void);
+X4_API uint64_t *x4noct_c_view_ask_total_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(noct_view_asks), __typeof__(*typed)),
+                   "c_api.rs c_vars view_ask_total: not the type of noct_view_asks");
+    (void)typed;
+    return (void *)&(noct_view_asks);
 }
 X4_API uint64_t *x4noct_c_hide_total_at(void);
 X4_API uint64_t *x4noct_c_hide_total_at(void) {
@@ -64300,6 +64916,11 @@ X4_API void x4hitn_c_set_script(unsigned mask) {
     (void)mask;
     pfire_script_mask = mask;
 }
+X4_API void x4hitn_c_set_both(int on);
+X4_API void x4hitn_c_set_both(int on) {
+    (void)on;
+    pfire_both_on = on;
+}
 X4_API void x4hitn_c_set_stock(unsigned mask);
 X4_API void x4hitn_c_set_stock(unsigned mask) {
     (void)mask;
@@ -64417,7 +65038,7 @@ X4_API void x4hitn_c_clear_entry(hitn_projectile *entry) {
 }
 X4_API void x4hitn_c_clear_table(void);
 X4_API void x4hitn_c_clear_table(void) {
-    memset(hitn_table, 0, sizeof(hitn_table));
+    memset(hitn_table, 0, sizeof(hitn_table)); hitn_far = 0;
 }
 X4_API void x4hitn_c_clear_ordinals(void);
 X4_API void x4hitn_c_clear_ordinals(void) {
@@ -64527,7 +65148,7 @@ X4_API void x4hitn_c_add_receipt(uint64_t value) {
 }
 X4_API void x4hitn_c_count_casts(void);
 X4_API void x4hitn_c_count_casts(void) {
-    ++hitn_casts;
+    ++*(stats.issued ? &hitn_casts : &hitn_casts_early);
 }
 X4_API void x4hitn_c_count_foreign(void);
 X4_API void x4hitn_c_count_foreign(void) {
@@ -64539,7 +65160,7 @@ X4_API void x4hitn_c_count_keyed(void) {
 }
 X4_API void x4hitn_c_count_unkeyed(void);
 X4_API void x4hitn_c_count_unkeyed(void) {
-    ++hitn_unkeyed;
+    ++*(stats.issued ? &hitn_unkeyed : &hitn_unkeyed_early);
 }
 X4_API void x4hitn_c_count_full(void);
 X4_API void x4hitn_c_count_full(void) {
@@ -64593,13 +65214,21 @@ X4_API void x4hitn_c_count_expired(void);
 X4_API void x4hitn_c_count_expired(void) {
     ++hitn_queue_expired;
 }
-X4_API hitn_projectile (*x4hitn_c_ENTRIES_at(void))[32768];
-X4_API hitn_projectile (*x4hitn_c_ENTRIES_at(void))[32768] {
-    hitn_projectile (*typed)[32768] = 0;
+X4_API hitn_projectile (*x4hitn_c_ENTRIES_at(void))[131072];
+X4_API hitn_projectile (*x4hitn_c_ENTRIES_at(void))[131072] {
+    hitn_projectile (*typed)[131072] = 0;
     _Static_assert(__builtin_types_compatible_p(__typeof__(hitn_table), __typeof__(*typed)),
                    "c_api.rs c_vars ENTRIES: not the type of hitn_table");
     (void)typed;
     return (void *)&(hitn_table);
+}
+X4_API unsigned *x4hitn_c_FAR_at(void);
+X4_API unsigned *x4hitn_c_FAR_at(void) {
+    unsigned *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(hitn_far), __typeof__(*typed)),
+                   "c_api.rs c_vars FAR: not the type of hitn_far");
+    (void)typed;
+    return (void *)&(hitn_far);
 }
 X4_API hitn_ordinal (*x4hitn_c_SHOOTERS_at(void))[1024];
 X4_API hitn_ordinal (*x4hitn_c_SHOOTERS_at(void))[1024] {
@@ -64625,9 +65254,9 @@ X4_API hitn_owner_view *x4hitn_c_OWNER_at(void) {
     (void)typed;
     return (void *)&(hitn_owner);
 }
-X4_API hitn_candidate (*x4hitn_c_CANDIDATES_at(void))[32];
-X4_API hitn_candidate (*x4hitn_c_CANDIDATES_at(void))[32] {
-    hitn_candidate (*typed)[32] = 0;
+X4_API hitn_candidate (*x4hitn_c_CANDIDATES_at(void))[256];
+X4_API hitn_candidate (*x4hitn_c_CANDIDATES_at(void))[256] {
+    hitn_candidate (*typed)[256] = 0;
     _Static_assert(__builtin_types_compatible_p(__typeof__(hitn_queue), __typeof__(*typed)),
                    "c_api.rs c_vars CANDIDATES: not the type of hitn_queue");
     (void)typed;
@@ -64640,6 +65269,14 @@ X4_API unsigned *x4hitn_c_QUEUED_at(void) {
                    "c_api.rs c_vars QUEUED: not the type of hitn_queue_count");
     (void)typed;
     return (void *)&(hitn_queue_count);
+}
+X4_API unsigned *x4hitn_c_QUEUED_MAX_at(void);
+X4_API unsigned *x4hitn_c_QUEUED_MAX_at(void) {
+    unsigned *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(hitn_queue_max), __typeof__(*typed)),
+                   "c_api.rs c_vars QUEUED_MAX: not the type of hitn_queue_max");
+    (void)typed;
+    return (void *)&(hitn_queue_max);
 }
 X4_API unsigned char **x4hitn_c_PAGE_at(void);
 X4_API unsigned char **x4hitn_c_PAGE_at(void) {
@@ -64736,6 +65373,22 @@ X4_API uint64_t *x4hitn_c_UNKEYED_at(void) {
                    "c_api.rs c_vars UNKEYED: not the type of hitn_unkeyed");
     (void)typed;
     return (void *)&(hitn_unkeyed);
+}
+X4_API uint64_t *x4hitn_c_CASTS_EARLY_at(void);
+X4_API uint64_t *x4hitn_c_CASTS_EARLY_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(hitn_casts_early), __typeof__(*typed)),
+                   "c_api.rs c_vars CASTS_EARLY: not the type of hitn_casts_early");
+    (void)typed;
+    return (void *)&(hitn_casts_early);
+}
+X4_API uint64_t *x4hitn_c_UNKEYED_EARLY_at(void);
+X4_API uint64_t *x4hitn_c_UNKEYED_EARLY_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(hitn_unkeyed_early), __typeof__(*typed)),
+                   "c_api.rs c_vars UNKEYED_EARLY: not the type of hitn_unkeyed_early");
+    (void)typed;
+    return (void *)&(hitn_unkeyed_early);
 }
 X4_API uint64_t *x4hitn_c_FULL_at(void);
 X4_API uint64_t *x4hitn_c_FULL_at(void) {
@@ -65750,6 +66403,10 @@ X4_API unsigned char *x4traffic_c_draw_entry(void);
 X4_API unsigned char *x4traffic_c_draw_entry(void) {
     return (unsigned char *)(void *)tp_draw_native;
 }
+X4_API unsigned char *x4traffic_c_near_entry(void);
+X4_API unsigned char *x4traffic_c_near_entry(void) {
+    return (unsigned char *)(void *)tp_near_native;
+}
 X4_API void x4traffic_c_note_early(unsigned k);
 X4_API void x4traffic_c_note_early(unsigned k) {
     (void)k;
@@ -65810,7 +66467,28 @@ X4_API void x4traffic_c_set_hook_only(unsigned long thread) {
 }
 X4_API void x4traffic_c_clear_render(void);
 X4_API void x4traffic_c_clear_render(void) {
-    tp_render_state.calls = tp_render_state.held = tp_render_state.full = 0;
+    tp_render_state.calls = tp_render_state.held = tp_render_state.full = tp_render_state.kept = tp_render_state.met = 0;
+}
+X4_API unsigned char *x4traffic_c_enter_render(unsigned char *network);
+X4_API unsigned char *x4traffic_c_enter_render(unsigned char *network) {
+    (void)network;
+    return InterlockedExchangePointer(&tp_render_state.inside, network);
+}
+X4_API unsigned char *x4traffic_c_render_inside(void);
+X4_API unsigned char *x4traffic_c_render_inside(void) {
+    return tp_render_state.inside;
+}
+X4_API void x4traffic_c_count_met(void);
+X4_API void x4traffic_c_count_met(void) {
+    InterlockedIncrement64(&tp_render_state.met);
+}
+X4_API int64_t x4traffic_c_render_met(void);
+X4_API int64_t x4traffic_c_render_met(void) {
+    return tp_render_state.met;
+}
+X4_API int64_t x4traffic_c_render_kept(void);
+X4_API int64_t x4traffic_c_render_kept(void) {
+    return tp_render_state.kept;
 }
 X4_API int64_t x4traffic_c_render_calls(void);
 X4_API int64_t x4traffic_c_render_calls(void) {
@@ -65856,6 +66534,14 @@ X4_API void x4traffic_c_count_relative(void) {
 X4_API void x4traffic_c_count_grown(void);
 X4_API void x4traffic_c_count_grown(void) {
     InterlockedIncrement64(&tp_grown);
+}
+X4_API void x4traffic_c_count_near(void);
+X4_API void x4traffic_c_count_near(void) {
+    InterlockedIncrement64(&tp_near);
+}
+X4_API void x4traffic_c_count_near_apart(void);
+X4_API void x4traffic_c_count_near_apart(void) {
+    InterlockedIncrement64(&tp_near_apart);
 }
 X4_API void x4traffic_c_count_rebuilt(void);
 X4_API void x4traffic_c_count_rebuilt(void) {
@@ -65944,6 +66630,22 @@ X4_API int *x4traffic_c_mode_at(void) {
                    "c_api.rs c_vars mode: not the type of tp_mode");
     (void)typed;
     return (void *)&(tp_mode);
+}
+X4_API int *x4traffic_c_still_at(void);
+X4_API int *x4traffic_c_still_at(void) {
+    int *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(tp_still), __typeof__(*typed)),
+                   "c_api.rs c_vars still: not the type of tp_still");
+    (void)typed;
+    return (void *)&(tp_still);
+}
+X4_API unsigned *x4traffic_c_stretch_at(void);
+X4_API unsigned *x4traffic_c_stretch_at(void) {
+    unsigned *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(tp_stretch), __typeof__(*typed)),
+                   "c_api.rs c_vars stretch: not the type of tp_stretch");
+    (void)typed;
+    return (void *)&(tp_stretch);
 }
 X4_API volatile unsigned long *x4traffic_c_pass_thread_at(void);
 X4_API volatile unsigned long *x4traffic_c_pass_thread_at(void) {
@@ -66064,6 +66766,22 @@ X4_API volatile int64_t *x4traffic_c_grown_at(void) {
                    "c_api.rs c_vars grown: not the type of tp_grown");
     (void)typed;
     return (void *)&(tp_grown);
+}
+X4_API volatile int64_t *x4traffic_c_near_count_at(void);
+X4_API volatile int64_t *x4traffic_c_near_count_at(void) {
+    volatile int64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(tp_near), __typeof__(*typed)),
+                   "c_api.rs c_vars near_count: not the type of tp_near");
+    (void)typed;
+    return (void *)&(tp_near);
+}
+X4_API volatile int64_t *x4traffic_c_near_apart_at(void);
+X4_API volatile int64_t *x4traffic_c_near_apart_at(void) {
+    volatile int64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(tp_near_apart), __typeof__(*typed)),
+                   "c_api.rs c_vars near_apart: not the type of tp_near_apart");
+    (void)typed;
+    return (void *)&(tp_near_apart);
 }
 X4_API volatile int64_t *x4traffic_c_rebuilt_at(void);
 X4_API volatile int64_t *x4traffic_c_rebuilt_at(void) {
@@ -66683,7 +67401,7 @@ X4_API unsigned long x4scf_c_thread_id(void) {
 }
 X4_API unsigned long x4scf_c_ui_thread(void);
 X4_API unsigned long x4scf_c_ui_thread(void) {
-    return ui_thread;
+    return ui_thread_move;
 }
 X4_API int x4scf_c_replay_installed(void);
 X4_API int x4scf_c_replay_installed(void) {
@@ -69293,6 +70011,11 @@ X4_API void x4nmesh_c_bind_post(uint64_t (*f)(void *, void *, double)) {
     (void)f;
     nmesh_post_call = f;
 }
+X4_API void x4nmesh_c_bind_slots_post(uint64_t (*f)(void *, void *, double, uint8_t));
+X4_API void x4nmesh_c_bind_slots_post(uint64_t (*f)(void *, void *, double, uint8_t)) {
+    (void)f;
+    nmesh_slots_post_call = f;
+}
 X4_API void x4nmesh_c_bind_reference(uint32_t (*f)(void *, int, int));
 X4_API void x4nmesh_c_bind_reference(uint32_t (*f)(void *, int, int)) {
     (void)f;
@@ -69652,6 +70375,19 @@ X4_API uint64_t x4nmesh_c_post(void *object, void *event, double time) {
     (void)event;
     (void)time;
     return nmesh_post_call(object, event, time);
+}
+X4_API uint64_t x4nmesh_c_post_slots(void *object, void *event, double time, uint8_t at_once);
+X4_API uint64_t x4nmesh_c_post_slots(void *object, void *event, double time, uint8_t at_once) {
+    (void)object;
+    (void)event;
+    (void)time;
+    (void)at_once;
+    return nmesh_slots_post_call(object, event, time, at_once);
+}
+X4_API void x4nmesh_c_free_event(void *event);
+X4_API void x4nmesh_c_free_event(void *event) {
+    (void)event;
+    (**(void *(***)(void *, unsigned))event)(event, 1);
 }
 X4_API unsigned char *x4nmesh_c_watch_list(void);
 X4_API unsigned char *x4nmesh_c_watch_list(void) {
@@ -70692,6 +71428,14 @@ X4_API uint64_t *x4nmesh_c_gone_at(void) {
                    "c_api.rs c_vars gone: not the type of nmesh_gone");
     (void)typed;
     return (void *)&(nmesh_gone);
+}
+X4_API uint64_t *x4nmesh_c_slots_quiet_at(void);
+X4_API uint64_t *x4nmesh_c_slots_quiet_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_slots_quiet), __typeof__(*typed)),
+                   "c_api.rs c_vars slots_quiet: not the type of nmesh_slots_quiet");
+    (void)typed;
+    return (void *)&(nmesh_slots_quiet);
 }
 X4_API uint64_t *x4nmesh_c_released_at(void);
 X4_API uint64_t *x4nmesh_c_released_at(void) {

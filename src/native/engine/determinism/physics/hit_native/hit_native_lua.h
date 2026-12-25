@@ -12,10 +12,11 @@
  *   gate.hit_claims_resolve(tick)            apply the claims due this tick; the HITS_1 receipt
  *   gate.hit_claims_proposal(tick, budget)   this client's hits section within budget hex characters (nil:
  *                                            the whole blob), or nil; claims that do not fit stay queued
- *   gate.hit_claims_status()                 the HIT_CLAIMS row
+ *   gate.hit_claims_status()                 the HIT_CLAIMS row; ('rows'): the oldest rows of X4MP_HIT_LOG
+ *                                            (hit_log.h) as lines, taken out, or nil
  *   gate.input_mux(pilot, hits, orders)      one canonical blob in hex ('' or nil: no section); or nil, why
  *   gate.input_split(blob)                   pilot, hits, orders in hex ('' when absent), or nil, reason
- *   gate.pilot_fire(mode[, slots])           'record' (the trigger bit) or 'script' (fixed bursts), after
+ *   gate.pilot_fire(mode[, slots[, both]])   'record' (the trigger bit) or 'script' (fixed bursts), after
  *                                            gate.pilot_inputs, before loading; slots (a mask) limit 'script'
  *   gate.pilot_fire_stock(mask)              test: the slots whose guns are never leased
  *   gate.pilot_fire_frame()                  the PFIRE_1 receipt of this tick (slot 6)
@@ -123,6 +124,18 @@ static int lua_hit_claims_proposal(lua_State *L) {
     return 1;
 }
 static int lua_hit_claims_status(lua_State *L) {
+    size_t length = 0;
+    const char *what = p_lua_tolstring(L, 1, &length);
+    if (what && !strcmp(what, "rows")) {
+        static char rows[16384]; /* UI thread only */
+        const int bytes = hitn_log_on() && accept_ui() ? hitn_log_text(rows, sizeof(rows)) : 0;
+        if (bytes) {
+            p_lua_pushlstring(L, rows, (size_t)bytes);
+        } else {
+            p_lua_pushnil(L);
+        }
+        return 1;
+    }
     char out[2048];
     out[0] = 0;
     int n = srow_done("hit_claims_status", out, sizeof(out), accept_ui() ? hitn_status(out, sizeof(out)) : 0);
@@ -136,7 +149,8 @@ static int lua_hit_claims_status(lua_State *L) {
 
 /* ---- Pilot fire ---- */
 
-/* slots, a bit mask, limits 'script' to a test's shooter and target. */
+/* slots, a bit mask, limits 'script' to a test's shooter and target. both 1: both triggers fire as in X4
+ * (native_gate_pilot_fire_both); nil reads 0. */
 static int lua_pilot_fire(lua_State *L) {
     size_t length = 0;
     const char *mode = p_lua_tolstring(L, 1, &length);
@@ -144,10 +158,12 @@ static int lua_pilot_fire(lua_State *L) {
                : mode && !strcmp(mode, "script") ? PFIRE_SCRIPT
                                                  : PFIRE_OFF;
     double slots = p_lua_tonumber(L, 2);   /* nil reads 0: every slot */
+    const double both = p_lua_tonumber(L, 3);
     int ok = kind && isfinite(slots) && slots >= 0 && slots < (1u << PILOT_SLOTS) && floor(slots) == slots &&
              accept_ui() && pfire_arm(kind);
     if (ok) {
         pfire_script_mask = (unsigned)slots;
+        pfire_both_on = both == 1;
     }
     p_lua_pushnumber(L, ok);
     return 1;

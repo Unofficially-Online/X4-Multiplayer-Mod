@@ -7,10 +7,11 @@ use x4::{Address, Ordering};
 
 use super::super::path_determinism as walk;
 use super::c_api;
-use super::kind_resolve::{bank_entry, bank_state, kind_of_with_limit};
+use super::kind_resolve::{bank_entry, bank_state, kind_of_with_limit, kind_of_with_ptrs};
 use super::list_compute::{drop_list, identities_same, make_list, us_since};
 use super::state::{STATE, TABLES};
-use super::types::{FNV_BASIS, Kind, MODE_CHECK, PREFETCH_BANK, PREFETCH_CONTROLLER};
+use super::types::{ENTRY_BYTES, FNV_BASIS, Kind, MODE_CHECK, MODE_ON, PREFETCH_BANK, PREFETCH_CONTROLLER};
+use crate::perf::pipe_far::lists;
 
 /// A controller refresh as X4's RefreshFromPathingState(controller) (or the hold's direct entry to it).
 pub type Refresh = Option<extern "C" fn(Opaque)>;
@@ -43,6 +44,43 @@ pub fn sync_fn() -> Sync {
 /// The pathing manager's read bank word in the running image.
 pub fn read_bank_word() -> Address {
     x4::image::address(pathing_manager::global::STATE_BUFFER_INDEX_READ.rva)
+}
+
+/// The step's time (its bits), the read bank and the waypoint limit for plain stamps made before the walk's place
+/// (perf/pipe_far: in the pathing pass, released next); None: this step they are not. The thread's time words stay.
+pub(crate) fn clock() -> Option<(u64, u32, f64)> {
+    if STATE.switches.mode.load(Ordering::Relaxed) != MODE_ON
+        || STATE.direct.get() == 2
+        || c_api::path_det_mask() & c_api::PATH_DET_REFRESH_MASK == 0
+        || c_api::path_det_early_every() != 0
+        || c_api::path_det_restamp() == 0
+        || c_api::stats_active() == 0
+        || !c_api::shared_table()
+        || c_api::nrw_walk_refresh().is_none()
+    {
+        return None;
+    }
+    let slots = x4::tls::slot_array();
+    let tls = if slots.is_null() { slots } else { slots.load_plain::<Address>() };
+    if tls.is_null() {
+        return None;
+    }
+    let time_word = tls.offset(thread_state::GAME_TIME);
+    let previous_word = tls.offset(thread_state::PREVIOUS_TIME);
+    let saved = (time_word.load_plain::<u64>(), previous_word.load_plain::<u64>());
+    let now = finally(
+        || {
+            sync_fn().expect("sync")();
+            time_word.load_plain::<f64>()
+        },
+        || {
+            time_word.store_plain::<u64>(saved.0);
+            previous_word.store_plain::<u64>(saved.1);
+        },
+    );
+    let bank = read_bank_word().load_plain::<u32>();
+    (x4::math::isfinite(now) && now > f64::from_bits(saved.0) && bank <= 1)
+        .then(|| (now.to_bits(), bank, STATE.switches.limit.get()))
 }
 
 /// Plain pass over a list frozen until handover. Only read it directly if C names this very Rust table.
@@ -124,25 +162,41 @@ fn prefetch_ahead(i: u32, count: u32, bank: u32, access: &mut Access) {
     }
 }
 
-/// Prefetch the controller 16 ahead, and the bank state and transition entry of the one 8 ahead, directly
-/// from Rust's shared `path_determinism` table without FFI calls.
+/// Ring-buffer length caching `(state, entry)` bank pointers from the `PREFETCH_BANK` lookahead wave.
+const BANK_RING_LEN: usize = 16;
+/// Mask for indexing `BANK_RING_LEN`.
+const BANK_RING_MASK: usize = BANK_RING_LEN - 1;
+
+/// Prefetch controller `c`'s hot cache lines (`STATE_SLOTS` +0x30, `TRANSITIONS` +0x50, `REFRESH_TIME` +0xc0).
 #[inline(always)]
-fn prefetch_ahead_direct(i: u32, count: u32, bank: u32) {
-    if i + (PREFETCH_CONTROLLER as u32) < count {
-        let ahead = walk::TABLES.items.at((i + PREFETCH_CONTROLLER as u32) as usize).controller;
-        x4::mem::prefetch(ahead);
-        x4::mem::prefetch(ahead.offset(navigation_controller::proposed::REFRESH_TIME));
+fn prefetch_controller_lines(c: Address) {
+    x4::mem::prefetch(c.offset(navigation_controller::STATE_SLOTS));
+    x4::mem::prefetch(c.offset(navigation_controller::TRANSITIONS));
+    x4::mem::prefetch(c.offset(navigation_controller::proposed::REFRESH_TIME));
+}
+
+/// Resolve and prefetch the bank state and transition entry for `c`, caching them in the ring at `idx`.
+#[inline(always)]
+fn stage_bank_ptrs(
+    c: Address,
+    idx: usize,
+    state_bank_off: usize,
+    entry_bank_off: usize,
+    state_ring: &mut [Address; BANK_RING_LEN],
+    entry_ring: &mut [Address; BANK_RING_LEN],
+) {
+    let raw_state = c.offset(navigation_controller::STATE_SLOTS).load_plain::<Address>();
+    let state = if raw_state.is_null() { raw_state } else { raw_state.offset(state_bank_off) };
+    let raw_entry = c.offset(navigation_controller::TRANSITIONS).load_plain::<Address>();
+    let entry = if raw_entry.is_null() { raw_entry } else { raw_entry.offset(entry_bank_off) };
+    let slot = idx & BANK_RING_MASK;
+    state_ring[slot] = state;
+    entry_ring[slot] = entry;
+    if !state.is_null() {
+        x4::mem::prefetch(state.offset(x4::data::pathing_state::APPROACHING_WAYPOINT_TIME));
     }
-    if i + (PREFETCH_BANK as u32) < count {
-        let ahead = walk::TABLES.items.at((i + PREFETCH_BANK as u32) as usize).controller;
-        let state = bank_state(ahead, bank);
-        let entry = bank_entry(ahead, bank);
-        if !state.is_null() {
-            x4::mem::prefetch(state.offset(x4::data::pathing_state::APPROACHING_WAYPOINT_TIME));
-        }
-        if !entry.is_null() {
-            x4::mem::prefetch(entry);
-        }
+    if !entry.is_null() {
+        x4::mem::prefetch(entry);
     }
 }
 
@@ -197,6 +251,12 @@ fn controller_stamp(
 /// The pass over the list at `now` and `bank`; 'check' records each controller's kind instead.
 fn controllers_stamp(now: f64, bank: u32, check: bool) -> Pass {
     let now_word = now.to_bits();
+    if !check && let Some(made) = lists::stamped(now_word, bank, STATE.step.count.get()) {
+        STATE.step.late_count.set(made.late);
+        let stamped = made.plain + u64::from(made.late);
+        let (order, stamp, plain) = (made.order, made.stamp, made.plain);
+        return Pass { order, stamp, stamped, current: 0, stale: 0, restamped: 0, plain };
+    }
     let mut pass =
         Pass { order: FNV_BASIS, stamp: FNV_BASIS, stamped: 0, current: 0, stale: 0, restamped: 0, plain: 0 };
     let count = STATE.step.count.get();
@@ -206,27 +266,62 @@ fn controllers_stamp(now: f64, bank: u32, check: bool) -> Pass {
     let limit = STATE.switches.limit.get();
     if shared && mode != 2 {
         let _timer = (mode != 0).then(|| crate::determinism::cut_rows::OWN6.time());
+        let state_bank_off = bank as usize * x4::data::pathing_state::BANK_SIZE as usize;
+        let entry_bank_off = bank as usize * ENTRY_BYTES;
+        let n = count as usize;
         let mut calls = 0u64;
-        for i in 0..count {
-            prefetch_ahead_direct(i, count, bank);
-            let item = walk::TABLES.items.at(i as usize);
-            let c = item.controller;
-            let kind = kind_of_with_limit(c, now, bank, limit);
-            if check {
-                TABLES.kinds.set_at(i as usize, kind.byte());
-                TABLES.seen.set_at(i as usize, c);
-                continue;
+        walk::TABLES.items.with_mut(|items| {
+            let mut state_ring = [Address::NULL; BANK_RING_LEN];
+            let mut entry_ring = [Address::NULL; BANK_RING_LEN];
+            // Prime controller and bank prefetch rings so even the first iterations avoid cold misses.
+            for item in &items[..PREFETCH_CONTROLLER.min(n)] {
+                prefetch_controller_lines(item.controller);
             }
-            let (when, relation) = controller_stamp(c, kind, now_word, bank, restamp, &mut pass);
-            if item.klass.value() != c_api::PATH_DET_LOCAL_CLASS {
-                pass.order = walk::mix(pass.order, item.id);
-                let stamp = walk::mix(pass.stamp, item.id);
-                let stamp = walk::mix(stamp, when);
-                pass.stamp = walk::mix(stamp, u64::from(relation));
-                calls += 5;
+            for (k, item) in items[..PREFETCH_BANK.min(n)].iter().enumerate() {
+                stage_bank_ptrs(
+                    item.controller,
+                    k,
+                    state_bank_off,
+                    entry_bank_off,
+                    &mut state_ring,
+                    &mut entry_ring,
+                );
             }
-            calls += 4;
-        }
+            for i in 0..n {
+                if i + PREFETCH_CONTROLLER < n {
+                    prefetch_controller_lines(items[i + PREFETCH_CONTROLLER].controller);
+                }
+                if i + PREFETCH_BANK < n {
+                    let ahead = i + PREFETCH_BANK;
+                    stage_bank_ptrs(
+                        items[ahead].controller,
+                        ahead,
+                        state_bank_off,
+                        entry_bank_off,
+                        &mut state_ring,
+                        &mut entry_ring,
+                    );
+                }
+                let item = &items[i];
+                let c = item.controller;
+                let slot = i & BANK_RING_MASK;
+                let kind = kind_of_with_ptrs(c, now, bank, state_ring[slot], entry_ring[slot], limit);
+                if check {
+                    TABLES.kinds.set_at(i, kind.byte());
+                    TABLES.seen.set_at(i, c);
+                    continue;
+                }
+                let (when, relation) = controller_stamp(c, kind, now_word, bank, restamp, &mut pass);
+                if item.klass.value() != c_api::PATH_DET_LOCAL_CLASS {
+                    pass.order = walk::mix(pass.order, item.id);
+                    let stamp = walk::mix(pass.stamp, item.id);
+                    let stamp = walk::mix(stamp, when);
+                    pass.stamp = walk::mix(stamp, u64::from(relation));
+                    calls += 5;
+                }
+                calls += 4;
+            }
+        });
         if mode != 0 {
             STATE.candidates.set(STATE.candidates.get().wrapping_add(calls));
         }
@@ -302,6 +397,7 @@ pub fn plain(sync: Sync, tls: Address, read_bank: Address, check: bool) -> bool 
             STATE.step.late_count.set(0);
             let pass = controllers_stamp(now, bank, check);
             if !check {
+                lists::compare(now.to_bits(), pass.order, pass.stamp, pass.plain, STATE.step.late_count.get());
                 pass_publish(&pass, now, bank);
             }
             true

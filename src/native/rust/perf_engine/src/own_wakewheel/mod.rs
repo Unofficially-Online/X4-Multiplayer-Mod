@@ -223,6 +223,15 @@ pub(crate) fn schedule(entity_rid: u64, wake_tick: u64, kind: u16) -> bool {
     })
 }
 
+/// Mirror a live X4 `WakeTreeInsert` OOS wake into the exact hierarchical timing wheel when enabled.
+/// Zero-cost no-op returning `false` when `X4MP_OWN_WAKEWHEEL=0` (default) or `entity_key == 0`.
+pub(crate) fn observe_live_wake(entity_key: u64, wake_tick: u64, kind: u16) -> bool {
+    if mode() == MODE_OFF || entity_key == 0 {
+        return false;
+    }
+    schedule(entity_key, wake_tick, kind)
+}
+
 /// Cancel a pending wake for `entity_rid` on the runtime wheel in O(1).
 pub(crate) fn cancel(entity_rid: u64) -> bool {
     STATE.wheel.with_mut(|slot| {

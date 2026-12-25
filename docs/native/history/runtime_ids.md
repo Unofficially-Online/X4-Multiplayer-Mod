@@ -259,3 +259,40 @@ diagnostic named 3d2431 <- 0x7429c0 <- 0x8e1b44 <- 0x95bb77 <- SpawnEffect). The
 SpawnEffect outside admitted frames; before the seal an allocation inside such a call takes its full stack, and one
 the table routes to the view list (`0x8e1b44` -> `0x7429c0`, the EffectObject) takes this client's own ID already;
 every other load allocation stays on the shared list.
+
+## 2026-12-24: freed slots with the players apart
+
+With sector loading on the clients hold different objects, so the rounds never found a slot that all of them had freed:
+of 380,000 to 870,000 freed slots a client none came back, the highest slot rose by 17 to 45 a step (5 games, busy
+save), and the shared range would have ended after some 6 to 10 hours. From the first split on each client takes its own
+slots back (`recycle_apart.h`).
+
+Not slot by slot. X4 walks its agents, contacts and other tables in ascending ID, and until then every ID was larger
+than the ones before it, on every client: two far objects made on both stood in the same order on both, under different
+IDs. A slot linked back by itself would have ended that. So the slots go back in waves: the ripe pending ones and the
+front of the list, at least 262,144, in slot order and with one generation above every earlier one. The next wave is
+made while 32,768 slots of the last one are left. `run_out=` counts the times that was too late and must stay 0.
+
+Only the round counter is still common to all clients (it is in the `RIDS_1` receipt, which stays compared); a round open
+at the split is finished by all of them first. A late joiner takes over the saver's list with its last wave. The first step
+after a join's save counts no round: a joiner learns one step later than the others that the players parted in the save's
+own step.
+
+After 128 waves an ID is larger than 32 bits. `X4MP_RID_WAVE_GEN=200` starts there, for a test game.
+
+## 2026-12-24: the probe's step stands before X4's UI move (native_gate_runtime_ids_local, X4MP_PIPE_HUD)
+
+With the HUD part on (the default since the candidate c1g) the probe's step runs inside the UI move's entry but before
+X4's own function (`perf::pipe_hud`, `step_driver::step_first`). What that step does as a person's click (the probe's
+mark off: orders to many ships sent bit by bit, a menu page that goes on after a wait, a station's plot, a test's own
+steps) trusted `UI::CUIController::Move` on the stack for the ui list. For players 2..N the presentation scope is open
+there and decides; player 1 has none, so its calls took shared IDs on its client alone. In a two-client game with
+sector loading off (c1kp-1-02) a test step asked a ship for its action list at step 342: one shared ID more on player 1's
+client (stack 350ecb,7c7f9e,7da1c1,199fb7,ef46b6,14b779a), the digest's runtime ID part parted at 343; in the builds
+before, the same step's rows say route=ui. With sector loading on the short digest does not hold these IDs, so three
+older games had it without a stop. X4's own menus were never concerned: they run under X4's function on either thread
+(rows route=ui with af85fd ... b3bb3c in the same game).
+
+So the site table's rule asks the entry's depth too: outside the probe's mark, on the frame thread, inside the UI
+move's entry is the ui list, whether X4's function is on the stack or not. In X4's own order this answers as the frames
+did. `determinism/navigation/tempzone_local.h` asks the same function: a course plotted from such a step makes no zone.

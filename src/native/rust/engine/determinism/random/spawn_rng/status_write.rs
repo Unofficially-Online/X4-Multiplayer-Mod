@@ -5,7 +5,7 @@ use super::state::STATE;
 use super::types::{RING, UNKNOWN_DRAWS};
 
 /// armed= installed= active= mode= restored= calls= boot_calls= keyed= null= unreadable= records= dropped= ring=
-/// failures=.
+/// failures= resarea=.
 pub fn status_write(row: &mut Row<'_>) {
     let cursor = STATE.cursor.load(Ordering::SeqCst);
     row.int("armed", STATE.armed.get());
@@ -22,6 +22,14 @@ pub fn status_write(row: &mut Row<'_>) {
     row.i64("dropped", if cursor > RING as i64 { cursor - RING as i64 } else { 0 });
     row.uint("ring", RING as u32);
     row.i64("failures", STATE.failures.load(Ordering::SeqCst));
+    row.key("resarea");
+    row.append_u64(u64::from(STATE.resarea_installed.get() != 0));
+    row.append_text("/");
+    row.append_u64(STATE.resarea_calls.load(Ordering::SeqCst) as u64);
+    row.key("mt");
+    row.append_u64(u64::from(STATE.mt_installed.get() != 0));
+    row.append_text("/");
+    row.append_u64(STATE.mt_calls.load(Ordering::SeqCst) as u64);
 }
 
 /// The cursor when row `index` was written (C answers 0 without a row otherwise).

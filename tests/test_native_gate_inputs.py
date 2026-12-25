@@ -511,7 +511,7 @@ class ProbeClient:
     """One synthetic client: the real probe, input multiplexer, orders core/glue and hit carrier under
     LuaJIT; a mocked gate with wire piloting (protocol 3, three clients)."""
 
-    def __init__(self, slot, octree=False, navmesh=False):
+    def __init__(self, slot, octree=False, navmesh=False, split_at=None):
         self.slot = slot
         lua = self.lua = LuaRuntime(unpack_returned_tuples=True)
         cfg = {'native_gate_defaults': False, 'native_gate_test': True, 'test_profile': '45841', 'slot': f'p{slot}', 'native_gate_hash': 'clock',
@@ -582,6 +582,10 @@ class ProbeClient:
           gate.nav_octree_agree=function(tick,n,payloads) octree_agreed[#octree_agreed+1]=tick..'/'..n..'/'..payloads
             return 'OCT_1|'..tick..'|'..payloads end
         ''')
+        if split_at:  # sector loading on: the players are in different sectors from this step on; slot 3 asked for one more
+            lua.execute(f'''gate.split_attention_state=function() return 2,(state.issued or 0)>={split_at} and 1 or 0,2 end
+              local agree=gate.nav_octree_agree
+              gate.nav_octree_agree=function(tick,n,payloads) return agree(tick,n,payloads)..'|'..(SLOT==3 and 'more' or '') end''')
         # Nav mesh 'agreed' release (mocked gate): slot 2 and 3 report the build taken at 801 from tick 2, slot 1 from tick 4;
         # the agreement returns the constant receipt and keeps what it was handed.
         lua.execute('''
@@ -634,6 +638,29 @@ class ProbeThreeClientTests(unittest.TestCase):
         hashes = [[h for h in c.values('hashes') if h.startswith('CLOCK_ONLY_1')] for c in clients]
         self.assertTrue(all(h == hashes[0] for h in hashes))
         self.assertIn('|octree:3/60|OCT_1|2|', hashes[0][1])
+
+    def test_with_sector_loading_on_the_octrees_are_agreed_on_until_the_players_part(self):
+        clients = [ProbeClient(k, octree=True, split_at=3) for k in (1, 2, 3)]
+        inputs, blobs = ['', '', ''], {}
+        for tick in range(1, 7):
+            blobs[tick] = [c.tick(tick, inputs) for c in clients]
+            inputs = blobs[tick]
+        for c in clients:
+            logs = c.values('logs')
+            self.assertFalse(any('ERROR' in line for line in logs), [line for line in logs if 'ERROR' in line])
+            self.assertTrue(any('SPLIT_ATTENTION_DIGEST_ACTIVE tick=3 split=1' in line for line in logs))
+            self.assertEqual(c.lua.globals().octree_armed, 'agreed:0')
+        agreed = [c.values('octree_agreed') for c in clients]
+        self.assertTrue(all(a == agreed[0] for a in agreed))
+        self.assertTrue(agreed[0][1].startswith('2/3/02000000'))
+        # The step after the split and every later one end the agreement; nobody reports any more.
+        self.assertEqual(agreed[0][3:], ['4/3/apart', '5/3/apart', '6/3/apart'])
+        self.assertIn('octree', ref.decode(blobs[2][0]))
+        self.assertNotIn('octree', ref.decode(blobs[5][0]))
+        # A PC that asked for other octrees before the split showed is no reason to stop the game.
+        hashes = [[h for h in c.values('hashes') if h.startswith('CLOCK_ONLY_1')] for c in clients]
+        self.assertTrue(all(h == hashes[0] for h in hashes))
+        self.assertFalse(any('OCT_1' in h for h in hashes[0]))
 
 
     def test_nav_mesh_reports_ride_the_blob_before_the_octree_report_and_agree_identically(self):

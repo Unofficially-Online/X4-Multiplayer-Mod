@@ -19,4 +19,6 @@ mod status_write;
 mod transforms_compose;
 mod types;
 
+pub(crate) use calls_resolve::read_again;
+pub use chains_read::{has_agent_controller, has_player_controller};
 pub use state::STATE;

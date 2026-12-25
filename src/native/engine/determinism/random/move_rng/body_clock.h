@@ -67,6 +67,7 @@ static bclk_entry_t *bclk_entry(uint64_t id, uint32_t motion, int make) {
     oldest->whole = -1;
     oldest->over_tick = 0;
     oldest->observed = 0;
+    oldest->carried = 0;
     oldest->seen = 0;
     return oldest;
 }
@@ -94,4 +95,24 @@ static bclk_entry_t *bclk_find(uint64_t npc, uint32_t motion) {
     e->used = 1;
     InterlockedIncrement64(&bclk_rekeyed);
     return e;
+}
+
+/* ---- Notes a join brought ---- */
+
+/* 1 from an admission until no brought note runs any more; brought notes given to this PC's clips so far. */
+static int bclk_carried_left;
+static volatile LONG64 bclk_carried_taken;
+
+/* A new play of the person: its brought notes are the session's past and go; their numbers mean other clips
+ * here. */
+static void bclk_carry_end(uint64_t npc) {
+    if (!bclk_carried_left) {
+        return;
+    }
+    for (unsigned i = 0; i < BCLK_ENTRIES; i++) {
+        bclk_entry_t *e = &bclk_entries[i];
+        if (e->used && e->carried && (e->id == npc || (bclk_alt && e->id == bclk_alt))) {
+            e->used = 0;
+        }
+    }
 }

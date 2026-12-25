@@ -23,7 +23,7 @@ pub struct Snapshot {
     /// Traffic row counts by phase.
     pub traffic: [u8; 120],
     /// The traffic pass module's own row.
-    pub pass: [u8; 448],
+    pub pass: [u8; 512],
     /// Nine walk probes summed by thread class.
     pub walk: [u64; 3],
     /// Effect creation attempts read from the game.
@@ -114,7 +114,7 @@ pub fn read() -> Snapshot {
         scenes: [0; 420],
         fill: [0; 160],
         traffic: [0; 120],
-        pass: [0; 448],
+        pass: [0; 512],
         walk: [0; 3],
         attempts: 0,
         culls: 0,

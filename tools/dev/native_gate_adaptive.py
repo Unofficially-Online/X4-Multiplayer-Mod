@@ -17,7 +17,9 @@ import hmac
 import math
 import os
 import re
+import secrets
 import struct
+import zlib
 
 from native_gate_p2p import P2pBook
 from native_gate_relay import Barrier, blob_valid, canonical, LOOKAHEAD_MAX, settled_count, STATE_MAX, step_mismatch, elapsed_real_equal, SYNC_KICKED
@@ -29,6 +31,13 @@ ENTRIES_MAX = 32         # ADAPT_ENTRIES in src/native/engine/core/net/adaptive.
 FOLLOW_MAX = 10**6       # ADAPT_EPOCH_MAX: one whose delay follows the step rate (--adaptive-delay)
 LOOK = 8                 # ADAPT_LOOK: the entries looked at around a tick
 NONCE_MAX = 10**12
+# A permit carries every slot's inputs, so with 4 and more players it can pass the 1,472 bytes one packet holds. On a path that
+# drops fragments it is then lost every time it is sent again, and the session stands still. Above PART_OVER bytes it goes in
+# parts, to clients that said they can join them (NGPARTON); the others get it whole, as before.
+PART_TEXT = 1024         # PART_TEXT in src/native/rust/engine/core/net/adaptive/types.rs, ADAPT_PART_TEXT in adaptive/types.h
+PARTS_MAX = 4            # ADAPT_PARTS_MAX: 4,096 bytes; the largest permit (8 slots, 240 bytes each) has 3,938
+PART_OVER = 1200         # bytes: a permit of at most this many goes whole (it also fits a 1,280-byte tunnel)
+PARTS_ADDRESSES = 64     # client addresses remembered; at more, those no slot has now are forgotten (rejoins, joiners)
 FORWARD_MAX = 32         # GATE_FORWARD_MAX in src/native/engine/core/net/wire.h: the widest forwarding window k+m
 HAVE_RESEND_S = 0.5      # a drop's harvest (P2P): the question again to a client whose answer is not all in
 HAVE_MAX = FORWARD_MAX+1+64   # the copies one answer holds at most (haves_answer.rs: the run ring + the copies ring)
@@ -69,6 +78,19 @@ LOAD_ALIVE_DROP_S = 240.0
 # bound; one whose launcher went quiet (its X4 exited or crashed) after the stall drop's bound as before. With grace_ms
 # (relay --stall-grace-ms) a stall that begins within that time after the plan (the first steps after a load touch a lot
 # of data) gets the busy bound too for a slot that never said NGALIVE (a launcher of an older release, a blocked port).
+# A slot's reports from a new port (move). A player's router can give X4's connection another port in the middle of a game (its
+# entry was lost or replaced); in a game over Cloudflare that is another local port here (launcher/turn.py). The relay ties
+# a slot to the address of its first report and read nothing from any other, so that player got no permit any more, waited
+# and was dropped after the busy bound, without a row. Now the slot moves to the new port when all of this holds:
+#   the packet is a report with the session's token from the same IP address, and it carries on the slot's own line: a step
+#     the relay has from the slot, equal bit for bit (that PC's own clock is in it, which no other player is told), or a
+#     later one (a running client has several on the way; behind Cloudflare the token and the two lines below are the guard);
+#   the old port has been silent for MOVE_SILENT_S: a slot whose client is heard cannot be taken over;
+#   a ping with a number of its own, sent to the new port alone, came back from there (every released client answers it).
+MOVE_SILENT_S = 1.0
+MOVE_ASK_S = 0.25        # the ping again while it is unanswered; the same number for MOVE_ASKS_S (a slow path's answer counts)
+MOVE_ASKS_S = 5.0
+MOVE_ROW_S = 10.0        # a refused port is named at most this often per slot
 ALIVE_QUIET_S = 10.0     # five of the launcher's beats missed: its X4 is gone (or its PC: the old silence)
 
 
@@ -87,6 +109,18 @@ def _start_steps():
     from native_gate_tick_rate import START_STEPS
     return START_STEPS
 
+
+
+def permit_parts(packet):
+    """NGPART|5|<token>|<slot>|<T>|<part>|<parts>|<bytes>|<crc32>|<text>: `packet` (one permit) cut every PART_TEXT bytes. The client
+    joins the text and reads it as the permit it is; the checksum of the whole keeps parts of two texts apart."""
+    kind, version, token, slot, tick, _ = packet.split(b'|', 5)
+    count = -(-len(packet)//PART_TEXT)
+    if kind != b'NGGO' or count > PARTS_MAX:
+        raise ValueError(f'not a permit of at most {PARTS_MAX} parts: {len(packet)} bytes')
+    check = zlib.crc32(packet)
+    return tuple(b'NGPART|%s|%s|%s|%s|%d|%d|%d|%08x|' % (version, token, slot, tick, part, count, len(packet), check)
+                 + packet[part*PART_TEXT:(part+1)*PART_TEXT] for part in range(count))
 
 class Schedule:
     """The agreed input lag per proposal tick: entries (start, lag, pilot); entry 1 is the plan (start 0).
@@ -275,6 +309,10 @@ class AdaptiveBarrier(Barrier):
         if type(forward_max) is not int or not LOOKAHEAD_MAX <= forward_max <= FORWARD_MAX:
             raise ValueError(f'the forwarding window must be {LOOKAHEAD_MAX}..{FORWARD_MAX}')
         self.forward_max, self.fwd_total, self.fwd_can = forward_max, LOOKAHEAD_MAX, {}
+        self.part_over = PART_OVER            # 0: every permit goes whole (relay --permit-part-bytes)
+        self.parts_on = set()                 # addresses whose client joins a permit sent in parts (NGPARTON|5|<token>|<slot>|1)
+        self.parts_permits, self.parts_sent = 0, 0   # permits sent in parts, and those parts (PERMIT_PARTS, the report)
+        self.whole_large = {}                 # address -> the largest permit it got whole although over the limit
         self.fwd_on = set()                   # slots whose client said it runs on forwarded copies (NGFWDON|5|<token>|<slot>|1 with its tick 0)
         # --adaptive-early: the pilot delay k+1 instead of k+2, when every client said before the plan that it applies records
         # in the step they arrive in (NGEARLY|5|<token>|<slot>|1 with its tick 0 report; players/input/pilot_early.h).
@@ -306,6 +344,10 @@ class AdaptiveBarrier(Barrier):
         self.pings = {}                       # nonce -> (slot, sent)
         self.nonce = 0
         self.next_ping = {s: 0.0 for s in self.slots}
+        self.heard = {}                       # slot -> when its report address was last heard (a report, a pong)
+        self.newest = {}                      # slot -> the newest step it reported
+        self.moving = {}                      # slot -> the new port being asked: (address, nonce, first asked, last asked)
+        self.moves, self.move_said = [], {}   # (slot, step, silent s) of every followed port; slot -> when a refusal was named
         self.epochs = {s: 0 for s in self.slots}
         self.dropped = {}                     # slot -> first proposal tick whose blob is empty for everyone
         self.next_permit, self.cursor = 1, 0  # next permit to issue; next non-quiet proposal tick to carry
@@ -394,6 +436,14 @@ class AdaptiveBarrier(Barrier):
                 return self.leave(data, address, now)
             if f[0] == 'NGBUSY':
                 return self.busy_note(data, address, now)
+            if f[0] == 'NGPARTON':
+                # By address, not by slot: a slot's next client (a rejoin, a joiner) may be another version. It comes again with
+                # every resend, so a lost one costs one resend.
+                if len(f) == 5 and f[1] == '5' and f[4] == '1' and canonical(f[3]) and int(f[3]) in self.slots:
+                    if len(self.parts_on) >= PARTS_ADDRESSES:
+                        self.parts_on &= set(self.peers.values())
+                    self.parts_on.add(address)
+                return []
             if f[0] == 'NGFWDON':
                 # NGFWDON|5|<token>|<slot>|1 (and |<W>: the widest window it can run): from the slot's report address, before the plan.
                 if len(f) == 5 and f[1] == '5' and f[4] != '1' and canonical(f[3]) and canonical(f[4]):
@@ -429,20 +479,22 @@ class AdaptiveBarrier(Barrier):
             game, real = (struct.unpack('>d', bytes.fromhex(value))[0] for value in f[5:7])
             if not math.isfinite(game) or not math.isfinite(real):
                 return []
+            row = {'game': game, 'real': real, 'digest': f[7], 'blob': f[10], 'epoch': epoch}
             if slot in self.peers and self.peers[slot] != address:
-                return []
+                return self.move(slot, tick, row, address, now)
             self.peers[slot] = address
+            self.heard[slot] = now
             self.version = VERSION
             if slot in self.dropped:
                 said = [(address, self.sync_text(slot)+SYNC_KICKED)] if slot in self.kicked else []   # the host removed it
                 return said+[(address, f'NGDROP|5|{self.token}|{slot}|{self.dropped[slot]}'.encode('ascii'))]
             self.agree(slot, tick, epoch, f[10])
-            row = {'game': game, 'real': real, 'digest': f[7], 'blob': f[10], 'epoch': epoch}
             rows = self.states.setdefault(tick, {})
             if slot in rows and rows[slot] != row:
                 self.failed = self.failed or f'changed_state_while_waiting_tick_{tick}'
             elif slot not in rows:
                 rows[slot] = row
+                self.newest[slot] = max(self.newest.get(slot, -1), tick)
                 self.epochs[slot] = max(self.epochs[slot], epoch)
             self.arrivals.setdefault(tick, now)
             self.slot_arrivals.setdefault(tick, {}).setdefault(slot, now)
@@ -463,6 +515,44 @@ class AdaptiveBarrier(Barrier):
         except (ValueError, UnicodeError, OverflowError, struct.error):
             return []
 
+    def move(self, slot, tick, row, address, now):
+        """A report of slot from another address than its reports so far (MOVE_SILENT_S): the ping that asks the new port, or
+        nothing. moved() follows it when the answer comes; the client sends its report again until then."""
+        old, rows = self.peers[slot], self.states.get(tick, {})
+        silent = now-self.heard.get(slot, float('-inf'))
+        why = None
+        if address[0] != old[0]:
+            why = 'other_address'
+        elif rows[slot] != row if slot in rows else tick <= self.newest.get(slot, -1):
+            why = 'other_report'
+        elif silent < MOVE_SILENT_S:
+            why = 'old_port_heard'
+        if why or self.failed or self.done:
+            if why and now-self.move_said.get(slot, float('-inf')) >= MOVE_ROW_S:
+                self.move_said[slot] = now
+                self.notices.append(f'NATIVE_GATE PORT_REFUSED slot={slot} tick={tick} why={why} at={self.wall_at()}')
+            return []
+        asked = self.moving.get(slot)
+        if asked is None or now-asked[2] >= MOVE_ASKS_S or asked[0] != address and now-asked[3] >= MOVE_SILENT_S:
+            asked = (address, secrets.randbelow(NONCE_MAX)+1, now, float('-inf'))
+        if asked[0] != address or now-asked[3] < MOVE_ASK_S:
+            return []
+        self.moving[slot] = asked[:3]+(now,)
+        return [(address, f'NGPING|5|{self.token}|{slot}|{asked[1]}'.encode('ascii'))]
+
+    def moved(self, slot, address, now):
+        """The new port answered: the slot's reports, permits and pings go by it from now on. No address in the row."""
+        silent = now-self.heard.get(slot, now)
+        del self.moving[slot]
+        if silent < MOVE_SILENT_S or self.failed or self.done:   # the old port was heard again meanwhile
+            return
+        if self.peers[slot] in self.parts_on:
+            self.parts_on.add(address)
+        self.peers[slot], self.heard[slot] = address, now
+        self.moves.append((slot, self.newest.get(slot, -1), round(silent, 3)))
+        self.notices.append(f'NATIVE_GATE PORT_MOVED slot={slot} tick={self.newest.get(slot, -1)} silent_ms={silent*1000:.0f} '
+                            f'moves={sum(1 for m in self.moves if m[0] == slot)} at={self.wall_at()}')
+
     def agree(self, slot, tick, epoch, blob):
         """The lockstep contract: a client knows every entry that changes a tick it sealed; quiet ticks are empty."""
         if epoch > len(self.schedule):
@@ -480,11 +570,16 @@ class AdaptiveBarrier(Barrier):
         if len(f) != 6 or f[1] != '5' or not all(canonical(v) for v in f[3:6]) or int(f[5]) > HELD_MAX_US:
             return []
         slot, nonce, held = int(f[3]), int(f[4]), int(f[5])/1000.0
+        asked = self.moving.get(slot)
+        if asked and asked[0] == address and asked[1] == nonce:
+            self.moved(slot, address, now)
+            return []
         sent = self.pings.pop(nonce, None)
         if not sent or sent[0] != slot or self.peers.get(slot) != address:
             self.late_pongs += 1
             return []
         self.pongs += 1
+        self.heard[slot] = now
         self.rtt.add(slot, now, (now-sent[1])*1000.0, held)
         return []
 
@@ -521,6 +616,25 @@ class AdaptiveBarrier(Barrier):
             blobs = [rows[s]['blob'] if s in rows and not (mask >> (s-1)) & 1 else '' for s in self.slots]
         return (f'NGGO|5|{self.token}|{slot}|{tick}|{"-" if source is None else source}|{epoch}|{self.schedule.text(epoch-1)}|'
                 f'{mask:02x}{self.rate_field(tick)}|'+'|'.join(blobs)).encode('ascii')
+
+    def datagrams(self, dest, packet):
+        """What goes on the wire for `packet`: a permit too large for one packet in parts, anything else as it is."""
+        if not self.part_over or len(packet) <= self.part_over or not packet.startswith(b'NGGO|5|'):
+            return (packet,)
+        if dest not in self.parts_on:
+            if len(packet) > self.whole_large.get(dest, 0):
+                if dest not in self.whole_large:
+                    self.notices.append(f'NATIVE_GATE PERMIT_WHOLE slot={packet.split(b"|", 4)[3].decode()} bytes={len(packet)} '
+                                        'why=client_joins_no_parts')
+                self.whole_large[dest] = len(packet)
+            return (packet,)
+        parts = permit_parts(packet)
+        if not self.parts_permits:
+            self.notices.append(f'NATIVE_GATE PERMIT_PARTS first slot={packet.split(b"|", 4)[3].decode()} bytes={len(packet)} '
+                                f'parts={len(parts)}')
+        self.parts_permits += 1
+        self.parts_sent += len(parts)
+        return parts
 
     # ---- releases ---------------------------------------------------------------------------------
     def complete(self, tick):
@@ -1182,7 +1296,7 @@ class AdaptiveBarrier(Barrier):
                 'acknowledged': dict(self.epochs), 'stalls': self.stalls, 'dropped': dict(self.dropped),
                 **({'stand_in': list(self.stand_in)} if self.stand_in else {}),
                 **({'busy': self.busy_waits, 'alive': sorted(self.alive_at)} if self.busy_drop else {}),
-                'pongs': self.pongs, 'late_pongs': self.late_pongs,
+                'pongs': self.pongs, 'late_pongs': self.late_pongs, **({'port_moves': list(self.moves)} if self.moves else {}),
                 'gap_permits': gaps,
                 'forward': self.forward_window() if self.forward else None, 'forward_window': self.fwd_total if self.forward else None,
                 'forwarded': self.forwarded,
@@ -1222,6 +1336,10 @@ class AdaptiveBarrier(Barrier):
                        'net_ms': {s: round(ms, 1) for s, ms in net.items() if ms is not None},
                        'step_ms': {s: round(row['step_us']/1000.0, 1) for s, row in sorted(loads.items())
                                    if s in self.slots and row.get('step_us') is not None}})
+        # whose X4 lives now: without a step the lobby waits longer for them than for an empty game (serve.idle_limit)
+        # (not a slot whose gate said it stopped, NGLEAVE: its launcher's word can go on, its step never comes)
+        status['alive'] = [s for s in self.slots if s not in self.dropped and s not in self.left
+                           and s in self.alive_at and now-self.alive_at[s] < ALIVE_QUIET_S]
         return status
 
     def summary(self, light=False):

@@ -6,6 +6,11 @@ use x4::{Address, gate, image, registry, tls};
 use super::c_api;
 use super::types::{BEAM, DEPTH, PIERCE};
 
+/// The hits this PC has seen for its own player that are not in a message yet.
+pub fn waiting() -> u32 {
+    c_api::QUEUED.get()
+}
+
 /// A test lookup supersedes even the zero-ID guard.
 pub fn find(runtime: u64) -> Address {
     if let Some(find) = c_api::override_find() {

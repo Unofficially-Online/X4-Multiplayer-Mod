@@ -2,6 +2,7 @@
 use x4::Address;
 use x4::data::{
     class_id, component, controller, flight_control_model, image, navigation_agent, navigation_controller,
+    player_controller,
 };
 use x4::guard::{self, Filter};
 
@@ -41,8 +42,41 @@ impl ChainObject {
 }
 
 /// The parent a link holds (guarded); None when unreadable.
-fn parent_of(link: Address) -> Option<Address> {
+pub fn parent_of(link: Address) -> Option<Address> {
     link.offset(component::PARENT.offset).read::<Address>()
+}
+
+/// The parents above `link` as one number (their addresses folded): another number, another chain.
+pub fn chain_mark(link: Address) -> u64 {
+    let mut mark = 0u64;
+    let mut at = parent_of(link);
+    for _ in 0..DEPTH {
+        let Some(parent) = at.filter(|p| !p.is_null()) else { break };
+        mark = (mark ^ parent.value() as u64).wrapping_mul(0x0100_0000_01b3);
+        at = parent_of(parent);
+    }
+    mark
+}
+
+/// A ship's flight controller holds `object` (an Agent's or a player's); false when unreadable.
+pub fn has_agent_controller(object: Address) -> bool {
+    controlled_by(object, &[navigation_controller::global::VTABLE.rva, player_controller::global::VTABLE.rva])
+}
+
+/// A player's controller holds `object` (any player's); false when unreadable.
+pub fn has_player_controller(object: Address) -> bool {
+    controlled_by(object, &[player_controller::global::VTABLE.rva])
+}
+
+/// `object`'s controller is of one of these classes (vtable RVAs; a slot's copy counts as X4's).
+fn controlled_by(object: Address, classes: &[u32]) -> bool {
+    let vtable = object
+        .offset(x4::data::positional::MOVEMENT_CONTROLLER)
+        .read::<Address>()
+        .filter(|c| !c.is_null())
+        .and_then(|c| c.read::<usize>())
+        .map(c_api::canonical_vtable);
+    classes.iter().any(|&rva| vtable == Some(x4::image::address(rva).value()))
 }
 
 /// The portable key of a component or of its nearest keyed ancestor (C's ptf_ref).
@@ -72,13 +106,18 @@ pub fn ref_read(component_at: Address) -> PortableRef {
     found
 }
 
-/// Whether `link` is of class "object" by its IsClass entry, all reads guarded and the call under a guard;
-/// None where C answers "not an ancestor" (unreadable or NULL vtable or entry, a fault in the call).
-fn is_object(link: Address) -> Option<bool> {
+/// Whether `link` is of class `class` by its IsClass entry, all reads guarded and the call under a guard;
+/// None when unreadable or NULL vtable/entry or the call faults.
+pub fn is_class(link: Address, class: u32) -> Option<bool> {
     let is_class = link.component()?.is_class_fn()?;
-    guard::catch(Filter::Any, || c_api::is_class_call(is_class, link, class_id::proposed::OBJECT))
+    guard::catch(Filter::Any, || c_api::is_class_call(is_class, link, class))
         .ok()
         .map(|answer| answer != 0)
+}
+
+/// Whether `link` is of class "object" (`0x49`).
+fn is_object(link: Address) -> Option<bool> {
+    is_class(link, class_id::proposed::OBJECT)
 }
 
 /// The canonical vtable RVA of a controller's vtable, NO_RVA outside the image.

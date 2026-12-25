@@ -4,8 +4,15 @@
 /* The step whose pilot pass was dropped here (pilot_split_held): its pilot firing is dropped too (no pilot
  * frame of that step: pfire's own check would stop with 'frame'). */
 static uint64_t pilot_split_tick;
+static __attribute__((unused)) int pilot_split_dropped(uint64_t tick) {
+    return tick && pilot_split_tick == tick && pilot_frame_tick != tick;
+}
+/* No pass comes to `tick` any more: it is not after the last step that was dropped here in this session. */
+static __attribute__((unused)) int pilot_split_passed(uint64_t tick) {
+    return gate_split.dropped && tick <= pilot_split_tick;
+}
 static __attribute__((unused)) int pilot_split_skip(void) {
-    return pilot_split_tick == stats.issued && pilot_frame_tick != stats.issued;
+    return pilot_split_dropped(stats.issued);
 }
 /* The why of the pilot failure latched now: the module's (a pass's stage, or one found outside the pass),
  * else the pilot inputs' own stage (91: a missing record, an install: never held). */
@@ -45,6 +52,7 @@ static __attribute__((unused)) int pilot_split_held(void) {
     InterlockedExchange(&pilot_live, 0);
     InterlockedExchange64(&pilot_failures, 0);
     pilot_split_tick = stats.issued;
+    InterlockedExchange(&gate_split.dropped, 1); /* no ledger from here on: pilot_early.h pearly_ledger_at */
     pnat_stage = "split_held";
     pilot_stage = "split_held";
     return 1;

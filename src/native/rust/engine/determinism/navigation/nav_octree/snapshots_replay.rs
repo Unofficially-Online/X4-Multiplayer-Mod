@@ -1,10 +1,12 @@
-//! The builder's parts collector can replay the join's snapshot, wait for it or use live inputs.
+//! The builder's parts collector can replay the join's snapshot, wait for it or use live inputs. An octree all objects
+//! of a model share takes the model's parts (`models_track`), not those of the object the builder thread took.
 use x4::c::Opaque;
 use x4::data::{component, object_nav_octree_builder as builder, thread_state};
 use x4::{Address, os};
 
 use super::types::{CAPTURED, PENDING, Part, Snapshot};
-use super::{c_api as c, snapshots_capture, snapshots_track, x4_needs};
+use super::{c_api as c, models_track, snapshots_capture, snapshots_track, x4_needs};
+use crate::perf::octree_store;
 
 /// The builder's original parts collector, or its replacement in the C test.
 pub type Collector = extern "C" fn(Opaque);
@@ -35,6 +37,46 @@ fn request(builder: Address) -> Option<u64> {
     Some(id.wrapping_mul(2) | u64::from(flag & 1))
 }
 
+/// The ticket of the shape the builder's octree is worked out from; 0: none.
+fn ticket(builder: Address) -> u64 {
+    if !octree_store::requested() || c::snapshot() == 0 || c::lock_ready() == 0 || c::installed() == 0 {
+        return 0;
+    }
+    let Some(key) = request(builder) else {
+        return 0;
+    };
+    c::locked(|| {
+        let own = snapshots_track::find(key).map(|slot| slot.get());
+        let captured = match models_track::source(key, own) {
+            models_track::Source::Model(item) => Some(item),
+            models_track::Source::Wait => None,
+            models_track::Source::Own => own.filter(|item| item.state == CAPTURED),
+        };
+        captured.map_or(0, |item| {
+            let bounds = (&raw const item.bounds) as usize;
+            octree_store::ticket(item.parts.value(), item.count, bounds, (key & 1) as u32)
+        })
+    })
+}
+
+/// The octree of the builder's object: a copy when its shape is worked out, else X4 works it out.
+pub fn octree(original: extern "C" fn(Opaque) -> Opaque, builder: Opaque) -> Opaque {
+    let ticket = octree_store::Ticket(ticket(Address::new(builder.value())));
+    let ready = if ticket.0 == 0 { 0 } else { octree_store::take(ticket) };
+    if ready != 0 {
+        c::set_tls_snapshot(1);
+        if let Some(key) = request(Address::new(builder.value())) {
+            c::locked(|| models_track::used(key));
+        }
+        return Opaque::of_value(ready);
+    }
+    let octree = original(builder);
+    if ticket.0 != 0 {
+        octree_store::give(ticket, if c::tls_snapshot() == 0 { 0 } else { octree.value() });
+    }
+    octree
+}
+
 /// Restore the bounds and reload both vector pointers after each possible reallocation.
 fn replay(builder: Address, item: Snapshot, append: Option<Append>) {
     builder.offset(builder::BOUNDS).store_plain(item.bounds);
@@ -61,23 +103,24 @@ fn replay(builder: Address, item: Snapshot, append: Option<Append>) {
 
 /// The main thread never waits for its own join. Keep the lock across any vector growth.
 fn choose(key: u64, main: bool, builder: Address, append: Option<Append>) -> Source {
-    let Some(slot) = snapshots_track::find(key) else {
+    let own = snapshots_track::find(key).map(|slot| slot.get());
+    let (item, waits) = match models_track::source(key, own) {
+        models_track::Source::Model(item) => (Some(item), false),
+        models_track::Source::Wait => (own, true),
+        models_track::Source::Own => (own, own.is_some_and(|item| item.state == PENDING)),
+    };
+    if waits && !main && c::installed() != 0 && c::read_failures() == 0 {
+        c::add_wait();
+        return Source::Wait;
+    }
+    models_track::used(key);
+    let Some(item) = item.filter(|item| item.state == CAPTURED) else {
         return Source::Live;
     };
-    let item = slot.get();
-    match item.state {
-        CAPTURED => {
-            replay(builder, item, append);
-            c::add_used();
-            c::set_tls_snapshot(1);
-            Source::Snapshot
-        }
-        PENDING if !main && c::installed() != 0 && c::read_failures() == 0 => {
-            c::add_wait();
-            Source::Wait
-        }
-        _ => Source::Live,
-    }
+    replay(builder, item, append);
+    c::add_used();
+    c::set_tls_snapshot(1);
+    Source::Snapshot
 }
 
 /// Builder slot 1, collect parts. Record the worker's view even for a request that will use live inputs.

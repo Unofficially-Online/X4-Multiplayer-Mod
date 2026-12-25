@@ -4,12 +4,12 @@
 use core::sync::atomic::Ordering::SeqCst;
 
 use x4::Address;
-use x4::data::{cutscene, cutscene_descriptor, cutscene_manager, notification};
+use x4::data::{cutscene, cutscene_descriptor, cutscene_manager, notification, std_string};
 
 use super::c_api;
-use super::pictures_find::{find_listed, listed, manager, shares, shown_here, valid};
+use super::pictures_find::{find_key, find_listed, listed, manager, shares, shown_here, valid};
 use super::state::STATE;
-use super::types::END_REASON_NEXT_NOTIFICATION;
+use super::types::{END_REASON_NEXT_NOTIFICATION, SAME_KEY_MAX};
 
 /// A cutscene of the manager's ends as the next notification ends it: stop by ID, then reason 3 (C:
 /// mdv_end_replaced).
@@ -74,18 +74,23 @@ pub fn begin(note: Address, owner: u32, show: u32) {
     manager.offset(cutscene_manager::NOTIFICATION_CUTSCENE).store_plain::<Address>(Address::NULL);
     let target = c_api::target(hidden_target);
     let mode = manager.offset(cutscene_manager::MODE).load_plain::<i32>();
-    let started = c_api::start(manager, desc, id, target, mode);
+    let started = start_beside(manager, desc, id, target, mode);
     // every client: the simulation reads it (frame_apply's connected)
     manager.offset(cutscene_manager::NOTIFICATION_CUTSCENE).store_plain::<Address>(started);
-    if started.is_null() {
+    let cid = if started.is_null() {
+        // A key the manager does not know: X4 says so in its log. The entry stands without a cutscene, so no
+        // client's monitor starts it later, at a tick of its own.
         STATE.failed.fetch_add(1, SeqCst);
-        return; // a key the manager does not know: X4 says so in its log
-    }
-    if hidden_target {
-        STATE.hidden_starts.fetch_add(1, SeqCst);
-    }
-    let cid = started.offset(cutscene::ID).load_plain::<i32>();
-    desc.offset(cutscene_descriptor::proposed::CUTSCENE_ID).store_plain::<i32>(cid);
+        0
+    } else {
+        STATE.started.fetch_add(1, SeqCst);
+        if hidden_target {
+            STATE.hidden_starts.fetch_add(1, SeqCst);
+        }
+        let cid = started.offset(cutscene::ID).load_plain::<i32>();
+        desc.offset(cutscene_descriptor::proposed::CUTSCENE_ID).store_plain::<i32>(cid);
+        cid
+    };
     entry.clear();
     entry.note.set(note);
     entry.desc.set(desc);
@@ -103,8 +108,43 @@ pub fn begin(note: Address, owner: u32, show: u32) {
     {
         entry.end.set(now + f64::from(seconds));
     }
+    super::questions_name::give(entry);
     entry.used.set(1);
-    STATE.started.fetch_add(1, SeqCst);
+}
+
+/// X4's start of the picture beside those that run. It refuses a key that is playing, and nearly every call has the
+/// key ShowCharacter: X4 has one monitor, here is one per player. A cutscene is a copy of the key's template with
+/// its own shots, so two of a key share nothing. The running ones' keys are empty while X4 looks (C:
+/// mdv_start_beside).
+fn start_beside(manager: Address, desc: Address, id: i32, target: u64, mode: i32) -> Address {
+    let mut hidden = [(Address::NULL, 0u64); SAME_KEY_MAX];
+    let mut count = 0;
+    let (mut ours, mut others) = (false, false);
+    while count < SAME_KEY_MAX {
+        let running = find_key(manager, desc);
+        if running.is_null() {
+            break;
+        }
+        let size = running.offset(cutscene::KEY + std_string::SIZE);
+        hidden[count] = (size, size.load_plain::<u64>());
+        size.store_plain::<u64>(0);
+        count += 1;
+        let rid = running.offset(cutscene::ID).load_plain::<i32>();
+        let own = STATE.pictures.iter().any(|e| e.used.get() != 0 && e.cutscene.get() == rid);
+        ours |= own;
+        others |= !own;
+    }
+    let started = c_api::start(manager, desc, id, target, mode);
+    for (size, held) in &hidden[..count] {
+        size.store_plain::<u64>(*held);
+    }
+    if ours {
+        STATE.same_key.fetch_add(1, SeqCst);
+    }
+    if others {
+        STATE.same_key_menu.fetch_add(1, SeqCst);
+    }
+    started
 }
 
 /// A notification cutscene the UI started itself (none of ours): as before, the next one ends it.

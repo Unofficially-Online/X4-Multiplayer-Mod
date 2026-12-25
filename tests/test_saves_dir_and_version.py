@@ -5,6 +5,7 @@ import sys
 import tempfile
 from pathlib import Path
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
@@ -85,6 +86,28 @@ class CustomSavesFolderTests(unittest.TestCase):
             # Nested/same destination is a safe no-op
             self.assertEqual(saves.relocate_saves(new_dir, new_dir), 0)
             self.assertEqual(saves.relocate_saves(new_dir, new_dir / 'sub'), 0)
+
+    def test_a_save_in_use_all_the_time_stays_behind_and_the_player_is_told_where(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            old_runs, new_runs = Path(tmp) / 'old_runs', Path(tmp) / 'new_runs'
+            for run in ('20261220-120000-lobby1', '20261221-120000-lobby1'):
+                _write_fake_save(old_runs / run / 'saves', 'c1-t60')
+            real, notes, current = saves._move_replace, [], {'dir': old_runs}
+
+            def move(source, target):
+                if '20261220' in str(source):
+                    raise PermissionError(13, 'The process cannot access the file')
+                return real(source, target)
+
+            flow = mock.Mock(backend=mock.Mock(set_saves_folder=lambda folder: current.update(dir=folder)),
+                             saved_games_folder=lambda: old_runs, note=notes.append)
+            with mock.patch.object(saves, '_move_replace', move), mock.patch.object(saves.time, 'sleep'):
+                netplay.Flow.change_saves_folder(flow, str(new_runs))
+            self.assertEqual(current['dir'], new_runs.resolve())
+            self.assertTrue((new_runs / '20261221-120000-lobby1' / 'saves' / 'c1-t60.xml.gz').is_file())
+            self.assertTrue((old_runs / '20261220-120000-lobby1' / 'saves' / 'c1-t60.xml.gz').is_file())
+            self.assertIn('moved 1 save folder(s)', notes[0])
+            self.assertEqual(notes[1:], [f'Some saved games could not be moved and are still in {old_runs}.'])
 
     def test_netplay_parse_and_change_saves_dir(self):
         req = netplay.parse_request('CHANGESAVESDIR')
@@ -324,15 +347,16 @@ class BugfixRegressionTests(unittest.TestCase):
         calls = []
         backend = SimpleNamespace(
             work_folder=lambda: Path('.'),
-            continue_session=lambda saved, prog, canc, players=None, new_start=None, open_slots=(): (
-                calls.append(('continue', players, new_start)), 'REMADE_FILES')[1],
+            continue_session=lambda saved, prog, canc, players=None, new_start=None, open_slots=(), slot_starts=None: (
+                calls.append(('continue', players, new_start, slot_starts)), 'REMADE_FILES')[1],
             install_session=lambda files, *a, **k: calls.append(('install', files)),
         )
         rows = [
             {'id': 'eod_honest_businessman', 'label': 'Honest Businessman', 'story': False, 'galaxy': True, 'players': True},
             {'id': 'eod_lostfish', 'label': 'Lost Fish', 'story': False, 'galaxy': True, 'players': True},
         ]
-        job.flow = SimpleNamespace(log=lambda *a: None, backend=backend, host_starts=SimpleNamespace(wait=lambda t=0: rows))
+        job.flow = SimpleNamespace(log=lambda *a: None, backend=backend, host_starts=SimpleNamespace(wait=lambda t=0: rows),
+                                   config=SimpleNamespace(rejoin=None))   # no resync's round
         job.saved = {'players': 2, 'start': 'eod_honest_businessman'}
         job.base_start = 'eod_honest_businessman'
         job.host_slot = 1
@@ -350,11 +374,11 @@ class BugfixRegressionTests(unittest.TestCase):
         lobby_host = SimpleNamespace(prepared=None)
         answer = {'stamp': 5, 'players': [
             {'slot': 1, 'host': True},
-            {'slot': 2, 'card': customstarts.pick_card('eod_lostfish')},   # returning player: ignored
+            {'slot': 2, 'card': customstarts.pick_card('eod_lostfish')},   # returning player: another start than the saved one is a fresh start
             {'slot': 3, 'card': customstarts.pick_card('eod_lostfish')},   # new player: honored!
         ]}
         self.assertTrue(job.card_round(game, lobby_host, answer))
-        self.assertEqual(calls[0], ('continue', 3, {3: 'eod_lostfish'}))
+        self.assertEqual(calls[0], ('continue', 3, {3: 'eod_lostfish'}, {2: 'eod_lostfish'}))
         self.assertFalse(job.card_round(game, lobby_host, dict(answer, stamp=8)))
 
     def test_lobby_session_config_unlocks_kmax_24_for_120hz_dynamic_overlay(self):

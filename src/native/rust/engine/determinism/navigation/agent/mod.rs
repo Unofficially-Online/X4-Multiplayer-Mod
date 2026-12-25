@@ -20,13 +20,14 @@ mod update_wrap;
 /// Maximum number of fixture ship slots tracked by the agent module.
 pub(crate) const FIXTURE_SLOTS: usize = types::ACTOR_SLOTS;
 
-/// Copy all non-null fixture ship `NavigationAgent` addresses into `out` and return how many were written.
+/// Copy the `NavigationAgent` addresses of the fixture ships that still live into `out` and return how many were
+/// written. A dead one's memory may be another ship's by now, on one client and not on the other.
 pub(crate) fn fixture_agents(out: &mut [usize; FIXTURE_SLOTS]) -> usize {
     let mut count = 0usize;
-    for sample in &state::STATE.samples {
-        let addr = sample.agent.get().value();
-        if addr != 0 {
-            out[count] = addr;
+    for (index, sample) in state::STATE.samples.iter().enumerate() {
+        let agent = sample.agent.get();
+        if !agent.is_null() && ship_identify::identify(index as u32, agent) {
+            out[count] = agent.value();
             count += 1;
         }
     }

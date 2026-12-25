@@ -1,18 +1,23 @@
 //! Validate each instruction against the original target or the stub this gate owns.
-use x4::data::nav_view::{VIEW_ASK_FLAG_AT, site::VIEW_ASK_CALL};
-use x4::facts::Function;
+use x4::data::nav_view::site::{DOCK_LINE_ASK_CALL, VIEW_ASK_CALL};
+use x4::data::nav_view::{DOCK_LINE_ASK_FLAG_AT, VIEW_ASK_FLAG_AT};
+use x4::facts::{Function, Site};
 use x4::{Address, image};
 
 use super::state::STATE;
-use super::types::{BASE_SITES, DEADLINE, INVALIDATE, PIN_BYTES, REQUEST, SITES};
+use super::types::{BASE_SITES, DEADLINE, INVALIDATE, PIN_BYTES, PLACE, POSE, REQUEST, SITES};
 use super::x4_needs::{BASE_PINS, DEADLINE_PINS, INSTRUCTION, SNAPSHOT_PINS, site};
 use super::{c_api as c, stubs_write};
 
 /// Install the lookup and creation path before the worker can start a new build or request.
-const ORDER: [usize; SITES] = [16, 3, 2, 0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+const ORDER: [usize; SITES] = [18, 17, 16, 3, 2, 0, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 
-/// Snapshot collection also needs requests and invalidations in the two observation modes.
+/// Snapshot collection also needs requests and invalidations in the two observation modes. The collector's
+/// own questions belong to it alone: without snapshots the collector stays X4's.
 fn used(index: usize) -> bool {
+    if matches!(site(index).kind, POSE | PLACE) {
+        return c::snapshot() != 0;
+    }
     index < BASE_SITES
         || c::mode() >= DEADLINE
         || (c::snapshot() != 0 && matches!(site(index).kind, REQUEST | INVALIDATE))
@@ -87,6 +92,12 @@ pub fn stock() -> bool {
     (0..SITES).all(|i| !used(i) || state(i) == 0)
 }
 
+/// The display paths whose lookup asks for a missing octree, with the ask flag's place in each block: the
+/// processing module's route to a docked player's station, and the approach line a docking bay draws for this
+/// PC's own player. Only one PC runs them, so their ask must not enter the list every PC shares.
+static VIEW_CALLS: [(&Site, u32); 2] =
+    [(&VIEW_ASK_CALL, VIEW_ASK_FLAG_AT), (&DOCK_LINE_ASK_CALL, DOCK_LINE_ASK_FLAG_AT)];
+
 /// The display path's ask flag: one for X4's call, which may start a missing octree.
 const VIEW_ASKS: u8 = 1;
 
@@ -96,16 +107,16 @@ const VIEW_READS: u8 = 0;
 /// Room for the display call's block when it is read (ours, not an X4 number).
 const VIEW_BLOCK_ROOM: usize = 32;
 
-/// Zero for the native display lookup, one for ours, negative for any other block. Every byte other than
+/// Zero for a native display lookup, one for ours, negative for any other block. Every byte other than
 /// the ask flag must match, so a foreign change to the call or its arguments is never patched.
-pub fn view_ask_state() -> i32 {
-    let block = VIEW_ASK_CALL.original();
-    let flag = VIEW_ASK_FLAG_AT as usize;
+fn view_call_state((call, flag_at): (&Site, u32)) -> i32 {
+    let block = call.original();
+    let flag = flag_at as usize;
     let mut room = [0; VIEW_BLOCK_ROOM];
     let Some(now) = room.get_mut(..block.len()) else {
         return -1;
     };
-    if flag >= block.len() || image::base().is_null() || !image::address(VIEW_ASK_CALL.rva).read_into(now) {
+    if flag >= block.len() || image::base().is_null() || !image::address(call.rva).read_into(now) {
         return -1;
     }
     if now[..flag] != block[..flag] || now[flag + 1..] != block[flag + 1..] {
@@ -118,19 +129,42 @@ pub fn view_ask_state() -> i32 {
     }
 }
 
-/// Swap the ask flag between X4's value and ours; false when it did not hold the expected one.
-pub fn view_ask_patch(ours: bool) -> bool {
-    let (from, to) = if ours { (VIEW_ASKS, VIEW_READS) } else { (VIEW_READS, VIEW_ASKS) };
-    c::replace_byte(VIEW_ASK_CALL.rva + VIEW_ASK_FLAG_AT, &from, &to) != 0
+/// The state all display lookups share; negative when one is foreign or they differ.
+pub fn view_ask_state() -> i32 {
+    let [first, second] = VIEW_CALLS.map(view_call_state);
+    if first == second { first } else { -1 }
 }
 
-/// Put X4's ask flag back once it is ours or already native; keep the mark for a retry otherwise.
+/// Swap one ask flag between X4's value and ours; false when it did not hold the expected one.
+fn view_call_patch((call, flag_at): (&Site, u32), ours: bool) -> bool {
+    let (from, to) = if ours { (VIEW_ASKS, VIEW_READS) } else { (VIEW_READS, VIEW_ASKS) };
+    c::replace_byte(call.rva + flag_at, &from, &to) != 0
+}
+
+/// Swap every ask flag. When one refuses, those already swapped go back and the answer is false.
+pub fn view_ask_patch(ours: bool) -> bool {
+    for (i, &call) in VIEW_CALLS.iter().enumerate() {
+        if !view_call_patch(call, ours) {
+            for &swapped in VIEW_CALLS.iter().take(i) {
+                view_call_patch(swapped, !ours);
+            }
+            return false;
+        }
+    }
+    true
+}
+
+/// Put X4's ask flags back, each once it is ours or already native; keep the mark for a retry otherwise.
 fn view_ask_unpatch() {
     if c::view_ask_done() == 0 {
         return;
     }
-    let state = view_ask_state();
-    if state == 0 || (state == 1 && view_ask_patch(false)) {
+    let mut native = true;
+    for call in VIEW_CALLS {
+        let state = view_call_state(call);
+        native &= state == 0 || (state == 1 && view_call_patch(call, false));
+    }
+    if native {
         c::set_view_ask_done(0);
     }
 }

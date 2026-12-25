@@ -25,9 +25,13 @@ import argparse
 import ctypes
 import ctypes.wintypes as w
 import os
-import subprocess
 import sys
 import time
+
+try:
+    from . import wineplat
+except ImportError:   # run as a script of its own
+    import wineplat
 
 PROCESS_QUERY_INFORMATION, PROCESS_VM_READ = 0x0400, 0x0010
 THREAD_SUSPEND_RESUME, THREAD_GET_CONTEXT, THREAD_QUERY_INFORMATION, THREAD_QUERY_LIMITED_INFORMATION = 0x0002, 0x0008, 0x0040, 0x0800
@@ -100,10 +104,12 @@ def _apis():
 
 
 def x4_command_lines():
-    """{pid: command line} of every X4.exe (PowerShell's CIM: no window)."""
-    out = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command',
-                          "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { '' + $_.ProcessId + ' ' + $_.CommandLine }"],
-                         capture_output=True, text=True, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
+    """{pid: command line} of every X4.exe; {} when nobody can say."""
+    known = wineplat.listed({'x4.exe'})
+    if known is not None:
+        return {pid: command for pid, _name, _path, command in known}
+    out = wineplat.asked(['powershell', '-NoProfile', '-NonInteractive', '-Command',
+                          "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { '' + $_.ProcessId + ' ' + $_.CommandLine }"]) or ''
     lines = {}
     for line in out.splitlines():
         pid, _, command = line.strip().partition(' ')

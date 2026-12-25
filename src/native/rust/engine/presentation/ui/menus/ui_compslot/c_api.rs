@@ -10,7 +10,9 @@ use super::chair_check;
 use super::chair_pick;
 use super::crate_open;
 use super::state::STATE;
-use super::types::{MODE_APPLY, MODE_PASS, MODE_PEEK, NAME_MAX, SHADOW_SLOTS, TYPE_MAX};
+use super::types::{
+    MODE_APPLY, MODE_PASS, MODE_PEEK, NAME_MAX, SHADOW_SLOTS, TYPE_MAX, WAY_CLICK, WAY_HIDDEN,
+};
 use super::{
     classes_read, clicks_encode, clicks_resolve, compslot_arm, events_apply, groups_settle, lift_decide,
     parts_apply, performs_filter, seats_resolve, status_write,
@@ -285,7 +287,7 @@ x4::c_api! {
         uics_seen_position: c_int = STATE.call.seen_position;
         uics_ran: c_int = STATE.call.ran;
         uics_last: u32 = STATE.call.last;
-        uics_shadow: [u64; 17] = STATE.shadow.words;
+        uics_shadow: [u64; 20] = STATE.shadow.words;
         uics_shadow_action: Address = STATE.shadow.action;
         uics_talk: u64 = STATE.talk;
         uics_hint_slot: c_uint = STATE.hint_slot;
@@ -549,6 +551,17 @@ x4::c_api! {
         fn is_seat(i: c_uint) -> c_int = "pstk_build.events[i].kind == PSTK_ACTION && pstk_build.events[i].id == PFOOT_GET_UP && (pstk_build.events[i].value & 0xffu) == PFOOT_SEAT_CLICK";
         fn replace_seat(i: c_uint, value: u32) = "(void)(pstk_build.events[i].value = value)";
         fn seat_click_record(value: u32) -> c_int = "pstk_record_event(PSTK_ACTION, PFOOT_GET_UP, value)";
+        // the pilot's seat as the clicking player's PC had it (c_kept_seat.h)
+        fn seat_word(position: c_int) -> u32 = "uics_seat_word(position)";
+        fn seat_tell(klass: u32, action: c_uint, component: Address) -> c_uint = "uics_seat_tell(klass, action, component)";
+        fn seat_heard(klass: u32, action: c_uint, component: Address) -> c_uint = "uics_seat_heard(klass, action, component)";
+        fn seat_way() -> c_int = "uics_seat_way()";
+        fn seat_hide(action: Address) -> c_int = "uics_seat_hide(action)";
+        fn seat_unhide() = "uics_seat_unhide()";
+        // a seat in another ship than the slot's own (c_kept_seat.h)
+        fn seat_walked(position: c_int, fallback: c_int) -> c_int = "uics_seat_walked(position, fallback)";
+        fn seat_walked_run(k: c_uint, ship: Address, name: CText, length: c_uint) -> c_int = "uics_seat_walked_run(k, ship, name, length)";
+        fn seat_walked_count(which: c_int) -> i64 = "uics_walked_count(which)";
         fn own_walking() -> c_int = "pfslot_own_walking()";
         fn walking_fpc(k: c_uint) -> Address = "pfslot_walking_fpc(k)";
         fn canon_seated() -> c_int = "pfslot_canon_seated()";
@@ -613,6 +626,8 @@ x4::c_api! {
         UICS_PASS = MODE_PASS;
         UICS_PEEK = MODE_PEEK;
         UICS_APPLY = MODE_APPLY;
+        UICS_SEAT_CLICK = WAY_CLICK;
+        UICS_SEAT_HIDDEN = WAY_HIDDEN;
         UIREP_REF = REF;
         PILOT_SLOTS = SLOTS;
         PFOOT_SEAT_CLICK = SEAT_CLICK;
@@ -625,6 +640,7 @@ x4::c_api! {
         "presentation/ui/menus/ui_compslot/c_kept_entries.h";
         "presentation/ui/menus/ui_compslot/c_kept_menus.h";
         "presentation/ui/menus/ui_compslot/c_kept_crate.h";
+        "presentation/ui/menus/ui_compslot/c_kept_seat.h";
         "presentation/ui/menus/ui_compslot/group_view.h";
         "presentation/ui/menus/ui_compslot/chair_probe.h";
     }

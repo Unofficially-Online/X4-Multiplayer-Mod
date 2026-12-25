@@ -128,6 +128,10 @@ int x4uitrade_uitrade_balance(void *faction, int64_t *cents);
 static inline int uitrade_balance(void *faction, int64_t *cents) {
     return x4uitrade_uitrade_balance(faction, cents);
 }
+int x4uitrade_uitrade_company_keep(unsigned slot, const char *id);
+static inline int uitrade_company_keep(unsigned slot, const char *id) {
+    return x4uitrade_uitrade_company_keep(slot, id);
+}
 int x4uitrade_uitrade_account_ensure(unsigned slot);
 static inline int uitrade_account_ensure(unsigned slot) {
     return x4uitrade_uitrade_account_ensure(slot);

@@ -51,6 +51,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(bclk_runtime_plays), vola
 _Static_assert(_Generic(&(bclk_runtime_plays), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state bclk_runtime_plays: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(bclk_rekeyed), volatile int64_t), "c_api.rs state bclk_rekeyed: not the C type");
 _Static_assert(_Generic(&(bclk_rekeyed), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state bclk_rekeyed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(bclk_carried_left), int), "c_api.rs state bclk_carried_left: not the C type");
+_Static_assert(_Generic(&(bclk_carried_left), volatile int *: 1, default: 0) == 0, "c_api.rs state bclk_carried_left: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(bclk_carried_taken), volatile int64_t), "c_api.rs state bclk_carried_taken: not the C type");
+_Static_assert(_Generic(&(bclk_carried_taken), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state bclk_carried_taken: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(bclk_pending_taken), volatile int64_t), "c_api.rs state bclk_pending_taken: not the C type");
 _Static_assert(_Generic(&(bclk_pending_taken), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state bclk_pending_taken: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(bclk_pending_expired), volatile int64_t), "c_api.rs state bclk_pending_expired: not the C type");

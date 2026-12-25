@@ -93,6 +93,14 @@ def release_instance_mutex(pid):
     return closed
 
 
+def freed(pid):
+    """release_instance_mutex(pid), and 0 where Windows refuses: that X4 plays all the same, no start ends for it."""
+    try:
+        return release_instance_mutex(pid)
+    except OSError:
+        return 0
+
+
 def wait_and_release_instance_mutex(pid, proc=None, timeout=15.0, poll=0.03, release_fn=None):
     """Poll until `pid` creates EGOSOFT_X4_INSTANCE and close it early for parallel client boot."""
     release = release_instance_mutex if release_fn is None else release_fn

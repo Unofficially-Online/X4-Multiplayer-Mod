@@ -16,7 +16,8 @@ use x4::patch::{self, CodePage};
 use x4::sync::Lock;
 use x4::{Address, Cell, Row, image, mem, os, pin_ok};
 
-use crate::perf::{camera_guard, pose_guard};
+use crate::perf::own_ui::listeners;
+use crate::perf::{camera_guard, pipe_events, pose_guard};
 
 /// X4's PostEvent arguments; its return register is preserved.
 type Post = extern "C" fn(*mut u8, *mut u8, f64, u8) -> usize;
@@ -183,8 +184,17 @@ fn remove(hooks: Hooks) -> bool {
     exchange(hooks, POST, false) && delivery
 }
 
-/// Both event sites ours and intact. Called on the frame thread before a guarded launch.
+/// Post, delivery and the listener tables ours and intact. Called on the frame thread before a guarded launch.
 pub(crate) fn ready() -> bool {
+    if pipe_events::requested() {
+        // One owner per entry: its hooks take the one event lock for our jobs too (set_bit).
+        return pipe_events::ensure();
+    }
+    events_ready() && listeners::ready()
+}
+
+/// Both event sites.
+fn events_ready() -> bool {
     let mask = INSTALLED.load(Acquire);
     if mask == 3 {
         return HOOKS.get().is_some_and(|hooks| intact(hooks, mask));
@@ -239,11 +249,15 @@ pub(crate) fn ready_picture() -> bool {
 
 /// Set or clear an active bit in the shared mask and return the resulting mask.
 fn set_bit(bit: u32, on: bool) -> u32 {
-    if on {
+    let next = if on {
         ACTIVE.fetch_or(bit, AcqRel) | bit
     } else {
         ACTIVE.fetch_and(!bit, AcqRel) & !bit
+    };
+    if pipe_events::owns() {
+        pipe_events::others(next != 0);
     }
+    next
 }
 
 /// True when any active helper bit requires `pose_guard` serialization for `PlayerController::GetTransform`.
@@ -275,14 +289,18 @@ pub(crate) fn arm_ui(on: bool) {
 
 /// Clear a bit and restore both event hooks once no user remains active.
 fn restore_bit(bit: u32) -> bool {
-    let remaining = ACTIVE.fetch_and(!bit, AcqRel) & !bit;
+    let remaining = set_bit(bit, false);
     sync_pose_guard(remaining);
-    if remaining != 0 || INSTALLED.load(Acquire) == 0 {
+    if remaining != 0 {
         return true;
+    }
+    let tables = listeners::remove();
+    if INSTALLED.load(Acquire) == 0 {
+        return tables;
     }
     let Some(hooks) = HOOKS.get() else { return false };
     let Some(frozen) = patch::freeze() else { return false };
-    let ok = remove(hooks);
+    let ok = remove(hooks) && tables;
     frozen.thaw();
     ok
 }
@@ -318,9 +336,12 @@ fn serialize<T: Copy + Default>(index: usize, body: impl FnOnce() -> T) -> T {
     })
 }
 
-/// Run one of own_ui's listener-table calls under the same recursive lock while any job is in flight.
+/// Run a listener-table call or the command queue's flush under the same recursive lock while any job is in flight.
 /// Outside a job: one atomic load. Answers the call's return value and whether the lock was taken.
 pub(crate) fn guarded<T: Copy + Default>(body: impl FnOnce() -> T) -> (T, bool) {
+    if pipe_events::owns() {
+        return pipe_events::guarded(body);
+    }
     if ACTIVE.load(Acquire) == 0 {
         return (body(), false);
     }
@@ -344,8 +365,10 @@ extern "C" fn delivery_hook(source: Opaque, event: Opaque, time: f64) {
     serialize(DELIVERY, || deliver(source, event, time));
 }
 
-/// Appended to the picture's fields once an install was tried.
+/// Appended to the picture's fields: the camera guard's own always (it is asked for whoever owns the
+/// events' lock), the lock's once an install was tried.
 pub(crate) fn fields(row: &mut Row<'_>) {
+    camera_guard::fields(row);
     if INSTALLED.load(Relaxed) == 0 && REFUSED.load(Relaxed) == 0 && HOOKS.get().is_none() {
         return;
     }
@@ -355,7 +378,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("uit_ev_helper", HELPER.load(Relaxed));
     row.u64("uit_ev_enter_ns", ENTER_NS.load(Relaxed));
     row.u64("uit_ev_refused", REFUSED.load(Relaxed));
-    camera_guard::fields(row);
+    listeners::fields(row);
 }
 
 #[cfg(test)]

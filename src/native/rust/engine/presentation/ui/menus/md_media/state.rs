@@ -53,6 +53,10 @@ pub struct State {
     pub started: AtomicI64,
     /// Pictures ended by a newer one.
     pub replaced: AtomicI64,
+    /// Pictures started beside a running one of ours with the same key.
+    pub same_key: AtomicI64,
+    /// The same beside one that is not ours: this client's own menu's, or a full-screen one.
+    pub same_key_menu: AtomicI64,
     /// Starts that failed.
     pub failed: AtomicI64,
     /// Notifications with a question.
@@ -130,6 +134,8 @@ pub static STATE: State = State {
     actions: AtomicI64::new(0),
     started: AtomicI64::new(0),
     replaced: AtomicI64::new(0),
+    same_key: AtomicI64::new(0),
+    same_key_menu: AtomicI64::new(0),
     failed: AtomicI64::new(0),
     interactive: AtomicI64::new(0),
     full: AtomicI64::new(0),

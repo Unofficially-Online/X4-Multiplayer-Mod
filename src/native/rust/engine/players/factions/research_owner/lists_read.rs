@@ -3,8 +3,10 @@
 use x4::Address;
 use x4::c::Opaque;
 use x4::data::player;
+use x4::v3_probe::{self, Count, RESEARCH};
 
 use super::c_api;
+use super::lists_kept;
 use super::state::STATE;
 use super::types::{ENTRIES_MAX, HASH_BASIS, HASH_PRIME, HASH_SEPARATOR};
 
@@ -29,6 +31,17 @@ fn read_at(k: u32, list: usize, entry: usize, count: &mut u32, hash: &mut u64, n
     if end < begin || (end - begin) % entry != 0 || (end - begin) / entry > ENTRIES_MAX {
         return false;
     }
+    let blueprints = list == player::BLUEPRINTS;
+    let kept = if names.is_empty() && (v3_probe::on(RESEARCH) || v3_probe::compares(RESEARCH)) {
+        lists_kept::answer(k, blueprints, begin, end, entry)
+    } else {
+        None
+    };
+    if let (Some((n, h)), true) = (kept, v3_probe::on(RESEARCH)) {
+        v3_probe::count(RESEARCH, Count::Done, 1);
+        (*count, *hash) = (n, h);
+        return true;
+    }
     let mut used = 0usize;
     let mut at = begin;
     while at < end {
@@ -46,6 +59,11 @@ fn read_at(k: u32, list: usize, entry: usize, count: &mut u32, hash: &mut u64, n
         }
         *count += 1;
         at += entry;
+    }
+    if let Some(answer) = kept {
+        v3_probe::compared(RESEARCH, answer == (*count, *hash));
+    } else if names.is_empty() && (v3_probe::on(RESEARCH) || v3_probe::compares(RESEARCH)) {
+        lists_kept::keep(k, blueprints, begin, end, entry, *hash);
     }
     true
 }

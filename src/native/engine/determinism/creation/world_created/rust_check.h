@@ -97,6 +97,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(created_load_done), int),
 _Static_assert(_Generic(&(created_load_done), volatile int *: 1, default: 0) == 0, "c_api.rs state created_load_done: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(created_load_skipped), int), "c_api.rs state created_load_skipped: not the C type");
 _Static_assert(_Generic(&(created_load_skipped), volatile int *: 1, default: 0) == 0, "c_api.rs state created_load_skipped: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(created_load_unkeyed), uint64_t), "c_api.rs state created_load_unkeyed: not the C type");
+_Static_assert(_Generic(&(created_load_unkeyed), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state created_load_unkeyed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(created_read), int (const void *source, void *dest, size_t bytes)), "c_api.rs function created_read: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(created_enabled), int (void)), "c_api.rs function created_enabled: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(created_key), uint64_t (uint64_t parent, uint32_t type, uint64_t macro)), "c_api.rs function created_key: not the C prototype");

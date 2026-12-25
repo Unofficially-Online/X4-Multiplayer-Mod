@@ -2,7 +2,9 @@
 
 /* ---- World capture rows ---- */
 
-/* Every live identity present now and never captured becomes a permanent row; rows sorted by ID. */
+/* Every live identity present now and never captured becomes a permanent row; rows sorted by ID. A zone X4 has
+ * detached already gets none: no save holds it, so a hot joiner could not know of its row (24 Dec: seven rows on the
+ * session only, the join apart at its first step). */
 static int created_capture_rows(world_hash_find_fn find, void *map, world_hash_item *items, unsigned *count,
                                 unsigned capacity) {
     unsigned before = *count;
@@ -10,7 +12,9 @@ static int created_capture_rows(world_hash_find_fn find, void *map, world_hash_i
     AcquireSRWLockExclusive(&created_lock);
     for (unsigned i = 0; i < created_live_count; i++) {
         created_live_t *e = &created_live[i];
-        if (e->captured || !created_present(find, map, e->runtime, NULL)) {
+        unsigned char *object = NULL;
+        if (e->captured || !created_present(find, map, e->runtime, &object) ||
+            world_detached(object, e->created)) {
             continue;
         }
         if (*count >= capacity) {

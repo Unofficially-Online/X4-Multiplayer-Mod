@@ -4,6 +4,12 @@
 
 /* ---- Capture ---- */
 
+static int pilot_split_passed(uint64_t tick); /* core/gate/split_hold_pilot.h */
+/* An own record that still waits for its step. The one of a step a held stop dropped does not: no pass takes it any more,
+ * and after 60 such steps the ring was full of them, which ended the game the hold keeps (24 Dec). */
+static int pstk_local_waits(const pstk_local *l) {
+    return l->used && l->apply > pstk_frame_tick && !pilot_split_passed(l->apply);
+}
 /* This tick's record (Lua, slot 6, after slot 4's dispatch of the frame). */
 static int pstk_capture(uint64_t tick, unsigned char out[PSTK_BYTES_MAX], unsigned *length,
                         const char **why) {
@@ -42,6 +48,14 @@ static int pstk_capture(uint64_t tick, unsigned char out[PSTK_BYTES_MAX], unsign
         InterlockedIncrement64(&pstk_quiet_kept);
         *why = "quiet";
         return 0;
+    }
+    /* Sector loading on: X4 ends this player's SETA in this PC's world; its record tells every PC. A full tick
+     * keeps it for the next. */
+    if (pstk_build.count < PSTK_EVENTS_MAX) {
+        const unsigned reason = seta_take();
+        if (reason) {
+            pstk_record_event(PSTK_ACTION, PSTK_ACTION_SETA, reason);
+        }
     }
     pstk_build.capture16 = (uint16_t)tick;
     pstk_build.flags = pstk_local_active == 1 ? PSTK_FLAG_ACTIVE : 0;
@@ -102,7 +116,7 @@ static int pstk_capture(uint64_t tick, unsigned char out[PSTK_BYTES_MAX], unsign
     memset(&pstk_build, 0, sizeof(pstk_build));
     pstk_cursor_live_set = 0;
     pflook_close();
-    if (l->used && l->apply > pstk_frame_tick) {
+    if (pstk_local_waits(l)) {
         *why = "local_ring_full";
         return 0;
     }
@@ -120,6 +134,7 @@ static int pstk_capture(uint64_t tick, unsigned char out[PSTK_BYTES_MAX], unsign
 /* Staging from the wire (every client): the capture tick plus the agreed delay is the
  * one apply tick, still ahead of every pass, never before the capture window. */
 static int adapt_replay; /* core/net/adaptive.h: a journal replay (test only) */
+static int pilot_split_dropped(uint64_t tick); /* core/gate/split_hold_pilot.h */
 static int pstk_stage(unsigned slot, const unsigned char *bytes, unsigned length, uint64_t now) {
     pstk_record r;
     if (!pstk_slot_mask || slot < 1 || slot > PILOT_SLOTS || !(pstk_slot_mask >> (slot - 1) & 1u) ||
@@ -134,7 +149,12 @@ static int pstk_stage(unsigned slot, const unsigned char *bytes, unsigned length
     /* the gate staged (and replayed) it at this step's start: the same bytes, or refused */
     if (pilot_early && capture && apply == now) {
         const pstk_staged *done = &pstk_ring[slot - 1][apply % PSTK_RING];
-        return done->tick == apply && done->length == length && !memcmp(done->bytes, bytes, length);
+        if (done->tick == apply && done->length == length && !memcmp(done->bytes, bytes, length)) {
+            return 1;
+        }
+        /* Out of sync, a held stop dropped this step's pass before it staged: the record goes with it.
+         * Refusing it ended the very game the hold keeps (20 and 21 Dec, three games). */
+        return pilot_split_dropped(now);
     }
     if (!capture || capture < pstk_capture_start || apply <= now || apply >= now + PSTK_RING) {
         return 0;

@@ -126,6 +126,7 @@ fn overlap(span: Span, sent: u64, join: u64) -> u64 {
 
 /// Commit completed jobs only. The overlap is a gross duration, never a claim of a faster step.
 pub(super) fn joined(span: Span, start: u64, sent: u64, join: u64, early: bool, missed: bool) {
+    crate::perf::pipe_hud::moved(true, span.end.saturating_sub(span.start));
     let wait = os::now_ns().saturating_sub(join);
     let launch = sent.saturating_sub(start);
     LAUNCH.fetch_add(launch, Relaxed);

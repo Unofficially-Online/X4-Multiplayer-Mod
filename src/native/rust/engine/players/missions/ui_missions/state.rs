@@ -50,6 +50,8 @@ pub struct State {
     pub pins_checked: Cell<i32>,
     /// A mission offer's interaction travels (native_gate_offer_monitor, set by gate.ui_missions; uimis_offer_monitor).
     pub offer_monitor: Cell<i32>,
+    /// The offer of the question that is applied now has its person here (gate.ui_missions_run's third argument).
+    pub offer_person: Cell<bool>,
     /// The claim refusal's text (C's static in uimis_claim_entries).
     pub claim_why_text: Cell<[u8; CLAIM_WHY_BYTES]>,
     /// The pin refusal's text (C's static in uimis_arm).
@@ -75,6 +77,7 @@ pub static STATE: State = State {
     row_tail: Cell::new(0),
     pins_checked: Cell::new(0),
     offer_monitor: Cell::new(0),
+    offer_person: Cell::new(false),
     claim_why_text: Cell::new([0; CLAIM_WHY_BYTES]),
     pin_why_text: Cell::new([0; PIN_WHY_BYTES]),
     texture: Cell::new([0; TEXTURE_BYTES]),

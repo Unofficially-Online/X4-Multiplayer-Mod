@@ -361,3 +361,32 @@ fn ltcg_wrapper_stub_preserves_volatiles_and_alignment() {
     assert_eq!(&stub[108..118], &[0x41, 0x5b, 0x41, 0x5a, 0x41, 0x59, 0x41, 0x58, 0x5a, 0x59]);
     assert_eq!(stub[118], 0xc3);
 }
+
+/// Expanded 2048-set (4096-entry) per-tick `QueryCache` eliminates set-associative thrashing on 1500+
+/// hot battle queries/tick compared to the old 512-set (1024-entry) table.
+#[test]
+fn runtime_4096_cache_eliminates_thrashing_on_hot_battle_working_set() {
+    let old_cache = QueryCache::<512>::new();
+    let new_cache = QueryCache::<2048>::new();
+    let keys_n = 1_500u64;
+
+    // Populate working set in tick 77, then replay the full working set to measure steady-state hit rate.
+    for i in 0..keys_n {
+        let k = CacheKey::new(KIND_ZONE_CONTAINS, 0x1000_0000 + i * 0x40, i, i ^ 0x5a5a, 0x4059_0000, i * 17);
+        assert!(old_cache.insert(77, k, i & 1));
+        assert!(new_cache.insert(77, k, i & 1));
+    }
+    let mut old_hits = 0u64;
+    let mut new_hits = 0u64;
+    for i in 0..keys_n {
+        let k = CacheKey::new(KIND_ZONE_CONTAINS, 0x1000_0000 + i * 0x40, i, i ^ 0x5a5a, 0x4059_0000, i * 17);
+        if old_cache.lookup(77, k) == Some(i & 1) {
+            old_hits += 1;
+        }
+        if new_cache.lookup(77, k) == Some(i & 1) {
+            new_hits += 1;
+        }
+    }
+    assert!(new_hits > old_hits + 400, "old_hits={old_hits} new_hits={new_hits}");
+    assert!(new_hits * 100 / keys_n >= 92, "expected >=92% hit rate on 4096-entry cache, got {new_hits}/{keys_n}");
+}

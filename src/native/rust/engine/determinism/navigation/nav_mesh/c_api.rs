@@ -11,7 +11,7 @@ use super::types::{
     FORCED, GATE_WAIT, GENERATE, GEOMETRY_ROWS, Geometry, IDLE, JOIN_MAX, JOIN_WINDOW, KEY_NONE, MEMBERS,
     Model, NAME, NATIVE, OBSERVE, OFF, OWN, OWNERS, Owner, PARKED, PARTS, PENDING, POLL_MS, Part, REGENERATE,
     RELEASE_MS, RELEASE_WAIT, RELEASING, REPORT_BYTES, REQUEST_ROWS, REQUEST_STUB, RING, RUN, RUNNING,
-    Request, SITES, SNAPSHOT, STUB_BYTES, SYNC, TAKE_WAIT, WAIT_SITE, WATCH_JOIN,
+    Request, SITES, SKIP_BUILT, SNAPSHOT, STUB_BYTES, SYNC, TAKE_WAIT, WAIT_SITE, WATCH_JOIN,
 };
 use super::{
     agreement, boxes_merge, build_run, cache_read, cost_estimate, gather_pass, geometry_note, join_wait,
@@ -362,11 +362,15 @@ pub fn skip_once(term: u64) -> bool {
     let used = skip_used.get();
     assert!(!used.is_null(), "missing mesh usage flags");
     let slot = used.wrapping_add(i);
-    if ffi::get(slot) != 0 {
-        return false;
-    }
-    ffi::put(slot, 1);
-    true
+    let first = ffi::get(slot) == 0;
+    ffi::put(slot, if first { SKIP_BUILT } else { 1 });
+    first
+}
+
+/// The catch-up built this saved term again and nobody has asked for it since.
+pub fn skip_built(term: u64) -> bool {
+    receipt_update::find(terms_in(skip.get(), skip_count.get()), term)
+        .is_some_and(|i| ffi::get(skip_used.get().wrapping_add(i)) == SKIP_BUILT)
 }
 
 /// Preserve a null event handle when Windows refuses the allocation.
@@ -426,6 +430,7 @@ pub fn target(i: u32) -> Address {
     type Wait = extern "C" fn(*mut void, u32) -> u32;
     type Collect = extern "C" fn(Opaque, Opaque, Opaque, Opaque, Opaque);
     type Post = extern "C" fn(Opaque, Opaque, f64) -> u64;
+    type SlotsPost = extern "C" fn(Opaque, Opaque, f64, u8) -> u64;
     type Link = extern "C" fn(Opaque, *mut f32, Opaque, u64) -> Opaque;
     type PartPose = extern "C" fn(Opaque, Address) -> *mut f32;
     match i {
@@ -438,6 +443,7 @@ pub fn target(i: u32) -> Address {
         7 => Code::of::<Tile>(c_functions::nmesh_tile_rebuild),
         8 => Code::of::<Post>(c_functions::nmesh_post),
         9 => Code::of::<Link>(c_functions::nmesh_hier),
+        11..=14 => Code::of::<SlotsPost>(c_functions::nmesh_slots_post),
         _ => Code::of::<PartPose>(c_functions::nmesh_part_pose),
     }
     .address()
@@ -460,6 +466,7 @@ pub fn bind_native() {
     bind_publish(address(mesh::PUBLISH.rva).as_c_fn());
     bind_tile(address(mesh::BUILD_TILE.rva).as_c_fn());
     bind_post(address(event_source::function::POST_EVENT_DEFERRED.rva).as_c_fn());
+    bind_slots_post(address(event_source::function::POST_EVENT.rva).as_c_fn());
     bind_reference(address(detour_mesh::rva::NAVMESH_TILE_REF_AT).as_c_fn());
     bind_remove(address(detour_mesh::function::NAVMESH_REMOVE_TILE.rva).as_c_fn());
     bind_add(address(detour_mesh::function::NAVMESH_ADD_TILE.rva).as_c_fn());
@@ -520,6 +527,8 @@ x4::c_api! {
             publication_wait::publish(cache, id, record);
         #[hook] fn nmesh_post(object: Opaque, event: Opaque, time: f64) -> u64 =
             publication_wait::post(object, event, time);
+        #[hook] fn nmesh_slots_post(object: Opaque, event: Opaque, time: f64, at_once: u8) -> u64 =
+            publication_wait::slots_post(object, event, time, at_once);
         fn nmesh_snap_hash(list: *const u8, bounds: *const u8, obstacles: *const u8) -> u64 =
             snapshot(list, bounds, obstacles);
         fn nmesh_watch_count() -> u32 = geometry_note::count();
@@ -633,6 +642,8 @@ x4::c_api! {
                                               Opaque, Opaque, Opaque, Opaque) -> Opaque>) =
             "nmesh_tile_call = f";
         fn bind_post(f: Option<extern "C" fn(Opaque, Opaque, f64) -> u64>) = "nmesh_post_call = f";
+        fn bind_slots_post(f: Option<extern "C" fn(Opaque, Opaque, f64, u8) -> u64>) =
+            "nmesh_slots_post_call = f";
         fn bind_reference(f: Option<extern "C" fn(Opaque, c_int, c_int) -> u32>) = "nmesh_tile_ref_call = f";
         fn bind_remove(f: Option<extern "C" fn(Opaque, u32) -> u32>) = "nmesh_tile_remove_call = f";
         fn bind_add(f: Option<extern "C" fn(Opaque, Opaque, c_int) -> u32>) = "nmesh_tile_add_call = f";
@@ -709,6 +720,9 @@ x4::c_api! {
         fn tls_block() -> Address = "nmesh_tls ? nmesh_tls() : NULL";
         fn publish(cache: Opaque, id: u64, record: Opaque) -> u64 = "nmesh_publish_call(cache, id, record)";
         fn post(object: Opaque, event: Opaque, time: f64) -> u64 = "nmesh_post_call(object, event, time)";
+        fn post_slots(object: Opaque, event: Opaque, time: f64, at_once: u8) -> u64 =
+            "nmesh_slots_post_call(object, event, time, at_once)";
+        fn free_event(event: Opaque) = "(**(void *(***)(void *, unsigned))event)(event, 1)";
         fn watch_list() -> Address = "(unsigned char *)nmesh_watch_list";
         fn watch_thread() -> c_ulong = "nmesh_watch_thread";
         fn owner_note(i: usize) -> *const Owner = "&nmesh_owners[i]";
@@ -871,6 +885,7 @@ x4::c_api! {
         receipt: u64 = "nmesh_receipt";
         unkeyed: u64 = "nmesh_unkeyed";
         gone: u64 = "nmesh_gone";
+        slots_quiet: u64 = "nmesh_slots_quiet";
         released: u64 = "nmesh_released";
         async_builds: u64 = "nmesh_async_builds";
         async_inline: u64 = "nmesh_async_inline";

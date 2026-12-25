@@ -102,6 +102,8 @@ unsafe extern "C" {
     safe fn x4c_gate_boot_mode_at() -> *mut c_int;
     safe fn x4c_gate_boot_phase_at() -> *mut c_int;
     safe fn x4c_gate_ui_thread_at() -> *mut u32;
+    safe fn x4c_gate_hud_thread_at() -> *mut u32;
+    safe fn x4c_fight_guns() -> *mut c_void;
     safe fn x4c_accept_ui() -> c_int;
     safe fn x4c_tls_index() -> u32;
     fn x4c_copy_guarded(dest: *mut c_void, source: *const c_void, n: usize) -> c_int;
@@ -117,6 +119,8 @@ static BOOT_MODE: CVar<c_int> = CVar::new(x4c_gate_boot_mode_at);
 static BOOT_PHASE: CVar<c_int> = CVar::new(x4c_gate_boot_phase_at);
 /// C's `ui_thread`, read in place.
 static UI_THREAD: CVar<u32> = CVar::new(x4c_gate_ui_thread_at);
+/// C's `hud_thread` (core/gate/hud_thread.h), read and written in place.
+static HUD_THREAD: CVar<u32> = CVar::new(x4c_gate_hud_thread_at);
 
 /// The gate's tick: the last admitted frame (`stats.issued`).
 #[inline(always)]
@@ -148,6 +152,27 @@ pub fn ui_thread() -> u32 {
     UI_THREAD.get()
 }
 
+/// The HUD helper's ID while X4's UI move runs on it, else 0 (`hud_thread`).
+#[inline(always)]
+pub fn hud_thread() -> u32 {
+    HUD_THREAD.get()
+}
+
+/// Lend the UI move to the thread `id`, or take it back (0).
+pub fn set_hud_thread(id: u32) {
+    HUD_THREAD.set(id);
+}
+
+/// Where C's hooks look for perf::fight_guns (core/gate/fight_guns.h): the struct's address.
+pub fn fight_guns() -> *mut c_void {
+    x4c_fight_guns()
+}
+
+/// Write `ui_thread` (gate::lend_frame_thread).
+pub(crate) fn set_ui_thread(id: u32) {
+    UI_THREAD.set(id);
+}
+
 /// Loading evaluations are not compared: rows start with the first admitted frame.
 #[inline(always)]
 pub fn loading() -> bool {
@@ -171,6 +196,12 @@ pub fn tls_index() -> u32 {
 /// C's guarded plain copy (x4c_copy_guarded): `source`'s bytes into `dest` under an access-violation __try.
 #[inline]
 pub fn copy_guarded(dest: &mut [u8], source: crate::Address) -> bool {
+    if crate::guard_small::mode_for(source.as_c().cast_const(), dest.len()) == 2 {
+        // SAFETY: dest is a live slice; mode_for allowed the read.
+        return unsafe {
+            crate::guard_small::copy(dest.as_mut_ptr(), source.as_c().cast_const(), dest.len())
+        };
+    }
     // SAFETY: dest is a live slice of ours; a fault reading source is taken by the C function's __except.
     unsafe { x4c_copy_guarded(dest.as_mut_ptr().cast(), source.as_c().cast_const().cast(), dest.len()) != 0 }
 }

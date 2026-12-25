@@ -141,6 +141,38 @@ static void test_pilot_early(void) {
     test_pearly_fresh();
     test_pearly_blob(2, rec, n);
     assert(pearly_stage(24, &why) && pearly_unchecked == unchecked + 1);
+    /* A joined slot whose player is gone: the relay's ABORT stands in the first row that is not the slot's own (here
+     * 20), and step 24, which needs that row's record, asks none of it: the word counts from the step's start. */
+    {
+        const unsigned s_absent = pilot_absent, s_rejoin = pilot_rejoin, s_look = wire_lookahead;
+        const uint64_t s_from = pilot_from[1], s_until = pilot_until[1], s_enroll = pilot_enroll[1],
+                       gones = pearly_gones;
+        wire_lookahead = 3;
+        pilot_absent = 2;
+        pilot_from[1] = pilot_enroll[1] = 15;
+        pilot_until[1] = UINT64_MAX;
+        test_pearly_fresh();
+        assert(pearly_stage(24, &why) && !pilot_slot_silent(2, 24, 4)); /* its row, without a word: needed */
+        strcpy(blob_inputs[1], "4d014a080105021400000010");
+        assert(pearly_stage(24, &why) && pearly_gones == gones + 1 && pilot_until[1] == 20 &&
+               pilot_slot_silent(2, 24, 4) && !pilot_slot_silent(2, 23, 4));
+        assert(pilot_abort_apply(2, 24, 3) && pilot_until[1] == 20); /* the probe's, later in the step: done */
+        pilot_until[1] = UINT64_MAX;
+        strcpy(blob_inputs[1], "4d014a080105031400000010"); /* another slot's word, or another record: not its */
+        assert(pearly_stage(24, &why) && pilot_until[1] == UINT64_MAX);
+        strcpy(blob_inputs[1], "4d014a0701040214000000");
+        assert(pearly_stage(24, &why) && pilot_until[1] == UINT64_MAX && pearly_gones == gones + 1);
+        pilot_absent = 0; /* a player from the start leaves by the permit's mask, never by this */
+        strcpy(blob_inputs[1], "4d014a080105021400000010");
+        assert(pearly_stage(24, &why) && pilot_until[1] == UINT64_MAX && pearly_gones == gones + 1);
+        pilot_absent = s_absent;
+        pilot_rejoin = s_rejoin;
+        wire_lookahead = s_look;
+        pilot_from[1] = s_from;
+        pilot_until[1] = s_until;
+        pilot_enroll[1] = s_enroll;
+        test_pearly_fresh();
+    }
     /* The ledger of two clients: equal while the same is replayed at the same ticks; a record a step later, or none, parts them. */
     {
         static pstk_slot_frame frames[PILOT_SLOTS];
@@ -275,5 +307,5 @@ static void test_pilot_early(void) {
     used = s_used;
     pstk_capture_start = s_start;
     adapt_source = s_src;
-    printf("pilot early: plan rule/record ledger/staged in the arriving step/probe's check/late, source and ledger stops/off tests PASS\n");
+    printf("pilot early: plan rule/record ledger/staged in the arriving step/probe's check/late, source and ledger stops/a slot that is gone/off tests PASS\n");
 }

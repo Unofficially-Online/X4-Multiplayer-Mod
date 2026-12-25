@@ -182,6 +182,8 @@ unsafe extern "C" {
     pub(crate) fn raise(signal: c_int) -> c_int;
     pub(crate) fn sigaction(signal: c_int, act: *const SigAction, oldact: *mut SigAction) -> c_int;
     pub(crate) fn getenv(name: *const c_char) -> *const c_char;
+    pub(crate) fn setenv(name: *const c_char, value: *const c_char, overwrite: c_int) -> c_int;
+    pub(crate) fn unsetenv(name: *const c_char) -> c_int;
     pub(crate) fn abort() -> !;
     pub(crate) fn syscall(number: i64, ...) -> i64;
     pub(crate) fn __errno_location() -> *mut c_int;

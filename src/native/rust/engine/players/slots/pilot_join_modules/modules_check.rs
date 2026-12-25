@@ -148,8 +148,10 @@ pub fn check() -> Checked {
     ships_check()?;
     seats_check()?;
     leases_check()?;
+    let forgotten = c_api::hits_forgotten() != 0;
     for i in 0..HIT_RING_SIZE {
-        if STATE.count.at(i) != 0
+        if !forgotten
+            && STATE.count.at(i) != 0
             && c_api::hit_tick(i) == STATE.tick.at(i)
             && STATE.count.at(i).wrapping_add(c_api::hit_count(i)) as usize > STAGED_MAX
         {

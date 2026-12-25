@@ -423,6 +423,22 @@ class Server(unittest.TestCase):
         Joins.taken = {2: 'joined', 3: 'catching_up'}                   # a joiner is brought in: the relay pauses everyone
         self.assertEqual(serve.idle_limit(o, 900, Joins), 240)
 
+    def test_a_game_whose_x4s_live_outlasts_one_long_step(self):
+        """24 Dec (pu1): both PCs stood 60.3 and 65.5 s in the same step after a resync; the lobby ended the game at 60 s."""
+        from lockstep.launcher import serve
+        from lockstep.master.limits import MasterLimits
+        for o in (serve.ServeOptions(overlay=Path('.'), server_file=Path('.')), MasterLimits()):
+            self.assertGreater(serve.idle_limit(o, 33, None, alive=True), 66)
+            self.assertEqual(serve.idle_limit(o, 33, None, alive=False), 60)     # nobody lives: over as soon as before
+            self.assertEqual(serve.idle_limit(o, None, None, alive=True), 420)   # loading: as before
+        with tempfile.TemporaryDirectory() as tmp:
+            status = Path(tmp) / 'desync-status.json'
+            self.assertTrue(serve.players_alive(status))     # a read that fails ends no game
+            for text, alive in (('{"tick": 33, "alive": [1, 2]}', True), ('{"tick": 33, "alive": []}', False),
+                                ('{"tick": 33}', False), ('{"tick": 3', True), ('[1]', False)):
+                status.write_text(text)
+                self.assertEqual(serve.players_alive(status), alive, text)
+
     def test_a_joins_pause_stays_under_the_clients_wait(self):
         from lockstep.launcher import serve, session
         wait = int(re.search(r'native_gate_arm_timeout_ms = (\d+)', session.client_tail(0)).group(1)) // 1000

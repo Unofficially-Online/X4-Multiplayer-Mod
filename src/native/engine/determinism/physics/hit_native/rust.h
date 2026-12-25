@@ -83,4 +83,5 @@ static inline int hitn_status(char *out, size_t capacity) {
 /* ---- C headers the Rust module still needs, in this order ---- */
 
 #include "determinism/physics/hit_native/c_kept.h"
+#include "determinism/physics/hit_native/forget.h"
 #endif /* X4_RUST_SHELL_HIT_NATIVE_H */

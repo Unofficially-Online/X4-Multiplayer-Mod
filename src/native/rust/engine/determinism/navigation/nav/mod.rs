@@ -14,3 +14,9 @@ mod types;
 mod update_apply;
 
 pub use state::STATE;
+pub(crate) use update_apply::move_apply as upkeep_now;
+
+/// X4's Move of every ship goes through `move_apply`.
+pub(crate) fn wraps() -> bool {
+    STATE.installed.get() != 0
+}

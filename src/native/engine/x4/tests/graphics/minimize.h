@@ -17,3 +17,15 @@ static void test_minimize_destination(unsigned char *site, unsigned char *pause)
     memcpy(&disp, site + 1, 4);
     assert(site[0] == 0xe9 && site + 5 + disp == pause + 14);
 }
+/* The same for the full-screen window that loses the focus: wrong message, handler, screen mode, branch, call, stores. */
+static void test_leave_sites(unsigned char *site) {
+    unsigned char *branch = site - 33;
+    unsigned char *other[] = {X4P(0x12af43eu), X4P(0x12af414u), branch,      branch + 2,  branch + 6,
+                              branch + 9,      branch + 22,     branch + 27, branch + 29, site,
+                              branch + 36,     branch + 40,     branch + 41, branch + 47};
+    for (unsigned i = 0; i < sizeof(other) / sizeof(*other); i++) {
+        *other[i] ^= 1;
+        assert(!minimize_arm() && !minimize_installed);
+        *other[i] ^= 1;
+    }
+}

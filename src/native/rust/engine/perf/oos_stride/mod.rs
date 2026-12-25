@@ -72,10 +72,10 @@ pub(super) fn parse_spike_threshold_us(bytes: &[u8]) -> u64 {
     }
 }
 
-/// Parse `X4MP_AI_BUDGET` ASCII text into `(mode, budget)` (unset/`0`=off on stable, `1`=obs 160, `2`=act 160, `20..=2000`=act N).
+/// Parse `X4MP_AI_BUDGET` ASCII text into `(mode, budget)` (unset/`2`=act 160 on experimental, `0`=off, `1`=obs 160, `20..=2000`=act N).
 pub(super) fn parse_ai_budget(bytes: &[u8]) -> (u32, usize) {
     if bytes.is_empty() {
-        return (0, 0);
+        return (2, DEFAULT_AI_BUDGET);
     }
     let Some(val) = parse_ascii_u64(bytes, 4) else {
         return (0, 0);
@@ -162,6 +162,18 @@ pub(crate) fn ensure_installed() -> bool {
         return false;
     }
     sites::install_mask(want)
+}
+
+/// At the session's arm, before the load: the hooks can go in at the first step, or nobody asked for them. A PC where
+/// they cannot does not start, as with every other hook of the session, instead of stopping everyone in the game.
+pub(crate) fn prepared() -> bool {
+    desired_mask(x4::perf_hooks::oos_stride_mode(), 0, ai_budget_config().0) == 0 || sites::prepared()
+}
+
+/// A hook that decides which sectors and scripts run in a step was asked for and refused in this session, even if a
+/// later step got it in: the steps between ran in another way than on the other PCs.
+pub(crate) fn refused() -> bool {
+    desired_mask(x4::perf_hooks::oos_stride_mode(), 0, ai_budget_now().0) != 0 && sites::refused_count() != 0
 }
 
 /// Advance the per-step spike boundary on the frame thread (zero work when `X4MP_SPIKE_LOG` is off).

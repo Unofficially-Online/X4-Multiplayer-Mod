@@ -18,9 +18,12 @@ mod status_write;
 mod types;
 mod walk_arm;
 
-pub(super) use hashes_compute::mix;
+pub(crate) use batches_read::{Walked, admits};
+pub(crate) use c_api::{KEY_CREATED, KEY_NONE, stats_slot as client_slot};
+pub(crate) use hashes_compute::{FNV_BASIS, WALK_SEED, mix, walk_member, walk_step};
 pub use stamps_write::{frame, refresh_frame};
 pub use state::{STATE, TABLES};
+pub(crate) use types::{Item, Member};
 
 /// Apply this client's new setting at a completed step.
 pub(crate) fn phase(mode: u32) {

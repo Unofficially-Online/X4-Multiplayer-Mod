@@ -68,6 +68,22 @@ pub fn departing(id: u64, tick: u64, undock: bool) -> bool {
     })
 }
 
+/// Copies the ships that left a dock in `tick` to `ids`, for a joiner; how many.
+fn copy_of(history: &[Departures; 2], tick: u64, ids: &mut [u64]) -> usize {
+    let list = &history[(tick & 1) as usize];
+    let kept = if list.tick.get() == tick { list.count.get() } else { 0 };
+    let from = &list.ids[..kept.min(ids.len())];
+    for (to, id) in ids.iter_mut().zip(from) {
+        *to = id.get();
+    }
+    from.len()
+}
+
+/// The ships that left a dock in `tick` (bpose_departed_at).
+pub fn departed_at(tick: u64, ids: &mut [u64]) -> usize {
+    copy_of(&HISTORY, tick, ids)
+}
+
 /// Two ships can hand off in the same step without carrying their speed limits past the grace tick.
 #[test]
 fn concurrent_departures_expire_after_the_handoff() {
@@ -83,4 +99,18 @@ fn concurrent_departures_expire_after_the_handoff() {
     }
     assert_eq!(record(&h, 1, 2, true), Some(true));
     assert_eq!(record(&h, 257, 2, true), None);
+}
+
+/// A joiner gets one step's ships, and no more than it has room for.
+#[test]
+fn a_step_s_departures_are_copied() {
+    let h = [const { Departures::new() }; 2];
+    let mut ids = [0u64; 3];
+    assert_eq!(copy_of(&h, 0, &mut ids), 0);
+    for id in [11, 12] {
+        assert_eq!(record(&h, id, 7, true), Some(true));
+    }
+    assert_eq!((copy_of(&h, 7, &mut ids), ids), (2, [11, 12, 0]));
+    assert_eq!(copy_of(&h, 7, &mut ids[..1]), 1);
+    assert_eq!((copy_of(&h, 6, &mut ids), copy_of(&h, 9, &mut ids)), (0, 0));
 }

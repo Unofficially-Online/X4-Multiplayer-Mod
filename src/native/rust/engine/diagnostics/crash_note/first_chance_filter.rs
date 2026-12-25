@@ -24,7 +24,12 @@ pub fn run(info: Option<&ExceptionInfo>) -> i32 {
         return CONTINUE_SEARCH; // a fault of our own guarded chain walk (line_write::step_guarded)
     }
     let record = info.filter(|info| info.has_record());
-    if record.is_some_and(|info| c_api::guarded_fault(info.code())) {
+    if record.is_some_and(|info| {
+        let address = info.address().value();
+        c_api::guarded_fault(info.code())
+            || x4::guard::owns_fault(address)
+            || x4::guard_small::owns_fault(address)
+    }) {
         return CONTINUE_SEARCH;
     }
     let base = c_api::image_base();

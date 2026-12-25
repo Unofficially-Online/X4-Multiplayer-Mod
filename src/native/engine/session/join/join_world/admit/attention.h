@@ -93,6 +93,7 @@ static unsigned char join_attn_flag_native(unsigned char *object, uint32_t level
 }
 static void join_set_attention_native(unsigned char *object, uint32_t level) {
     ((void (*)(void *, uint32_t))(void *)(X4P(JOIN_SET_ATTENTION)))(object, level);
+    x4perf_dead_listeners(object); /* session/join/move_worker.h */
 }
 /* tests replace them */
 typedef unsigned char (*join_attn_flag_fn)(unsigned char *, uint32_t, int);
@@ -149,6 +150,19 @@ static uint64_t join_attn_leave_calls, join_attn_leave_loaded, join_attn_leave_d
 static int join_attn_arrive_on;
 static uint64_t join_attn_arrive_calls, join_attn_arrive_loaded, join_attn_arrive_drift;
 
+/* in Rust: admit/attention.rs */
+/* Whether ATTN's change crosses level 9 in a direction whose switch is on: 0 no, 1 leave, 2 arrive. */
+static int join_attn_crosses(uint32_t was, uint32_t level) {
+    if (!join_attn_set_on) {
+        return 0;
+    }
+    if (join_attn_arrive_on && was < JOIN_ATTN_NEAR && level >= JOIN_ATTN_NEAR) {
+        return 2;
+    }
+    /* level 1: SetAttention computes its own */
+    return join_attn_leave_on && was >= JOIN_ATTN_NEAR && level < JOIN_ATTN_NEAR && level != 1u;
+}
+
 /* ---- The ATTN admission ---- */
 
 /* in Rust: admit/attention.rs */
@@ -159,10 +173,8 @@ static int join_attn_reconcile(unsigned char *object, uint32_t was, uint32_t lev
     if (!join_attn_set_on) {
         return 0;
     }
-    const int arrive = join_attn_arrive_on && was < JOIN_ATTN_NEAR && level >= JOIN_ATTN_NEAR;
-    /* either way across 9 */
-    const int leave =
-            arrive || (join_attn_leave_on && was >= JOIN_ATTN_NEAR && level < JOIN_ATTN_NEAR && level != 1u);
+    const int leave = join_attn_crosses(was, level); /* either way across 9 */
+    const int arrive = leave == 2;
     /* level 1: SetAttention computes its own */
     const int visible =
             was != level && level != 1u && (was >= JOIN_ATTN_VISIBLE || level >= JOIN_ATTN_VISIBLE);
@@ -298,8 +310,52 @@ static int join_attn_rebuilt(uint64_t runtime, uint64_t created) {
     }
     return 1;
 }
+/* The parents of `object` that cross level 9 too, changed before it, the highest first. Returns how many.
+ * X4 writes a ship's level and only then runs its parts' handlers. A part that crosses 9 (a shield generator)
+ * is taken out of the ship's second collision shape and added again, and what it adds there depends on the
+ * ship's level as well as its own: a part changed before its ship (its portable ID sorts lower) was added for
+ * a ship still at 9, and stayed. The ship's own handler takes its parts along, so their records find the level
+ * done. */
+#define JOIN_ATTN_PARENTS 16u
+static unsigned join_attn_parents_first(const join_tables *s, unsigned char *object) {
+    unsigned char *parent[JOIN_ATTN_PARENTS], *at = NULL;
+    uint64_t key[JOIN_ATTN_PARENTS];
+    uint32_t level[JOIN_ATTN_PARENTS], was = 0;
+    unsigned n = 0, done = 0;
+    if (!join_read(object + JOIN_PARENT, &at, 8)) {
+        return 0;
+    }
+    for (unsigned depth = 0; at && depth < 64u && n < JOIN_ATTN_PARENTS; depth++) {
+        unsigned char *next = NULL;
+        uint64_t runtime = 0;
+        unsigned klass = WORLD_KEY_NONE;
+        if (!join_read(at + 8, &runtime, 8) || !join_read(at + JOIN_ATTENTION, &was, 4) ||
+            !join_read(at + JOIN_PARENT, &next, 8)) {
+            break;
+        }
+        key[n] = join_key(runtime, &klass);
+        level[n] = klass == WORLD_KEY_NONE ? UINT32_MAX : join_gravp_live_attention(s, key[n]);
+        if (level[n] != UINT32_MAX && join_attn_crosses(was, level[n])) {
+            parent[n++] = at;
+        }
+        at = next;
+    }
+    while (n--) {
+        /* a higher parent's handler may have taken this one along */
+        if (!join_read(parent[n] + JOIN_ATTENTION, &was, 4) || !join_attn_crosses(was, level[n])) {
+            continue;
+        }
+        join_attn_note(key[n], was, level[n]);
+        memcpy(parent[n] + JOIN_ATTENTION, &level[n], 4);
+        ++join_rx.attn_level_fixed;
+        (void)join_attn_reconcile(parent[n], was, level[n], 0);
+        join_attn_publish(parent[n], level[n]);
+        ++done;
+    }
+    return done;
+}
 /* ATTN into the joiner's objects: level and due where they differ, then the native change where a switch
- * asks. */
+ * asks. An object that crosses level 9 waits for its parents that cross it too. */
 static int join_admit_attn(const join_tables *s, const join_tables *mine) {
     unsigned rows = 0, samples = 0;
     join_attn_high = 0;
@@ -339,6 +395,9 @@ static int join_admit_attn(const join_tables *s, const join_tables *mine) {
                            (unsigned long long)a->portable, classes, a->flags,
                            (unsigned long long)(vtable ? X4R(vtable) : 0));
             continue;
+        }
+        if (join_attn_crosses(level, a->level) && join_attn_parents_first(s, object)) {
+            (void)join_read(object + JOIN_ATTENTION, &level, 4); /* as their handlers left it */
         }
         if (level != a->level) {
             join_attn_note(a->portable, level, a->level);

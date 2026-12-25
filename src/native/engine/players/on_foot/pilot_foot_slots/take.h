@@ -206,14 +206,37 @@ static int pfslot_at_controls(unsigned j, unsigned char *ship) {
     return pslots[j].ship == ship ||
            (read_local(player + X4_OFF_COMPONENT_PARENT, &at, 8) && uics_under(at, ship));
 }
+/* included later: ui_trade/factions.h, faction_present.h, ui_build/state.h */
+static void *uitrade_slot_faction(unsigned slot);
+static void *volatile *uitrade_player_faction(void);
+static int fpres_named(const unsigned char *faction, const char *id);
+static int fpres_pool_faction(const unsigned char *faction);
+static int uibuild_factions;
+/* The company slot k plays for: its own ship's owner, else the one it last had (the ship was sold, taken or is
+ * a wreck). In a game of one company that is X4's player faction even when none is remembered. */
+static void *pfslot_company(unsigned k) {
+    unsigned char *kept = uitrade_slot_faction(k);
+    if (kept && (fpres_named(kept, "player") || fpres_pool_faction(kept))) {
+        return kept;
+    }
+    return uibuild_factions ? NULL : *uitrade_player_faction();
+}
+/* The ship belongs to slot k's company. Never asked of the slot's own ship: one that is lost would shut every
+ * other ship to the slot. */
+static int pfslot_same_company(unsigned k, unsigned char *ship) {
+    if (pfslot_owner_test) {
+        return pfslot_owner_test(ship, pslots[k].ship);
+    }
+    void *owner = uitrade_owner(ship);
+    return owner && owner == pfslot_company(k);
+}
 /* Why slot k may not sit down at that ship's controls: NULL it may, else the term (the click's row names
  * it). */
 static const char *pfslot_sit_term(unsigned k, unsigned char *ship) {
-    pslot_slot *s = &pslots[k];
     void **vtable = NULL, *take = NULL;
     unsigned char life = 1;
     uint64_t id = 0;
-    if (!ship || !s->ship || !read_local(ship + 8, &id, 8) || !id) {
+    if (!ship || !read_local(ship + 8, &id, 8) || !id) {
         return "no_ship";
     }
     if (!read_local(ship + PFBODY_LIFECYCLE, &life, 1) || life) {
@@ -223,8 +246,7 @@ static const char *pfslot_sit_term(unsigned k, unsigned char *ship) {
         take != (void *)pslot_fn.take) {
         return "take";
     }
-    if (pfslot_owner_test ? !pfslot_owner_test(ship, s->ship)
-                          : (!uitrade_owner(ship) || uitrade_owner(ship) != uitrade_owner(s->ship))) {
+    if (!pfslot_same_company(k, ship)) {
         return "owner";
     }
     if (pfslot_at_controls(1, ship)) {

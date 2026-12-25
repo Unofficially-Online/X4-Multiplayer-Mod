@@ -394,9 +394,65 @@ static void join_admit_stnw(const join_tables *s, const join_tables *mine) {
 static uint32_t join_rcnt_kept_refs(unsigned char *object, double now);
 /* in Rust: session/join/join_world/state.rs */
 static uint64_t join_rcnt_held_objects, join_rcnt_held_refs;
+/* A waiting event holds a reference on its source as well (PostEvent takes it, the event's destructor gives it
+ * back), and the two PCs do not wait for the same events: a load posts some of its own (two or three
+ * RelationRangeChangedEvents to everything with a gun), which go in the first step or, of EVQT's classes, behind
+ * this. So the counts are compared without them, the joiner's queue and kept events on one side, the package's
+ * EVQT records of the object (every class is in them) on the other. Else such an object was lowered to the
+ * session's count with the events' references inside, and X4 deleted it when they went (C33: the equipment of a
+ * station part under construction). Counted in the JOIN status row (rcnt_events=): objects with more of them here
+ * than the session has, how many references more, and objects that events alone hold on the session (never
+ * lowered to: EVQT removes before it posts, and the count would pass 0). */
+#define JOIN_RCNT_QUEUE 0x20u /* an event source's tree of waiting events: +0x20 its first, +0x28 its size */
+#define JOIN_RCNT_QUEUED_MAX 4096u /* as EVQT reads them */
+#define JOIN_RCNT_EVENT_HOLDS 0x10u /* an event's handle, the source's +0x38 with the count at +8 */
+/* in Rust: session/join/join_world/state.rs */
+static uint64_t join_rcnt_event_objects, join_rcnt_event_refs, join_rcnt_event_alone;
+/* in Rust: capture/ship_state.rs */
+/* As the queue is now, by the handles: a stand-in the holds left there (join/boot_events.h) has none. UINT32_MAX,
+ * more than any count, when it does not read or is longer than EVQT walks. */
+static uint32_t join_rcnt_waiting(unsigned char *object) {
+    unsigned char *queue = NULL, *e = NULL;
+    uint64_t n = 0;
+    uint32_t holding = 0;
+    if (!join_read(object + JOIN_RCNT_QUEUE, &queue, 8) ||
+        (queue && (!join_read(queue + 0x28, &n, 8) || !join_read(queue + 0x20, &e, 8))) ||
+        n > JOIN_RCNT_QUEUED_MAX) {
+        return UINT32_MAX;
+    }
+    for (; n; n--, e = join_evq_next(e)) {
+        unsigned char *event = NULL, *holds = NULL;
+        if (!e || !join_read(e + 0x28, &event, 8) || !event ||
+            !join_read(event + JOIN_RCNT_EVENT_HOLDS, &holds, 8)) {
+            return UINT32_MAX;
+        }
+#ifdef JW_PLANT_RCNTSTANDIN
+        holds = object + 0x38;
+#endif
+        holding += holds == object + 0x38;
+    }
+    /* nothing is due before the game's time began: every kept event with a first reference here */
+    return holding + join_rcnt_kept_refs(object, -1.0);
+}
+static uint32_t join_rcnt_session_waiting(const join_tables *s, uint64_t portable) {
+    uint32_t lo = 0, hi = s->nevqt, n = 0;
+    while (lo < hi) {
+        const uint32_t mid = lo + (hi - lo) / 2u;
+        if (s->evqt[mid].portable < portable) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    for (; lo < s->nevqt && s->evqt[lo].portable == portable; lo++) {
+        n += !s->evqt[lo].flags; /* a PAYLOAD record belongs to another source's event */
+    }
+    return n;
+}
 static void join_admit_rcnt(const join_tables *s, const join_tables *mine) {
     join_rcnt_lowered = join_rcnt_equal = join_rcnt_kept = join_rcnt_missing = 0;
     join_rcnt_held_objects = join_rcnt_held_refs = 0;
+    join_rcnt_event_objects = join_rcnt_event_refs = join_rcnt_event_alone = 0;
     if (!join_rcnt_on) {
         return;
     }
@@ -415,31 +471,40 @@ static void join_admit_rcnt(const join_tables *s, const join_tables *mine) {
             ++join_rcnt_missing;
             continue;
         }
-        {
-            /* a kept boot event's reference goes with its event, not here */
-            const uint32_t held = join_rcnt_kept_refs(o, now);
-            if (held) {
-                ++join_rcnt_held_objects;
-                join_rcnt_held_refs += held;
-#ifdef JW_PLANT_RCNTHELD
-                own = 0;
-#else
-                own = own > held ? own - held : 0u;
-#endif
-            }
+        /* a kept boot event's reference goes with its event, not here */
+        const uint32_t held = join_rcnt_kept_refs(o, now);
+        if (held) {
+            ++join_rcnt_held_objects;
+            join_rcnt_held_refs += held;
         }
-        if (own == r->count) {
+#ifdef JW_PLANT_RCNTEVENT
+        const uint32_t waiting = held, theirs = 0;
+#else
+        const uint32_t waiting = join_rcnt_waiting(o), theirs = join_rcnt_session_waiting(s, r->portable);
+#endif
+        if (own < waiting || r->count < theirs) {
+            ++join_rcnt_kept; /* the events alone hold more, or the queue is not known: nothing is touched */
+            continue;
+        }
+        if (waiting > theirs) {
+            ++join_rcnt_event_objects;
+            join_rcnt_event_refs += waiting - theirs;
+        }
+        own -= waiting;
+        const uint32_t want = r->count - theirs;
+        join_rcnt_event_alone += !want;
+        if (own == want) {
             ++join_rcnt_equal;
             continue;
         }
 #ifdef JW_PLANT_RCNTLIMIT
-        own += own - r->count == 4u;
+        own += own - want == 4u;
 #endif
-        if (own < r->count || own - r->count > 4u) {
+        if (own < want || own - want > 4u || !want) {
             ++join_rcnt_kept;
             continue;
         }
-        InterlockedExchangeAdd((volatile LONG *)(o + 0x40), -(LONG)(own - r->count));
+        InterlockedExchangeAdd((volatile LONG *)(o + 0x40), -(LONG)(own - want));
         ++join_rcnt_lowered;
     }
 }

@@ -32,6 +32,19 @@ pub fn slot_faction(slot: u32) -> Option<Address> {
     Some(faction).filter(|f| !f.is_null())
 }
 
+/// A joiner's slot keeps the company the session's PCs kept (its ship was sold before the join): false for a slot out of
+/// range or a company X4 does not hold (uitrade_company_keep).
+pub fn company_keep(slot: u32, id: &[u8]) -> bool {
+    if slot < 1 || slot > c_api::slot_count() || slot > PLAYER_SLOTS {
+        return false;
+    }
+    let company = c_api::company_by_id(id);
+    if !company.is_null() {
+        SLOT_COMPANY[slot as usize - 1].store(company.value() as u64, Ordering::SeqCst);
+    }
+    !company.is_null()
+}
+
 /// `faction`'s balance in cents (uitrade_balance). X4's dummy account counts as none: its balance getter draws
 /// from the thread's RNG, and a read must not.
 pub fn balance(faction: Address) -> Balance {

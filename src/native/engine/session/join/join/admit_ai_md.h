@@ -49,6 +49,12 @@ static join_ctx_slot *join_ctx_take(join_ctx_slot *slots, uint32_t n, const join
     ++first->count;
     return first;
 }
+/* X4's own request: the context goes to the end of the wake list the director's index names (a full list grows),
+ * unless it stands in that list already. */
+static void join_wake_request_native(unsigned char *director, uintptr_t ctx) {
+    ((void (*)(void *, uintptr_t))(void *)(X4P(X4_RVA_AI_DIRECTOR_REQUEST_WAKE)))(director, ctx);
+}
+static void (*join_wake_request)(unsigned char *, uintptr_t) = join_wake_request_native; /* tests replace it */
 static int join_admit_ai(const join_engine *e) {
     uintptr_t *list = NULL;
     uint32_t listed = 0, n = 0, cap = 0;
@@ -194,7 +200,8 @@ static int join_admit_ai(const join_engine *e) {
             ++join_rx.mask_cleared;
         }
     }
-    /* Wake vectors: the captured contexts in the captured order, in place. */
+    /* Wake vectors: emptied, then the captured contexts in the captured order, by X4's own request. X4 uses the two in
+     * turn and its load queues into the first only, so the one the session's contexts stand in may have no room here. */
     for (uint32_t v = 0; v < 2; v++) {
         unsigned char *vec = e->director + JOIN_DIR_VEC + v * 0x18u;
         uintptr_t vb = 0, ve = 0;
@@ -211,24 +218,25 @@ static int join_admit_ai(const join_engine *e) {
             }
             *(uintptr_t *)(vb + p * 8) = 0;
         }
+        memcpy(vec + 8, &vb, 8);
+        memcpy(e->director + JOIN_DIR_VEC_INDEX, &v, 4);
         for (uint32_t k = 0; k < join_rx.t.nvec; k++) {
             const join_vec_rec *r = &join_rx.t.vec[k];
             if (r->vector != v) {
                 continue;
             }
             join_ctx_rec key = {r->owner, r->script, r->klass, r->version};
-            if (used >= size) {
-                ++join_rx.vec_missing;
-                continue;
-            }
             join_ctx_slot *s = join_ctx_take(slots, n, &key);
             if (!s) {
                 ++join_rx.vec_missing;
                 continue;
             }
-            *(uintptr_t *)(vb + used * 8) = s->ctx;
-            int64_t index = (int64_t)used;
-            memcpy((void *)(s->ctx + JOIN_CTX_VEC + v * 8u), &index, 8);
+            int64_t index = -1;
+            join_wake_request(e->director, s->ctx);
+            if (!join_read((void *)(s->ctx + JOIN_CTX_VEC + v * 8u), &index, 8) || index != (int64_t)used) {
+                ++join_rx.vec_missing;
+                continue;
+            }
             memcpy((void *)(s->ctx + JOIN_CTX_MASK), &r->mask, 4);
             ++used;
             ++join_rx.vec_applied;
@@ -236,7 +244,11 @@ static int join_admit_ai(const join_engine *e) {
     }
     memcpy(e->director + JOIN_DIR_VEC_INDEX, &join_rx.t.gate.vec_index, 4);
     free(slots);
-    if (strict && (join_rx.wake_missing || join_rx.vec_missing)) {
+    if (join_rx.vec_missing) { /* it would run in the session's next step and not here: a join that parts at once */
+        snprintf(why, sizeof(why), "waiting_scripts:%llu", (unsigned long long)join_rx.vec_missing);
+        return join_fail_rx(JOIN_WHY_MISMATCH, why);
+    }
+    if (strict && join_rx.wake_missing) {
         return join_fail_rx(JOIN_WHY_MISMATCH, "wakes_unplaced");
     }
     return 1;

@@ -12,7 +12,7 @@ use x4::{Address, CText, Row, image, os, stack};
 
 use super::c_api::{self, PslotSlot};
 use super::types::{CALLER_RING, PLAYER_SLOTS};
-use super::{scope, scope_store};
+use super::{far_upkeep, scope, scope_store};
 
 /// The frames the refusal's stack walk looks at (C's unwind_capture(1, 16, ..)).
 const REFUSAL_WALK: usize = 16;
@@ -315,7 +315,11 @@ fn entry(
 pub fn upkeep(controller: *mut c_void, now: f64) {
     let names = EntryNames { unknown: c"upkeep_unknown", scope: c"upkeep_scope", leave: c"upkeep_leave" };
     let call = || c_api::fn_upkeep_call(controller, now);
-    entry(controller, &names, |s| c_api::record_upkeep_add(s), call);
+    let count = |s| {
+        c_api::record_upkeep_add(s);
+        far_upkeep::ran(scope_store::of(controller));
+    };
+    entry(controller, &names, count, call);
 }
 
 /// Entry 34: the controller's environment.

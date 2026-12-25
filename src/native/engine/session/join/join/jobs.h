@@ -17,6 +17,14 @@ static int join_jobinit_installed;
 #endif /* X4MP_RUST_JOIN */
 static volatile LONG64 join_jobinit_calls, join_jobinit_empty;
 static uint32_t join_jobinit_cleared, join_jobinit_jobs;
+#define JOIN_JOBENDS 8192u
+typedef struct {
+    uint64_t ship;
+    double time;
+} join_jobend_rec;
+static join_jobend_rec join_jobend[JOIN_JOBENDS];
+static uint32_t join_jobends_n, join_jobends_back, join_jobends_left;
+static void join_jobends(int on); /* the waiting ships' times, put off for Init and set back */
 /* The job DB: a tree with each job inside its node. The job update runs a job's spawn branch with the initial
  * flag off when the job's own flag is set. */
 #define JOIN_JOBDB 0x6cf2170u
@@ -75,7 +83,9 @@ static __attribute__((noinline)) uint64_t join_job_init(void *engine, void *filt
         }
     }
     join_jobinit_jobs = n;
+    join_jobends(1);
     uint64_t result = join_jobinit_fn(engine, filter);
+    join_jobends(0);
     for (uint32_t i = 0; i < n; i++) {
         join_jobdb_node[i][0x4b1] = join_jobdb_flag[i];
     }
@@ -137,6 +147,22 @@ static void join_jobinit_restore(void) {
 
 /* ---- The job DB walk, JOBS ---- */
 
+/* The next node of X4's red-black tree in order: parent at +0, left +8, right +0x10; end: its header. */
+static unsigned char *join_jobs_next(unsigned char *node, const unsigned char *end) {
+    unsigned char *r = *(unsigned char **)(node + 0x10);
+    if (r) {
+        while (*(unsigned char **)(r + 8)) {
+            r = *(unsigned char **)(r + 8);
+        }
+        return r;
+    }
+    unsigned char *p = *(unsigned char **)node;
+    while (p && p != end && *(unsigned char **)(p + 0x10) == node) {
+        node = p;
+        p = *(unsigned char **)p;
+    }
+    return p;
+}
 /* JOBS: walk the job DB in its tree's order; each job's ID hash and its state object. The record's hash is
  * FNV-1a of the ID's bytes. */
 #define JOIN_JOBS_STATE 0x528u
@@ -191,6 +217,58 @@ static void join_jobs_walk(join_jobs_visit visit, void *ctx) {
         }
         node = p;
     }
+}
+/* A job's state keeps, for each ship it ordered at a shipyard, when it stops waiting for it: a map by the ship's
+ * runtime ID (header state +0x90, first +0xb0, count +0xb8; a node's ID +0x20, time +0x38). A job's update removes
+ * the ships whose time is past. The session's engine updates one of its 1,200 and more jobs every few seconds, so
+ * ships past their time wait there for their job's turn; Init updates every job at once and removed them on the
+ * joiner alone (p1-3-01, 24 Dec: eight ships of five jobs). So for the joiner's Init no time is past: every time
+ * is put off (on 1), and set back after it (on 0) by the ship's ID, for an entry may go in between.
+ * Status: jobends=put off:set back:not put off. */
+#define JOIN_JOBS_ENDS 0x90u
+#define JOIN_JOBS_ENDS_FIRST 0xb0u
+#define JOIN_JOBS_ENDS_COUNT 0xb8u
+#define JOIN_JOBS_END_SHIP 0x20u
+#define JOIN_JOBS_END_TIME 0x38u
+static void join_jobends_one(void *c, uint32_t index, uint64_t hash, unsigned char *state) {
+    const int on = *(const int *)c;
+    unsigned char *end = state + JOIN_JOBS_ENDS, *node = NULL;
+    uint64_t count = 0;
+    (void)index;
+    (void)hash;
+    if (!join_read(state + JOIN_JOBS_ENDS_COUNT, &count, 8) ||
+        !join_read(state + JOIN_JOBS_ENDS_FIRST, &node, 8)) {
+        return;
+    }
+    for (uint64_t i = 0; i < count && node && node != end; i++) {
+        join_jobend_rec e;
+        if (!join_read(node + JOIN_JOBS_END_SHIP, &e.ship, 8) ||
+            !join_read(node + JOIN_JOBS_END_TIME, &e.time, 8)) {
+            return;
+        }
+        if (on && join_jobends_n == JOIN_JOBENDS) {
+            ++join_jobends_left;
+        } else if (on) {
+            const double never = INFINITY;
+            join_jobend[join_jobends_n++] = e;
+            memcpy(node + JOIN_JOBS_END_TIME, &never, 8);
+        } else if (e.time == INFINITY) {
+            for (uint32_t k = 0; k < join_jobends_n; k++) {
+                if (join_jobend[k].ship == e.ship) {
+                    memcpy(node + JOIN_JOBS_END_TIME, &join_jobend[k].time, 8);
+                    ++join_jobends_back;
+                    break;
+                }
+            }
+        }
+        node = join_jobs_next(node, end);
+    }
+}
+static void join_jobends(int on) {
+    if (on) {
+        join_jobends_n = join_jobends_back = join_jobends_left = 0;
+    }
+    join_jobs_walk(join_jobends_one, &on);
 }
 /* SPAWN_RNG_ROW's job=: the job whose state it is. */
 typedef struct {

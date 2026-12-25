@@ -182,6 +182,13 @@ static int uics_run(unsigned slot, const unsigned char *data, const char **why) 
         (void)uics_part_run(slot, component, name);
         return 1;
     }
+    if (slot >= 2 && klass == UICS_CLASS_CONTROL) { /* a seat in another ship than its own (c_kept_seat.h) */
+        if (!uics_seat_walked_run(slot, component, name, length)) {
+            *why = "ui_compslot_seat";
+            return 0;
+        }
+        return 1;
+    }
     /* Never X4's action for another player than its own: the slot's way out is the death module's. */
     if (slot >= 2) {
         InterlockedIncrement64(uics_slot_airlock(slot, klass, component) && pvehk_ask(slot, stats.issued)
@@ -230,7 +237,7 @@ static int uics_run(unsigned slot, const unsigned char *data, const char **why) 
         }
         return 1;
     }
-    if (!uics_call(UICS_APPLY, runtime, name, data[UIREP_REF], klass)) {
+    if (!uics_call(UICS_APPLY, runtime, name, uics_seat_heard(klass, data[UIREP_REF], component), klass)) {
         *why = "ui_compslot_fault";
         return 0;
     }

@@ -100,13 +100,31 @@ def _canonical_mods(mods_list):
     return sorted(out, key=lambda m: (m['folder'].lower(), m['workshop'], m['id'].lower()))
 
 
+def _canonical_dlcs(dlcs):
+    """Canonical DLC map for fingerprint equality: {lowercase_id: version} sorted by key."""
+    if not isinstance(dlcs, dict):
+        return {}
+    return {str(k).strip().lower(): str(v or '').strip() for k, v in sorted(dlcs.items()) if str(k).strip()}
+
+
+def with_dlcs(found, dlcs):
+    """Return a copy of fingerprint `found` carrying canonical `dlcs` ({id: version}) with its digest updated."""
+    if not isinstance(found, dict) or not isinstance(dlcs, dict):
+        return found
+    out = dict(found)
+    out['dlcs'] = _canonical_dlcs(dlcs)
+    out['digest'] = digest(out)
+    return out
+
+
 def of_session(files, release):
     """The fingerprint of what X4 loads for this session on this PC (SessionFiles: overlay, snapshot, recipe)."""
     from . import mods
     overlay = Path(files.overlay)
     dll = _gate_file(overlay)
     config = overlay / CONFIG
-    recipe_mods = (getattr(files, 'recipe', None) or {}).get('mods')
+    recipe = getattr(files, 'recipe', None) or {}
+    recipe_mods = recipe.get('mods')
     active_mods = mods.active_record()
     chosen_mods = _canonical_mods(active_mods if active_mods else (recipe_mods or []))
     found = {'release': str(release or ''), 'gate_dll': file_sha(dll) if dll.is_file() else '',
@@ -115,7 +133,9 @@ def of_session(files, release):
              'slots': {str(slot): row for slot, row in slot_roles(files).items()}}
     if chosen_mods:
         found['mods'] = chosen_mods
-    if bool((getattr(files, 'recipe', None) or {}).get('mixed_platform')):
+    if isinstance(recipe.get('dlcs'), dict):
+        found['dlcs'] = _canonical_dlcs(recipe['dlcs'])
+    if bool(recipe.get('mixed_platform')):
         found['mixed_platform'] = True
     found['digest'] = digest(found)
     return found
@@ -126,15 +146,20 @@ def digest(found):
     items = {key: found.get(key) for key in (*ITEMS, 'slots')}
     if found.get('mods'):
         items['mods'] = _canonical_mods(found.get('mods'))
+    if isinstance(found.get('dlcs'), dict):
+        items['dlcs'] = _canonical_dlcs(found.get('dlcs'))
     return hashlib.sha256(json.dumps(items, sort_keys=True).encode('utf-8')).hexdigest()[:16]
 
 
 def first_difference(mine, theirs, slot):
     """The first item in which this PC's prepared game differs from the host's for this slot, or None.
     In mixed-platform sessions (Windows/Proton <-> Native Linux), the binary gate library, config block, and
-    overlay manifest naturally differ by OS while release, session save, mods, and slot roles must still match."""
+    overlay manifest naturally differ by OS while release, session save, mods, DLCs, and slot roles must still match."""
     if _canonical_mods(mine.get('mods')) != _canonical_mods(theirs.get('mods')):
         return 'mods'
+    if isinstance(mine.get('dlcs'), dict) and isinstance(theirs.get('dlcs'), dict):
+        if _canonical_dlcs(mine['dlcs']) != _canonical_dlcs(theirs['dlcs']):
+            return 'dlcs'
     mixed = bool(mine.get('mixed_platform') or theirs.get('mixed_platform'))
     skip = frozenset(('gate_dll', 'config', 'overlay')) if mixed else frozenset()
     for item in ITEMS:

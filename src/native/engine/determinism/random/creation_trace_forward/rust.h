@@ -18,6 +18,18 @@ size_t x4ctf_creation_generate_execute(size_t (*original)(size_t, size_t, size_t
 static inline size_t creation_generate_execute(size_t (*original)(size_t, size_t, size_t, size_t, uint8_t, size_t, size_t, unsigned, uint8_t, uint8_t), size_t caller, size_t a, size_t b, size_t c, size_t d, uint8_t e, size_t f, size_t g, unsigned h, uint8_t i, uint8_t j) {
     return x4ctf_creation_generate_execute(original, caller, a, b, c, d, e, f, g, h, i, j);
 }
+size_t x4ctf_creation_station_generate_execute(size_t (*original)(size_t, size_t, size_t, size_t, size_t, size_t, size_t, size_t, size_t, unsigned), size_t caller, size_t a, size_t b, size_t c, size_t d, size_t e, size_t f, size_t g, size_t h, size_t i, unsigned j);
+static inline size_t creation_station_generate_execute(size_t (*original)(size_t, size_t, size_t, size_t, size_t, size_t, size_t, size_t, size_t, unsigned), size_t caller, size_t a, size_t b, size_t c, size_t d, size_t e, size_t f, size_t g, size_t h, size_t i, unsigned j) {
+    return x4ctf_creation_station_generate_execute(original, caller, a, b, c, d, e, f, g, h, i, j);
+}
+size_t x4ctf_creation_station_loadout_execute(size_t (*original)(size_t, size_t, size_t, size_t, size_t), size_t caller, size_t a, size_t b, size_t c, size_t d, size_t e);
+static inline size_t creation_station_loadout_execute(size_t (*original)(size_t, size_t, size_t, size_t, size_t), size_t caller, size_t a, size_t b, size_t c, size_t d, size_t e) {
+    return x4ctf_creation_station_loadout_execute(original, caller, a, b, c, d, e);
+}
+size_t x4ctf_creation_god_spawn_execute(size_t (*original)(size_t, size_t, size_t, size_t, size_t), size_t caller, size_t a, size_t b, size_t c, size_t d, size_t e);
+static inline size_t creation_god_spawn_execute(size_t (*original)(size_t, size_t, size_t, size_t, size_t), size_t caller, size_t a, size_t b, size_t c, size_t d, size_t e) {
+    return x4ctf_creation_god_spawn_execute(original, caller, a, b, c, d, e);
+}
 
 /* ---- C headers the Rust module still needs, in this order ---- */
 

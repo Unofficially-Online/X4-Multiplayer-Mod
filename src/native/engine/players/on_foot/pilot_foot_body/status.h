@@ -132,6 +132,12 @@ static int pfbody_status(char *out, size_t capacity) {
     status_append_i64(&row, pflock_changed);
     status_append_text(&row, "/");
     status_append_i64(&row, pflock_faults);
+    status_key(&row, "camera");
+    status_append_int(&row, pfbody_parent_installed);
+    status_append_text(&row, "/");
+    status_append_i64(&row, pfbody_camera_guarded);
+    status_append_text(&row, "/");
+    status_append_i64(&row, pfbody_camera_reverted);
     const int n = status_end(&row);
     if (n <= 0 || (size_t)n >= capacity) {
         return n;

@@ -138,7 +138,8 @@ static void test_gate_tick_stride(void) {
     boot_started = GetTickCount64();
     stats.issued = 1;
     assert(test_gate_tick_reason(1) == 0 && stats.active && boot_phase == 2);
-    stats.issued = 2;
+    /* Due in both turns: gate.check_stride's 2 and the frame checks' own 16 (X4MP_CHECK_STRIDE unset). */
+    stats.issued = 16;
     assert(test_gate_tick_reason(1) == 60);
 
     boot_started = started;

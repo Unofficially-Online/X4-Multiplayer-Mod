@@ -13,7 +13,8 @@ static void rsch_view_enter(unsigned k);
 static void rsch_view_leave(unsigned k); /* players/factions/research_owner.h */
 /* faction_present.h: the slot's own faction in the player faction's place for the length of the scope
  * (factions mode); while it is, fpres_canonical is X4's player faction as the simulation knows it. */
-static int fpres_open;
+static int fpres_opens[2]; /* per thread, as pres_open */
+#define fpres_open (fpres_opens[hud_here()])
 static void *fpres_canonical;
 static int fpres_enter(unsigned slot);
 static void fpres_leave(void);

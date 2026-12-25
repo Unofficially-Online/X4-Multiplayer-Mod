@@ -381,8 +381,25 @@ static void hbox_frame(void) {
 }
 static void hbox_call(lua_State *L, unsigned char *scene) {
     const int top = pcol_lua.gettop(L);
+    int status = 0, fault = 0;
     pcol_lua.rawgeti(L, HBOX_REGISTRY, hbox_ref);
-    if (pcol_lua.pcall(L, 0, HBOX_RESULTS, 0)) {
+    __try {
+        status = pcol_lua.pcall(L, 0, HBOX_RESULTS, 0);
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                 : EXCEPTION_CONTINUE_SEARCH) {
+        fault = 1;
+    }
+    if (fault) {
+        __try {
+            pcol_lua.settop(L, top);
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                     : EXCEPTION_CONTINUE_SEARCH) {
+        }
+        hbox_off = 1;
+        hbox_why = "call_fault";
+        return;
+    }
+    if (status) {
         hbox_fail("call", L);
         pcol_lua.settop(L, top);
         return;

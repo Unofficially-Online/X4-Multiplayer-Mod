@@ -228,6 +228,40 @@ class ProbeTests(unittest.TestCase):
                 run_probe([1], 'X4LAN_CONFIG.native_gate_world_hash_stride=10 X4LAN_CONFIG.native_gate_world_hash_spread=4 '
                           'X4LAN_CONFIG.native_gate_world_hash_spread_alternate=8 ' + extra)
 
+    def test_parts_beside_the_frame_thread_give_the_same_states_at_the_same_steps(self):
+        """X4MP_PIPE_CHECKS part 64 (ticklog.beside): the middle parts of a cycle are handed over among the step's
+        module rows and waited for before the report; the first and last parts, and a refused one, stay at their place."""
+        config = 'X4LAN_CONFIG.native_gate_world_hash_stride=40 X4LAN_CONFIG.native_gate_world_hash_spread=20 '
+        gate = """
+          local gate=package.loadlib('gate')()
+          gate.path_parallel_status=function(what) if what=='background' then return 'bg=on pchk_mode=2 pchk_parts=ALL' end end
+          local plain=gate.world_capture_spread
+          beside_calls={}
+          gate.world_capture_spread=function(tick,first,publish,finish,schema,beside)
+            if not beside then return plain(tick,first,publish,finish,schema) end
+            beside_calls[#beside_calls+1]=table.concat({tick,first,publish,finish,schema,beside},',')
+            if beside==1 then return tick==150 and 0 or 1 end
+            if tick==FAIL then return nil,'saved=1 stage=find' end
+            return 0
+          end
+        """
+        plain, _ = run_probe(range(1, 202), config)
+        lua, _ = run_probe(range(1, 202), config + gate.replace('ALL', '64').replace('FAIL', '0'))
+        self.assertEqual(list(lua.globals().digest_inputs.values()), list(plain.globals().digest_inputs.values()))
+        middle = [t for first in (61, 101, 141, 181) for t in range(first + 1, min(first + 19, 202))]
+        calls = [tuple(int(v) for v in c.split(',')) for c in lua.globals().beside_calls.values()]
+        self.assertEqual([c[0] for c in calls if c[5] == 1], middle)
+        self.assertEqual([c[0] for c in calls if c[5] == 2], [t for t in middle if t != 150])
+        self.assertTrue(all(c[1] == c[2] - 19 and c[3:5] == (0, 2) for c in calls))
+        at_place = [int(c.split(',')[0]) for c in lua.globals().spread_calls.values()]
+        self.assertEqual(at_place, list(range(21, 41)) + [61, 80, 101, 120, 141, 150, 160, 181, 200])
+        lua, _ = run_probe(range(1, 100), config + gate.replace('ALL', '32').replace('FAIL', '0'))
+        self.assertEqual(list(lua.globals().beside_calls.values()), [])
+        lua, logs = run_probe(range(1, 72), config + gate.replace('ALL', '64').replace('FAIL', '70'))
+        # a failed part stops the step it was read in
+        self.assertEqual(len([line for line in logs if line.endswith('spread capture failed saved=1 stage=find')]), 1)
+        self.assertEqual(int(list(lua.globals().beside_calls.values())[-1].split(',')[0]), 70)
+
 
 if __name__ == '__main__':
     unittest.main()

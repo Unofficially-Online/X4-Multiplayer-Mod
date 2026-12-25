@@ -1769,6 +1769,34 @@ static void test_player_sound_present(unsigned char *region, unsigned char *p1, 
         unsigned char *m = manager;
         memcpy(region + PRES_SOUND_MANAGER, &m, 8);
     }
+    /* X4MP_PIPE_SOUND: an update kept for slot 10. Inside the scope the listener's room is slot 3's, then the
+     * manager's own again; without a scope and on client 1 nothing is touched. */
+    {
+        const LONG64 scopes = pres_sound_scopes, plain = pres_sound_plain, heard = pres_sound_listener;
+        const unsigned listens = tpsnd_listens;
+        unsigned char *listener = NULL;
+        pres_sound_listen();
+        memcpy(&listener, manager + PRES_LISTENER_ROOM, 8);
+        assert(listener == kept_room && tpsnd_listens == listens && pres_sound_plain == plain + 1);
+        pres_sound_unlisten();
+        assert(pres_enter());
+        pres_sound_listen();
+        memcpy(&listener, manager + PRES_LISTENER_ROOM, 8);
+        assert(listener == room3 + 0x30 && tpsnd_listens == listens + 1);
+        pres_sound_unlisten();
+        pres_leave();
+        memcpy(&listener, manager + PRES_LISTENER_ROOM, 8);
+        assert(listener == kept_room);
+        pres_active = 0;
+        pres_sound_listen();
+        pres_sound_unlisten();
+        assert(tpsnd_listens == listens + 1 && pres_sound_plain == plain + 1 && pres_sound_scopes == scopes + 1);
+        pres_active = 1;
+        pres_sound_scopes = scopes;
+        pres_sound_plain = plain;
+        pres_sound_listener = heard;
+        tpsnd_listens = listens;
+    }
     /* The vtable entry: ours by CAS, checked at the gate tick (221), X4's again at the unhook. */
     {
         void *entry = (void *)tpsnd_move;

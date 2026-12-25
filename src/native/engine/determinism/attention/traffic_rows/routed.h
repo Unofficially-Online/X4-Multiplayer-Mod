@@ -5,12 +5,28 @@
 static void *tp_target(unsigned call) {
     return X4P(rc_calls[call].target);
 }
+/* The render pass leaves the network. */
+static void tp_render_end(void *outer) {
+    if (tp_stretch) {
+        Sleep(tp_stretch);
+    }
+    InterlockedExchangePointer(&tp_render_state.inside, outer);
+}
 /* A menu can hide this call on one client. In view mode the renderer must neither advance
- * a member window nor overwrite the simulation time. A nested hold belongs to its caller. */
+ * a member window nor overwrite the simulation time: the start and end stubs see to both, and nothing is
+ * written, for our pass can be in the same network on its own thread. With tp_still 0 the times are held and
+ * put back, as until 0.29.1. A nested hold belongs to its caller. */
 static void tp_render(void *network, void *zone, void *view) {
     InterlockedIncrement64(&rc_stub_calls[TP_RENDER_CALL]);
     if (tp_mode != TP_VIEW || !network || tp_ours()) {
         tp_update(network, zone, view);
+        return;
+    }
+    InterlockedIncrement64(&tp_render_state.calls);
+    void *const outer = InterlockedExchangePointer(&tp_render_state.inside, network);
+    if (tp_still) {
+        tp_update(network, zone, view);
+        tp_render_end(outer);
         return;
     }
     unsigned char *objects[128];
@@ -26,12 +42,12 @@ static void tp_render(void *network, void *zone, void *view) {
         }
     }
     tp_update(network, zone, view);
+    tp_render_end(outer);
     for (unsigned k = 0; k < n; k++) {
         if (held[k]) {
             tp_write_time(objects[k], times[k]);
         }
     }
-    InterlockedIncrement64(&tp_render_state.calls);
     InterlockedExchangeAdd64(&tp_render_state.held, (LONG64)count);
     if (n >= 128) {
         InterlockedIncrement64(&tp_render_state.full);
@@ -118,5 +134,34 @@ static void tp_draw(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, 
         return;
     }
     (tp_draw_native ? tp_draw_native : (tp_draw_fn)tp_target(TP_DRAW_CALL))(a, b, c, d, e, f, g, h);
+}
+/* 0x83ef20(zone, 1): is a player near this zone, and is it awake? With 1 X4 reads the zone's level and parents in the
+ * picture's copy, of which there are two. After a late join one of the joiner's copies still held its load's level: the
+ * joiner's pass left a station's traffic out for one step and made its ships one step later than the others (24 Dec
+ * 2026). The simulation asks with 0, as Zone::Move does (0x834cb7): the zone's own level and parents, on every client.
+ * The picture's own question stays X4's. tp_near_apart: how often a copy's level was not the zone's own. */
+static char tp_near_at(void *zone, char copy, int sim, unsigned call) {
+    InterlockedIncrement64(&rc_stub_calls[call]);
+    if (sim && zone) {
+        const unsigned char *const at = (const unsigned char *)zone;
+        const int32_t level = *(const volatile int32_t *)(at + X4_OFF_COMPONENT_ATTENTION);
+        InterlockedIncrement64(&tp_near);
+        for (unsigned bank = 0; bank < 2; bank++) {
+            if (*(const volatile int32_t *)(at + X4_OFF_COMPONENT_VIEW_ATTENTION +
+                                            bank * X4_OFF_COMPONENT_VIEW_CACHE_STRIDE) != level) {
+                InterlockedIncrement64(&tp_near_apart);
+                break;
+            }
+        }
+        copy = 0;
+    }
+    return (tp_near_native ? tp_near_native : (tp_near_fn)tp_target(call))(zone, copy);
+}
+static char tp_near_view(void *zone, char copy) {
+    return tp_near_at(zone, copy, tp_ours(), TP_NEAR_CALL);
+}
+/* The traffic task's own pass: one step's, the ships' thread parked. */
+static char tp_near_task(void *zone, char copy) {
+    return tp_near_at(zone, copy, tp_mode != TP_OFF, TP_NEAR_CALL + 1);
 }
 #include "determinism/attention/traffic_rows/c_kept_hook.h"

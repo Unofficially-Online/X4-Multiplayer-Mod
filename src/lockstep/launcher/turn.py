@@ -8,7 +8,8 @@ Used when a host is behind CGNAT / double NAT and cannot accept direct inbound U
      (`0x4000+`) on first packet from each `(peer_ip, peer_port)`, and forwards between Cloudflare TURN and a dedicated
      local loopback UDP socket talking to the host's local `native_gate_relay.py` (`127.0.0.1:<local_port>`).
   5. Allocation lifetime, permissions (300s RFC expiry), and channel bindings (600s RFC expiry) are automatically
-     refreshed in the single I/O loop thread for multi-hour sessions.
+     refreshed in the single I/O loop thread for multi-hour sessions. A request counts when its answer is here: it goes out
+     again every second until then (UDP loses packets; one lost renewal used to close a player's line for minutes).
 """
 from __future__ import annotations
 
@@ -61,6 +62,10 @@ CHANNEL_MAX = 0x7FFE
 DEFAULT_LIFETIME_S = 600
 PERM_REFRESH_S = 200.0     # RFC 5766 permissions expire after 300 s
 CHAN_REFRESH_S = 420.0     # RFC 5766 channel bindings expire after 600 s
+CHAN_LIFE_S = 590.0        # a binding not renewed for this long is not used any more: Send indications carry the packets
+ASK_AGAIN_S = 1.0          # an unanswered request (lifetime, permission, channel) goes out again after this,
+ASK_QUICK = 10             # after this many of them (or a refusal) only every
+ASK_SLOW_S = 5.0
 IPV4_RE = re.compile(r'^(?:\d{1,3}\.){3}\d{1,3}$')
 
 
@@ -211,18 +216,20 @@ class TurnHostBridge:
 
         self._stop = threading.Event()
         self._lock = threading.Lock()
-        self._allowed_ips: dict[str, float] = {}           # peer_ip -> last CreatePermission monotonic time
-        self._pending_ips: set[str] = set()
+        self._allowed_ips: dict[str, float] = {}           # peer_ip -> when its permission was last granted (0.0: not yet)
         self._peer_to_chan: dict[tuple[str, int], int] = {}
         self._chan_to_peer: dict[int, tuple[str, int]] = {}
         self._chan_bound: set[int] = set()                 # confirmed 0x109 channels
         self._chan_bound_at: dict[int, float] = {}
-        self._pending_binds: dict[bytes, int] = {}         # txid -> channel number
+        # The requests without an answer: ('lifetime', 0), ('permission', ip) or ('channel', number) -> [first sent, last sent,
+        # times sent, refusals named]; and which of them a transaction id belongs to.
+        self._asks: dict[tuple, list] = {}
+        self._asked: dict[bytes, tuple] = {}
         self._peer_socks: dict[tuple[str, int], socket.socket] = {}
         self._sock_to_peer: dict[socket.socket, tuple[str, int]] = {}
         self._next_channel: int = CHANNEL_MIN
         self._last_refresh: float = 0.0
-        self.stats = {'rx_turn': 0, 'tx_turn': 0, 'channel_rx': 0, 'channel_tx': 0}
+        self.stats = {'rx_turn': 0, 'tx_turn': 0, 'channel_rx': 0, 'channel_tx': 0, 'asked_again': 0}
 
         # Synchronously allocate on the first reachable TURN endpoint
         self._allocate(timeout=timeout)
@@ -230,7 +237,6 @@ class TurnHostBridge:
             ip_s = str(ip or '').strip()
             if IPV4_RE.fullmatch(ip_s):
                 self._allowed_ips[ip_s] = 0.0
-                self._pending_ips.add(ip_s)
         self._send_initial_permissions(timeout=min(timeout, 2.5))
 
         self.sock.setblocking(False)
@@ -302,7 +308,7 @@ class TurnHostBridge:
 
     def _send_initial_permissions(self, timeout: float) -> None:
         """Synchronously grant initial peer permissions before the host publishes its relayed address."""
-        ips = sorted(self._pending_ips)
+        ips = sorted(self._allowed_ips)
         if not ips or self.sock is None:
             return
         self.sock.settimeout(timeout)
@@ -317,7 +323,6 @@ class TurnHostBridge:
                 now = time.monotonic()
                 for ip in ips[:16]:
                     self._allowed_ips[ip] = now
-                    self._pending_ips.discard(ip)
             elif parsed and parsed[0] == MSG_CREATE_PERM_ERR:
                 code, _ = parse_error_code(parsed[2])
                 if code == 438 and ATTR_NONCE in parsed[2]:
@@ -331,51 +336,83 @@ class TurnHostBridge:
         if not IPV4_RE.fullmatch(ip_s):
             return
         with self._lock:
-            if ip_s not in self._allowed_ips:
-                self._allowed_ips[ip_s] = 0.0
-                self._pending_ips.add(ip_s)
+            self._allowed_ips.setdefault(ip_s, 0.0)
 
-    def _send_create_perm(self, ips: list[str]) -> None:
-        if not ips or self.sock is None:
-            return
-        attrs = [pack_attr(ATTR_XOR_PEER_ADDRESS, pack_xor_addr(ip, 0)) for ip in ips[:16]]
-        tx = os.urandom(12)
-        pkt = build_message(MSG_CREATE_PERM_REQ, tx, attrs + _auth_attrs(self.username, self.realm, self.nonce), key=self.key)
-        try:
-            self.sock.sendto(pkt, self.server_addr)
-        except OSError:
-            pass
-
-    def _send_channel_bind(self, channel: int, peer: tuple[str, int]) -> None:
+    def _ask(self, key: tuple, now: float) -> None:
+        """Send the request of key (_asks), the first time or again."""
         if self.sock is None:
             return
+        kind, what = key
+        ask = self._asks.setdefault(key, [now, now, 0, set()])
+        ask[1] = now
+        ask[2] += 1
+        self.stats['asked_again'] += ask[2] > 1
+        if ask[2] == ASK_QUICK:
+            self.log(f'turn: no answer to the {kind} request for {now - ask[0]:.0f} s ({ask[2]} times asked)')
         tx = os.urandom(12)
-        self._pending_binds[tx] = channel
-        if len(self._pending_binds) > 64:
-            self._pending_binds.clear()
-            self._pending_binds[tx] = channel
-        attrs = [
-            pack_attr(ATTR_CHANNEL_NUMBER, struct.pack('!HH', channel, 0)),
-            pack_attr(ATTR_XOR_PEER_ADDRESS, pack_xor_addr(peer[0], peer[1])),
-            *_auth_attrs(self.username, self.realm, self.nonce),
-        ]
+        self._asked[tx] = key
+        if len(self._asked) > 256:
+            del self._asked[next(iter(self._asked))]
+        if kind == 'lifetime':
+            msg, attrs = MSG_REFRESH_REQ, [pack_attr(ATTR_LIFETIME, struct.pack('!I', int(self.lifetime)))]
+        elif kind == 'permission':   # one address a request: a server refuses a request whole for one address in it
+            msg, attrs = MSG_CREATE_PERM_REQ, [pack_attr(ATTR_XOR_PEER_ADDRESS, pack_xor_addr(what, 0))]
+        else:
+            msg, attrs = MSG_CHANNEL_BIND_REQ, [pack_attr(ATTR_CHANNEL_NUMBER, struct.pack('!HH', what, 0)),
+                                                pack_attr(ATTR_XOR_PEER_ADDRESS, pack_xor_addr(*self._chan_to_peer[what]))]
+        attrs += _auth_attrs(self.username, self.realm, self.nonce)
         try:
-            self.sock.sendto(build_message(MSG_CHANNEL_BIND_REQ, tx, attrs, key=self.key), self.server_addr)
+            self.sock.sendto(build_message(msg, tx, attrs, key=self.key), self.server_addr)
         except OSError:
             pass
 
-    def _send_refresh(self, lifetime: int = DEFAULT_LIFETIME_S) -> None:
-        if self.sock is None:
+    def _ask_if_due(self, key: tuple, now: float) -> None:
+        ask = self._asks.get(key)
+        if ask is None or now - ask[1] >= (ASK_AGAIN_S if ask[2] < ASK_QUICK else ASK_SLOW_S):
+            self._ask(key, now)
+
+    def _granted(self, txid: bytes, now: float) -> None:
+        """The server said yes to the request of txid: only now it counts as renewed."""
+        key = self._asked.get(txid)
+        if key is None:
             return
-        tx = os.urandom(12)
-        attrs = [
-            pack_attr(ATTR_LIFETIME, struct.pack('!I', int(lifetime))),
-            *_auth_attrs(self.username, self.realm, self.nonce),
-        ]
-        try:
-            self.sock.sendto(build_message(MSG_REFRESH_REQ, tx, attrs, key=self.key), self.server_addr)
-        except OSError:
-            pass
+        self._asked = {tx: k for tx, k in self._asked.items() if k != key}
+        first, _, times, _ = self._asks.pop(key)
+        kind, what = key
+        if times > 1:
+            self.log(f'turn: the {kind} request was answered after {now - first:.1f} s ({times} times asked)')
+        if kind == 'lifetime':
+            self._last_refresh = now
+        elif kind == 'permission':
+            with self._lock:
+                self._allowed_ips[what] = now
+        else:
+            self._chan_bound.add(what)
+            self._chan_bound_at[what] = now
+
+    def _refused(self, txid: bytes, attrs: dict[int, bytes], now: float) -> None:
+        """The server said no: with a new nonce (438) the same request again at once, else a row and the slow pace."""
+        key = self._asked.pop(txid, None)
+        code, reason = parse_error_code(attrs)
+        fresh = ''
+        if code == 438 and ATTR_NONCE in attrs:
+            fresh = attrs[ATTR_NONCE].decode('utf-8', 'replace')
+            self.nonce = fresh
+        ask = self._asks.get(key)
+        if ask is None:
+            return
+        if fresh and ask[2] < ASK_QUICK:
+            self._ask(key, now)
+            return
+        ask[2] = max(ask[2], ASK_QUICK)
+        if code not in ask[3]:
+            ask[3].add(code)
+            self.log(f'turn: the {key[0]} request was refused ({code} {reason})')
+
+    def _send_release(self) -> None:
+        """Give the allocation back (lifetime 0); nobody waits for the answer."""
+        attrs = [pack_attr(ATTR_LIFETIME, struct.pack('!I', 0)), *_auth_attrs(self.username, self.realm, self.nonce)]
+        self.sock.sendto(build_message(MSG_REFRESH_REQ, os.urandom(12), attrs, key=self.key), self.server_addr)
 
     def _ensure_peer_channel(self, peer: tuple[str, int]) -> socket.socket:
         psock = self._peer_socks.get(peer)
@@ -390,7 +427,7 @@ class TurnHostBridge:
             self._peer_to_chan[peer] = ch
             self._chan_to_peer[ch] = peer
             self._chan_bound_at[ch] = 0.0
-            self._send_channel_bind(ch, peer)
+            self._ask(('channel', ch), time.monotonic())
         return psock
 
     def _forward_to_relay(self, peer: tuple[str, int], payload: bytes) -> None:
@@ -441,51 +478,27 @@ class TurnHostBridge:
             data = attrs.get(ATTR_DATA)
             if peer is not None and data is not None:
                 self._forward_to_relay(peer, data)
-        elif mtype == MSG_CHANNEL_BIND_OK:
-            ch = self._pending_binds.pop(txid, None)
-            if ch is not None:
-                self._chan_bound.add(ch)
-                self._chan_bound_at[ch] = time.monotonic()
-        elif mtype == MSG_REFRESH_OK:
-            self._last_refresh = time.monotonic()
+        elif mtype in (MSG_REFRESH_OK, MSG_CREATE_PERM_OK, MSG_CHANNEL_BIND_OK):
+            self._granted(txid, time.monotonic())
         elif mtype in (MSG_REFRESH_ERR, MSG_CREATE_PERM_ERR, MSG_CHANNEL_BIND_ERR):
-            code, _ = parse_error_code(attrs)
-            if code == 438 and ATTR_NONCE in attrs:
-                self.nonce = attrs[ATTR_NONCE].decode('utf-8', 'replace')
-                if mtype == MSG_REFRESH_ERR:
-                    self._send_refresh(self.lifetime)
-                elif mtype == MSG_CHANNEL_BIND_ERR:
-                    ch = self._pending_binds.pop(txid, None)
-                    peer = self._chan_to_peer.get(ch) if ch is not None else None
-                    if ch is not None and peer is not None:
-                        self._send_channel_bind(ch, peer)
+            self._refused(txid, attrs, time.monotonic())
 
     def _housekeep(self, now: float) -> None:
-        # 1. Refresh TURN allocation lifetime well before expiry
+        """Ask for what is new or runs out, and again for what was not answered (_ask_if_due)."""
+        # 1. The allocation's lifetime, well before its end
         if now - self._last_refresh >= min(self.lifetime * 0.5, 240.0):
-            self._last_refresh = now
-            self._send_refresh(self.lifetime)
-        # 2. Send newly added or expiring CreatePermission (RFC 5766: 300s lifetime)
-        due_ips: list[str] = []
+            self._ask_if_due(('lifetime', 0), now)
+        # 2. The permissions (RFC 5766: 300 s)
         with self._lock:
-            for ip in list(self._pending_ips):
-                due_ips.append(ip)
-                self._allowed_ips[ip] = now
-                self._pending_ips.discard(ip)
-            for ip, last in list(self._allowed_ips.items()):
-                if now - last >= PERM_REFRESH_S:
-                    due_ips.append(ip)
-                    self._allowed_ips[ip] = now
-        if due_ips:
-            # Batch up to 16 peers per CreatePermission
-            for idx in range(0, len(due_ips), 16):
-                self._send_create_perm(due_ips[idx:idx + 16])
-        # 3. Refresh ChannelBindings before 600s expiry
-        for ch, peer in list(self._chan_to_peer.items()):
-            last = self._chan_bound_at.get(ch, 0.0)
-            if last > 0.0 and now - last >= CHAN_REFRESH_S:
-                self._chan_bound_at[ch] = now
-                self._send_channel_bind(ch, peer)
+            due = [ip for ip, at in self._allowed_ips.items() if at <= 0.0 or now - at >= PERM_REFRESH_S]
+        for ip in due:
+            self._ask_if_due(('permission', ip), now)
+        # 3. The channels (600 s)
+        for ch, at in list(self._chan_bound_at.items()):
+            if at <= 0.0 or now - at >= CHAN_REFRESH_S:
+                self._ask_if_due(('channel', ch), now)
+            if now - at >= CHAN_LIFE_S:
+                self._chan_bound.discard(ch)
 
     def _run(self) -> None:
         while not self._stop.is_set() and self.sock is not None:
@@ -527,7 +540,7 @@ class TurnHostBridge:
         if self.sock is not None:
             try:
                 self.sock.setblocking(True)
-                self._send_refresh(0)
+                self._send_release()
             except OSError:
                 pass
             try:

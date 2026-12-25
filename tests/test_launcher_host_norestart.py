@@ -281,6 +281,102 @@ class SameX4Capture(unittest.TestCase):
         self.page.ids_spent = False   # a new X4 process (LobbyGame.start)
         self.assertIsNone(self.page.refusal(self.overlay, session.SESSION_SEED))
 
+    def test_a_kept_x4_that_refused_starts_again_into_the_same_round(self):
+        """24 Dec, the test game ib2: a refused player's X4 started again and asked to join the running game, which takes
+        nobody (every place was taken at its start): it asked for ever. The others wait at the load, so it comes back there."""
+        start = netlobby.netplay.SessionStart(2, 2, '10.0.0.1', 47010, 'a' * 32, 1000, self.overlay, self.overlay, 'direct', arm_shift=3)
+        refused, played = {'refused_why': {'client2': 'runtime ids refused mode=off'}}, {'outcome': 'played'}
+        for role in ('join', 'host'):                                  # a resync's round: this PC's player or its host
+            with self.subTest(role=role):
+                did, lines, relay = [], [], object()
+                self.page.played, self.page.form = 3, 'the form'
+                self.page.start = lambda form: did.append(('start', form, running.is_set()))
+                running = netlobby.threading.Event()
+                flow = netlobby.SimpleNamespace(session_info={'rejoin': {'role': role}}, session_started=running)
+
+                class Lives:
+                    def __init__(self, host, port, token, slots, live):
+                        self.live = live
+                        did.append((host, port, token, slots, live(1)))
+
+                    def start(self):
+                        did.append('alive')
+                        return self
+
+                    def stop(self):
+                        did.append(('alive ends', self.live(1)))
+
+                    def gone(self, lane):
+                        did.append(('gone', lane))
+
+                def play(o, flow, page, again, given, run_dir, log):
+                    did.append(('play', again, given))
+                    running.set()   # the config is written: from here on the session's own word counts
+                    return played
+
+                def over(result):
+                    return netlobby.start_over(netlobby.SimpleNamespace(lane=1), flow, self.page, start, relay, self.folder.path, result,
+                                               lines.append)
+
+                with mock.patch.object(session, 'Alive', Lives), mock.patch.object(netlobby, 'play_session', play), \
+                        mock.patch.object(netlobby, 'page_up', lambda *a: did.append('page')):
+                    began = int(time.time())
+                    running.set()
+                    self.assertIs(over(refused), played)
+                    self.assertEqual(did[:-2], [('10.0.0.1', 47010, 'a' * 32, {1: 2}, True), 'alive',
+                                                ('start', 'the form', False), 'page'])   # its page hears 'loading'
+                    self.assertEqual(did[-1], ('alive ends', False))
+                    _, again, given = did[-2]
+                    self.assertIs(given, relay)
+                    self.assertGreaterEqual(netlobby.netplay.local_arm(again), began + netlobby.PAGE_WAIT_MARGIN_S)
+                    self.assertEqual((again.slot, again.port, again.token, again.overlay), (2, 47010, 'a' * 32, self.overlay))
+                    # X4 does not start: the others hear it and play on
+                    del did[:]
+                    self.page.start = mock.Mock(side_effect=SystemExit('no start menu'))
+                    self.assertIs(over(refused), refused)
+                    self.assertEqual(did[1:], ['alive', ('gone', 1), ('alive ends', True)])
+                    # an X4 its player closed, one in its first session, a game that is no resync's: as before
+                    del did[:]
+                    self.assertEqual(over(dict(refused, exited={'client2': 0}))['exited'], {'client2': 0})
+                    self.page.played = 1
+                    self.assertIs(over(refused), refused)
+                    self.page.played, flow.session_info = 3, {}
+                    self.assertIs(over(refused), refused)
+                    self.assertEqual(did, [])
+
+    def test_the_page_of_an_x4_started_again_never_hears_session_before_its_config_is_written(self):
+        """24 Dec: a page runs the session's config ONCE, at the first 'session' it hears. An X4 that starts again for the
+        same round has a new page, and the job's loop said 'session' every second: 'config has no session' for good."""
+        from lockstep.launcher import nethost, netjoin
+        start = netlobby.netplay.SessionStart(1, 2, '10.0.0.1', 47010, 'a' * 32, 0, self.overlay, self.overlay, 'lan')
+        for kind in (netjoin.JoinJob, nethost.HostJob):
+            with self.subTest(job=kind.__name__):
+                started, over, shown = netlobby.threading.Event(), netlobby.threading.Event(), []
+                started.set()
+                job = object.__new__(kind)
+                job.flow = netlobby.SimpleNamespace(session_over=over, session_started=started, session_info={}, host_inbox=None,
+                                                    config=netlobby.SimpleNamespace(rejoin=None), log=lambda *a: None,
+                                                    lobby_news=lambda *a: None, check_local_desync=lambda: None)
+                job.cancelled, job.command = netlobby.threading.Event(), lambda: None
+                job.load_share = lambda *a: netlobby.SimpleNamespace(tick=lambda players: None)
+
+                def show(phase, *lines, **fields):
+                    shown.append((phase, started.is_set()))
+                    if len(shown) > 12:   # a loop that never hears of it ends the test
+                        over.set()
+
+                def sleep(_):
+                    if len(shown) == 2:     # the refused X4 starts again (start_over)
+                        started.clear()
+                    elif len(shown) == 5:   # the new session's config is written (Flow.session_running)
+                        started.set()
+                    elif len(shown) == 7:
+                        over.set()
+                job.show, job.sleep = show, sleep
+                rows = [netlobby.SimpleNamespace(poll=lambda: None, rows=lambda: [])] if kind is nethost.HostJob else []
+                job.in_session(start, {'network': {'mode': 'lan'}, 'players': []}, *rows)
+                self.assertEqual(shown, [('session', True)] * 2 + [('loading', False)] * 3 + [('session', True)] * 2)
+
     def test_the_foreign_line_only_for_the_kept_capture_x4(self):
         # host-norestart-3 + Fix 1A + GitHub #42: native_gate_again_foreign is enabled whenever `again` is true OR
         # (`foreign` is true and capture-keep is explicitly opted in via SAME_X4_KEEP_ENV=1). X4MP_ZERO_RESTART=1 alone
@@ -333,10 +429,13 @@ class SameX4Capture(unittest.TestCase):
         self.assertNotIn('session = true', (self.page.target / 'ui' / 'config.lua').read_text())
 
     def test_zero_restart_default_off_and_opt_in(self):
-        self.assertFalse(netlobby.zero_restart_on({}))
-        self.assertFalse(netlobby.same_x4_on({}))
+        # Experimental default: X4MP_ZERO_RESTART is ON unless explicitly disabled with X4MP_ZERO_RESTART=0.
+        self.assertTrue(netlobby.zero_restart_on({}))
+        self.assertTrue(netlobby.same_x4_on({}))
         self.assertFalse(netlobby.same_x4_keep({}))
         self.assertTrue(netlobby.again_join_on({}))
+        self.assertFalse(netlobby.zero_restart_on({netlobby.ZERO_RESTART_SWITCH: '0'}))
+        self.assertFalse(netlobby.same_x4_on({netlobby.ZERO_RESTART_SWITCH: '0'}))
         self.assertFalse(netlobby.again_join_on({netlobby.AGAIN_JOIN_SWITCH: '0'}))
         opt_in = {netlobby.ZERO_RESTART_SWITCH: '1'}
         self.assertTrue(netlobby.zero_restart_on(opt_in))

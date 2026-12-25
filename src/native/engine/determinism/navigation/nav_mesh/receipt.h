@@ -54,7 +54,7 @@ static void nmesh_join_forget(void) {
     nmesh_known = nmesh_skip = NULL;
     nmesh_skip_used = NULL;
     nmesh_nknown = nmesh_known_cap = nmesh_nskip = 0;
-    nmesh_skip_until = nmesh_skipped = 0;
+    nmesh_skip_until = nmesh_skipped = nmesh_slots_quiet = 0;
 }
 /* 'async': a hot join's T (every session client at its save tick; a joiner at its admission, from 0). A
  * build in flight at T is released at T; builds taken from T to T + NMESH_JOIN_WINDOW are built inside their

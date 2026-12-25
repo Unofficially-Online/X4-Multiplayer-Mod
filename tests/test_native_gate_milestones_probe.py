@@ -1,9 +1,13 @@
 """The probe's milestone saves and a continued session's restore (native_gate_milestones, native_gate_continue;
 tools/dev/native_gate_probe.lua). Synthetic: LuaJIT with a stand-in gate, X4 and MD events; no X4."""
 from pathlib import Path
+import sys
 import unittest
 
 from lupa.luajit21 import LuaRuntime, LuaError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+from lockstep.launcher import rejoin  # noqa: E402
 
 SOURCE = (Path(__file__).resolve().parents[1] / 'tools/dev/native_gate_probe.lua').read_text()
 DONE = "|1234|" + 'ab' * 32 + "|2500|-"
@@ -332,6 +336,89 @@ class MilestoneProbeTests(unittest.TestCase):
         self.lua.execute("local f=require('ffi');f.new=function(_,v) return v end;"
                          f"f.C.IsComponentClass=function(id,c) return c=='spacesuit' and id==1001 and {str(on).lower()} end")
 
+    def home(self, alive, number=4242):
+        """The ship player 1 left for its suit (X4's own record of it): alive, or a wreck."""
+        self.lua.execute("respawns={};local gate=package.loadlib('gate')();"
+                         "gate.pilot_death_respawn=function(slot,at) respawns[#respawns+1]=slot..'@'..at;return 1 end;"
+                         f"local f=require('ffi');f.C.GetLastPlayerControlledShipID=function() return {number} end;"
+                         f"f.C.IsComponentOperational=function(id) return id=={number} and {str(alive).lower()} end")
+
+    def test_the_resync_does_not_wait_for_a_ship_that_is_gone(self):
+        """24 Dec (ssg1): player 1's ship was shot to a wreck while it was outside: no way home, the resync waited for ever.
+        After 8 looks (5 s) every client ends the suit as /respawn does, at the same step; the save follows."""
+        self.player_session()
+        self.to(100)
+        self.lua.execute("X4LAN_RESYNC_WORD='1'")
+        self.suit(True)
+        self.home(True)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(900)
+        self.assertEqual(list(self.lua.globals().respawns.values()), [])    # the ship is there: its player flies home
+        self.home(False)
+        self.to(1100)
+        ends = self.rows('PLAYER_SAVE suit_ends name=desync')
+        self.assertTrue(ends, self.rows('PLAYER_SAVE'))
+        self.assertIn('why=ship_gone ship=gone home=4242 suit=1001 accepted=1', ends[0])
+        looks, at = int(ends[0].split('looks=')[1].split()[0]), int(ends[0].split(' at=')[1])
+        self.assertEqual(looks % 8, 0)
+        self.assertLessEqual(at, 900 + 8 * 20)                              # within 8 looks of the loss
+        self.assertEqual(list(self.lua.globals().respawns.values())[0], f'1@{at + 1}')
+        self.suit(False)                                                    # in the new ship
+        self.to(1145)
+        self.assertEqual(len(self.rows('PLAYER_SAVE armed name=desync')), 1, self.rows('PLAYER_SAVE'))
+
+    def test_the_notice_says_the_new_ship_when_there_is_none_to_go_back_to(self):
+        self.player_session()
+        self.to(100)
+        self.lua.execute("X4LAN_RESYNC_WORD='1'")
+        self.suit(True)
+        self.home(False)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(700)
+        self.assertEqual(self.rows('PLAYER_SAVE suit_ends')[0].split('looks=')[1].split()[0], '8')
+        said = [n for n in self.lua.globals().notices.values() if 'lost their ship' in n]
+        self.assertEqual(said, ['Player 1 lost their ship: they get a new one now, then the game is saved.'])
+
+    def test_after_a_minute_the_resync_gives_a_new_ship_whatever_the_record_says(self):
+        """24 Dec (v3-slots' read): X4 may write the suit itself into the record, or nothing: that is not known, never 'gone'.
+        And a ship that stands may be out of reach. After 90 looks (60 s) the resync comes in every case."""
+        for alive, number in ((True, 4242), (False, 1001), (False, 0)):     # it stands; the suit itself (pilot_ship(1)); none
+            with self.subTest(record=number):
+                self.setUp()
+                self.player_session()
+                self.to(100)
+                self.lua.execute("X4LAN_RESYNC_WORD='1'")
+                self.suit(True)
+                self.home(alive, number)
+                self.lua.execute("events['X4LAN_Saves.Request'](nil,'1|desync|desync');events['X4LAN_Saves.RequestTime'](nil,10)")
+                self.to(400)
+                first = self.rows('PLAYER_SAVE postponed name=desync')[0]
+                self.assertIn(f'why=player1_in_suit home={number} suit=1001 ', first)
+                due = int(first.split(' at=')[1]) + 89 * 20                 # the 90th look, 20 steps apart
+                self.to(due - 1)
+                self.assertEqual(list(self.lua.globals().respawns.values()), [])
+                self.to(due + 1)
+                ends = self.rows('PLAYER_SAVE suit_ends')
+                self.assertIn(f'why=waited ship=not_gone home={number} suit=1001 accepted=1 looks=90 at={due}', ends[0])
+                self.assertEqual(list(self.lua.globals().respawns.values()), [f'1@{due + 1}'])
+                self.suit(False)                                            # in the new ship
+                self.to(due + 60)
+                self.assertEqual(len(self.rows('PLAYER_SAVE armed name=desync')), 1, self.rows('PLAYER_SAVE'))
+
+    def test_the_save_of_those_still_here_does_not_wait_for_a_player_1_who_left_in_the_suit(self):
+        """24 Dec (ssg1): the host left while player 1 was in its suit, its ship there: player 2's save waited for it until the
+        game ended with 'Your game could not be saved before it ended'."""
+        self.player_session()
+        self.lua.execute("local gate=package.loadlib('gate')();gate.pilot_inputs_status=function() return 'on=1 drop1=90 x=1' end")
+        self.to(100)
+        self.suit(True)
+        self.home(True)
+        self.lua.execute("events['X4LAN_Saves.Request'](nil,'2|hostleft|hostleft');events['X4LAN_Saves.RequestTime'](nil,10)")
+        self.to(700)
+        ends = self.rows('PLAYER_SAVE suit_ends name=hostleft')
+        self.assertTrue(ends, self.rows('PLAYER_SAVE'))
+        self.assertIn('why=player_left ship=not_gone', ends[0])
+
     def test_the_resyncs_save_waits_while_player_1_is_in_its_spacesuit(self):
         """17 Dec (soak B): the host's Resync saved player 1 in its spacesuit; the continued game stopped at tick 37 on
         both clients (reason 155 authority_lost). The save now waits until player 1 is back in a ship, and says so."""
@@ -345,13 +432,22 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertEqual(len(self.rows('why=player1_in_suit')), 1, self.rows('PLAYER_SAVE'))
         said = [n for n in self.lua.globals().notices.values() if 'spacesuit' in n]
         # (this client is slot 2: player 1 has no chat name here)
-        self.assertEqual(said, ['Resync: player 1 is in a spacesuit: the resync starts when they are back in a ship.'])
+        self.assertEqual(said, ['Resync: player 1 is in a spacesuit: the resync starts when they are back in a ship. '
+                                'At the latest in one minute, in a new one.'])
+        # the host's launcher reads these very rows (24 Dec: it did not know them and let the press go after 30 s)
+        self.to(3400)
+        put_off = self.rows('why=player1_in_suit')
+        self.assertEqual(len(put_off), 2, put_off)   # said again after 150 looks
+        for row in put_off:
+            self.assertEqual(rejoin.SAVE_PUT_OFF.search(row).group(1), 'player1_in_suit', row)
         self.suit(False)
-        self.to(925)   # (looked at again every 20 steps: armed 25 before its tick, within the next 45)
+        self.to(3425)   # (looked at again every 20 steps: armed 25 before its tick, within the next 45)
         armed = self.rows('PLAYER_SAVE armed name=desync')
         self.assertEqual(len(armed), 1, self.rows('PLAYER_SAVE'))
+        self.assertTrue(rejoin.SAVE_ARMED.search(armed[0]), armed)
+        self.assertFalse(rejoin.SAVE_PUT_OFF.search(armed[0]), armed)
         T = int(armed[0].split('tick=')[1].split()[0])
-        self.assertGreater(T, 925)
+        self.assertGreater(T, 3425)
         self.to(T)
         self.lua.execute(f"save_text='done|{T}" + DONE + "'")
         self.to(T + 1)
@@ -1000,6 +1096,39 @@ class MilestoneProbeTests(unittest.TestCase):
         self.assertEqual(list(self.lua.globals().claims.values()), ['2:32', '8:33'])
         self.assertTrue(any('mission_unowned=1' in row and 'offers=3 offer_claimed=2' in row for row in self.rows('restored')))
 
+    def test_an_offer_that_ran_out_before_its_claim_is_no_refusal(self):
+        # 24 Dec, the fourth resync of a game: 88 offers at the ask (step 2), 87 at step 8; its claim at step 32 found no
+        # cue (gone rose) and both logs said 'the missions of the continued game could not all be given back'. Only an
+        # offer, only with the gate's own word that it is gone: a mission of a player, or a full table, stays a refusal.
+        for raises, asks, want in ((1, ('1:3', '1001:2', '1002:2'), 'mission_claimed=1 mission_refused=0'),
+                                   (0, ('1:3', '1001:2', '1002:2'), 'mission_claimed=1 mission_refused=1')):
+            self.setUp()
+            self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t3600'};GetNumMissions=function() return 1 end;"
+                             "GetMissionDetails=function() return 21,'m','',0,'','plot' end;"
+                             "local f=require('ffi');f.new=function() return {} end;f.C.GetNumCurrentMissionOffers=function(board) return 2 end;"
+                             "f.C.GetCurrentMissionOffers=function(list,n,board) list[0]='31ULL';list[1]='32ULL' return 2 end;"
+                             f"lost=0;stand_in.mpp_claim=function(k,id) if id=='32' or id==32 then lost=lost+{raises} return 0 end return 1 end;"
+                             "stand_in.mpp_status=function() return 'armed=1 owners=3 hash=00000000000000aa claims=3 gone='..lost end")
+            self.start()
+            self.to(2)
+            self.lua.execute("events['X4LAN_Milestones.OwnersEnd'](nil,0);for _,m in ipairs({" + ','.join(f"'{m}'" for m in asks) + "}) do "
+                             "events['X4LAN_Milestones.Match'](nil,m) end")
+            self.to(32)
+            [row] = [row for row in self.rows('restored') if 'mission_claimed' in row]
+            self.assertIn(want, row)
+            self.assertIn(f'offer_claimed=1 offer_over={raises}', row)
+        # a mission of a player that is gone is said
+        self.setUp()
+        self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t3600'};GetNumMissions=function() return 1 end;"
+                         "GetMissionDetails=function() return 21,'m','',0,'','plot' end;lost=0;"
+                         "stand_in.mpp_claim=function() lost=lost+1 return 0 end;"
+                         "stand_in.mpp_status=function() return 'armed=1 owners=3 hash=00000000000000aa claims=3 gone='..lost end")
+        self.start()
+        self.to(2)
+        self.lua.execute("events['X4LAN_Milestones.OwnersEnd'](nil,0);events['X4LAN_Milestones.Match'](nil,'1:2')")
+        self.to(32)
+        self.assertTrue(any('mission_claimed=0 mission_refused=1' in row and 'offer_over=0' in row for row in self.rows('SAVE_OWNERS_FAILED restored')))
+
     def test_raw_mission_offers_recovers_p2_offers_hidden_from_p1_at_continue_tick_2(self):
         # Finding #6: at continue tick 2 (before P_2..N exist), GetCurrentMissionOffers is filtered to P_1
         # by offer_discovery; gate.raw_mission_offers reads UIMIS_MISSION_MANAGER + UIMIS_OFFERS directly so
@@ -1076,7 +1205,7 @@ class MilestoneProbeTests(unittest.TestCase):
         self.lua.execute("sent={};told={};local M={signal=function(name,id) sent[#sent+1]=name..':'..tostring(id);return 'signalled' end};"
                          "local ticklog={write=function(t) told[#told+1]=t end,loud=function(k,t) told[#told+1]='ERROR '..t end};"
                          "local pilot_view={ui_replay={galaxy_signal=true}};"
-                         "local gate={mpp_state=function() return 'v2|2:20,2:21,8:22|' end,ui_missions_cue_ref=function(id) return id~='33' and 'ref' or nil end};"
+                         "local gate={mpp_state=function() return 'v2|2:20,2:21,8:22|' end,ui_missions_cue_ref=function(id,own) return own==1 and id~='33' and 'ref' or nil end};"
                          + HEX_NUMBER + source + " M.snapshot('a',300,270)")
         self.assertEqual(list(self.lua.globals().sent.values()), ['x4lan_owners_reset:nil', 'x4lan_owner_2:ID:32', 'x4lan_owner_8:ID:34'])
         self.assertEqual(list(self.lua.globals().told.values()), ['SAVE_OWNERS name=a tick=300 reset=signalled kept=2 failed=0 ended=1 at=270'])

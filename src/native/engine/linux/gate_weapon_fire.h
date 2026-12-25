@@ -50,7 +50,7 @@ static double wfire_run(wfire_fn original, uint64_t *rng, void *weapon, void *a2
 static double wfire_shot(void *weapon, void *a2, void *a3, uint64_t shot, uint32_t a5, uint32_t a6,
                          double base, float a8, uint64_t s1, uint64_t s2, uint64_t s3, uint64_t s4) {
     wfire_fn original = (wfire_fn)(void *)LX(LX_WFIRE_SHOT_VA);
-    if (!(stats.active && boot_phase == 3 && GetCurrentThreadId() == ui_thread)) {
+    if (!wfire_session()) {
         ++wfire_native;
         return original(weapon, a2, a3, shot, a5, a6, base, a8, s1, s2, s3, s4);
     }

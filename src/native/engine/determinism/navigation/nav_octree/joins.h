@@ -4,7 +4,7 @@
 
 /* Wait until nothing buildable is held or requested; with gate, the builds
  * are opened for the wait and closed after it ('sync'). Main thread. */
-static int noct_drain(unsigned char *cache, unsigned timeout_ms, int gate, uint64_t *took) {
+static int noct_drain(unsigned char *cache, uint64_t tick, unsigned timeout_ms, int gate, uint64_t *took) {
     LARGE_INTEGER t0, now, frequency;
     QueryPerformanceCounter(&t0);
     QueryPerformanceFrequency(&frequency);
@@ -44,7 +44,11 @@ static int noct_drain(unsigned char *cache, unsigned timeout_ms, int gate, uint6
                 ResetEvent(noct_open);
             }
         }
+        int need_snap = !idle && noct_snapshot && noct_snap_fresh_count > 0;
         LeaveCriticalSection(&noct_lock);
+        if (need_snap) {
+            noct_snap_capture(tick);
+        }
         QueryPerformanceCounter(&now);
         us = noct_us(t0, now, frequency);
         if (idle) {
@@ -70,7 +74,7 @@ static int noct_drain(unsigned char *cache, unsigned timeout_ms, int gate, uint6
 static int noct_deadline_join(unsigned char *cache, noct_build_fn build, uint64_t tick, unsigned timeout_ms) {
     if (!noct_drained) { /* once: everything asked for before the first admitted frame */
         uint64_t us = 0;
-        if (!noct_drain(cache, timeout_ms, 0, &us)) {
+        if (!noct_drain(cache, tick, timeout_ms, 0, &us)) {
             return 0;
         }
         noct_drain_us = us;
@@ -263,6 +267,56 @@ static void noct_replay_build(unsigned char *cache, noct_build_fn build, uint64_
     }
     (void)tick;
 }
+/* One finished octree shows from tick on; asked: when it was asked for. Under the lock. */
+static void noct_publish(noct_record *r, uint64_t tick, uint64_t asked, uint64_t index) {
+    for (unsigned h = noct_hidden_count; h-- > 0;) {
+        if (noct_hidden[h].key == r->key || (r->octree && noct_hidden[h].octree == r->octree)) {
+            noct_hidden_drop(h);
+        }
+    }
+    r->state = NOCT_R_VISIBLE;
+    r->octree = NULL;
+    ++noct_published;
+    --noct_live;
+    const uint64_t wait = tick >= asked ? tick - asked : 0;
+    if (wait > noct_max_wait) {
+        noct_max_wait = wait;
+    }
+    if (!noct_apart) {
+        noct_model_shown(r);
+    }
+    const LONG64 at = InterlockedIncrement64(&noct_rows) - 1;
+    noct_ring[(uint64_t)at % NOCT_RING] = (noct_row){.tick = tick,
+                                                     .id = r->key >> 1,
+                                                     .us = r->us,
+                                                     .due = asked,
+                                                     .index = index,
+                                                     .content = r->content,
+                                                     .cells = r->cells,
+                                                     .flag = (uint8_t)(r->key & 1),
+                                                     .joined = 0,
+                                                     .snapshot = r->snapshot};
+}
+static int noct_finished(const noct_record *r) {
+    return r->state == NOCT_R_BUILT || r->state == NOCT_R_NOOP;
+}
+/* The join of tick D with the players apart: what X4 finished since the last one shows. Nothing is built here,
+ * nothing is waited for. */
+static int noct_apart_join(uint64_t tick) {
+    EnterCriticalSection(&noct_lock);
+    const int all = noct_ready_count > NOCT_READY;
+    const unsigned n = all ? NOCT_RECORDS : noct_ready_count;
+    for (unsigned i = 0; i < n; i++) {
+        noct_record *r = all ? &noct_records[i] : noct_find(noct_ready[i]);
+        if (r && noct_finished(r)) {
+            noct_publish(r, tick, r->opened, 0);
+        }
+    }
+    noct_ready_count = 0;
+    noct_visible_tick = tick;
+    LeaveCriticalSection(&noct_lock);
+    return !InterlockedCompareExchange64(&noct_failures, 0, 0);
+}
 /* 'agreed' join of tick D: indices for the frame's new records, then every agreed index shows. */
 static int noct_agreed_join(unsigned char *cache, uint64_t tick) {
     EnterCriticalSection(&noct_lock);
@@ -281,31 +335,8 @@ static int noct_agreed_join(unsigned char *cache, uint64_t tick) {
         }
         e->shown = 1;
         noct_record *r = noct_find(e->key);
-        if (r && r->gen == e->gen && (r->state == NOCT_R_BUILT || r->state == NOCT_R_NOOP)) {
-            for (unsigned h = noct_hidden_count; h-- > 0;) {
-                if (noct_hidden[h].key == r->key || (r->octree && noct_hidden[h].octree == r->octree)) {
-                    noct_hidden_drop(h);
-                }
-            }
-            r->state = NOCT_R_VISIBLE;
-            r->octree = NULL;
-            ++noct_published;
-            --noct_live;
-            uint64_t wait = tick >= e->assigned ? tick - e->assigned : 0;
-            if (wait > noct_max_wait) {
-                noct_max_wait = wait;
-            }
-            LONG64 at = InterlockedIncrement64(&noct_rows) - 1;
-            noct_ring[(uint64_t)at % NOCT_RING] = (noct_row){.tick = tick,
-                                                             .id = r->key >> 1,
-                                                             .us = r->us,
-                                                             .due = e->assigned,
-                                                             .index = i,
-                                                             .content = r->content,
-                                                             .cells = r->cells,
-                                                             .flag = (uint8_t)(r->key & 1),
-                                                             .joined = 0,
-                                                             .snapshot = r->snapshot};
+        if (r && r->gen == e->gen && noct_finished(r)) {
+            noct_publish(r, tick, e->assigned, i);
         }
     }
     while (noct_shown_index < noct_next_index && noct_entry(noct_shown_index)->shown) {
@@ -349,9 +380,11 @@ static int noct_join_with(unsigned char *cache, noct_build_fn build, uint64_t ti
         noct_look_flush(tick);
         LeaveCriticalSection(&noct_lock);
     }
-    int ok = noct_mode == NOCT_SYNC ? noct_drain(cache, timeout_ms, 1, NULL)
+    int ok = noct_mode == NOCT_SYNC ? noct_drain(cache, tick, timeout_ms, 1, NULL)
              : noct_mode == NOCT_DEADLINE
                      ? noct_deadline_join(cache, build, tick, timeout_ms)
+             : noct_apart
+                     ? noct_apart_join(tick)
                      : (adapt_replay || tick < noct_join_replay_until
                                 ? (noct_replay_build(cache, build, tick), noct_agreed_join(cache, tick))
                                 : noct_agreed_join(cache, tick));

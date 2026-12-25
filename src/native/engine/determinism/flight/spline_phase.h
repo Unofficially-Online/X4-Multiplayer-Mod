@@ -1,6 +1,9 @@
-/* Spline phase: X4's route calculator thread runs only at two fixed points of each step.
+/* Spline phase: X4's route calculator thread runs only at two fixed points of each step, and each route's
+ * obstacle vector is canonicalized into portable-ID order before SplineCalculator::Run mutates waypoints.
  * The calculator reads the live world whenever its thread gets to a job, so a busy PC computes a route
- * from another world than the others. The phase holds it, and the main thread drains both its queues.
+ * from another world than the others; and 0xeb55a0 fills request->obstacles from unsorted ComponentViewCache
+ * child vectors (0x4834c0 / 0x4835e0), so client-local cache order would change obstacle avoidance waypoints.
+ * The phase holds the calculator, the main thread drains both its queues, and scw_hook sorts the obstacles.
  * Turn on: native_gate_spline_phase, on in every session.
  * Limits: a job held past 10 s runs anyway and is counted. A drain past 25 s stops the gate (199).
  * History: docs/native/history/spline_calc_watch.md (shared with its watches) */
@@ -61,6 +64,7 @@ static CRITICAL_SECTION *scw_queue_lock, *scw_steer_lock;
 static const uint64_t *scw_queue_at, *scw_steer_at;
 
 static volatile LONG64 scw_calls, scw_in_frame_calls, scw_failures;
+static volatile LONG64 scw_obs_sorted, scw_obs_reordered;
 static const char *scw_stage = "idle";
 static volatile LONG64 scw_route_us_sum, scw_steer_us_sum, scw_route_us_max, scw_steer_us_max;
 /* A job's time, in the hook after the original (the calculator thread). */
@@ -172,12 +176,138 @@ static void scw_delay_wait(void) {
     }
 }
 
+/* ---- Route obstacle order ---- */
+
+/* One obstacle entry for canonical ordering: saved IDs first, then created IDs, then unmapped/null in X4's
+ * original relative order. Only the vector's elements are permuted in place; no pointer is ever dropped or
+ * duplicated, preserving the component refcounts incremented by 0x4835e0. */
+typedef struct {
+    uint64_t key;
+    uintptr_t pointer;
+    uint32_t index;
+    uint32_t klass;
+} scw_obstacle_entry;
+static int scw_obstacle_less(const scw_obstacle_entry *a, const scw_obstacle_entry *b) {
+    if (a->klass != b->klass) {
+        return a->klass < b->klass;
+    }
+    if (a->klass != WORLD_KEY_NONE && a->key != b->key) {
+        return a->key < b->key;
+    }
+    return a->index < b->index;
+}
+static int scw_obstacle_compare(const void *a, const void *b) {
+    const scw_obstacle_entry *x = a, *y = b;
+    return scw_obstacle_less(x, y) ? -1 : scw_obstacle_less(y, x) ? 1 : 0;
+}
+/* Canonicalize *(request + 0x10) (std::vector<U::Component *>) in place. Returns 1 if reordered, 0 if
+ * unchanged, absent, empty, single-element, or unreadable. */
+static int scw_sort_obstacles(void *request) {
+    uintptr_t vec = 0;
+    if (!request || !x4_spline_request_read_obstacles_at(request, &vec, sizeof(vec)) || !vec) {
+        return 0;
+    }
+    uintptr_t head[3];
+    if (!read_local((const void *)vec, head, sizeof(head)) || !head[0] || (head[0] & 7u) ||
+        head[1] < head[0] || head[2] < head[1] || ((head[1] - head[0]) & 7u)) {
+        return 0;
+    }
+    const size_t count = (size_t)((head[1] - head[0]) / sizeof(uintptr_t));
+    if (count < 2u || count > SCW_OBSTACLES_MAX) {
+        return 0;
+    }
+    uintptr_t stack_raw[SCW_OBSTACLES_STACK];
+    scw_obstacle_entry stack_entries[SCW_OBSTACLES_STACK];
+    uintptr_t *raw = stack_raw;
+    scw_obstacle_entry *entries = stack_entries;
+    if (count > SCW_OBSTACLES_STACK) {
+        raw = (uintptr_t *)malloc(count * sizeof(*raw));
+        entries = (scw_obstacle_entry *)malloc(count * sizeof(*entries));
+        if (!raw || !entries) {
+            free(raw);
+            free(entries);
+            return 0;
+        }
+    }
+    int reordered = 0;
+    if (!read_local((const void *)head[0], raw, count * sizeof(*raw))) {
+        goto done;
+    }
+    for (size_t i = 0; i < count; i++) {
+        const uintptr_t ptr = raw[i];
+        uint64_t runtime = 0, key = 0;
+        unsigned klass = WORLD_KEY_NONE;
+        if (ptr) {
+            if (!read_local((const unsigned char *)ptr + X4_OFF_COMPONENT_RUNTIME_ID, &runtime,
+                            sizeof(runtime))) {
+                goto done;
+            }
+            if (runtime) {
+                key = world_identity_key(runtime, &klass);
+                if (!key || klass > WORLD_KEY_NONE) {
+                    key = 0;
+                    klass = WORLD_KEY_NONE;
+                }
+            }
+        }
+        entries[i].key = key;
+        entries[i].pointer = ptr;
+        entries[i].index = (uint32_t)i;
+        entries[i].klass = (uint32_t)klass;
+    }
+    InterlockedIncrement64(&scw_obs_sorted);
+    if (count <= SCW_OBSTACLES_INSERTION) {
+        for (size_t i = 1; i < count; i++) {
+            scw_obstacle_entry v = entries[i];
+            size_t j = i;
+            while (j && scw_obstacle_less(&v, &entries[j - 1])) {
+                entries[j] = entries[j - 1];
+                --j;
+            }
+            entries[j] = v;
+        }
+    } else {
+        qsort(entries, count, sizeof(*entries), scw_obstacle_compare);
+    }
+    int moved = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (entries[i].index != i) {
+            moved = 1;
+            break;
+        }
+    }
+    if (!moved) {
+        goto done;
+    }
+    int ok = 0;
+    __try {
+        uintptr_t *out = (uintptr_t *)head[0];
+        for (size_t i = 0; i < count; i++) {
+            out[i] = entries[i].pointer;
+        }
+        ok = 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = 0;
+    }
+    if (ok) {
+        InterlockedIncrement64(&scw_obs_reordered);
+        reordered = 1;
+    }
+done:
+    if (count > SCW_OBSTACLES_STACK) {
+        free(raw);
+        free(entries);
+    }
+    return reordered;
+}
+
 /* ---- The hooks, ---- */
 
-/* The route request's entry: the delay, the phase's hold, then X4's job, timed and rowed when armed. */
+/* The route request's entry: the delay, the phase's hold, obstacle canonicalization, then X4's job. */
 static __attribute__((noinline)) uint64_t scw_hook(void *request, void *a2, void *a3, void *a4) {
     scw_delay_wait(); /* SPLINE_CALC_DELAY (test only): a starved worker */
     scw_phase_hold(); /* SPLINE_PHASE: only inside a phase */
+    scw_sort_obstacles(request);
     InterlockedIncrement64(&scw_calls);
     const int open_in = InterlockedCompareExchange(&scw_frame_open, 0, 0) != 0;
     if (open_in) {
@@ -445,6 +575,7 @@ static int scw_install(void) {
         return 0;
     }
     scw_calls = scw_in_frame_calls = scw_failures = 0;
+    scw_obs_sorted = scw_obs_reordered = 0;
     scw_restored = 0;
     if (!scw_switch(1)) {
         scw_stage = "busy";
@@ -572,6 +703,10 @@ static int scw_status(char *out, size_t capacity) {
     status_append_i64(&row, scw_steer_us_max);
     status_key(&row, "rqw");
     status_append_text(&row, "0:0:0");
+    status_key(&row, "obs");
+    status_append_i64(&row, scw_obs_sorted);
+    status_append_text(&row, ":");
+    status_append_i64(&row, scw_obs_reordered);
     return status_end(&row);
 }
 /* gate.spline_calc_delay(ms): test only; 1..SCW_DELAY_MAX_MS, repeatable with the same value (the setup's

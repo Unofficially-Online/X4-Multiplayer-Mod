@@ -811,18 +811,22 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             return;
         }
         /* Hot join: a joiner's world gets the session's side table and gate state; ticks count on. */
-        if (!join_admit()) {
+        if (!join_admit_as_move_worker()) {
             finish(JOIN_STOP_REASON);
             gate_original_once(original, frame, loading);
             return;
         }
+        (void)hitn_forget(); /* the load's last frames named shots, on each client others */
     }
     if (thread != main_thread || loading || !table || *(int *)((unsigned char *)table + 0x130)) {
         finish(2);
         gate_original_once(original, frame, loading);
         return;
     }
-    if (!gate_sites_owned()) {
+    /* Every step, or in turns (owned_turns.h); whole at a step whose end saves the world. */
+    if (!gate_sites_step_owned(stats.issued,
+                               (join_cap.state == JOIN_ARMED && stats.issued >= join_cap.tick) ||
+                                       (psave.state == PSAVE_ARMED && stats.issued >= psave.tick))) {
         gate_unowned_detail = gate_sites_unowned();
         finish(3);
         gate_original_once(original, frame, loading);
@@ -1031,7 +1035,8 @@ static void gate_tick_body(void *frame, unsigned char loading) {
             swatch_waited();
             if (count < 0) {
                 int transient = recv_error == WSAETIMEDOUT || recv_error == WSAEWOULDBLOCK ||
-                                recv_error == WSAEINTR || recv_error == WSAEMSGSIZE ||
+                                recv_error == WSAEINTR || recv_error == WSA_IO_PENDING ||
+                                recv_error == WSAEMSGSIZE ||
                                 recv_error == WSAENETDOWN || recv_error == WSAENETUNREACH ||
                                 recv_error == WSAENETRESET || recv_error == WSAECONNABORTED ||
                                 recv_error == WSAECONNRESET || recv_error == WSAENOBUFS ||

@@ -443,9 +443,12 @@ static uint64_t lx_uirep_reverse_saved(uint64_t saved) {
 
 static void lx_uicode_ui(int enter);
 
+static LARGE_INTEGER lx_uirep_sb_t0;
+
 static void lx_uirep_ui_enter(void) {
     long d = InterlockedIncrement(&lx_uirep_ui_depth);
     if (d == 1) {
+        QueryPerformanceCounter(&lx_uirep_sb_t0);
         lx_uicode_ui(1);
     }
 }
@@ -453,6 +456,12 @@ static void lx_uirep_ui_enter(void) {
 static void lx_uirep_ui_leave(void) {
     long d = InterlockedDecrement(&lx_uirep_ui_depth);
     if (d == 0) {
+        LARGE_INTEGER t1;
+        QueryPerformanceCounter(&t1);
+        if (lx_uirep_sb_t0.QuadPart) {
+            lx_sb_add_ui_us(ft_us(lx_uirep_sb_t0, t1));
+            lx_uirep_sb_t0.QuadPart = 0;
+        }
         lx_uicode_ui(0);
     } else if (d < 0) {
         InterlockedExchange(&lx_uirep_ui_depth, 0);

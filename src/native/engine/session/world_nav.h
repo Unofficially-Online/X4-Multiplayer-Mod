@@ -71,6 +71,24 @@ static int world_nav_links_read(world_nav_reader reader, uintptr_t image_base, u
     *why = "nav_selector_invalid";
     return s->read <= 1 && s->write <= 1 && s->read + s->write == 1;
 }
+/* A far ship that nobody visited in the last step (X4MP_V3_REGISTER) carries the stamp of an earlier one, or that of a
+ * look from one PC's own view. The snapshot has the stamp its visit would have left: the same on every PC. */
+#ifdef X4_RUST_BRIDGE
+extern int x4v3r_stamp_of(uintptr_t agent, double *time, uint32_t *bank); /* perf/v3_register */
+static void world_nav_stamp(world_nav_snapshot *s) {
+    double time;
+    uint32_t bank = 0;
+    memcpy(&time, s->nav, 8);
+    if (x4v3r_stamp_of(s->links.agent, &time, &bank)) {
+        memcpy(s->nav, &time, 8);
+        memcpy(s->nav + 8, &bank, 4);
+    }
+}
+#else
+static void world_nav_stamp(world_nav_snapshot *s) {
+    (void)s;
+}
+#endif
 static int world_nav_take(world_nav_reader reader, uintptr_t image_base, uintptr_t object,
                           uintptr_t controller, uint64_t runtime, world_nav_snapshot *s, const char **why) {
     world_nav_links end;
@@ -89,7 +107,11 @@ static int world_nav_take(world_nav_reader reader, uintptr_t image_base, uintptr
         return 0;
     }
     *why = "nav_links_changed";
-    return !memcmp(&s->links, &end, sizeof(end));
+    if (memcmp(&s->links, &end, sizeof(end))) {
+        return 0;
+    }
+    world_nav_stamp(s);
+    return 1;
 }
 
 /* ---- References ---- */

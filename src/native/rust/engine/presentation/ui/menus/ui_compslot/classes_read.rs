@@ -38,7 +38,8 @@ pub const CLASS_BOMB_DETACH: u32 = data::detach_bomb_action::global::VTABLE.rva;
 /// The classes a slot may use (uics_verdicts).
 const VERDICTS: [VerdictRow; 13] = [
     VerdictRow { class: CLASS_AIRLOCK, slots: SLOT_ONE | SLOT_OTHERS, name: "CycleAirlockAction" },
-    VerdictRow { class: CLASS_CONTROL, slots: SLOT_ONE, name: "ControlPositionAction" },
+    // A slot 2..N: a seat in another ship than its own (c_kept_seat.h).
+    VerdictRow { class: CLASS_CONTROL, slots: SLOT_ONE | SLOT_OTHERS, name: "ControlPositionAction" },
     // A slot 2..N: a place only (events_apply::run).
     VerdictRow {
         class: CLASS_TRANSPORT,

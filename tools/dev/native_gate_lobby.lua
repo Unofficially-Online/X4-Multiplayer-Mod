@@ -435,11 +435,11 @@ UI.AUTO_TIP = 'On (the default; the mod is pre-alpha and these reports are how p
 
 UI.REPORT_NAME_TIP = 'On (the default): includes your multiplayer / Steam username in logs and problem reports so '
   .. 'developers can identify reporters (never your Steam ID, Windows user name, PC name or IP). Off: usernames are '
-  .. 'scrubbed from reports.'
+  .. 'scrubbed from the logs (the inputs below hold them still).'
 
-UI.SAVE_TIP = 'On (the default): the starting save and input journal of a session may be kept by the developers '
-  .. '(deduplicated; personal chat and IP addresses removed) to replay games in automated tests. Off: no saves or '
-  .. 'input journals are kept or sent.'
+UI.SAVE_TIP = 'On (the default): the starting save and input journal of a session are sent to the developers, '
+  .. 'to replay games in automated tests. They go as they are: the journal holds the players\' names and the chat. '
+  .. 'Off: no saves or input journals are kept or sent.'
 
 UI.HOST_TIP = 'On (the default): when something goes wrong, and at each game\'s end, your game\'s logs for that moment go '
   .. 'to this game\'s host (names and paths taken out; never a save). Off: nothing goes to the host.'
@@ -1527,6 +1527,38 @@ form.p2p = lobby.P2P_DEFAULT
 function lobby.p2p_field()   -- HOST's p2p=<on|off>, none for the default
   return (form.p2p ~= lobby.P2P_DEFAULT and lobby.P2P_IDS[form.p2p]) and ('|p2p=' .. form.p2p) or ''
 end
+-- The form's Dynamic Sector Loading: the launcher keeps the choice (LOADING|0/1, loadingchoice.py) and says it in the
+-- state (loading = {on, fixed}); fixed: the variable set on this PC that decides instead. No state: an older launcher,
+-- no row. It counts for a new and for a continued game, and the host's holds for every player.
+lobby.LOADING_CHOICES = {
+  {id = 'on', text = 'On', icon = '', displayremoveoption = false},
+  {id = 'off', text = 'Off', icon = '', displayremoveoption = false},
+}
+lobby.LOADING_LINES = {
+  on = 'Experimental. Faster while players are in different sectors, but the ships around you can differ between the '
+    .. 'PCs when you meet, until a Resync. A captain the other players hire while apart, a ship paint chosen at a refit, '
+    .. 'and mods on new equipment are lost at a Resync.',
+  off = 'Slower while players are in different sectors. A Resync carries everything over.',
+}
+lobby.LOADING_TIP = 'On: each PC computes the full detail only around its own player while the players are in different '
+  .. 'sectors. At a Resync, a Continue or a late join the host\'s world counts. Off: every PC computes every player\'s '
+  .. 'sector. For the games you host or continue; it holds for every player in them, and it is remembered.'
+function lobby.loading_view()   -- nil, or on ('on' / 'off'), its line, whether the page may change it
+  local view = type(lobby.state) == 'table' and type(lobby.state.loading) == 'table' and lobby.state.loading or nil
+  if not view then
+    return nil
+  end
+  local on = view.on and 'on' or 'off'
+  local fixed = type(view.fixed) == 'string' and view.fixed or ''
+  return on, lobby.LOADING_LINES[on] .. (fixed ~= '' and (' Set on this PC by ' .. fixed .. '.') or ''), fixed == ''
+end
+function lobby.loading_request(choice)   -- the request of a choice, nil for none
+  local on, _, open = lobby.loading_view()
+  if open and (choice == 'on' or choice == 'off') and choice ~= on then
+    return 'LOADING|' .. (choice == 'on' and '1' or '0')
+  end
+  return nil
+end
 X4LAN_LOBBY = lobby   -- tests reach it
 local DROP_IN_OFF = 'Drop-in joins are turned off in this version while we fix them'
 -- Lobby joins only (0.27.0): the launcher's one default (netplay.DROP_IN_JOINS) turns them on through the state field
@@ -1896,15 +1928,17 @@ end
 
 -- Lines made from the state ------------------------------------------------------------------------------------------------
 
-local MAPPING_NAMES = {upnp = 'UPnP', natpmp = 'NAT-PMP', pcp = 'PCP', manual = 'forwarded port'}
-
 local function whole(number)
   return math.floor(number + 0.5)
 end
 
+local network_line, progress_line
+do   -- their names end with the block (the chunk is near LuaJIT's 200 locals)
+local MAPPING_NAMES = {upnp = 'UPnP', natpmp = 'NAT-PMP', pcp = 'PCP', manual = 'forwarded port'}
+
 -- state.network as one line: 'Connection: direct (UPnP), ping 38 ms'; before the game starts (the way is chosen then)
 -- 'Connection: ready, ping 38 ms'.
-local function network_line(network)
+function network_line(network)
   if type(network) ~= 'table' then
     return nil
   end
@@ -1939,7 +1973,7 @@ local PROGRESS_NAMES = {
 }
 
 -- state.progress as one line: 'Downloading the session: 40%'.
-local function progress_line(progress)
+function progress_line(progress)
   if type(progress) ~= 'table' then
     return nil
   end
@@ -1950,6 +1984,7 @@ local function progress_line(progress)
   end
   local percent = math.floor(math.max(0, math.min(1, done)) * 100)
   return what .. ': ' .. percent .. '%'
+end
 end
 
 -- The starts a game hosted here may have (state.host_starts, every phase: {id, page, line, label, story, default}).
@@ -2543,6 +2578,51 @@ function lobby.version_text()
     return 'X4 Online (' .. rel:sub(1, 12) .. ')'
   end
   return nil
+end
+function lobby.update_info()
+  local st = type(lobby.state) == 'table' and lobby.state or nil
+  return st and type(st.update_check) == 'table' and st.update_check or nil
+end
+function lobby.version_card_title(uc)
+  uc = uc or lobby.update_info()
+  if type(uc) == 'table' and type(uc.current) == 'string' and uc.current ~= '' then
+    local cur = uc.current:gsub('^[vV]', '')
+    if uc.channel == 'experimental' then
+      local clean = cur:gsub('[%-%.][Ee][Xx][Pp][Ee][Rr][Ii][Mm][Ee][Nn][Tt][Aa][Ll]$', '')
+      return 'X4 Online v' .. clean .. ' (Experimental)'
+    end
+    return 'X4 Online v' .. cur
+  end
+  return lobby.version_text()
+end
+function lobby.update_rows(rows)
+  local uc = lobby.update_info()
+  if not uc then
+    return
+  end
+  local title = lobby.version_card_title(uc)
+  if not title or title == '' then
+    return
+  end
+  local status = type(uc.status) == 'string' and uc.status or ''
+  local latest = type(uc.latest) == 'string' and uc.latest:gsub('^[vV]', '') or ''
+  local url = type(uc.url) == 'string' and uc.url or ''
+  if status == 'update_available' then
+    local label = latest ~= '' and (title .. ' — New version available: v' .. latest) or (title .. ' — New version available')
+    local btn = latest ~= '' and ('Download v' .. latest) or 'Download update'
+    local tip = url ~= '' and ('Open the GitHub release page in your browser: ' .. url) or 'Open the X4 Online GitHub Releases page in your browser'
+    rows[#rows + 1] = button('x4lan_lobby_update', label, btn, function()
+      request('OPENUPDATE')
+    end, true, tip)
+  elseif status == 'up_to_date' then
+    rows[#rows + 1] = info('x4lan_lobby_version', title .. ' — Up to date')
+  elseif status == 'checking' then
+    rows[#rows + 1] = info('x4lan_lobby_version', title .. ' — Checking for updates...')
+  else
+    rows[#rows + 1] = button('x4lan_lobby_checkupdate', title, 'Check for updates', function()
+      request('CHECKUPDATE')
+    end, true, 'Check GitHub for a newer release of X4 Online')
+  end
 end
 function lobby.saves_folder_text()
   local st = type(lobby.state) == 'table' and lobby.state or nil
@@ -3325,6 +3405,17 @@ local function host_rows(rows)
     value = function() return lobby.P2P_CHOICES, form.p2p end,
     callback = function(_, choice) if lobby.P2P_IDS[choice] then form.p2p = choice end end,
     selectable = free, mouseOverText = lobby.P2P_TIP}
+  if lobby.loading_view() then
+    rows[#rows + 1] = {id = 'x4lan_lobby_loading', name = 'Dynamic Sector Loading', valuetype = 'dropdown',
+      value = function() return lobby.LOADING_CHOICES, (lobby.loading_view()) end,
+      callback = function(_, choice)
+        local text = lobby.loading_request(choice)
+        if text then request(text) end
+      end,
+      selectable = function() return free() and select(3, lobby.loading_view()) == true end,
+      mouseOverText = lobby.LOADING_TIP}
+    rows[#rows + 1] = info('x4lan_lobby_loading_line', (select(2, lobby.loading_view())))
+  end
   rows[#rows + 1] = {
     id = 'x4lan_lobby_name',
     name = 'Game name',
@@ -3905,6 +3996,7 @@ local function netplay_rows(rows)
     rows[#rows + 1] = info('x4lan_lobby_progress', progress)
   end
   if free() or current == 'starting' or current == 'nohelper' then
+    lobby.update_rows(rows)
     name_rows(rows)
     chat_key_rows(rows)
     my_card_rows(rows)
@@ -4507,7 +4599,7 @@ local function forms_table(form_table, width)
     end, free(), 'Default resumes your existing ship/progress when rejoining; toggle to start fresh with a new starter ship')
   form_table:addEmptyRow(UI.SECTION / 2)
   UI.line(form_table, cols, 1)
-  UI.section(form_table, cols, 'Host a game', lobby.version_text(), 1, 2)
+  UI.section(form_table, cols, 'Host a game')
   row = form_table:addRow({id = 'x4lan_lobby_name'}, {})
   UI.text(row, 1, 1, 'Game name', free() and 'label' or 'inactive')
   native.edit(UI.cell(row, 2, 3), 'x4lan_lobby_name', {name = 'Game name', hint = DEFAULT_GAME_NAME, max = MAX_NAME_BYTES,
@@ -4636,6 +4728,17 @@ local function forms_table(form_table, width)
       form.p2p = id
     end
   end, free(), lobby.P2P_TIP)
+  local loading, loading_line, loading_open = lobby.loading_view()
+  if loading then
+    row = form_table:addRow({id = 'x4lan_lobby_loading'}, {})
+    UI.text(row, 1, 1, 'Dynamic Sector Loading', (free() and loading_open) and 'label' or 'inactive', nil, lobby.LOADING_TIP)
+    UI.dropdown(row, 2, 3, lobby.LOADING_CHOICES, loading, function(id)
+      local text = lobby.loading_request(id)
+      if text then request(text) end
+    end, free() and loading_open, lobby.LOADING_TIP, 'loading')
+    row = form_table:addRow({id = 'x4lan_lobby_loading_line'}, {interactive = false})
+    UI.text(row, 1, cols, loading_line, 'info')
+  end
   row = form_table:addRow({id = 'x4lan_lobby_public'}, {})
   UI.text(row, 1, 1, 'Visibility', free() and 'label' or 'inactive', nil, VISIBILITY_TIP)
   UI.dropdown(row, 2, 3, VISIBILITY_CHOICES, form.public and 'public' or 'private', function(id)
@@ -4894,7 +4997,7 @@ local function auto_notice(head)
     return
   end
   local row = head_row(head, {id = 'x4lan_report_notice'}, {})
-  UI.text(row, 2, 2, tostring(auto.text or 'X4 Online sends its game logs (no saves, no personal data) to the '
+  UI.text(row, 2, 2, tostring(auto.text or 'X4 Online sends its game logs to the '
     .. 'developers after each game, to fix bugs.'), 'info', nil, UI.AUTO_TIP)
   UI.button(row, 4, 1, 'OK', function()
     request('REPORTNOTICE')
@@ -4939,13 +5042,69 @@ local function background_rows(head)
 end
 native.background_rows = background_rows
 
+-- Prominent Version & Live Update-Check Header Card at the very top of the Multiplayer page (spanning full width
+-- above the Games and Right panels, strictly inside the start-menu OptionsMenu table — never on the gameplay HUD).
+function native.version_header_card(head)
+  local uc = lobby.update_info()
+  local title = lobby.version_card_title(uc)
+  if not title or title == '' then
+    return
+  end
+  local card_bg = UI.color('optionsmenu_cell_background')
+  local status = uc and type(uc.status) == 'string' and uc.status or ''
+  local latest = uc and type(uc.latest) == 'string' and uc.latest:gsub('^[vV]', '') or ''
+  local url = uc and type(uc.url) == 'string' and uc.url or ''
+  if status == 'update_available' then
+    local notice = latest ~= '' and ('New version available: v' .. latest) or 'New version available'
+    local btn = latest ~= '' and ('Download v' .. latest) or 'Download update'
+    local tip = url ~= '' and ('Open the GitHub release page in your browser: ' .. url)
+      or 'Open the X4 Online GitHub Releases page in your browser'
+    local row = head:addRow(false, {fixed = true, bgColor = card_bg})
+    UI.icon(row, 1, 'menu_recommended', 'icon_warning', notice)
+    UI.text(row, 2, 4, title, 'title', nil, tip)
+    row = head_row(head, {id = 'x4lan_lobby_update'}, {fixed = true, bgColor = card_bg})
+    UI.text(row, 2, 1, notice, 'strong', {color = 'text_warning'}, tip)
+    UI.button(row, 3, 3, btn, function()
+      request('OPENUPDATE')
+    end, true, tip, action_error('x4lan_lobby_update'), 'text_warning')
+  elseif status == 'up_to_date' then
+    local tip = 'You are running the latest version of X4 Online'
+    local row = head:addRow(false, {fixed = true, bgColor = card_bg})
+    UI.icon(row, 1, 'widget_tick_01', 'icon_positive', tip)
+    UI.text(row, 2, 1, title, 'title', nil, tip)
+    UI.text(row, 3, 3, 'Up to date', 'strong', {halign = 'right', color = 'text_positive'}, tip)
+  elseif status == 'checking' then
+    local tip = 'Checking GitHub for a newer release of X4 Online'
+    local row = head:addRow(false, {fixed = true, bgColor = card_bg})
+    UI.icon(row, 1, 'order_wait', 'text_inprogress', tip)
+    UI.text(row, 2, 1, title, 'title', nil, tip)
+    UI.text(row, 3, 3, 'Checking for updates...', 'status', {halign = 'right', color = 'text_lowlight'}, tip)
+  elseif uc then
+    local tip = 'Check GitHub for a newer release of X4 Online'
+    local row = head_row(head, {id = 'x4lan_lobby_checkupdate'}, {fixed = true, bgColor = card_bg})
+    UI.text(row, 2, 1, title, 'title')
+    UI.button(row, 3, 3, 'Check for updates', function()
+      request('CHECKUPDATE')
+    end, true, tip, action_error('x4lan_lobby_checkupdate'))
+  else
+    local row = head:addRow(false, {fixed = true, bgColor = card_bg})
+    UI.text(row, 2, 4, title, 'title')
+  end
+  UI.line(head, 5, 2)
+end
+
 function native.start_view(options, frame, head)
+  local geometry = options.table
+  widen(options, frame)
+  local wide_table = tonumber(geometry.widthExtraWide)
+  if wide_table and tonumber(head.properties.width) and head.properties.width < wide_table then
+    head.properties.width = wide_table
+  end
+  native.version_header_card(head)
   status_row(head, start_status())
   restarted_row(head)
   background_rows(head)
   auto_notice(head)
-  local geometry = options.table
-  widen(options, frame)
   local y = body_y(head)
   local height = geometry.y + geometry.height - y
   local left_width = geometry.width

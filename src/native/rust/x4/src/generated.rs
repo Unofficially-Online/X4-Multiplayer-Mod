@@ -248,6 +248,12 @@ crate::handle!(
     FirstPersonAction
 );
 crate::handle!(
+    WareTreeNode
+);
+crate::handle!(
+    WareAmounts
+);
+crate::handle!(
     Input
 );
 crate::handle!(
@@ -404,6 +410,9 @@ crate::handle!(
     Bullet
 );
 crate::handle!(
+    DockingBay
+);
+crate::handle!(
     Scene
 );
 crate::handle!(
@@ -423,6 +432,9 @@ crate::handle!(
 );
 crate::handle!(
     MsvcString
+);
+crate::handle!(
+    ResourceArea
 );
 crate::handle!(
     CameraMovementController
@@ -488,11 +500,41 @@ crate::handle!(
     AiCallStackContext
 );
 crate::handle!(
+    Job
+);
+crate::handle!(
+    JobEngine
+);
+crate::handle!(
     NotificationManager
 );
 crate::handle!(
     /// X4's per-thread block (TEB +0x58, slot 0)
     ThreadBlock
+);
+crate::handle!(
+    UpgradePlan
+);
+crate::handle!(
+    NpcRoles
+);
+crate::handle!(
+    Order
+);
+crate::handle!(
+    BuildTask
+);
+crate::handle!(
+    MacroDb
+);
+crate::handle!(
+    Macro
+);
+crate::handle!(
+    Trade
+);
+crate::handle!(
+    OrderQueue
 );
 crate::handle!(
     TeleportEvent
@@ -573,6 +615,102 @@ crate::handle!(
     MiningBehaviour
 );
 crate::handle!(
+    KeepInRangeCapitalCombatSteeringBehaviour
+);
+crate::handle!(
+    BroadsideCapitalCombatSteeringBehaviour
+);
+crate::handle!(
+    LeftBroadsideCapitalCombatSteeringBehaviour
+);
+crate::handle!(
+    RightBroadsideCapitalCombatSteeringBehaviour
+);
+crate::handle!(
+    EvasiveLoopBehaviour
+);
+crate::handle!(
+    EvasiveRollSteeringBehaviour
+);
+crate::handle!(
+    AttackRunSteeringBehaviour
+);
+crate::handle!(
+    CloseToObjectSteeringBehaviour
+);
+crate::handle!(
+    DevelopmentSteeringBehaviour
+);
+crate::handle!(
+    HighspeedDockBehaviour
+);
+crate::handle!(
+    DroneAttachBehaviour
+);
+crate::handle!(
+    DroneLaunchBehaviour
+);
+crate::handle!(
+    FollowBehaviour
+);
+crate::handle!(
+    GuidedMissileSteeringBehaviour
+);
+crate::handle!(
+    HalfLoopBehaviour
+);
+crate::handle!(
+    HardBrakingBehaviour
+);
+crate::handle!(
+    KhaakBehaviour
+);
+crate::handle!(
+    LaserTowerBehaviour
+);
+crate::handle!(
+    FullLoopBehaviour
+);
+crate::handle!(
+    MineSteeringBehaviour
+);
+crate::handle!(
+    ObserveBehaviour
+);
+crate::handle!(
+    PickupBehaviour
+);
+crate::handle!(
+    PlayerAutoPilotBehaviour
+);
+crate::handle!(
+    PlayerAutoPilotBehaviour2
+);
+crate::handle!(
+    RacingSteeringBehaviour
+);
+crate::handle!(
+    RollClockwiseBehaviour
+);
+crate::handle!(
+    RollCounterClockwiseBehaviour
+);
+crate::handle!(
+    BoardingPodBehaviour
+);
+crate::handle!(
+    RunAwayBehaviour
+);
+crate::handle!(
+    SteerClearBehaviour
+);
+crate::handle!(
+    SwarmDroneBehaviour
+);
+crate::handle!(
+    UndockBehaviour
+);
+crate::handle!(
     WareFactionVector
 );
 crate::handle!(
@@ -585,7 +723,10 @@ crate::handle!(
     MapBehavior
 );
 crate::handle!(
-    BuildTask
+    Conversation
+);
+crate::handle!(
+    ConversationOption
 );
 crate::handle!(
     /// a 0x28-byte loadout candidate (GenerateLoadout 0x505fb0)
@@ -884,9 +1025,6 @@ crate::handle!(
     PriceList
 );
 crate::handle!(
-    Trade
-);
-crate::handle!(
     TradeCargoArrivedEvent
 );
 crate::handle!(
@@ -1112,12 +1250,6 @@ crate::handle!(
     NpcSpeech
 );
 crate::handle!(
-    PlayerAutoPilotBehaviour
-);
-crate::handle!(
-    PlayerAutoPilotBehaviour2
-);
-crate::handle!(
     PlayerBlueprintAddedEvent
 );
 crate::handle!(
@@ -1277,9 +1409,6 @@ crate::handle!(
     BlacklistManager
 );
 crate::handle!(
-    BoardingPodBehaviour
-);
-crate::handle!(
     Bomb
 );
 crate::handle!(
@@ -1353,9 +1482,6 @@ crate::handle!(
 );
 crate::handle!(
     ClaimShipAction
-);
-crate::handle!(
-    CloseToObjectSteeringBehaviour
 );
 crate::handle!(
     Code
@@ -1517,12 +1643,6 @@ crate::handle!(
     DetourNavMesh
 );
 crate::handle!(
-    DevelopmentSteeringBehaviour
-);
-crate::handle!(
-    DroneAttachBehaviour
-);
-crate::handle!(
     Drop
 );
 crate::handle!(
@@ -1640,9 +1760,6 @@ crate::handle!(
     HelperModule
 );
 crate::handle!(
-    HighspeedDockBehaviour
-);
-crate::handle!(
     ICom
 );
 crate::handle!(
@@ -1682,9 +1799,6 @@ crate::handle!(
     Junction
 );
 crate::handle!(
-    KhaakBehaviour
-);
-crate::handle!(
     KillCheckEvent
 );
 crate::handle!(
@@ -1712,16 +1826,10 @@ crate::handle!(
     ListenerEntry
 );
 crate::handle!(
-    Macro
-);
-crate::handle!(
     MacroData
 );
 crate::handle!(
     MacroDatabase
-);
-crate::handle!(
-    MacroDb
 );
 crate::handle!(
     MacroHolder
@@ -1847,9 +1955,6 @@ crate::handle!(
     QuitModuleAction
 );
 crate::handle!(
-    RacingSteeringBehaviour
-);
-crate::handle!(
     RangeExpression
 );
 crate::handle!(
@@ -1886,9 +1991,6 @@ crate::handle!(
     ReserveBuildPlotAction
 );
 crate::handle!(
-    ResourceArea
-);
-crate::handle!(
     ResourceObjectField
 );
 crate::handle!(
@@ -1896,9 +1998,6 @@ crate::handle!(
 );
 crate::handle!(
     ReturnUnitEvent
-);
-crate::handle!(
-    RightBroadsideCapitalCombatSteeringBehaviour
 );
 crate::handle!(
     Rtti
@@ -2048,9 +2147,6 @@ crate::handle!(
     StdString
 );
 crate::handle!(
-    SteerClearBehaviour
-);
-crate::handle!(
     StopBoostEvent
 );
 crate::handle!(
@@ -2153,9 +2249,6 @@ crate::handle!(
     UpdateTradeOffersEvent
 );
 crate::handle!(
-    UpgradePlan
-);
-crate::handle!(
     UserData
 );
 crate::handle!(
@@ -2238,9 +2331,6 @@ crate::handle!(
 );
 crate::handle!(
     AgentNode
-);
-crate::handle!(
-    FollowBehaviour
 );
 crate::handle!(
     Formation
@@ -2624,16 +2714,10 @@ crate::handle!(
     CueDefinition
 );
 crate::handle!(
-    Job
-);
-crate::handle!(
     JobDb
 );
 crate::handle!(
     JobDbNode
-);
-crate::handle!(
-    JobEngine
 );
 crate::handle!(
     JobSlot
@@ -2679,9 +2763,6 @@ crate::handle!(
 );
 crate::handle!(
     MdValue
-);
-crate::handle!(
-    Order
 );
 crate::handle!(
     OrderDefinition
@@ -2760,9 +2841,6 @@ crate::handle!(
 );
 crate::handle!(
     DockDoorStateListener
-);
-crate::handle!(
-    DockingBay
 );
 crate::handle!(
     DockingBayFenceStateListener
@@ -2886,9 +2964,6 @@ crate::handle!(
 );
 crate::handle!(
     GuidanceRecord
-);
-crate::handle!(
-    GuidedMissileSteeringBehaviour
 );
 crate::handle!(
     Hud
@@ -4391,10 +4466,20 @@ pub mod controllable {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: begin, end of who is aboard, entries of person_bytes
+        pub const PEOPLE: usize = 0x438;
+        /// unverified: macro, seed, role and other flags (4 bytes), skills (4 bytes), when it arrives (0: it is here)
+        pub const PERSON_BYTES: u32 = 0x20;
         /// unverified: class id 0x70 (controllable)
         pub const CLASS_CONTROLLABLE: u32 = 0x70;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (ship, person, 1: whatever its room): one more aboard; 0: no room
+            pub const ADD_PERSON: Function =
+                Function::new(0x457a10, 0x297, c"67d8083479bcb66d855f7a508017f58df54728228d5ca1dca998284324f26026", c"controllable.add_person");
+            /// unverified: (ship, person): the one with that person's seed goes
+            pub const REMOVE_PERSON: Function =
+                Function::new(0x457ec0, 0x52, c"6ed3a24879dc54833bde39e6c0c93fd67480829e5dbbfafd0dab93ff09a96f20", c"controllable.remove_person");
             /// unverified: pin, whole
             pub const TAKE_CONTROL: Function =
                 Function::new(0x4500a0, 0x2da, c"9c05b270f67d60de38a00713724c8e6cce9e2934692151be662e878d62b883d9", c"controllable.take_control");
@@ -5279,6 +5364,8 @@ pub mod entity {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: transport_to_room_at_offset (slot 24 of U::Entity): U::Player's vtable 0x2b329a8 keeps it (its entry 0x2b32a68 holds 0x55d2a0)
             pub const TRANSPORT_TO_ROOM_AT_OFFSET: Slot = Slot(24);
+            /// unverified: vtable +0x1478 (object, speed and spin in its parent's frame, game time): sets them in the movement controller and the physics body
+            pub const SET_VELOCITY: Slot = Slot(655);
         }
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -10256,8 +10343,10 @@ pub mod control_position_action {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
-        /// unverified: the class's vtable has 14 slots (UICS_SHADOW_SLOTS copies 16)
-        pub const VTABLE_SLOTS: u32 = 0xe;
+        /// unverified: the class's vtable has 19 slots; slots 15 to 18 give texts, asked through its container (UICS_SHADOW_SLOTS)
+        pub const VTABLE_SLOTS: u32 = 0x13;
+        /// unverified: the control position's type index (control_position.connection_type; 7 the pilot's): execute 0x35b8a0 looks up the seat's occupant by it and tests the refusal only for 7; the sit-down takes the position alone
+        pub const POSITION_TYPE: usize = 0x18;
         pub mod slot {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: ControlPositionAction vtable slot must be 0x35b8a0
@@ -11427,6 +11516,18 @@ pub mod container {
         pub const STATION_FOR_DISPLAY_UPDATE_CALL: u32 = 0x424424;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (container, list of wares with amounts, 1: empty it first): adds what all its holds hold
+            pub const CARGO_AMOUNTS: Function =
+                Function::new(0x3fa290, 0x97, c"0a75fa3ccf8bfd1b95e8237c1197b77360f78399d7d9c05bd40eab682789d92e", c"container.cargo_amounts");
+            /// unverified: (container, ware, amount, 1: only ask, 1: only whether it takes the ware, 1: its planned cargo): into its holds, without a row in the log; what went in
+            pub const FILL_CARGO: Function =
+                Function::new(0x3fb890, 0x54, c"f6efea58a5e5b3415303c2af0e7ab789c3d32c9c2b0be299597b9f2fe7868d71", c"container.fill_cargo");
+            /// unverified: (container, ware, amount, 1: only ask, 1: its planned cargo): out of its holds, without a row in the log; what came out
+            pub const TAKE_CARGO: Function =
+                Function::new(0x3fc3c0, 0x5b, c"ef335fd35240f3fc84bf36d0015c9c3f57251d0f6f21ac3e84215bae94e8bf70", c"container.take_cargo");
+            /// unverified: (container, a build task's ID): takes it out of its lists; 0: it had none
+            pub const CANCEL_BUILD_TASK: Function =
+                Function::new(0x43a080, 0x565, c"a5a5e5dd31efb10bae44a426dfe4dde40f3b9523cb6f1a3dd55ee26764565dfb", c"container.cancel_build_task");
             /// unverified: pin 0x9e bytes sha 3bf443e958a6c029...
             pub const HANDLE_TRANSPORTER_TRANSITION: Function =
                 Function::new(0x3f67d0, 0x9e, c"3bf443e958a6c029e54c42dc160a697a53e74843cd9f5173a0c992b557527cec", c"container.handle_transporter_transition");
@@ -12059,6 +12160,8 @@ pub mod zone {
         pub const RESERVATIONS_LEFTMOST: usize = 0x3d0;
         /// unverified: node count
         pub const RESERVATIONS_COUNT: usize = 0x3d8;
+        /// unverified: the zone's traffic container, 0: none (Zone's save 0x832c50 hands it to the container's 0x830bb0)
+        pub const TRAFFIC_CONTAINER: usize = 0x4f0;
         /// unverified: zone flag: the cell zone is not filled
         pub const FLAG_REMOVED: u32 = 0x20000;
         /// unverified: zone change chain call site (comment only)
@@ -13622,6 +13725,36 @@ pub mod first_person_action {
     }
 }
 
+pub mod ware_tree_node {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the ware's address in a node of the ware table's tree (links and key as in the faction table's)
+        pub const WARE: usize = 0x28;
+    }
+}
+
+pub mod ware_amounts {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: how many wares it has room for; 2: they lie in the list itself, otherwise its first word is their address
+        pub const ROOM: usize = 0x20;
+        /// unverified: how many it holds
+        pub const COUNT: usize = 0x28;
+        /// unverified: bytes of the list
+        pub const SIZE: u32 = 0x30;
+        /// unverified: bytes of one: the ware hidden by the entry's own address, the amount hidden by the low 31 bits of that
+        pub const ENTRY_SIZE: u32 = 0x10;
+    }
+}
+
 pub mod ui_player {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -15110,12 +15243,23 @@ pub mod nav_view {
     use super::*;
     /// the ask flag's byte in view_ask_call (the mov r8b immediate): 1 asks for a missing octree, 0 only reads one
     pub const VIEW_ASK_FLAG_AT: u32 = 2;
+    /// the ask flag's byte in dock_line_ask_call (the mov r8b immediate): 1 asks for a missing octree, 0 only reads one
+    pub const DOCK_LINE_ASK_FLAG_AT: u32 = 9;
     pub mod site {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
         /// a display path's octree lookup (the processing module's route to a docked player's station): mov r8b,1 (ask); lea rdx,[rbp+0x360]; mov rcx,rbx; call [rax+0x1bd8]
         pub const VIEW_ASK_CALL: Site = Site::new(
             0x5797ab,
             &[0x41, 0xb0, 0x01, 0x48, 0x8d, 0x95, 0x60, 0x03, 0x00, 0x00, 0x48, 0x8b, 0xcb, 0xff, 0x90, 0xd8, 0x1b, 0x00, 0x00],
+            None,
+            0x0,
+            SiteKind::Other,
+            0x00,
+        );
+        /// a display path's octree lookup (the approach line a docking bay draws for this PC's own player, 0x536530): mov r9,[rcx+0x1bd8]; mov r8b,1 (ask); lea rdx,[rbp+0xb0]; mov rcx,rax; call r9
+        pub const DOCK_LINE_ASK_CALL: Site = Site::new(
+            0x53b82e,
+            &[0x4c, 0x8b, 0x89, 0xd8, 0x1b, 0x00, 0x00, 0x41, 0xb0, 0x01, 0x48, 0x8d, 0x95, 0xb0, 0x00, 0x00, 0x00, 0x48, 0x8b, 0xc8, 0x41, 0xff, 0xd1],
             None,
             0x0,
             SiteKind::Other,
@@ -15220,9 +15364,21 @@ pub mod dock_behaviour {
             0x00,
         );
     }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::DockBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4dff0 };
+    }
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 4] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x2, 0x0),
+            (0x1c, 0x4, 0x0),
+            (0x20, 0x50, 0x1),
+        ];
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: rsqrtss + copy in U::Path::DockBehaviour::vfunc17 +0x3b5
@@ -15271,6 +15427,13 @@ pub mod big_fight_behaviour {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 4] = [
+            (0x10, 0x2, 0x0),
+            (0x20, 0x40, 0x1),
+            (0x60, 0x18, 0x0),
+            (0x80, 0x5, 0x0),
+        ];
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: rsqrtss + copy in U::Path::BigFightBehaviour::vfunc19 +0x2b3
@@ -15550,6 +15713,8 @@ pub mod destructible {
         pub const SET_MOVEMENT_CONTROLLER_SIZE: u32 = 0x20;
         /// unverified: pinned bytes of destructible_create_physics_bodies
         pub const CREATE_PHYSICS_BODIES_SIZE: u32 = 0xef;
+        /// unverified: the hull value no damage goes below, a double; 0 as made (script action set_object_min_hull; X4 saves it as <hull min=>)
+        pub const MIN_HULL: usize = 0x278;
         /// unverified: inside Destructible::CreateBody 0x51b730 (comment stack)
         pub const CREATE_BODY_SIZE: u32 = 0x51b85f;
         /// unverified: CreatePhysicsBodies (vfunc904) +0xa1: the body maker's call for record +0x260
@@ -15588,6 +15753,9 @@ pub mod destructible {
             /// unverified: Destructible attacked-by handler (method, attacker, weapon, victim, time); relation boost; pinned 0x3d3 bytes
             pub const ATTACKED_BY: Function =
                 Function::new(0x5203f0, 0x0, c"", c"destructible.attacked_by");
+            /// unverified: (destructible, points): takes the hull down, never below min_hull, and posts the HullDamagedEvent whose handler is hull_zero at 0; returns the points taken
+            pub const DAMAGE_HULL: Function =
+                Function::new(0x51d570, 0x80, c"cfce5ce2307f880bc0a2fdc630376c35412a917a69493f70efa3c5fa466c6a88", c"destructible.damage_hull");
         }
         pub mod pin {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -17250,6 +17418,8 @@ pub mod bullet {
     pub const START_TIME: usize = 0x278;
     /// checked: the bullet's hit count
     pub const HITS: usize = 0x280;
+    /// checked: time of a beam's or a clinging shot's last 0.1 s damage tick; -1 before the first; no save holds it
+    pub const LAST_DAMAGE_TIME: usize = 0x288;
     /// audited: the weapon component that fired it
     pub const SOURCE_WEAPON: usize = 0x2a0;
     pub mod function {
@@ -17374,6 +17544,81 @@ pub mod bullet {
                 SiteKind::Other,
                 0x00,
             );
+        }
+    }
+}
+
+pub mod docking_bay {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// checked: read by the dock filter
+    pub const BYTE_2C5: usize = 0x2c5;
+    /// checked: dock +0x368: state (6 = not docked yet)
+    pub const STATE: usize = 0x368;
+    /// checked: flag set where an undock is granted
+    pub const UNDOCK_GRANTED: usize = 0x36c;
+    /// checked: reservation time
+    pub const RESERVATION_TIME: usize = 0x370;
+    /// audited: return address of 0x53f129
+    pub const CALL_OCTREE_LOOKUP_A_RETURN: u32 = 0x53f12e;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// (docking bay, ship) -> 1, or 0 when it does not take it: the script action spawn_docked's; no leave asked; refuses a bay another ship lies in or is on its way to
+        pub const PUT_SHIP_IN: Function =
+            Function::new(0x534990, 0x52, c"55e2b6f87af55985b1924c277bd1afcce96ab8f209fb92f977f7a98db1cfc6f2", c"docking_bay.put_ship_in");
+    }
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: lookup call in 0x53ea90, a docking consumer (e8; '53f129')
+        pub const CALL_OCTREE_LOOKUP_A: Site = Site::new(
+            0x53f129,
+            &[],
+            None,
+            0x0,
+            SiteKind::Other,
+            0x00,
+        );
+        /// audited: lookup call in 0x53f820, a docking consumer (e8; '53fcfa')
+        pub const CALL_OCTREE_LOOKUP_B: Site = Site::new(
+            0x53fcfa,
+            &[],
+            None,
+            0x0,
+            SiteKind::Other,
+            0x00,
+        );
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: U::DockingBay primary vtable
+        pub const VTABLE: Global = Global { rva: 0x2ad9ca0 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: class ID: docking bay
+        pub const CLASS_DOCKING_BAY: u32 = 0x28;
+        /// unverified: return address of 0x53fcfa
+        pub const CALL_OCTREE_LOOKUP_B_RETURN: u32 = 0x53fcff;
+        /// unverified: the call of the rebuild request (comment)
+        pub const PLATFORM_UPDATE_CALL_REQUEST_REBUILD: u32 = 0x544eae;
+        /// unverified: return address of the call 0x544eae in the platform update 0x544cc0
+        pub const PLATFORM_UPDATE_CALL_REQUEST_REBUILD_RETURN: u32 = 0x544eb3;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: the docking bay's platform update (comment)
+            pub const PLATFORM_UPDATE: Function =
+                Function::new(0x544cc0, 0x0, c"", c"docking_bay.platform_update");
+        }
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: the 0x15 code bytes around the lookup call 0x53f129
+            pub const OCTREE_LOOKUP_BLOCK_A: Function =
+                Function::new(0x53f119, 0x15, c"3c2fd150ef069c0d66218cb265a66c6bc2197fdbaa2cb5a4d44900bb1f8224a1", c"docking_bay.octree_lookup_block_a");
+            /// unverified: the 0x15 code bytes around the lookup call 0x53fcfa
+            pub const OCTREE_LOOKUP_BLOCK_B: Function =
+                Function::new(0x53fcea, 0x15, c"059ef721a8d74f34492b9925ff0c226d3d94625fa630c4f4146f349bf448b7a4", c"docking_bay.octree_lookup_block_b");
         }
     }
 }
@@ -17674,6 +17919,33 @@ pub mod msvc_string {
         pub const CAPACITY: u32 = 0x18;
         /// unverified: MSVC std::string: length +16, capacity +24, inline buffer when capacity < 16
         pub const LENGTH: u32 = 0x10;
+    }
+}
+
+pub mod resource_area {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::ResourceArea
+        pub const VTABLE: Global = Global { rva: 0x2b1d870 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: U::ResourceArea::ResourceArea(area, yield_def, sector, randomize_yield, transform); draws from TLS[+0x318] via random.u64 when randomize_yield != 0 (634655: 0x77ebe0)
+            pub const CONSTRUCT: Function =
+                Function::new(0x77eac0, 0x0, c"", c"resource_area.construct");
+        }
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: 16-byte RIP-free entry prologue of U::ResourceArea::ResourceArea (identical on 9.00 and 634655)
+            pub const CONSTRUCT_HEAD: Function =
+                Function::new(0x77eac0, 0x10, c"2a8677b164152fe84aebe72e7019a500913d0529fde8565117642cb8fd8559a0", c"resource_area.construct_head");
+        }
     }
 }
 
@@ -19227,6 +19499,85 @@ pub mod ai_call_stack_context {
     }
 }
 
+pub mod job {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: deterministic 64-bit FNV-1a hash of job->id written by U::Job base constructor 0xf26950 (634655: 0xf26a70)
+        pub const ID_HASH: Field<u64> = Field::at(0x8);
+        /// unverified: MSVC std::string job->id (size +0x10, capacity +0x18)
+        pub const ID: usize = 0x10;
+        /// unverified: its state object (first word: the generator word)
+        pub const STATE: usize = 0x528;
+    }
+}
+
+pub mod job_engine {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// checked: running byte (+8 enabled)
+    pub const RUNNING: usize = 0x9;
+    /// checked: last pass time
+    pub const LAST_TIME: usize = 0x10;
+    /// checked: cursor string (+0x28 size, +0x30 capacity)
+    pub const CURSOR: usize = 0x18;
+    /// checked: spawn request deque: block map (+0x50 map size, +0x58 offset, +0x60 size)
+    pub const REQUEST_MAP: usize = 0x48;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::JobEngine
+        pub const VTABLE: Global = Global { rva: 0x2c49ae0 };
+        /// checked: global job switch
+        pub const JOBS_ENABLED: Global = Global { rva: 0x2f4b6de };
+        /// checked: U::JobEngine pointer
+        pub const INSTANCE: Global = Global { rva: 0x6cf2300 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: one spawn request (one per deque block)
+        pub const REQUEST_SIZE: u32 = 0x30;
+        /// unverified: pinned bytes of job_engine_init
+        pub const INIT_SIZE: u32 = 0x34e;
+        /// unverified: pinned bytes of job_engine_move
+        pub const MOVE_SIZE: u32 = 0x539;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: JobEngine::OrganiseSubordinates (634655: 0xeff520); iterates local std::map<U::Job*, uint32_t> at [rbp - 0x19]
+            pub const ORGANISE_SUBORDINATES: Function =
+                Function::new(0xeff400, 0x0, c"", c"job_engine.organise_subordinates");
+            /// unverified: SHA-256 pin of its first 0x34e bytes on 9.00
+            pub const INIT: Function =
+                Function::new(0xf0b340, 0x34e, c"1fee6c342524cc824017ef281edc187327421134ac685329f9547dc2ce5aa5e2", c"job_engine.init");
+            /// unverified: SHA-256 pin of its first 0x539 bytes on 9.00
+            pub const MOVE: Function =
+                Function::new(0xf0b870, 0x539, c"43e3076f45f0350110bb54bedb3673c60fcf9f2760332cb9bd8e4b00d70410ce", c"job_engine.move");
+        }
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: 21-byte RIP-free loop entry block at 0xeff560 (identical on 9.00 and 634655)
+            pub const ORGANISE_SUBORDINATES_MAP_LOOP_PIN: Function =
+                Function::new(0xeff560, 0x15, c"1acdcc62bae50de3a362a530015e2cb9b491c379cebe1385f15cb88c3a42478a", c"job_engine.organise_subordinates_map_loop_pin");
+        }
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: 8 RIP-free bytes (mov rbx,[rbp+7]; lea rax,[rbp-0x19]) before walking local subordinate job map (634655: 0xeff680, resume 0xeff568 / 0xeff688)
+            pub const ORGANISE_SUBORDINATES_MAP_LOOP: Site = Site::new(
+                0xeff560,
+                &[],
+                Some(&crate::generated::job_engine::proposed::function::ORGANISE_SUBORDINATES),
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
 pub mod notification_manager {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -19273,6 +19624,343 @@ pub mod thread_block {
         use super::*;
         /// unverified: this thread's game time copy; the canonical shields read it as their clock
         pub const GAME_TIME: usize = 0x300;
+    }
+}
+
+pub mod upgrade_plan {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the bytes of a plan
+        pub const BYTES: u32 = 0x198;
+        /// unverified: begin, end, room of the engines, entries of slot_bytes
+        pub const ENGINES: usize = 0x90;
+        /// unverified: the same of the weapons
+        pub const WEAPONS: usize = 0xa8;
+        /// unverified: the same of the shields
+        pub const SHIELDS: usize = 0xc0;
+        /// unverified: the same of the turrets
+        pub const TURRETS: usize = 0xd8;
+        /// unverified: the same of the shields in groups, entries of group_bytes
+        pub const SHIELD_GROUPS: usize = 0xf0;
+        /// unverified: the same of the turrets in groups
+        pub const TURRET_GROUPS: usize = 0x108;
+        /// unverified: the same of missiles, flares, mines, satellites, entries of stock_bytes
+        pub const MISSILES: usize = 0x120;
+        /// unverified: the same of the drones
+        pub const UNITS: usize = 0x138;
+        /// unverified: the same of the software, entries of software_bytes: the ware, then a chance
+        pub const SOFTWARE: usize = 0x150;
+        /// unverified: the thruster's macro, 0: none
+        pub const THRUSTER: usize = 0x168;
+        /// unverified: macro, the slot's path (std::string) at +8, its weapon's ammo macro at +0x30 and mode at +0x38
+        pub const SLOT_BYTES: u32 = 0x40;
+        /// unverified: macro, path (std::string) at +8, the group's name at +0x28, fewest and most, ammo at +0x38, mode at +0x40
+        pub const GROUP_BYTES: u32 = 0x48;
+        /// unverified: macro, fewest, most, a chance in percent
+        pub const STOCK_BYTES: u32 = 0x18;
+        /// unverified: ware, a chance in percent
+        pub const SOFTWARE_BYTES: u32 = 0x10;
+        /// unverified: which parts a change is about: slots (bits 0 to 3), groups (4, 5), software (8), thruster (9)
+        pub const PARTS_AND_SOFTWARE: u32 = 0x33f;
+        /// unverified: the same: missiles (6) and drones (7)
+        pub const STOCK: u32 = 0xc0;
+        /// unverified: the same: all
+        pub const EVERYTHING: u32 = 0xffffffff;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (plan): gives back what its lists hold
+            pub const LET_GO: Function =
+                Function::new(0xf03c0, 0xc6, c"b7c21392072df6a2e7adea762f61be58461219f615b1991f977ae3dfe3b432c6", c"upgrade_plan.let_go");
+            /// unverified: destroy an upgrade plan (UICONS_UPGRADE_FREE); pinned, 0xc6 bytes
+            pub const FREE: Function =
+                Function::new(0xf03c0, 0x0, c"", c"upgrade_plan.free");
+            /// unverified: fill an upgrade plan from a UILoadout and macro (UICONS_UPGRADE_FROM); pinned, 0x1b7 bytes
+            pub const FROM_LOADOUT: Function =
+                Function::new(0x16ede0, 0x0, c"", c"upgrade_plan.from_loadout");
+        }
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (plan): an empty plan in the memory it is given
+            pub const MAKE_EMPTY: Function =
+                Function::new(0xf16d0, 0x138, c"28fad574d19c1094cd57257d8fe8f797ca1d899bfd57d2d9c7da695e69e30341", c"upgrade_plan.make_empty");
+        }
+        pub mod rva {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: construct an empty upgrade plan (UICONS_UPGRADE_INIT); pinned, 0x138 bytes
+            pub const INIT: u32 = 0xf16d0;
+            /// unverified: an upgrade plan is empty (UICONS_UPGRADE_EMPTY); pinned, 0xb8 bytes
+            pub const IS_EMPTY: u32 = 0xe2acd0;
+        }
+    }
+}
+
+pub mod npc_roles {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the bits of a person's flags that say its role
+        pub const ALL: usize = 0x60;
+        pub mod global {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: X4's roles of people aboard
+            pub const INSTANCE: Global = Global { rva: 0x6cf15d0 };
+        }
+    }
+}
+
+pub mod order {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the ID of the build task the order is about, 0: about none
+        pub const BUILD_TASK: usize = 0x68;
+        /// unverified: the number of the trade the order is about, 0: about none
+        pub const TRADE: usize = 0x60;
+        /// unverified: order state value 6: critical
+        pub const STATE_CRITICAL: u32 = 0x6;
+        /// unverified: order ID (what its script value holds)
+        pub const ID: usize = 0x8;
+        /// unverified: order +0x10: its definition
+        pub const DEFINITION: usize = 0x10;
+        /// unverified: order +0x20: its state (6 = critical)
+        pub const STATE: usize = 0x20;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: evaluates an order definition <location> (component, place, radius); UI callers only
+            pub const DEFINITION_LOCATION: Function =
+                Function::new(0x1083990, 0x0, c"", c"order.definition_location");
+        }
+    }
+}
+
+pub mod build_task {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// checked: the task's ID
+    pub const ID: usize = 0x8;
+    /// checked: BuildTask field read for the validity test (uint32) (line 474)
+    pub const VALID_COUNT: usize = 0x10;
+    /// checked: BuildTask field read for the validity test
+    pub const VALID_FIRST: usize = 0x18;
+    /// checked: BuildTask field read for the validity test
+    pub const VALID_SECOND: usize = 0x20;
+    /// checked: BuildTask byte read for the validity test
+    pub const VALID_FLAG: usize = 0x28;
+    pub mod slot {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable slot 0 (deleting destructor) called with 1 when X4 kept no task
+        pub const DELETE: Slot = Slot(0);
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the money given for it (8 bytes), paid back when it is cancelled
+        pub const TRANSFERRED: usize = 0x2d8;
+        /// unverified: 1: a paint was taken from the inventory for it, given back when it is cancelled
+        pub const PAINT_TAKEN: usize = 0x378;
+        /// unverified: the flag X4's construction commit passes to a BuildTask's slot 0 deleter for a task it does not keep: the memory goes too
+        pub const DELETE_FREE: u32 = 1;
+        /// unverified: bytes allocated for a U::BuildTask (UICONS_BUILD_TASK_SIZE)
+        pub const SIZE: u32 = 0x390;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: makes the build task of one ship (add_build_to_construct_ship; atlas unnamed)
+            pub const CONSTRUCT: Function =
+                Function::new(0x3a92c0, 0x0, c"", c"build_task.construct");
+            /// unverified: U::BuildTask's constructor per the source (the atlas names it ConstructionPlan::SetCurrentBookmark) (UICONS_BUILD_TASK); pinned, 0x200 bytes
+            pub const CONSTRUCT_3AA1D0: Function =
+                Function::new(0x3aa1d0, 0x0, c"", c"build_task.construct_3aa1d0");
+        }
+    }
+}
+
+pub mod macro_db {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// audited: map of ID hash to macro
+    pub const DATABASE_MAP: usize = 0x40;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: the macro database pointer (UICONS_MACRO_DB)
+        pub const INSTANCE: Global = Global { rva: 0x6cf1628 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: MacroDB find: (db, {name, length}*, 0) -> U::Macro or NULL (UICONS_MACRO_LOOKUP); pinned, 0x200 bytes (a head)
+            pub const FIND: Function =
+                Function::new(0xa2f0d0, 0x0, c"", c"macro_db.find");
+        }
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: the head of the look for a macro by its name
+            pub const FIND_HEAD: Function =
+                Function::new(0xa2f0d0, 0x200, c"1429334fbb7608289771aab3cc39d865c4db0580738c170af0a96479beeccb0c", c"macro_db.find_head");
+        }
+    }
+}
+
+pub mod r#macro {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// audited: the macro's name, an MSVC std::string
+    pub const NAME: usize = 0x20;
+    /// audited: the name string's length (name +0x10)
+    pub const NAME_LENGTH: usize = 0x30;
+    /// audited: the name string's capacity (name +0x18)
+    pub const NAME_CAPACITY: usize = 0x38;
+    /// checked: macro +0x44: class id
+    pub const CLASS: usize = 0x44;
+    /// checked: U::Macro's component definition (UICONS_MACRO_DEF)
+    pub const DEFINITION: usize = 0x48;
+    pub mod slot {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: Macro slot 18 (0xefb10) returns the name string at +0x20
+        pub const NAME: Slot = Slot(18);
+    }
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: U::Macro::GetDestructibleDef: a macro's class 0x24 data (+0x760 its aim targets); pinned 193 bytes (our name was destructible_data)
+        pub const GET_DESTRUCTIBLE_DEFAULTS: Function =
+            Function::new(0x59e100, 0x0, c"", c"macro.get_destructible_defaults");
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: U::Macro vftable
+        pub const VTABLE: Global = Global { rva: 0x2ba5430 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: its name (std::string), what slot 18 returns
+        pub const NAME_TEXT: usize = 0x20;
+        /// unverified: the macro this one was made from, null for the first (0x86f900 follows it to the first: the key of a shared nav octree)
+        pub const BASE: Field<*mut u8> = Field::at(0x1d8);
+        /// unverified: a U::Macro object (the database's allocation)
+        pub const SIZE: u32 = 0x200;
+        /// unverified: macro's transmission factor read by slot 790 (comment only)
+        pub const SOUND_TRANSMISSION_FROM: usize = 0x250;
+        /// unverified: macro's transmission factor read by slot 791 (comment only)
+        pub const SOUND_TRANSMISSION_TO: usize = 0x254;
+        /// unverified: macro flag: refresh interval 0 s
+        pub const SHAPE_REFRESH_NOW: usize = 0x278;
+        pub mod slot {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 18: returns the macro's name string
+            pub const GET_NAME: Slot = Slot(144);
+        }
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: a component macro's properties (+0x1c8: its ware); pinned 0xc1
+            pub const COMPONENT_MACRO_PROPERTIES: Function =
+                Function::new(0x490430, 0x0, c"", c"macro.component_macro_properties");
+            /// unverified: a character's spacesuit macro (from its properties); pinned 0x65
+            pub const CHARACTER_SPACESUIT_MACRO: Function =
+                Function::new(0x55fb00, 0x0, c"", c"macro.character_spacesuit_macro");
+            /// unverified: a ship macro's data (its weapon group counts at +0x10b8, +0x10bc); pinned 0xbb
+            pub const SHIP_MACRO_DATA: Function =
+                Function::new(0x59bdb0, 0x0, c"", c"macro.ship_macro_data");
+            /// unverified: (macro) -> its properties (PSS_MACRO_PROPS)
+            pub const PROPERTIES: Function =
+                Function::new(0x7a93f0, 0x0, c"", c"macro.properties");
+            /// unverified: a character macro's properties; pinned 0xc1
+            pub const CHARACTER_MACRO_PROPERTIES: Function =
+                Function::new(0x7ab730, 0x0, c"", c"macro.character_macro_properties");
+            /// unverified: a macro's class 0x4d data (+0x318 the aim assist flag); pinned 193 bytes
+            pub const SHIP_DATA: Function =
+                Function::new(0x7ad890, 0x0, c"", c"macro.ship_data");
+            /// unverified: a macro's data block (the space's +0x60 macro); pinned, 0xc1 bytes
+            pub const DATA: Function =
+                Function::new(0x7aeaa0, 0x0, c"", c"macro.data");
+            /// unverified: a macro's built-in connection macros {begin,end} (macro, 0); pinned 0x1c5
+            pub const BUILT_IN_CONNECTIONS: Function =
+                Function::new(0xa2c820, 0x0, c"", c"macro.built_in_connections");
+        }
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: pin of the getter, whole
+            pub const GET_NAME: Function =
+                Function::new(0xefb10, 0x5, c"a8adead0a89e8bcc0f6079669194e35b31c483df478a1515e46c55a9cf74fb51", c"macro.get_name");
+        }
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: E8 to the native free in U::Macro's deleting destructor (vfunc 0 +0x48); never restored
+            pub const DESTROY_FREE_SITE: Site = Site::new(
+                0xa27148,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+        pub mod rva {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: the 5-byte body of slot 18 (returns +0x20)
+            pub const NAME_GETTER: u32 = 0xefb10;
+        }
+    }
+}
+
+pub mod trade {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// checked: the trade's ID
+    pub const ID: usize = 0x8;
+    /// checked: seller, buyer, partner runtime IDs (+0x10, +0x18, +0x20)
+    pub const PARTIES: usize = 0x10;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::Trade
+        pub const VTABLE: Global = Global { rva: 0x2b97240 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the ware's address, hidden by the trade's own; it hides the numbers behind it
+        pub const WARE: usize = 0x28;
+        /// unverified: how much is to be moved (4 bytes), hidden by the low 31 bits of the hidden ware
+        pub const AMOUNT: usize = 0x40;
+        /// unverified: pinned bytes of trade_parties_site
+        pub const PARTIES_SITE_SIZE: u32 = 0x16;
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: SHA-256 pin of its first 0x16 bytes on 9.00
+            pub const PARTIES_SITE: Function =
+                Function::new(0x88fd06, 0x16, c"d49a03b87edcc066d8cb331f20e56e6d66cf2a91cd3ad9714293061de8d1f66b", c"trade.parties_site");
+        }
+    }
+}
+
+pub mod order_queue {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: (a controllable's orders, a trade's number): takes the order about that trade out, ends its script and the trade
+            pub const DROP_TRADE: Function =
+                Function::new(0x10808e0, 0x7d, c"fc81c207db78a8e7bd8b33f752e9cbc6cebe77dccc9431991c24978662dd0183", c"order_queue.drop_trade");
+        }
     }
 }
 
@@ -19640,6 +20328,24 @@ pub mod defensible {
                 &[],
                 None,
                 0x4ef380,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: its first call of the walk over a ship's slots; our slot_walk turns it to itself
+            pub const LOADOUT_SLOT_WALK_FIRST: Site = Site::new(
+                0x4fe143,
+                &[],
+                Some(&crate::generated::defensible::proposed::function::LOADOUT_RANDOM_CALLER),
+                0x4fae20,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: the second one
+            pub const LOADOUT_SLOT_WALK_SECOND: Site = Site::new(
+                0x4fe1e8,
+                &[],
+                Some(&crate::generated::defensible::proposed::function::LOADOUT_RANDOM_CALLER),
+                0x4fae20,
                 SiteKind::Call,
                 0x00,
             );
@@ -20517,7 +21223,7 @@ pub mod evasive_spiral_steering_behaviour {
             (0x10, 0x2, 0x0),
             (0x18, 0x20, 0x0),
             (0x38, 0xc, 0x0),
-            (0x44, 0x4, 0x0),
+            (0x44, 0x2, 0x0),
         ];
     }
 }
@@ -20629,6 +21335,921 @@ pub mod mining_behaviour {
     }
 }
 
+pub mod keep_in_range_capital_combat_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::KeepInRangeCapitalCombatSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4f3c0 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x5, 0x0),
+        ];
+    }
+}
+
+pub mod broadside_capital_combat_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::BroadsideCapitalCombatSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4ec38 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x5, 0x0),
+        ];
+    }
+}
+
+pub mod left_broadside_capital_combat_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::LeftBroadsideCapitalCombatSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4eb70 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x5, 0x0),
+        ];
+    }
+}
+
+pub mod right_broadside_capital_combat_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::RightBroadsideCapitalCombatSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4eaa8 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x5, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss + copy in U::Path::BroadsideCapitalCombatSteeringBehaviour::vfunc17 +0x3fe
+            pub const EXACT_RECIPROCAL_WINDOW_ECEC3E_SITE: Site = Site::new(
+                0xecec3e,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in U::Path::BroadsideCapitalCombatSteeringBehaviour::vfunc17 +0x40d
+            pub const EXACT_RECIPROCAL_WINDOW_ECEC4D_SITE: Site = Site::new(
+                0xecec4d,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod evasive_loop_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::EvasiveLoopBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4d348 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x10, 0x0),
+        ];
+    }
+}
+
+pub mod evasive_roll_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::EvasiveRollSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4d108 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 4] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x20, 0x0),
+            (0x38, 0xc, 0x0),
+            (0x44, 0x2, 0x0),
+        ];
+    }
+}
+
+pub mod attack_run_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::AttackRunSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c51b58 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0xa0, 0x1, 0x0),
+        ];
+    }
+}
+
+pub mod close_to_object_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::CloseToObjectSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4f180 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::CloseToObjectSteeringBehaviour::vfunc19 +0xa8
+            pub const EXACT_RECIPROCAL_WINDOW_ED0078_SITE: Site = Site::new(
+                0xed0078,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::CloseToObjectSteeringBehaviour::vfunc19 +0x1b4
+            pub const EXACT_RECIPROCAL_WINDOW_ED0184_SITE: Site = Site::new(
+                0xed0184,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod development_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::DevelopmentSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4f240 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::DevelopmentSteeringBehaviour::vfunc19 +0xce
+            pub const EXACT_RECIPROCAL_WINDOW_ECF67E_SITE: Site = Site::new(
+                0xecf67e,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::DevelopmentSteeringBehaviour::vfunc20 +0xf3
+            pub const EXACT_RECIPROCAL_WINDOW_ECFCE3_SITE: Site = Site::new(
+                0xecfce3,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod highspeed_dock_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::HighspeedDockBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4d790 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::HighspeedDockBehaviour::vfunc17 +0xe1
+            pub const EXACT_RECIPROCAL_WINDOW_ED8941_SITE: Site = Site::new(
+                0xed8941,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod drone_attach_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::DroneAttachBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4e480 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 3] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x1, 0x0),
+            (0x20, 0x1, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::DroneAttachBehaviour::vfunc19 +0x16e
+            pub const EXACT_RECIPROCAL_WINDOW_ED799E_SITE: Site = Site::new(
+                0xed799e,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::DroneAttachBehaviour::vfunc19 +0x21a
+            pub const EXACT_RECIPROCAL_WINDOW_ED7A4A_SITE: Site = Site::new(
+                0xed7a4a,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod drone_launch_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::DroneLaunchBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4e540 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+    }
+}
+
+pub mod follow_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::FollowBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4e240 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::FollowBehaviour::vfunc19 +0x56
+            pub const EXACT_RECIPROCAL_WINDOW_ED6186_SITE: Site = Site::new(
+                0xed6186,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::FollowBehaviour::vfunc19 +0xa4
+            pub const EXACT_RECIPROCAL_WINDOW_ED61D4_SITE: Site = Site::new(
+                0xed61d4,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in U::Path::FollowBehaviour::vfunc19 +0x185
+            pub const EXACT_RECIPROCAL_WINDOW_ED62B5_SITE: Site = Site::new(
+                0xed62b5,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in U::Path::FollowBehaviour::vfunc19 +0x1b1
+            pub const EXACT_RECIPROCAL_WINDOW_ED62E1_SITE: Site = Site::new(
+                0xed62e1,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod guided_missile_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// checked: vtable of U::GuidedMissileSteeringBehaviour (a test fake uses it)
+        pub const VTABLE: Global = Global { rva: 0x2c4f000 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0xd, 0x0),
+        ];
+    }
+}
+
+pub mod half_loop_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::HalfLoopBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4e300 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x11, 0x0),
+        ];
+    }
+}
+
+pub mod hard_braking_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::HardBrakingBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4ddb0 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x4, 0x0),
+        ];
+    }
+}
+
+pub mod khaak_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::KhaakBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4d610 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x4, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::KhaakBehaviour::vfunc20 +0x1ed
+            pub const EXACT_RECIPROCAL_WINDOW_ED9ACD_SITE: Site = Site::new(
+                0xed9acd,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod laser_tower_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::LaserTowerBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4d550 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+    }
+}
+
+pub mod full_loop_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::FullLoopBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4e180 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x11, 0x0),
+        ];
+    }
+}
+
+pub mod mine_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::MineSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4d408 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+    }
+}
+
+pub mod observe_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::ObserveBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4e780 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 4] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x1, 0x0),
+            (0x20, 0x30, 0x1),
+            (0x50, 0x4, 0x0),
+        ];
+    }
+}
+
+pub mod pickup_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::PickupBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4ef40 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 4] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x1, 0x0),
+            (0x20, 0x40, 0x1),
+            (0x60, 0x9, 0x0),
+        ];
+    }
+}
+
+pub mod player_auto_pilot_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// checked: behaviour +8: its steering model
+    pub const STEERING_MODEL: usize = 0x8;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::PlayerAutoPilotBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c51a98 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: slot 5 (this): whether the ship rolls level (player 1's roll input and assist); pinned 0x6b bytes
+            pub const AUTOPILOT_BEHAVIOUR_ROLLS_LEVEL: Function =
+                Function::new(0xed09f0, 0x0, c"", c"player_auto_pilot_behaviour.autopilot_behaviour_rolls_level");
+        }
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: vtable entry of slot 5, swapped for the roll rule
+            pub const AUTOPILOT_BEHAVIOUR_VTABLE_ROLLS_LEVEL_SLOT: Site = Site::new(
+                0x2c51ac0,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: vtable entry of slot 17, swapped for the cruise rule
+            pub const AUTOPILOT_BEHAVIOUR_VTABLE_CRUISE_SPEED_SLOT: Site = Site::new(
+                0x2c51b20,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+        pub mod rva {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: U::Path::PlayerAutoPilotBehaviour slot 17 (this, float[8]): the player's Agent's cruise speed from the player input bank; pinned 0xaf bytes
+            pub const AUTOPILOT_BEHAVIOUR_CRUISE_SPEED: u32 = 0xed0a60;
+        }
+    }
+}
+
+pub mod player_auto_pilot_behaviour2 {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::PlayerAutoPilotBehaviour2
+        pub const VTABLE: Global = Global { rva: 0x2c4d6d0 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 6] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x1, 0x0),
+            (0x20, 0x20, 0x1),
+            (0x40, 0x4, 0x0),
+            (0x50, 0x40, 0x1),
+            (0x90, 0xe, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::GenericSteeringBehaviour::vfunc20 +0x164
+            pub const EXACT_RECIPROCAL_WINDOW_ECDDB4_SITE: Site = Site::new(
+                0xecddb4,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss->sqrtss + copy in U::Path::GenericSteeringBehaviour::vfunc20 +0x1c0
+            pub const EXACT_RECIPROCAL_WINDOW_ECDE10_SITE: Site = Site::new(
+                0xecde10,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rcpss chain end + copy in U::Path::GenericSteeringBehaviour::vfunc20 +0x1df
+            pub const EXACT_RECIPROCAL_WINDOW_ECDE2F_SITE: Site = Site::new(
+                0xecde2f,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod racing_steering_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::RacingSteeringBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4f300 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::RacingSteeringBehaviour::vfunc18 +0x74
+            pub const EXACT_RECIPROCAL_WINDOW_ECF304_SITE: Site = Site::new(
+                0xecf304,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod roll_clockwise_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::RollClockwiseBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c519d0 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x5, 0x0),
+        ];
+    }
+}
+
+pub mod roll_counter_clockwise_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::RollCounterClockwiseBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c51908 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x5, 0x0),
+        ];
+    }
+}
+
+pub mod boarding_pod_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::BoardingPodBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4cf88 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss + copy in FUN_140ecd180 +0x1fa
+            pub const EXACT_RECIPROCAL_WINDOW_ECD37A_SITE: Site = Site::new(
+                0xecd37a,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in FUN_140ecd180 +0x220
+            pub const EXACT_RECIPROCAL_WINDOW_ECD3A0_SITE: Site = Site::new(
+                0xecd3a0,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod run_away_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::RunAwayBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4e600 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 2] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x1, 0x0),
+        ];
+    }
+}
+
+pub mod steer_clear_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::SteerClearBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4de70 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 4] = [
+            (0x10, 0x2, 0x0),
+            (0x18, 0x1, 0x0),
+            (0x20, 0x10, 0x1),
+            (0x30, 0x1, 0x0),
+        ];
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::GenericSteeringBehaviour::vfunc19 +0x6f
+            pub const EXACT_RECIPROCAL_WINDOW_ECDA6F_SITE: Site = Site::new(
+                0xecda6f,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in U::Path::SteerClearBehaviour::vfunc22 +0x68
+            pub const EXACT_RECIPROCAL_WINDOW_ED57F8_SITE: Site = Site::new(
+                0xed57f8,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: rsqrtss + copy in U::Path::SteerClearBehaviour::vfunc22 +0x77
+            pub const EXACT_RECIPROCAL_WINDOW_ED5807_SITE: Site = Site::new(
+                0xed5807,
+                &[],
+                None,
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+        }
+    }
+}
+
+pub mod swarm_drone_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::SwarmDroneBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4d9f0 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+    }
+}
+
+pub mod undock_behaviour {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// vtable of U::Path::UndockBehaviour
+        pub const VTABLE: Global = Global { rva: 0x2c4df30 };
+    }
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+        pub const CONSTRUCTOR_FIELDS: [(u32, u32, u8); 1] = [
+            (0x10, 0x2, 0x0),
+        ];
+    }
+}
+
 pub mod ware_faction_vector {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -20699,41 +22320,31 @@ pub mod map_behavior {
     }
 }
 
-pub mod build_task {
+pub mod conversation {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
     use super::*;
-    /// checked: the task's ID
-    pub const ID: usize = 0x8;
-    /// checked: BuildTask field read for the validity test (uint32) (line 474)
-    pub const VALID_COUNT: usize = 0x10;
-    /// checked: BuildTask field read for the validity test
-    pub const VALID_FIRST: usize = 0x18;
-    /// checked: BuildTask field read for the validity test
-    pub const VALID_SECOND: usize = 0x20;
-    /// checked: BuildTask byte read for the validity test
-    pub const VALID_FLAG: usize = 0x28;
-    pub mod slot {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable slot 0 (deleting destructor) called with 1 when X4 kept no task
-        pub const DELETE: Slot = Slot(0);
-    }
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
-        /// unverified: the flag X4's construction commit passes to a BuildTask's slot 0 deleter for a task it does not keep: the memory goes too
-        pub const DELETE_FREE: u32 = 1;
-        /// unverified: bytes allocated for a U::BuildTask (UICONS_BUILD_TASK_SIZE)
-        pub const SIZE: u32 = 0x390;
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: makes the build task of one ship (add_build_to_construct_ship; atlas unnamed)
-            pub const CONSTRUCT: Function =
-                Function::new(0x3a92c0, 0x0, c"", c"build_task.construct");
-            /// unverified: U::BuildTask's constructor per the source (the atlas names it ConstructionPlan::SetCurrentBookmark) (UICONS_BUILD_TASK); pinned, 0x200 bytes
-            pub const CONSTRUCT_3AA1D0: Function =
-                Function::new(0x3aa1d0, 0x0, c"", c"build_task.construct_3aa1d0");
-        }
+        /// unverified: the choices of the running conversation, a vector (0x80 of the manager is the conversation)
+        pub const OPTIONS: usize = 0x60;
+    }
+}
+
+pub mod conversation_option {
+    use crate::facts::{Field, Function, Global, Range, Site, Slot};
+    use crate::handle::*;
+    use super::*;
+    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
+    pub mod proposed {
+        use super::*;
+        /// unverified: a choice
+        pub const SIZE: u32 = 0x90;
+        /// unverified: std::string: the section the choice leads to (event_conversation_next_section's)
+        pub const SECTION: usize = 0x20;
+        /// unverified: int32: its place on the wheel; 0: its number in the list, from 1
+        pub const PLACE: usize = 0x40;
     }
 }
 
@@ -21396,6 +23007,24 @@ pub mod object_nav_octree_builder {
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: the collector's question for a child's place in the object (e8)
+            pub const COLLECT_CALL_CHILD_PLACE: Site = Site::new(
+                0x1095a32,
+                &[],
+                Some(&crate::generated::object_nav_octree_builder::proposed::function::COLLECT),
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: the collector's question for a moving part's place (e8)
+            pub const COLLECT_CALL_PART_POSE: Site = Site::new(
+                0x1095cd6,
+                &[],
+                Some(&crate::generated::object_nav_octree_builder::proposed::function::COLLECT),
+                0x74ccb0,
+                SiteKind::Call,
+                0x00,
+            );
             /// unverified: rsqrtss->sqrtss + rcpss chain end in ObjectNavOctreeBuilder +0x823
             pub const EXACT_RECIPROCAL_WINDOW_1096053_SITE: Site = Site::new(
                 0x1096053,
@@ -23865,33 +25494,6 @@ pub mod price_list {
         pub const CAPACITY: usize = 0x60;
         /// unverified: entry count
         pub const COUNT: usize = 0x68;
-    }
-}
-
-pub mod trade {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// checked: the trade's ID
-    pub const ID: usize = 0x8;
-    /// checked: seller, buyer, partner runtime IDs (+0x10, +0x18, +0x20)
-    pub const PARTIES: usize = 0x10;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable of U::Trade
-        pub const VTABLE: Global = Global { rva: 0x2b97240 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: pinned bytes of trade_parties_site
-        pub const PARTIES_SITE_SIZE: u32 = 0x16;
-        pub mod pin {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: SHA-256 pin of its first 0x16 bytes on 9.00
-            pub const PARTIES_SITE: Function =
-                Function::new(0x88fd06, 0x16, c"d49a03b87edcc066d8cb331f20e56e6d66cf2a91cd3ad9714293061de8d1f66b", c"trade.parties_site");
-        }
     }
 }
 
@@ -27276,90 +28878,6 @@ pub mod npc_speech {
     }
 }
 
-pub mod player_auto_pilot_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// checked: behaviour +8: its steering model
-    pub const STEERING_MODEL: usize = 0x8;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: slot 5 (this): whether the ship rolls level (player 1's roll input and assist); pinned 0x6b bytes
-            pub const AUTOPILOT_BEHAVIOUR_ROLLS_LEVEL: Function =
-                Function::new(0xed09f0, 0x0, c"", c"player_auto_pilot_behaviour.autopilot_behaviour_rolls_level");
-        }
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: vtable entry of slot 5, swapped for the roll rule
-            pub const AUTOPILOT_BEHAVIOUR_VTABLE_ROLLS_LEVEL_SLOT: Site = Site::new(
-                0x2c51ac0,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: vtable entry of slot 17, swapped for the cruise rule
-            pub const AUTOPILOT_BEHAVIOUR_VTABLE_CRUISE_SPEED_SLOT: Site = Site::new(
-                0x2c51b20,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-        pub mod rva {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: U::Path::PlayerAutoPilotBehaviour slot 17 (this, float[8]): the player's Agent's cruise speed from the player input bank; pinned 0xaf bytes
-            pub const AUTOPILOT_BEHAVIOUR_CRUISE_SPEED: u32 = 0xed0a60;
-        }
-    }
-}
-
-pub mod player_auto_pilot_behaviour2 {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::GenericSteeringBehaviour::vfunc20 +0x164
-            pub const EXACT_RECIPROCAL_WINDOW_ECDDB4_SITE: Site = Site::new(
-                0xecddb4,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss->sqrtss + copy in U::Path::GenericSteeringBehaviour::vfunc20 +0x1c0
-            pub const EXACT_RECIPROCAL_WINDOW_ECDE10_SITE: Site = Site::new(
-                0xecde10,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rcpss chain end + copy in U::Path::GenericSteeringBehaviour::vfunc20 +0x1df
-            pub const EXACT_RECIPROCAL_WINDOW_ECDE2F_SITE: Site = Site::new(
-                0xecde2f,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
 pub mod player_blueprint_added_event {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -28506,37 +30024,6 @@ pub mod blacklist_manager {
     }
 }
 
-pub mod boarding_pod_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss + copy in FUN_140ecd180 +0x1fa
-            pub const EXACT_RECIPROCAL_WINDOW_ECD37A_SITE: Site = Site::new(
-                0xecd37a,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in FUN_140ecd180 +0x220
-            pub const EXACT_RECIPROCAL_WINDOW_ECD3A0_SITE: Site = Site::new(
-                0xecd3a0,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
 pub mod bomb {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -28985,37 +30472,6 @@ pub mod claim_ship_action {
                 0xbbe38d,
                 &[],
                 Some(&crate::generated::claim_ship_action::function::EXECUTE),
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
-pub mod close_to_object_steering_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::CloseToObjectSteeringBehaviour::vfunc19 +0xa8
-            pub const EXACT_RECIPROCAL_WINDOW_ED0078_SITE: Site = Site::new(
-                0xed0078,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::CloseToObjectSteeringBehaviour::vfunc19 +0x1b4
-            pub const EXACT_RECIPROCAL_WINDOW_ED0184_SITE: Site = Site::new(
-                0xed0184,
-                &[],
-                None,
                 0x0,
                 SiteKind::Other,
                 0x00,
@@ -36517,68 +37973,6 @@ pub mod detour_nav_mesh {
     }
 }
 
-pub mod development_steering_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::DevelopmentSteeringBehaviour::vfunc19 +0xce
-            pub const EXACT_RECIPROCAL_WINDOW_ECF67E_SITE: Site = Site::new(
-                0xecf67e,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::DevelopmentSteeringBehaviour::vfunc20 +0xf3
-            pub const EXACT_RECIPROCAL_WINDOW_ECFCE3_SITE: Site = Site::new(
-                0xecfce3,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
-pub mod drone_attach_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::DroneAttachBehaviour::vfunc19 +0x16e
-            pub const EXACT_RECIPROCAL_WINDOW_ED799E_SITE: Site = Site::new(
-                0xed799e,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::DroneAttachBehaviour::vfunc19 +0x21a
-            pub const EXACT_RECIPROCAL_WINDOW_ED7A4A_SITE: Site = Site::new(
-                0xed7a4a,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
 pub mod drop {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -37540,28 +38934,6 @@ pub mod helper_module {
     }
 }
 
-pub mod highspeed_dock_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::HighspeedDockBehaviour::vfunc17 +0xe1
-            pub const EXACT_RECIPROCAL_WINDOW_ED8941_SITE: Site = Site::new(
-                0xed8941,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
 pub mod i_com {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -37844,28 +39216,6 @@ pub mod junction {
             /// unverified: SHA-256 pin
             pub const VECTOR_EMPLACE_FINGERPRINT: Function =
                 Function::new(0x678360, 0x13c, c"5ef0191792803925e8113b3c5380d90af2a93db0b6df77bf23eb5d80113c476e", c"junction.vector_emplace_fingerprint");
-        }
-    }
-}
-
-pub mod khaak_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::KhaakBehaviour::vfunc20 +0x1ed
-            pub const EXACT_RECIPROCAL_WINDOW_ED9ACD_SITE: Site = Site::new(
-                0xed9acd,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
         }
     }
 }
@@ -38276,105 +39626,6 @@ pub mod listener_entry {
     }
 }
 
-pub mod r#macro {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// audited: the macro's name, an MSVC std::string
-    pub const NAME: usize = 0x20;
-    /// audited: the name string's length (name +0x10)
-    pub const NAME_LENGTH: usize = 0x30;
-    /// audited: the name string's capacity (name +0x18)
-    pub const NAME_CAPACITY: usize = 0x38;
-    /// checked: macro +0x44: class id
-    pub const CLASS: usize = 0x44;
-    /// checked: U::Macro's component definition (UICONS_MACRO_DEF)
-    pub const DEFINITION: usize = 0x48;
-    pub mod slot {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: Macro slot 18 (0xefb10) returns the name string at +0x20
-        pub const NAME: Slot = Slot(18);
-    }
-    pub mod function {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: U::Macro::GetDestructibleDef: a macro's class 0x24 data (+0x760 its aim targets); pinned 193 bytes (our name was destructible_data)
-        pub const GET_DESTRUCTIBLE_DEFAULTS: Function =
-            Function::new(0x59e100, 0x0, c"", c"macro.get_destructible_defaults");
-    }
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// audited: U::Macro vftable
-        pub const VTABLE: Global = Global { rva: 0x2ba5430 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: a U::Macro object (the database's allocation)
-        pub const SIZE: u32 = 0x200;
-        /// unverified: macro's transmission factor read by slot 790 (comment only)
-        pub const SOUND_TRANSMISSION_FROM: usize = 0x250;
-        /// unverified: macro's transmission factor read by slot 791 (comment only)
-        pub const SOUND_TRANSMISSION_TO: usize = 0x254;
-        /// unverified: macro flag: refresh interval 0 s
-        pub const SHAPE_REFRESH_NOW: usize = 0x278;
-        pub mod slot {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: slot 18: returns the macro's name string
-            pub const GET_NAME: Slot = Slot(144);
-        }
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: a component macro's properties (+0x1c8: its ware); pinned 0xc1
-            pub const COMPONENT_MACRO_PROPERTIES: Function =
-                Function::new(0x490430, 0x0, c"", c"macro.component_macro_properties");
-            /// unverified: a character's spacesuit macro (from its properties); pinned 0x65
-            pub const CHARACTER_SPACESUIT_MACRO: Function =
-                Function::new(0x55fb00, 0x0, c"", c"macro.character_spacesuit_macro");
-            /// unverified: a ship macro's data (its weapon group counts at +0x10b8, +0x10bc); pinned 0xbb
-            pub const SHIP_MACRO_DATA: Function =
-                Function::new(0x59bdb0, 0x0, c"", c"macro.ship_macro_data");
-            /// unverified: (macro) -> its properties (PSS_MACRO_PROPS)
-            pub const PROPERTIES: Function =
-                Function::new(0x7a93f0, 0x0, c"", c"macro.properties");
-            /// unverified: a character macro's properties; pinned 0xc1
-            pub const CHARACTER_MACRO_PROPERTIES: Function =
-                Function::new(0x7ab730, 0x0, c"", c"macro.character_macro_properties");
-            /// unverified: a macro's class 0x4d data (+0x318 the aim assist flag); pinned 193 bytes
-            pub const SHIP_DATA: Function =
-                Function::new(0x7ad890, 0x0, c"", c"macro.ship_data");
-            /// unverified: a macro's data block (the space's +0x60 macro); pinned, 0xc1 bytes
-            pub const DATA: Function =
-                Function::new(0x7aeaa0, 0x0, c"", c"macro.data");
-            /// unverified: a macro's built-in connection macros {begin,end} (macro, 0); pinned 0x1c5
-            pub const BUILT_IN_CONNECTIONS: Function =
-                Function::new(0xa2c820, 0x0, c"", c"macro.built_in_connections");
-        }
-        pub mod pin {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: pin of the getter, whole
-            pub const GET_NAME: Function =
-                Function::new(0xefb10, 0x5, c"a8adead0a89e8bcc0f6079669194e35b31c483df478a1515e46c55a9cf74fb51", c"macro.get_name");
-        }
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: E8 to the native free in U::Macro's deleting destructor (vfunc 0 +0x48); never restored
-            pub const DESTROY_FREE_SITE: Site = Site::new(
-                0xa27148,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-        pub mod rva {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: the 5-byte body of slot 18 (returns +0x20)
-            pub const NAME_GETTER: u32 = 0xefb10;
-        }
-    }
-}
-
 pub mod macro_data {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -38414,29 +39665,6 @@ pub mod macro_database {
         pub const ID_HASH_PRIME: u32 = 0x1000193;
         /// unverified: the database's FNV-1 start value
         pub const ID_HASH_BASIS: u32 = 0x811c9dc5;
-    }
-}
-
-pub mod macro_db {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// audited: map of ID hash to macro
-    pub const DATABASE_MAP: usize = 0x40;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// audited: the macro database pointer (UICONS_MACRO_DB)
-        pub const INSTANCE: Global = Global { rva: 0x6cf1628 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: MacroDB find: (db, {name, length}*, 0) -> U::Macro or NULL (UICONS_MACRO_LOOKUP); pinned, 0x200 bytes (a head)
-            pub const FIND: Function =
-                Function::new(0xa2f0d0, 0x0, c"", c"macro_db.find");
-        }
     }
 }
 
@@ -39281,28 +40509,6 @@ pub mod quit_module_action {
     }
 }
 
-pub mod racing_steering_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::RacingSteeringBehaviour::vfunc18 +0x74
-            pub const EXACT_RECIPROCAL_WINDOW_ECF304_SITE: Site = Site::new(
-                0xecf304,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
-}
-
 pub mod range_expression {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -39548,17 +40754,6 @@ pub mod reserve_build_plot_action {
     }
 }
 
-pub mod resource_area {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable of U::ResourceArea
-        pub const VTABLE: Global = Global { rva: 0x2b1d870 };
-    }
-}
-
 pub mod resource_object_field {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -39656,37 +40851,6 @@ pub mod return_unit_event {
         use super::*;
         /// unverified: event size
         pub const SIZE: u32 = 0x20;
-    }
-}
-
-pub mod right_broadside_capital_combat_steering_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss + copy in U::Path::BroadsideCapitalCombatSteeringBehaviour::vfunc17 +0x3fe
-            pub const EXACT_RECIPROCAL_WINDOW_ECEC3E_SITE: Site = Site::new(
-                0xecec3e,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in U::Path::BroadsideCapitalCombatSteeringBehaviour::vfunc17 +0x40d
-            pub const EXACT_RECIPROCAL_WINDOW_ECEC4D_SITE: Site = Site::new(
-                0xecec4d,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
     }
 }
 
@@ -40502,6 +41666,8 @@ pub mod spline_request {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: pointer to MSVC std::vector<U::Component *> of route obstacles (0xeb55a0 -> 0xec0cb0)
+        pub const OBSTACLES: usize = 0x10;
         /// unverified: the runtime ID of the request's component
         pub const RUNTIME_ID: usize = 0x28;
         /// unverified: the route request's index, uint32
@@ -40780,46 +41946,6 @@ pub mod std_string {
             /// unverified: SHA-256 pin of its first 0x10a bytes on 9.00
             pub const ASSIGN: Function =
                 Function::new(0x975a0, 0x10a, c"f5bb7819b2592ba6d7f6e097700da97dc4e357ea11ca89567919568d85df3e7d", c"std_string.assign");
-        }
-    }
-}
-
-pub mod steer_clear_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::GenericSteeringBehaviour::vfunc19 +0x6f
-            pub const EXACT_RECIPROCAL_WINDOW_ECDA6F_SITE: Site = Site::new(
-                0xecda6f,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in U::Path::SteerClearBehaviour::vfunc22 +0x68
-            pub const EXACT_RECIPROCAL_WINDOW_ED57F8_SITE: Site = Site::new(
-                0xed57f8,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in U::Path::SteerClearBehaviour::vfunc22 +0x77
-            pub const EXACT_RECIPROCAL_WINDOW_ED5807_SITE: Site = Site::new(
-                0xed5807,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
         }
     }
 }
@@ -41615,32 +42741,6 @@ pub mod update_trade_offers_event {
         use super::*;
         /// unverified: its event type ID (vtable slot 1), as the fake answers it
         pub const TYPE: u32 = 0x215;
-    }
-}
-
-pub mod upgrade_plan {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: destroy an upgrade plan (UICONS_UPGRADE_FREE); pinned, 0xc6 bytes
-            pub const FREE: Function =
-                Function::new(0xf03c0, 0x0, c"", c"upgrade_plan.free");
-            /// unverified: fill an upgrade plan from a UILoadout and macro (UICONS_UPGRADE_FROM); pinned, 0x1b7 bytes
-            pub const FROM_LOADOUT: Function =
-                Function::new(0x16ede0, 0x0, c"", c"upgrade_plan.from_loadout");
-        }
-        pub mod rva {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: construct an empty upgrade plan (UICONS_UPGRADE_INIT); pinned, 0x138 bytes
-            pub const INIT: u32 = 0xf16d0;
-            /// unverified: an upgrade plan is empty (UICONS_UPGRADE_EMPTY); pinned, 0xb8 bytes
-            pub const IS_EMPTY: u32 = 0xe2acd0;
-        }
     }
 }
 
@@ -42552,55 +43652,6 @@ pub mod agent_node {
     pub const PATHING_AGENT_NODE_SHIP_ID: usize = 0x20;
     /// audited: tree node value: the agent
     pub const PATHING_AGENT_NODE_AGENT: usize = 0x28;
-}
-
-pub mod follow_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        pub mod site {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::FollowBehaviour::vfunc19 +0x56
-            pub const EXACT_RECIPROCAL_WINDOW_ED6186_SITE: Site = Site::new(
-                0xed6186,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss->sqrtss + rcpss chain end in U::Path::FollowBehaviour::vfunc19 +0xa4
-            pub const EXACT_RECIPROCAL_WINDOW_ED61D4_SITE: Site = Site::new(
-                0xed61d4,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in U::Path::FollowBehaviour::vfunc19 +0x185
-            pub const EXACT_RECIPROCAL_WINDOW_ED62B5_SITE: Site = Site::new(
-                0xed62b5,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-            /// unverified: rsqrtss + copy in U::Path::FollowBehaviour::vfunc19 +0x1b1
-            pub const EXACT_RECIPROCAL_WINDOW_ED62E1_SITE: Site = Site::new(
-                0xed62e1,
-                &[],
-                None,
-                0x0,
-                SiteKind::Other,
-                0x00,
-            );
-        }
-    }
 }
 
 pub mod formation {
@@ -44504,6 +45555,10 @@ pub mod mass_traffic {
         /// unverified: where the thunk resumes in X4
         pub const RENDER_OBJECT_HOOK_RESUME: u32 = 0x8abd76;
         /// unverified: where the thunk resumes in X4
+        pub const RENDER_OBJECT_START_TIME_RESUME: u32 = 0x8abdb4;
+        /// unverified: where the thunk resumes in X4
+        pub const RENDER_OBJECT_END_TIME_RESUME: u32 = 0x8acca0;
+        /// unverified: where the thunk resumes in X4
         pub const RENDER_OBJECT_VIEW_TEST_RESUME: u32 = 0x8abf34;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -44612,15 +45667,36 @@ pub mod mass_traffic {
             /// unverified: red-black tree insert rebalance leaf for BuildLanes 0x8b38b0 waypoint map (group policy)
             pub const RBTREE_REBALANCE: Function =
                 Function::new(0xb32e0, 0x60, c"6d300b99dbcc926a081db5fdb5c887f07e6fcf0b26418ea7f2a7dd56c730f9fd", c"mass_traffic.rbtree_rebalance");
+            /// unverified: 0x45 bytes around the call 0x8987a0 in 0x8985b0 (repair and welding drones' behaviour, made when a repair starts): a part's box laid into its ship's frame (group policy)
+            pub const REPAIR_BOX_BLOCK: Function =
+                Function::new(0x89878b, 0x45, c"3097e5390840e340390a0d1b12ee334b93b5391eb3bd83e55dbb1a55f8ba692e", c"mass_traffic.repair_box_block");
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: call 103: e8 call of 0x3dde10 in 0x8985b0, the part to be mended against its ship, group policy
+            pub const REPAIR_BOX_SITE: Site = Site::new(
+                0x8987a0,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
             /// unverified: call 14: e8 call of x4_traffic_object_switch_on (0x8aacb0), group policy
             pub const SWITCH_ON_PASS_SWITCH_ON_SITE: Site = Site::new(
                 0x82ee9e,
                 &[],
                 Some(&crate::generated::mass_traffic::proposed::function::SWITCH_ON_PASS),
                 0x8aacb0,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 101: e8 call of 0x83ef20(zone, 1): is a player near, by the picture's copy (group traffic_pass)
+            pub const RENDER_NETWORK_NEAR_SITE: Site = Site::new(
+                0x82f207,
+                &[],
+                Some(&crate::generated::mass_traffic::proposed::function::RENDER_NETWORK),
+                0x83ef20,
                 SiteKind::Call,
                 0x00,
             );
@@ -44744,6 +45820,33 @@ pub mod mass_traffic {
             /// unverified: the instruction after the hook call (TP_HOOK_AFTER)
             pub const RENDER_HOOK_AFTER: Site = Site::new(
                 0x8abd7c,
+                &[],
+                Some(&crate::generated::mass_traffic::proposed::function::RENDER_OBJECT),
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: movsd xmm2,[r15+0xe8]: the last update time the member window's start test reads: a jump to the start stub (TP_START_SITE)
+            pub const RENDER_START_TIME_SITE: Site = Site::new(
+                0x8abdab,
+                &[],
+                Some(&crate::generated::mass_traffic::proposed::function::RENDER_OBJECT),
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: behind the start test: no window starts in this update (TP_START_SKIP)
+            pub const RENDER_START_TIME_SKIP: Site = Site::new(
+                0x8abe4c,
+                &[],
+                Some(&crate::generated::mass_traffic::proposed::function::RENDER_OBJECT),
+                0x0,
+                SiteKind::Other,
+                0x00,
+            );
+            /// unverified: movsd [r15+0xe8],xmm12: the update writes its time into the object: a jump to the end stub (TP_END_SITE)
+            pub const RENDER_END_TIME_SITE: Site = Site::new(
+                0x8acc97,
                 &[],
                 Some(&crate::generated::mass_traffic::proposed::function::RENDER_OBJECT),
                 0x0,
@@ -45047,6 +46150,24 @@ pub mod mass_traffic {
                 SiteKind::Call,
                 0x00,
             );
+            /// unverified: e8 call of MakeRealShip (0x8bfb40 / 634655 0x8bfc60) inside Zone::Move mass-traffic pass 0x8be450 (spawn_rng)
+            pub const MAKE_REAL_CALL_MOVE_SITE: Site = Site::new(
+                0x8beac6,
+                &[],
+                None,
+                0x8bfb40,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: e8 call of MakeRealShip (0x8bfb40 / 634655 0x8bfc60) inside direct promotion helper 0x8bf300 (spawn_rng)
+            pub const MAKE_REAL_CALL_DIRECT_SITE: Site = Site::new(
+                0x8bf416,
+                &[],
+                None,
+                0x8bfb40,
+                SiteKind::Call,
+                0x00,
+            );
         }
     }
 }
@@ -45148,11 +46269,18 @@ pub mod mass_traffic_network {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: U::Zone* pointer read by MakeRealShip (0x8bfb40 / 634655 0x8bfc60) at +0x100
+        pub const ZONE: usize = 0x100;
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: X4's switch-off of a whole network (Zone::Move 0x834cc7, MassTrafficUpdateTask) (TP_NETWORK_OFF)
             pub const SWITCH_OFF: Function =
                 Function::new(0x82f110, 0x0, c"", c"mass_traffic_network.switch_off");
+        }
+        pub mod global {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: vtable of U::MT::MassTrafficNetwork (its type information names it), what a zone's traffic container holds at +0x40
+            pub const VTABLE: Global = Global { rva: 0x2b96e98 };
         }
     }
 }
@@ -45233,6 +46361,18 @@ pub mod mass_traffic_update_task {
             /// unverified: pin 0xb4 bytes: Run's per-zone lock and update
             pub const RUN_ZONE_UPDATE: Function =
                 Function::new(0x8c0aba, 0xb4, c"ccbc04a190bf269c239e665e4801d798b0600c76e00644005dd2bc706e74c528", c"mass_traffic_update_task.run_zone_update");
+        }
+        pub mod site {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: call 102: e8 call of 0x83ef20(zone, 1) in Run, inside run_zone_update (group traffic_pass)
+            pub const RUN_NEAR_SITE: Site = Site::new(
+                0x8c0b0b,
+                &[],
+                None,
+                0x83ef20,
+                SiteKind::Call,
+                0x00,
+            );
         }
     }
 }
@@ -46753,18 +47893,6 @@ pub mod cue_definition {
     }
 }
 
-pub mod job {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: its state object (first word: the generator word)
-        pub const STATE: usize = 0x528;
-    }
-}
-
 pub mod job_db {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -46795,48 +47923,6 @@ pub mod job_db_node {
         pub const JOB: usize = 0x48;
         /// unverified: the job's own flag +0x469: spawn in Init's loop
         pub const SPAWN_FLAG: usize = 0x4b1;
-    }
-}
-
-pub mod job_engine {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// checked: running byte (+8 enabled)
-    pub const RUNNING: usize = 0x9;
-    /// checked: last pass time
-    pub const LAST_TIME: usize = 0x10;
-    /// checked: cursor string (+0x28 size, +0x30 capacity)
-    pub const CURSOR: usize = 0x18;
-    /// checked: spawn request deque: block map (+0x50 map size, +0x58 offset, +0x60 size)
-    pub const REQUEST_MAP: usize = 0x48;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable of U::JobEngine
-        pub const VTABLE: Global = Global { rva: 0x2c49ae0 };
-        /// checked: global job switch
-        pub const JOBS_ENABLED: Global = Global { rva: 0x2f4b6de };
-        /// checked: U::JobEngine pointer
-        pub const INSTANCE: Global = Global { rva: 0x6cf2300 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: one spawn request (one per deque block)
-        pub const REQUEST_SIZE: u32 = 0x30;
-        /// unverified: pinned bytes of job_engine_init
-        pub const INIT_SIZE: u32 = 0x34e;
-        /// unverified: pinned bytes of job_engine_move
-        pub const MOVE_SIZE: u32 = 0x539;
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: SHA-256 pin of its first 0x34e bytes on 9.00
-            pub const INIT: Function =
-                Function::new(0xf0b340, 0x34e, c"1fee6c342524cc824017ef281edc187327421134ac685329f9547dc2ce5aa5e2", c"job_engine.init");
-            /// unverified: SHA-256 pin of its first 0x539 bytes on 9.00
-            pub const MOVE: Function =
-                Function::new(0xf0b870, 0x539, c"43e3076f45f0350110bb54bedb3673c60fcf9f2760332cb9bd8e4b00d70410ce", c"job_engine.move");
-        }
     }
 }
 
@@ -47256,30 +48342,6 @@ pub mod md_value {
         use super::*;
         /// unverified: an MD value's type 0xa: a component
         pub const TYPE_COMPONENT: u32 = 0xa;
-    }
-}
-
-pub mod order {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: order state value 6: critical
-        pub const STATE_CRITICAL: u32 = 0x6;
-        /// unverified: order ID (what its script value holds)
-        pub const ID: usize = 0x8;
-        /// unverified: order +0x10: its definition
-        pub const DEFINITION: usize = 0x10;
-        /// unverified: order +0x20: its state (6 = critical)
-        pub const STATE: usize = 0x20;
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: evaluates an order definition <location> (component, place, radius); UI callers only
-            pub const DEFINITION_LOCATION: Function =
-                Function::new(0x1083990, 0x0, c"", c"order.definition_location");
-        }
     }
 }
 
@@ -48083,75 +49145,6 @@ pub mod dock_door_state_listener {
     }
 }
 
-pub mod docking_bay {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    /// checked: read by the dock filter
-    pub const BYTE_2C5: usize = 0x2c5;
-    /// checked: dock +0x368: state (6 = not docked yet)
-    pub const STATE: usize = 0x368;
-    /// checked: flag set where an undock is granted
-    pub const UNDOCK_GRANTED: usize = 0x36c;
-    /// checked: reservation time
-    pub const RESERVATION_TIME: usize = 0x370;
-    /// audited: return address of 0x53f129
-    pub const CALL_OCTREE_LOOKUP_A_RETURN: u32 = 0x53f12e;
-    pub mod site {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// audited: lookup call in 0x53ea90, a docking consumer (e8; '53f129')
-        pub const CALL_OCTREE_LOOKUP_A: Site = Site::new(
-            0x53f129,
-            &[],
-            None,
-            0x0,
-            SiteKind::Other,
-            0x00,
-        );
-        /// audited: lookup call in 0x53f820, a docking consumer (e8; '53fcfa')
-        pub const CALL_OCTREE_LOOKUP_B: Site = Site::new(
-            0x53fcfa,
-            &[],
-            None,
-            0x0,
-            SiteKind::Other,
-            0x00,
-        );
-    }
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: U::DockingBay primary vtable
-        pub const VTABLE: Global = Global { rva: 0x2ad9ca0 };
-    }
-    /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
-    pub mod proposed {
-        use super::*;
-        /// unverified: class ID: docking bay
-        pub const CLASS_DOCKING_BAY: u32 = 0x28;
-        /// unverified: return address of 0x53fcfa
-        pub const CALL_OCTREE_LOOKUP_B_RETURN: u32 = 0x53fcff;
-        /// unverified: the call of the rebuild request (comment)
-        pub const PLATFORM_UPDATE_CALL_REQUEST_REBUILD: u32 = 0x544eae;
-        /// unverified: return address of the call 0x544eae in the platform update 0x544cc0
-        pub const PLATFORM_UPDATE_CALL_REQUEST_REBUILD_RETURN: u32 = 0x544eb3;
-        pub mod function {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: the docking bay's platform update (comment)
-            pub const PLATFORM_UPDATE: Function =
-                Function::new(0x544cc0, 0x0, c"", c"docking_bay.platform_update");
-        }
-        pub mod pin {
-            use crate::facts::{Function, Global, Site, SiteKind, Slot};
-            /// unverified: the 0x15 code bytes around the lookup call 0x53f129
-            pub const OCTREE_LOOKUP_BLOCK_A: Function =
-                Function::new(0x53f119, 0x15, c"3c2fd150ef069c0d66218cb265a66c6bc2197fdbaa2cb5a4d44900bb1f8224a1", c"docking_bay.octree_lookup_block_a");
-            /// unverified: the 0x15 code bytes around the lookup call 0x53fcfa
-            pub const OCTREE_LOOKUP_BLOCK_B: Function =
-                Function::new(0x53fcea, 0x15, c"059ef721a8d74f34492b9925ff0c226d3d94625fa630c4f4146f349bf448b7a4", c"docking_bay.octree_lookup_block_b");
-        }
-    }
-}
-
 pub mod docking_bay_fence_state_listener {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
@@ -48512,6 +49505,24 @@ pub mod ship_extra_small {
                 &[],
                 Some(&crate::generated::ship_extra_small::proposed::function::WANTS_BODY),
                 0x9fcd70,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 99: e8 call of GetCachedDistanceSqTo 0x3e1d00 (X4's player, ship, 0, 1), group xs
+            pub const WANTS_BODY_PLAYER_DISTANCE_SITE: Site = Site::new(
+                0x7e5391,
+                &[],
+                Some(&crate::generated::ship_extra_small::proposed::function::WANTS_BODY),
+                0x3e1d00,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 100: the same from the ship X4's player steers from elsewhere, group xs
+            pub const WANTS_BODY_PLAYER_SHIP_DISTANCE_SITE: Site = Site::new(
+                0x7e5404,
+                &[],
+                Some(&crate::generated::ship_extra_small::proposed::function::WANTS_BODY),
+                0x3e1d00,
                 SiteKind::Call,
                 0x00,
             );
@@ -49638,17 +50649,6 @@ pub mod guidance_record {
             /// unverified: comment only: reads the record's +0x120 (atlas: a shared 8-byte vfunc)
             pub const WAYPOINT: u32 = 0xb61d90;
         }
-    }
-}
-
-pub mod guided_missile_steering_behaviour {
-    use crate::facts::{Field, Function, Global, Range, Site, Slot};
-    use crate::handle::*;
-    use super::*;
-    pub mod global {
-        use crate::facts::{Function, Global, Site, SiteKind, Slot};
-        /// checked: vtable of U::GuidedMissileSteeringBehaviour (a test fake uses it)
-        pub const VTABLE: Global = Global { rva: 0x2c4f000 };
     }
 }
 
@@ -52881,6 +53881,12 @@ pub mod space {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        pub mod function {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: Space::AddChild(space, child, transform or NULL): the re-parent OnWarpEvent ends in (its first 0xf7 bytes)
+            pub const ADD_CHILD: Function =
+                Function::new(0x83a8e0, 0xf7, c"2059f8d398068243345c1518b23a7724da7866d6941b70221da0faef533cdc10", c"space.add_child");
+        }
         pub mod rva {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: comment only: Space vfunc755

@@ -8,6 +8,7 @@ use core::cmp::Ordering;
 use x4::c::c_char;
 
 use super::records::*;
+use super::solver_capture::BULLET_SCALE;
 
 /// An Agent's flight memory ends below the image's end (C's JOIN_FLIGHT_IMAGE, the image span).
 const FLIGHT_IMAGE: u64 = x4::image::IMAGE_SPAN as u64;
@@ -128,9 +129,10 @@ pub fn bullet(s: &[BulletRecord]) -> bool {
         if r.zone == 0
             || (i > 0 && bullet_order(&s[i - 1], r) >= 0)
             || r.index != (if same { s[i - 1].index.wrapping_add(1) } else { 0 })
-            || (r.flags & !7) != 0
+            || (r.flags & !15) != 0
             || ((r.flags & BULLET_NO_SHOOTER) != 0 && r.shooter != 0)
             || ((r.flags & BULLET_NO_MOTION) != 0 && r.motion_kind != 0)
+            || ((r.flags & BULLET_BEAM) != 0 && r.motion_kind != BULLET_SCALE)
         {
             return false;
         }

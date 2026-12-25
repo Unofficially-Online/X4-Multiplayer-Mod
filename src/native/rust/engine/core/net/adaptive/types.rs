@@ -46,6 +46,12 @@ pub const HEAD_BYTES: usize = 64;
 pub const PREFIX_BYTES: usize = 224;
 /// Bytes of a hello datagram's buffer.
 pub const HELLO_BYTES: usize = 96;
+/// Bytes of the permit's text one part carries (the last one what is left); the relay cuts there too.
+pub const PART_TEXT: usize = 1024;
+/// Bytes of the largest permit in parts (ADAPT_PARTS_MAX = 4 parts); eight full blobs have 3,938.
+pub const PARTS_BYTES: usize = 4 * PART_TEXT;
+/// Permits in parts kept, a ring by tick wider than every window (ADAPT_PARTS_RING).
+pub const PARTS_RING: u32 = 64;
 /// Bytes of a pong datagram's buffer.
 pub const PONG_BYTES: usize = 128;
 /// The largest hold a pong reports, in microseconds.
@@ -119,6 +125,27 @@ impl Permit {
     };
 }
 
+/// One permit still coming in parts (C's adapt_parts_row).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Parts {
+    /// The tick it is for (0: a free slot).
+    pub tick: u64,
+    /// Bytes of the whole permit.
+    pub total: c_uint,
+    /// The CRC-32 of the whole permit.
+    pub check: c_uint,
+    /// Bit i: part i is here.
+    pub have: c_uint,
+    /// The permit's text, as far as it is here.
+    pub text: [u8; PARTS_BYTES],
+}
+
+impl Parts {
+    /// A free slot (C's memset to 0).
+    pub const EMPTY: Parts = Parts { tick: 0, total: 0, check: 0, have: 0, text: [0; PARTS_BYTES] };
+}
+
 /// The forwarded copies of one proposal tick (C's adapt_fwd).
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -144,7 +171,7 @@ impl Copies {
 pub struct Run {
     /// The tick run.
     pub tick: u64,
-    /// The proposal tick its inputs came from (0 for a gap).
+    /// The proposal tick its inputs came from (a gap: the cursor, the next one a permit carries).
     pub source: u64,
     /// 1 while the slot waits for its permit.
     pub used: c_uint,

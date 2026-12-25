@@ -13,7 +13,9 @@ use x4::data::{
 use x4::{Address, CText, image};
 
 use super::state::STATE;
-use super::types::{LIST_STEPS, PICTURES, Picture, START_KIND_NOTIFICATION, UI_ENTRIES};
+use super::types::{
+    KEY_BYTES, LIST_STEPS, PICTURES, Picture, SAME_KEY_MAX, START_KIND_NOTIFICATION, UI_ENTRIES,
+};
 use super::{
     answer_apply, frame_apply, lua_export, notes_latch, pictures_find, pins_verify, questions_find,
     session_arm, session_restore, status_write, ui_filter,
@@ -320,6 +322,7 @@ x4::c_api! {
         mdv_fn: Functions = STATE.functions;
         mdv_base: Address = STATE.base;
         mdv: [Picture; 16] = STATE.pictures;
+        mdv_seq: c_uint = STATE.seq;
         mdv_armed: c_int = STATE.armed;
         mdv_slot_installed: c_int = STATE.slot_installed;
         mdv_site_installed: c_int = STATE.site_installed;
@@ -336,6 +339,8 @@ x4::c_api! {
         mdv_actions: Volatile<i64> = STATE.actions;
         mdv_started: Volatile<i64> = STATE.started;
         mdv_replaced: Volatile<i64> = STATE.replaced;
+        mdv_same_key: Volatile<i64> = STATE.same_key;
+        mdv_same_key_menu: Volatile<i64> = STATE.same_key_menu;
         mdv_failed: Volatile<i64> = STATE.failed;
         mdv_interactive: Volatile<i64> = STATE.interactive;
         mdv_full: Volatile<i64> = STATE.full;
@@ -413,6 +418,7 @@ x4::c_api! {
         fn enter_answer(slot: c_uint) -> c_int = "mdv_scope_enter(slot)";
         fn leave_answer(slot: c_uint) = "mdv_scope_leave(slot)";
         fn player_slots() -> c_uint = "PILOT_SLOTS";
+        fn portable_of(runtime: u64) -> u64 = "uirep_fn.portable ? uirep_fn.portable(runtime) : 0";
         fn world_frame() -> c_int = "script_rng_current && script_rng_current->id.kind == SCRIPT_RNG_MD";
         fn ai_frame() -> c_int = "script_rng_current && script_rng_current->id.kind == SCRIPT_RNG_AI";
         fn conversation_owner_c() -> c_uint = "cvo_owner_now()";
@@ -444,6 +450,8 @@ x4::c_api! {
     constants {
         MDV_MAX = PICTURES;
         MDV_LIST_MAX = LIST_STEPS;
+        MDV_KEY_MAX = KEY_BYTES;
+        MDV_SAME_KEY_MAX = SAME_KEY_MAX;
         MDV_UI = UI_ENTRIES;
         MDV_MANAGER = cutscene_manager::global::INSTANCE.rva;
         MDV_NOTES = notification_manager::global::INSTANCE.rva;

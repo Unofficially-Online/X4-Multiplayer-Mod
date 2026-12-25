@@ -11,6 +11,7 @@ use super::types::{LOAD_US, STALL_US};
 /// One step's start `at` (performance counter) with the idle time before it (pace hold, permit wait, midstep
 /// MoveWorker) (C's trate_load_note).
 pub fn note(at: i64, freq: i64, idle_us: u64) {
+    crate::perf::step_breakdown::note_idle(idle_us);
     if STATE.armed.get() == 0 || freq <= 0 {
         return;
     }

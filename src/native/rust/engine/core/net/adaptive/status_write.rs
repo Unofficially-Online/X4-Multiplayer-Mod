@@ -40,6 +40,10 @@ pub fn write_status(row: &mut Row<'_>, capacity: usize) -> c_int {
     row.append_text(" fwd_stale=").append_u64(STATE.copies_stale.get());
     row.append_text(" why=").append_ctext(STATE.why.get());
     row.append_text(" replay=").append_int(replay_flag()).append_text("/").append_u64(STATE.replay_own.get());
+    row.append_text(" parts=").append_u64(STATE.parts_received.get());
+    row.append_text("/").append_u64(STATE.parts_joined.get()); // kept / permits joined from them
+    row.append_text(" lost=").append_u64(STATE.lost_asked.get());
+    row.append_text("/").append_u64(STATE.ring_waits.get()); // asked again while running / waits for the ring
     let recv_err = STATE.recv_err.get();
     if recv_err >= 0 {
         row.append_text(" recv_err=").append_int(recv_err);

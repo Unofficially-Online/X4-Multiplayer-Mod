@@ -1,6 +1,7 @@
 /* Hit native, part: the cast wrapper, inside X4's UpdateFlight.
  * The original cast runs exactly once. A keyed projectile's hit on a slot ship is then blanked, and the
- * owner casts again from its player's view to find its claims. */
+ * owner casts again from its player's view to find its claims. X4MP_HIT_THROUGH: behind a blanked hit the ray looks on
+ * (through.h). */
 
 static void hitn_after_cast(hitn_cast_fn original, unsigned char *bullet, void *system, unsigned char *result,
                             const float *origin, const float *ray, const hitn_cast_tail *tail) {
@@ -13,6 +14,10 @@ static void hitn_after_cast(hitn_cast_fn original, unsigned char *bullet, void *
     unsigned shooter_slot = e->shooter_slot;
     float fraction = *(volatile float *)(result + 0x20);
     unsigned char *component = *(unsigned char *volatile *)(result + 0x28);
+    if (hitn_log_on()) {
+        hitn_log_flight(e, bullet, origin, ray, tick);
+        hitn_log_cast_done(original, system, e, bullet, origin, ray, tail, fraction, component, tick);
+    }
     /* Suppression: identical on every client. A slot's projectile on any other ship keeps X4's hit. */
     if (fraction >= 0.0f && component) {
         unsigned target_slot = hitn_slot_of(component);
@@ -20,8 +25,13 @@ static void hitn_after_cast(hitn_cast_fn original, unsigned char *bullet, void *
             *(volatile float *)(result + 0x20) = -1.0f;
             *(unsigned char *volatile *)(result + 0x28) = NULL;
             ++hitn_suppressed_in;
-        } else if (shooter_slot && hitn_ship_of(component)) {
-            ++hitn_native_out;
+            hitn_through_blanked(original, system, result, origin, ray, tail);
+            if (hitn_log_on()) {
+                hitn_log_behind(e, result, tick);
+            }
+        } else {
+            hitn_through_verify(original, system, result, origin, ray, tail);
+            hitn_native_out += shooter_slot && hitn_ship_of(component);
         }
     }
     /* Owner evaluation: only this client's own slot ship, once per projectile. */
@@ -97,18 +107,41 @@ static void hitn_after_cast(hitn_cast_fn original, unsigned char *bullet, void *
         }
     }
 }
+/* A bullet whose ray hit nothing on a worker (core/gate/fight_guns.h): what hitn_cast does beside the simulation's own
+ * cast. UI thread, in runtime-ID order. */
+static __attribute__((unused)) void hitn_claims(void *bullet, void *system, const float *origin, const float *ray,
+                                                const uintptr_t *tail) {
+    if (!InterlockedCompareExchange(&hitn_live, 0, 0) || GetCurrentThreadId() != ui_thread || !hitn_page) {
+        return;
+    }
+    hitn_cast_tail kept;
+    unsigned char miss[0x40] = {0};
+    memcpy(kept.a, tail, sizeof(kept.a));
+    *(float *)(miss + 0x20) = -1.0f;
+    ++*(stats.issued ? &hitn_casts : &hitn_casts_early);
+    hitn_after_cast((hitn_cast_fn)(X4P(HITN_CAST)), bullet, system, miss, origin, ray, &kept);
+}
 static uintptr_t hitn_cast(void *system, unsigned char *result, const float *origin, const float *ray,
                            uintptr_t a5, uintptr_t a6, uintptr_t a7, uintptr_t a8, uintptr_t a9,
                            uintptr_t a10, uintptr_t a11, uintptr_t a12, uintptr_t a13, uintptr_t a14,
                            uintptr_t a15) {
     hitn_cast_fn original = (hitn_cast_fn)(X4P(HITN_CAST));
     const hitn_cast_tail tail = {{a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15}};
+    if (fight_guns.casting && fight_guns.casting()) { /* a worker: hitn_claims follows on the UI thread */
+        uintptr_t value = original(system, result, origin, ray, HITN_TAIL(&tail));
+        int hit = *(volatile float *)(result + 0x20) >= 0.0f && *(void *volatile *)(result + 0x28);
+        if (hitn_log_on()) {
+            hitn_log_helper(origin, ray, result, hit);
+        }
+        fight_guns.ray(system, origin, ray, tail.a, hit);
+        return value;
+    }
     if (!InterlockedCompareExchange(&hitn_live, 0, 0) || GetCurrentThreadId() != ui_thread || !hitn_page) {
         ++hitn_foreign;
         return original(system, result, origin, ray, HITN_TAIL(&tail));
     }
     unsigned char *bullet = *(unsigned char *volatile *)(hitn_page + 0x1000); /* stored by the stub */
-    ++hitn_casts;
+    ++*(stats.issued ? &hitn_casts : &hitn_casts_early);
     uintptr_t value =
             original(system, result, origin, ray, HITN_TAIL(&tail)); /* exactly once, all fifteen arguments */
     if (bullet && result) {

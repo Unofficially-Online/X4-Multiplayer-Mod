@@ -145,7 +145,7 @@ class NativeBarrierTests(unittest.TestCase):
             self.send(b, 1, 0, 0);self.send(b, 2, 0, 0)
             self.send(b, 1, 1, 1, delta=1/client_hz-1/60);self.send(b, 2, 1, 1, delta=1/client_hz-1/60)
             self.assertEqual(b.failed, 'native_dt_mismatch_player_2_tick_1')
-        for bad in (0, 19, 61, 120, '30', None):
+        for bad in (0, 19, 121, 240, '30', None):
             with self.assertRaises(ValueError):
                 module.Barrier(TOKEN, tick_hz=bad)
 

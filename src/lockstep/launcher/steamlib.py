@@ -19,6 +19,8 @@ import sys
 import zlib
 from pathlib import Path
 
+from . import wineplat
+
 APP_ID = '392160'
 SHORTCUT_NAME = 'X4 Online'
 BACKUP_SUFFIX = '.x4online-backup'
@@ -370,13 +372,16 @@ def steam_running(tasklist=None):
         return 'steam.exe' in tasklist.lower()
     if sys.platform != 'win32':
         return False
+    known = wineplat.listed({'steam.exe'})
+    if known is not None:
+        return bool(known)
     try:   # Popen, not run: the launcher's tests stand in for run() (the overlay build)
         process = subprocess.Popen(['tasklist', '/FI', 'IMAGENAME eq steam.exe', '/FO', 'CSV', '/NH'],
                                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=HIDDEN)
         out, _ = process.communicate(timeout=20)
     except (OSError, subprocess.SubprocessError):
         return True   # unknown: as if it ran (nothing is written)
-    return b'"steam.exe"' in out.lower()
+    return b'"steam.exe"' in out.lower() or bool(process.returncode and not out.strip())   # tasklist failed: unknown too
 
 
 def add_shortcut(config, name, exe, start_dir, launch_options, icon=''):

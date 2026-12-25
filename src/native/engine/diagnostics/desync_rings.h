@@ -96,7 +96,8 @@ static int drows_script_arm(void) {
     script_rng_draw_ring = 1;
     return 1;
 }
-/* gate.rows_dump(kind, path): kind 'event' | 'view' | 'script'. UI thread. */
+static int drows_timers(const char *path, char *out, size_t cap); /* desync_timers.h */
+/* gate.rows_dump(kind, path): kind 'event' | 'view' | 'script' | 'timer'. UI thread. */
 static int drows_dump(const char *kind, const char *path, char *out, size_t cap) {
     if (GetCurrentThreadId() != ui_thread) {
         snprintf(out, cap, "refused=thread");
@@ -126,6 +127,9 @@ static int drows_dump(const char *kind, const char *path, char *out, size_t cap)
         }
         return drows_write("SCRIPT", script_rng_row, InterlockedCompareExchange64(&script_rng_cursor, 0, 0),
                            DROWS_SCRIPT_ROWS, path, out, cap);
+    }
+    if (kind && !strcmp(kind, "timer")) {
+        return drows_timers(path, out, cap);
     }
     snprintf(out, cap, "refused=kind");
     return 0;

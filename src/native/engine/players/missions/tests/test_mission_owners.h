@@ -2313,6 +2313,7 @@ static void test_mission_owner_switch(void) {
         test_mpp_factions[8] = &pool8;
         /* slot 1 inside slot 2's open mission faction: slot 2's faction suspended, restored at leave */
         pstk_scope_slot = 2;
+        test_pswitch_n = 0;
         assert(mpp_faction_enter(2) && test_mpp_cell_value == &pool2 && mpp_faction_open == 2);
         {
             const unsigned c = mpp_frame_enter(m1);
@@ -2325,6 +2326,7 @@ static void test_mission_owner_switch(void) {
         assert(!mpp_faction_open && test_mpp_cell_value == &player_faction);
         /* slot 8 inside slot 3's open mission faction: slot 3's faction suspended, slot 8's entered, then restored */
         pstk_scope_slot = 3;
+        test_pswitch_n = 0;
         assert(mpp_faction_enter(3) && test_mpp_cell_value == &pool3 && mpp_faction_open == 3);
         {
             const unsigned c = mpp_frame_enter(m8);

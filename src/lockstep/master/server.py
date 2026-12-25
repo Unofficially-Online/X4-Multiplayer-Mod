@@ -587,12 +587,24 @@ class Master:
     def check_join(self, game, relay, path):
         """serve.DropIn.stored for one stored join file (its own thread); the lobbies hear when it is done."""
         try:
-            relay.dropin.stored(path)
+            if relay.dropin.stored(path):
+                self.forget_join(game, files.join_tick(Path(path).name))
         except Exception as error:   # a thread's failure is logged, never lost
             self.log(f'master: game {game.game_id}: join file {Path(path).name} not checked: {type(error).__name__}: {error}')
         finally:
             with self.lock:
                 game.touch()
+
+    def forget_join(self, game, tick):
+        """The files of a refused join are gone at once and their room is the game's again: its joiner is told to join again,
+        and 250 MB a try would fill the game (game_bytes_max) after some tries."""
+        with self.lock:
+            stored = [game.join_sizes.pop(name) for name in list(game.join_sizes) if files.join_tick(name) == tick]
+            size = sum(one.size for one in stored)
+            game.bytes_stored -= size
+        self.budget.release(size)
+        for one in stored:
+            self.delete_later(one.path)
 
     def upload_target(self, game, name, given, expect_sha, ip):
         """Where an upload of `name` goes and whether this request may make it; ApiError otherwise. A session file is the
@@ -987,7 +999,7 @@ class Master:
                     host = game.players.get(game.host_slot)
                     ports = game.direct or game.vlan   # a virtual-LAN game registered no direct ports (the probe failed)
                     relay_info = {'host': host.ip if host else game.host_ip, 'port': ports['udp_port'], 'token': token}
-        except ApiError:
+        except BaseException:   # whatever it was, SystemExit of a launcher's part too: the host may press Start again
             with self.lock:
                 game.starting = False
             raise
@@ -1062,6 +1074,9 @@ class Master:
             self.pool.give_back(port)
             self.log(f'master: game {game_id}: the relay did not start ({error})')
             raise ApiError(503, 'relay_failed', 'the server\'s relay did not start; try again') from None
+        except BaseException:
+            self.pool.give_back(port)
+            raise
         return relay
 
     def stop_relay_after_host(self, game_id, relay, poll_s=1.0):
@@ -1908,7 +1923,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_json(200, {'ok': True, **answer})
         except ApiError as error:
             self.send_error_json(error)
-        except Exception as error:
+        except (Exception, SystemExit) as error:   # SystemExit: how the launcher's parts say no; here it is a failed request
             master.log(f'master: {method} {urlsplit(self.path).path[:80]} failed: {error.__class__.__name__}')
             self.send_error_json(ApiError(500, 'internal', 'the server failed on this request'))
 

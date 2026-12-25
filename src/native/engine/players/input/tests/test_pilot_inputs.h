@@ -568,7 +568,7 @@ static void test_pilot_inputs(void) {
             assert(pilot_stage_record(1, b, t - 3));
             assert(test_pilot_frame(t) && pilot_slots[0].driving && !pilot_slots[1].driving);
         }
-        assert(pilot_absent_skips == skips + 6);
+        assert(pilot_absent_skips == skips + 6 && pilot_slots_played(20) == 1u);
         test_pilot_bytes(2, 17, 0, c);
         assert(!pilot_stage_record(2, c, 17)); /* still a stand-in row */
         test_pilot_bytes(1, 18, 0, b);
@@ -581,6 +581,7 @@ static void test_pilot_inputs(void) {
                pilot_absent_skips == skips + 6);
         assert(pilot_status(text, sizeof(text)) && strstr(text, " absent=2 absent_skips=") &&
                strstr(text, " h2=18/-1/18"));
+        assert(pilot_slots_played(21) == 3u); /* who joined late plays, though the mask names the slot still */
         /* A joiner whose save tick T leaves no room for take-2 (start-5) would enter the running window: a loud stop. */
         join_rx.based = 1;
         join_rx.t.gate.tick = 14;
@@ -612,6 +613,7 @@ static void test_pilot_inputs(void) {
         assert(pilot_drop_from[1] == 26); /* the first permit's tick stays */
         assert(!pilot_slot_silent(2, 28, 3) && pilot_slot_silent(2, 29, 3) && pilot_slot_present(2, 25) &&
                !pilot_slot_present(2, 26));
+        assert(pilot_slots_played(28) == 3u && pilot_slots_played(29) == 1u);
         for (uint64_t t = 27; t <= 28; t++) {
             test_pilot_bytes(1, t - 3, 0, b);
             assert(pilot_stage_record(1, b, t - 1));

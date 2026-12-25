@@ -2,11 +2,12 @@
 //! in it moves, so when a view point arrives or leaves, its chain is recomputed on every PC; and when X4 re-parents
 //! a view point (a gate, a highway, docking), its new parent's chain is raised first, as X4 does for its own player.
 use x4::c::{Opaque, c_int};
-use x4::data::{attention_level, sector, zone};
+use x4::data::{attention_level, sector, universe_id, zone};
 use x4::{Component, Ordering};
 
 use super::state::STATE;
 use super::types::*;
+use crate::determinism::creation::runtime_ids::types::{BLOCK_SHIFT, JOIN_BLOCK};
 
 /// SetAttention's level argument that means "compute it" (what X4's own propagation passes).
 const LEVEL_COMPUTE: c_int = attention_level::proposed::UNKNOWN as c_int;
@@ -129,8 +130,18 @@ fn connect_rule_on(object: Option<Component>, level: c_int) -> bool {
         && object.is_some()
 }
 
+/// The object is this client's alone (its display made it: an ID of the interface's or the view's list), no part of the
+/// simulation. A hot joiner's load list holds the simulation's own objects, so its IDs are none of these.
+fn own_display(object: Option<Component>) -> bool {
+    object.and_then(Component::runtime_id).is_some_and(|runtime| {
+        let slot = runtime as u32 & universe_id::INDEX_MASK;
+        slot.wrapping_sub(1) >> BLOCK_SHIFT != JOIN_BLOCK && super::c_api::local_runtime_slot(slot) != 0
+    })
+}
+
 /// X4's SetAttention after a re-parent (ConnectTo), via the stub: a view point's new parent chain raised
-/// first; with company vision every re-parented object seen; then X4's call as passed, null included.
+/// first; then X4's call as passed, null included; with company vision every re-parented object of the simulation
+/// is seen (a target box's copy of a company's ship is one PC's alone: what it stands in is no discovery).
 pub fn connect_hook(object: Option<Component>, level: c_int) {
     STATE.sites.connect_calls.fetch_add(1, Ordering::SeqCst);
     if connect_rule_on(object, level)
@@ -145,6 +156,7 @@ pub fn connect_hook(object: Option<Component>, level: c_int) {
         && STATE.after_connect.get().is_some()
         && connect_rule_on(object, level)
         && (chain_find(object) || super::c_api::company_vision_all() != 0)
+        && !own_display(object)
         && let Some(after) = STATE.after_connect.get()
     {
         after(Opaque::of_value(super::attention_compute::address_of(object).value()));

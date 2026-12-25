@@ -82,4 +82,6 @@ pub fn status(row: &mut Row) {
         .append_i64(value(&STATE.answers_refused))
         .append_text("/")
         .append_i64(value(&STATE.answers_foreign));
+    row.i64("same_key", value(&STATE.same_key));
+    row.i64("menu_key", value(&STATE.same_key_menu));
 }

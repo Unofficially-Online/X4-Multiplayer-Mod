@@ -1,5 +1,6 @@
 /* The observed calls publish the sequence number last. A reader discards a slot
  * if that number changes during the copy. No allocation or lock on the capture path. */
+#include "core/own_trim.h"
 #define DRING_NATIVE 0x51f7f0u      /* U::Destructible::ApplyDamage */
 #define DRING_SITES 13u
 #define DRING_ENTRIES 4096u /* power of two: every kind's hull/shield change (~270 bytes a row dumped) */
@@ -312,8 +313,11 @@ static __attribute__((noinline)) void dring_kill_hook(void *victim, int reason, 
         }
         k->caller = kring_rva(__builtin_return_address(0));
         void *frames[KRING_FRAMES + 8];
-        const USHORT got = kring_capture_test ? kring_capture_test(frames, KRING_FRAMES + 8)
-                                              : RtlCaptureStackBackTrace(0, KRING_FRAMES + 8, frames, NULL);
+        const USHORT got = x4_own_trim() & OWN_TRIM_KILLS
+                                   ? 0 /* the row keeps its direct caller */
+                           : kring_capture_test
+                                   ? kring_capture_test(frames, KRING_FRAMES + 8)
+                                   : RtlCaptureStackBackTrace(0, KRING_FRAMES + 8, frames, NULL);
         unsigned kept = 0;
         for (unsigned i = 0; i < got && kept < KRING_FRAMES; i++) {
             const uint32_t r = kring_rva(frames[i]);

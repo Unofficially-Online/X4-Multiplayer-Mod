@@ -9,7 +9,7 @@ use x4::hook::Code;
 use x4::{Address, Row};
 
 use super::calls_resolve::{Call, Context, call_from_x4, call_resolve, is_on};
-use super::departures::departing;
+use super::departures::{departed_at, departing};
 use super::lua_export;
 use super::original_view_write::{original_write, overlaps};
 use super::sites_arm::{
@@ -288,6 +288,8 @@ x4::c_api! {
         fn bpose_on() -> c_int = flag(is_on());
         fn bpose_departing(id: u64, tick: u64, undock: c_int) -> c_int =
             flag(departing(id, tick, undock != 0));
+        fn bpose_departed_at(tick: u64, ids: *mut u64, capacity: c_uint) -> c_uint =
+            departed_at(tick, x4::c::slice_mut(ids, capacity as usize)) as c_uint;
         fn bpose_arm(mode: c_int) -> c_int = flag(arm(Mode(mode)));
         fn bpose_restore() = restore();
         fn bpose_check() -> c_int = flag(check());
@@ -328,6 +330,7 @@ x4::c_api! {
         fn dock_install_c() -> c_int = "bpose_dock_install()";
         fn dock_restore_c() -> c_int = "bpose_dock_restore()";
         fn dock_reset_c() = "bpose_dock_reset()";
+        fn dock_leaving_c(ship: *const u8) -> c_int = "bpose_dock_leaving(ship)";
         fn dock_overlaps_c(a: usize, b: usize) -> c_int = "bpose_dock_overlaps(a,b)";
         fn dock_original_c(a: usize, copy: *mut u8, bytes: usize) = "bpose_dock_original_copy(a,copy,bytes)";
         fn undocks_c() -> i64 = "bpose_undocks";

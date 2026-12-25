@@ -122,7 +122,7 @@ static lx_pilot_staged lx_pilot_ring[LX_PILOT_RING];
 static lx_pilot_local lx_pilot_locals[LX_PILOT_LOCAL_RING];
 static unsigned lx_pilot_slot_count, lx_pilot_source, lx_pilot_delay, lx_pilot_suppress;
 static uint64_t lx_pilot_start, lx_pilot_stop, lx_pilot_frame_tick;
-static unsigned lx_pilot_absent_mask, lx_pilot_rejoin_mask;
+static unsigned lx_pilot_open_mask, lx_pilot_absent_mask, lx_pilot_rejoin_mask;
 static int lx_pilot_armed, lx_pilot_installed, lx_pilot_restored = 1, lx_pilot_pins_checked;
 static int lx_pilot_controls_owned, lx_pilot_controls_present;
 static volatile LONG lx_pilot_live, lx_pilot_entry_owner;
@@ -854,6 +854,7 @@ static int lua_pilot_absent(lua_State *L) {
     int ok = isfinite(mask) && floor(mask) == mask && mask >= 0.0 && mask <= 255.0 && isfinite(rejoin) &&
              floor(rejoin) == rejoin && rejoin >= 0.0 && rejoin <= 255.0;
     if (ok) {
+        lx_pilot_open_mask = (unsigned)mask;
         lx_pilot_absent_mask = (unsigned)mask;
         lx_pilot_rejoin_mask = (unsigned)rejoin;
     }

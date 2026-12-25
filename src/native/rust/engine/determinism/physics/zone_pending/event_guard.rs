@@ -27,7 +27,9 @@ use x4::patch::{self, CodePage};
 use x4::sync::X4Lock;
 use x4::{Address, Cell, Row, gate, image, mem, os};
 
+use crate::core::gate::c_api::join_pool_step_c;
 use crate::diagnostics::crash_note::note_write;
+use crate::perf::picture::events_lock;
 
 /// Zero-argument `extern "C"` X4 routine (`BodyPass` `0x83e960` and `FlushCommandQueue` `0x99abe0`).
 type VoidFn = extern "C" fn();
@@ -147,15 +149,21 @@ fn flush_trampoline() -> Option<VoidFn> {
     hooks.page.address_at(STRIDE + BACK)?.as_c_fn()
 }
 
+/// The flush changes X4's listener tables: under the event lock while a picture or UI helper job is in flight.
+#[inline]
+fn locked(flush: VoidFn) {
+    events_lock::guarded(|| flush());
+}
+
 /// Execute `EventSystem_FlushCommandQueue` directly on `MoveWorker` (via Layer 2 trampoline if installed).
 #[inline]
 fn flush_direct(hooks: Hooks) {
     if INSTALLED.load(Acquire) & BIT_FLUSH_ENTRY != 0
         && let Some(trampoline) = flush_trampoline()
     {
-        trampoline();
+        locked(trampoline);
     } else {
-        (hooks.flush_queue)();
+        locked(hooks.flush_queue);
     }
 }
 
@@ -206,6 +214,7 @@ extern "C" fn body_pass_hook() {
     }
     flush_direct(hooks);
     FLUSHES.fetch_add(1, Relaxed);
+    join_pool_step_c(); // hot join, step T-1: the asteroids X4 keeps are destroyed, with the queue empty
 }
 
 /// Layer 2 detour for `EventSystem_FlushCommandQueue` (`0x99abe0` / `0x99ad00`).
@@ -213,8 +222,11 @@ extern "C" fn flush_command_queue_hook() {
     let Some(trampoline) = flush_trampoline() else {
         return;
     };
-    if flush_allowed(gate::frame_thread(), os::thread_id(), move_worker_live()) {
-        trampoline();
+    if crate::perf::pipe_events::flush(trampoline) {
+        return;
+    }
+    if flush_allowed(gate::move_thread(), os::thread_id(), move_worker_live()) {
+        locked(trampoline);
         return;
     }
     let n = OFFTHREAD.fetch_add(1, Relaxed).wrapping_add(1);

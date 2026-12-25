@@ -298,8 +298,9 @@ class LobbyFirstFlowTests(unittest.TestCase):
         self.assertEqual(len(host.backend.hosted), 1)
         self.assertEqual(len(host.backend.installed), 1)
 
-        # Default OFF on stable; X4MP_LOBBY_FIRST=1 enables and =0 disables
-        self.assertFalse(nethost.lobby_first_on({}))
+        # Default ON on experimental; X4MP_LOBBY_FIRST=0 disables and =1 enables
+        self.assertTrue(nethost.lobby_first_on({}))
+        self.assertTrue(nethost.lobby_first_on({nethost.LOBBY_FIRST_ENV: '1'}))
         os.environ[nethost.LOBBY_FIRST_ENV] = '0'
         self.assertFalse(nethost.lobby_first_on())
 
@@ -619,8 +620,8 @@ class OptionBPlusTemplateTests(unittest.TestCase):
             self.assertEqual(built.sha256, save_sha)
             self.assertEqual(built.recipe['session']['late_slots'], [2, 3])
             self.assertNotIn('continue', built.recipe['session'])
-            # Default OFF on stable; X4MP_BASE_TEMPLATE=1 enables and =0 disables try_template_session
-            self.assertFalse(netkit.base_template_on({}))
+            # Default ON on experimental; X4MP_BASE_TEMPLATE=0 disables and =1 enables try_template_session
+            self.assertTrue(netkit.base_template_on({}))
             self.assertTrue(netkit.base_template_on({netkit.BASE_TEMPLATE_ENV: '1'}))
             with mock.patch.dict(os.environ, {netkit.BASE_TEMPLATE_ENV: '0'}):
                 self.assertFalse(netkit.base_template_on())

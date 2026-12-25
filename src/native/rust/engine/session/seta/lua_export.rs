@@ -28,7 +28,7 @@ pub fn seta(lua: &mut Lua) -> i32 {
 
 /// gate.seta_status(): the SETA row, nil when it does not fit (lua_seta_status).
 pub fn seta_status(lua: &mut Lua) -> i32 {
-    let mut text = [0u8; 768];
+    let mut text = [0u8; 1024];
     lua.push_status_row(c"seta_status", &mut text, |row| {
         status_write::status(row);
         row.end()

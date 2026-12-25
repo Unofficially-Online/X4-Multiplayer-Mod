@@ -117,6 +117,20 @@ pub fn write_status(row: &mut Row<'_>) {
     if fast_hits != 0 || fast_fallbacks != 0 {
         row.i64("fast_cheap_hits", fast_hits);
         row.i64("fast_cheap_fallbacks", fast_fallbacks);
+        row.i64("fc_form_hits", c.fast_cheap_form_hits.load(Ordering::Relaxed));
+        row.key("fc_fb");
+        for (idx, counter) in c.fast_cheap_fb.iter().enumerate() {
+            if idx != 0 {
+                row.append_text(":");
+            }
+            row.append_i64(counter.load(Ordering::Relaxed));
+        }
     }
+    super::leavers::fields(row);
+    crate::perf::pipe_far::fields(row);
+    crate::perf::pipe_path::status(row);
+    crate::perf::v3_register::fields(row);
+    crate::determinism::random::wake_spot::fields(row);
+    crate::determinism::attention::network_mend::fields(row);
     row.i64("failures", c.failures.load(Ordering::Relaxed).wrapping_add(c_api::lean_hint_bad()));
 }

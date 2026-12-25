@@ -5,7 +5,7 @@
 //! the traffic pass's join to the end of the next step's path release (late_finish), while keeping the
 //! session's pass stride active; 2 runs with the synchronous wait.
 //! Under `X4MP_SPLIT_ATTENTION=2` when the local player is strictly in a SOLO high-attention bubble (and
-//! `X4MP_SOLO_ASYNC_PASSES != 0`, default `1`), `REGION_PASS` (with `mt_pose_done == 1` and `RegionManager`
+//! `X4MP_SOLO_ASYNC_PASSES=1`, off when unset), `REGION_PASS` (with `mt_pose_done == 1` and `RegionManager`
 //! routed to the local ephemeral `AutoIDMap` lane) and `MASS_TRAFFIC` may finish asynchronously without
 //! blocking the frame thread, draining synchronously on merge, quiet window, or teardown.
 use core::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -27,7 +27,7 @@ const MAX_VIEW_SLOTS: u32 = 8;
 /// Sentinel stored in `SOLO_ASYNC_SWITCH` before `X4MP_SOLO_ASYNC_PASSES` has been read from the environment.
 const UNREAD_SOLO: u32 = u32::MAX;
 
-/// Cached `X4MP_SOLO_ASYNC_PASSES` setting (`1` default ON when solo under `satt_mode == 2`, `0` off).
+/// Cached `X4MP_SOLO_ASYNC_PASSES` setting (`1`: on when solo under `satt_mode == 2`; `0`, the default: off).
 static SOLO_ASYNC_SWITCH: AtomicU32 = AtomicU32::new(UNREAD_SOLO);
 /// Previous frame-join solo-async state used to detect `true -> false` merge/quiet transitions.
 static PREV_SOLO_ASYNC: AtomicBool = AtomicBool::new(false);
@@ -42,25 +42,20 @@ static SOLO_TRAFFIC_OVERLAPS: AtomicU64 = AtomicU64::new(0);
 /// Cumulative merge-barrier / quiet-window / teardown synchronous drains executed.
 static SOLO_DRAINS: AtomicU64 = AtomicU64::new(0);
 
-/// Pure parser for `X4MP_SOLO_ASYNC_PASSES`: unset defaults to `1` (ON), `"0"` disables, `"1"` enables, invalid -> `0`.
+/// Pure parser for `X4MP_SOLO_ASYNC_PASSES`: only `"1"` enables. Unset is off: with it on, whether a pass is finished
+/// yet decides the step its results land in, and that differs between PCs.
 pub const fn parse_solo_async(length: u32, first: u8) -> u32 {
-    if length == 0 {
-        1
-    } else if length == 1 && (first == b'0' || first == b'1') {
-        (first - b'0') as u32
-    } else {
-        0
-    }
+    if length == 1 && first == b'1' { 1 } else { 0 }
 }
 
-/// Read and cache `X4MP_SOLO_ASYNC_PASSES` once per session arm (default `1` = ON when solo under `satt_mode == 2`).
+/// Read and cache `X4MP_SOLO_ASYNC_PASSES` once per session arm (unset: off).
 pub fn solo_async_prepare() {
     let mut value = [0u8; 4];
     let length = net::environment_variable(c"X4MP_SOLO_ASYNC_PASSES", &mut value);
     SOLO_ASYNC_SWITCH.store(parse_solo_async(length, value[0]), Ordering::Release);
 }
 
-/// Return `true` when `X4MP_SOLO_ASYNC_PASSES` permits solo-bubble async passes (default `true`; `"0"` disables).
+/// Return `true` when `X4MP_SOLO_ASYNC_PASSES` permits solo-bubble async passes (only with `"1"`).
 pub fn solo_async_enabled() -> bool {
     let cached = SOLO_ASYNC_SWITCH.load(Ordering::Acquire);
     if cached != UNREAD_SOLO {
@@ -678,10 +673,10 @@ mod tests {
         assert_eq!(parse_nowait(1, b'x'), 0);
     }
 
-    /// `X4MP_SOLO_ASYNC_PASSES` defaults ON (`1`), `"0"` disables cleanly, invalid text fails closed to `0`.
+    /// `X4MP_SOLO_ASYNC_PASSES` is off unless `"1"`: unset, `"0"` and invalid text wait for every pass.
     #[test]
-    fn solo_async_switch_defaults_on_and_honors_disable() {
-        assert_eq!(parse_solo_async(0, 0), 1);
+    fn solo_async_switch_is_off_unless_asked_for() {
+        assert_eq!(parse_solo_async(0, 0), 0, "unset: every pass is waited for");
         assert_eq!(parse_solo_async(1, b'1'), 1);
         assert_eq!(parse_solo_async(1, b'0'), 0);
         assert_eq!(parse_solo_async(1, b'2'), 0);

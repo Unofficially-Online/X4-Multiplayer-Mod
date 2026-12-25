@@ -3,10 +3,50 @@ use x4::Address;
 
 /// The thunk slot Generate's entry jumps to (C's SPAWN_RNG_THUNK).
 pub const THUNK_SLOT: u32 = 3072;
+/// StationGenerator::Generate 9.00 RVA (C's SPAWN_RNG_STATION_ENTRY; 0xc88940 on 634655).
+pub const STATION_ENTRY_RVA: u32 = 0xc8_8820;
+/// StationGenerator::Generate thunk slot (C's SPAWN_RNG_STATION_THUNK).
+pub const STATION_THUNK_SLOT: u32 = 3136;
+/// StationGenerator::ApplyLoadout 9.00 RVA (C's SPAWN_RNG_STATION_LOADOUT_ENTRY; 0xc86980 on 634655).
+pub const STATION_LOADOUT_ENTRY_RVA: u32 = 0xc8_6860;
+/// StationGenerator::ApplyLoadout thunk slot (C's SPAWN_RNG_STATION_LOADOUT_THUNK).
+pub const STATION_LOADOUT_THUNK_SLOT: u32 = 3200;
+/// GodProductionEntry::Spawn 9.00 RVA (C's SPAWN_RNG_GOD_PROD_ENTRY; 0x5e2a00 on 634655).
+pub const GOD_PROD_ENTRY_RVA: u32 = 0x5e_28e0;
+/// GodProductionEntry::Spawn thunk slot (C's SPAWN_RNG_GOD_PROD_THUNK).
+pub const GOD_PROD_THUNK_SLOT: u32 = 3264;
+/// GodStationEntry::Spawn 9.00 RVA (C's SPAWN_RNG_GOD_STATION_ENTRY; 0x5e4df0 on 634655).
+pub const GOD_STATION_ENTRY_RVA: u32 = 0x5e_4cd0;
+/// GodStationEntry::Spawn thunk slot (C's SPAWN_RNG_GOD_STATION_THUNK).
+pub const GOD_STATION_THUNK_SLOT: u32 = 3392;
+/// The thunk slot U::ResourceArea::ResourceArea's entry jumps to (C's SPAWN_RNG_RESAREA_THUNK).
+pub const RESAREA_THUNK_SLOT: u32 = 3456;
+/// The 16-byte THUNK_JUMP slot the MakeRealShip call sites call (C's SPAWN_RNG_MT_THUNK).
+pub const MT_THUNK_SLOT: u32 = 3584;
+/// Per-(step, zone) ordinal hash table slots for MakeRealShip (power of two; C's SPAWN_RNG_MT_ORD_SLOTS).
+pub const MT_ORD_SLOTS: usize = 256;
 /// The opcode of `jmp rel32` written over Generate's entry.
 pub const JMP_REL32: u8 = 0xe9;
+/// The opcode of `call rel32` patched at the two MakeRealShip call sites.
+pub const CALL_REL32: u8 = 0xe8;
 /// The key's seed domain, the ASCII text "X4LSPWN1" (C's SPAWN_RNG_DOMAIN).
 pub const DOMAIN: u64 = 0x5834_4c53_5057_4e31;
+/// The resource-area yield key's seed domain, the ASCII text "X4LSRAR1" (C's SPAWN_RNG_RESAREA_DOMAIN).
+pub const RESAREA_DOMAIN: u64 = 0x5834_4c53_5241_5231;
+/// The mass-traffic MakeRealShip key's seed domain, ASCII "X4LSMT01" (C's SPAWN_RNG_MT_DOMAIN).
+pub const MT_DOMAIN: u64 = 0x5834_4c53_4d54_3031;
+/// Byte offset of U::Zone* inside U::MassTrafficNetwork (rcx + 0x100).
+pub const MT_NET_ZONE_OFF: usize = 0x100;
+/// Byte offset of runtime_id inside U::Zone (zone + 0x08).
+pub const MT_ZONE_RID_OFF: usize = 0x08;
+/// Byte offset of max_yield inside U::ResourceAreaDefinition (rdx + 0x30).
+pub const RESAREA_DEF_MAX_YIELD_OFF: usize = 0x30;
+/// Byte offset of runtime_id inside U::Sector (r8 + 0x08).
+pub const SECTOR_RID_OFF: usize = 0x08;
+/// Byte offset of resource_areas.begin inside U::Sector (r8 + 0x3f8).
+pub const SECTOR_AREAS_BEGIN_OFF: usize = 0x3f8;
+/// Byte offset of resource_areas.end inside U::Sector (r8 + 0x400).
+pub const SECTOR_AREAS_END_OFF: usize = 0x400;
 /// Rows kept (C's SPAWN_RNG_RING).
 pub const RING: usize = 1024;
 /// Mode 'observe': the same keys and rows, no write (C's SPAWN_RNG_OBSERVE).

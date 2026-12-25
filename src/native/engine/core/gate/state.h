@@ -59,6 +59,9 @@ typedef struct {
 } hash_kept_t;
 #endif
 
+#include "core/gate/hud_thread.h" /* ui_thread, and the HUD helper beside it (both builds) */
+#include "core/gate/fight_guns.h" /* the workers of X4MP_FIGHT_GUNS (both builds) */
+
 #ifndef X4MP_RUST_GATE /* the C twin's variables; Rust: core/gate/state.rs */
 
 /* ---- the frame call's addresses and pins; the counters gate.poll copies; the image and the thunk ---- */
@@ -80,7 +83,7 @@ static char blob_proposal[GATE_BLOB_HEX_MAX + 1], blob_staged[GATE_BLOB_HEX_MAX 
 static char blob_inputs[GATE_CLIENTS_MAX][GATE_BLOB_HEX_MAX + 1];
 static uint64_t blob_staged_tick;
 static int blob_staged_set;
-static DWORD ui_thread, main_thread;
+static DWORD main_thread; /* ui_thread: core/gate/hud_thread.h */
 static unsigned timeout_ms;
 static unsigned first_wait_ms;
 static int installed, used;

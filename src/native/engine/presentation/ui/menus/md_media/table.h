@@ -23,7 +23,7 @@ static const char *mdv_why = "-";
 /* Counters of the status row: interlocked. */
 static volatile LONG64 mdv_actions, mdv_started, mdv_replaced, mdv_failed, mdv_interactive, mdv_full,
         mdv_timeouts, mdv_gone, mdv_ui_starts, mdv_ui_none, mdv_ui_stops, mdv_ui_releases, mdv_ui_hidden,
-        mdv_ui_shown, mdv_hidden_starts;
+        mdv_ui_shown, mdv_hidden_starts, mdv_same_key, mdv_same_key_menu;
 static struct {
     volatile LONG64 refills, swaps, kept;
     int on;
@@ -66,6 +66,40 @@ static unsigned char *mdv_find_listed(unsigned char *manager, const unsigned cha
             return NULL;
         }
         if (at && (cutscene ? at == cutscene : read_local(at + 8, &at_id, 4) && at_id == id)) {
+            return at;
+        }
+        if (!read_local(node, &node, 8)) {
+            return NULL;
+        }
+    }
+    return NULL;
+}
+/* A key's characters into key[MDV_KEY_MAX]: their count; 0 when it is empty, too long or cannot be read. */
+static size_t mdv_key_read(const unsigned char *string, char *key) {
+    const unsigned char *at = string;
+    uint64_t size = 0, capacity = 0;
+    if (!read_local(string + X4_OFF_STD_STRING_SIZE, &size, 8) ||
+        !read_local(string + X4_OFF_STD_STRING_CAPACITY, &capacity, 8) || !size || size > MDV_KEY_MAX ||
+        (capacity > 15 && !read_local(string, &at, 8)) || !read_local(at, key, (size_t)size)) {
+        return 0;
+    }
+    return (size_t)size;
+}
+/* The listed cutscene with the descriptor's key: X4's start refuses a second one of a key ("already
+ * playing"), by this comparison (0x10f1500); NULL: none. */
+static unsigned char *mdv_find_key(unsigned char *manager, const unsigned char *desc) {
+    unsigned char *sentinel = NULL, *node = NULL;
+    char wanted[MDV_KEY_MAX], key[MDV_KEY_MAX];
+    const size_t size = mdv_key_read(desc, wanted);
+    if (!size || !read_local(manager + 0x30, &sentinel, 8) || !sentinel || !read_local(sentinel, &node, 8)) {
+        return NULL;
+    }
+    for (unsigned steps = 0; node && node != sentinel && steps < MDV_LIST_MAX; steps++) {
+        unsigned char *at = NULL;
+        if (!read_local(node + 0x10, &at, 8)) {
+            return NULL;
+        }
+        if (at && mdv_key_read(at + X4_OFF_CUTSCENE_KEY, key) == size && !memcmp(key, wanted, size)) {
             return at;
         }
         if (!read_local(node, &node, 8)) {

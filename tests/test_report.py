@@ -576,6 +576,7 @@ class Queue(unittest.TestCase):
         run = self.local / 'runs' / '20261201-120000-lobby1'
         self.assertEqual(report.game_end_kind({'outcome': 'played'}, run), 'crash')   # its client wrote a crash note
         note = run / 'client1' / 'x4lan-crash.txt'
+        note.write_text('[X4LAN] NATIVE_GATE CRASH tick=12636 code=c0000005 at=X4.exe+719f77\r\n', encoding='utf-8')
         self.assertEqual(report.game_end_kind({'outcome': 'played', 'exited': {'client1': 0}}, run), 'crash')   # a CRASH line
         handled = ('[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE_GATE tick=12636 code=c0000005 at=x4lan_gate_64.dll+41d5fc\r\n'
                    '[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE_GATE tick=12636 code=c0000005 at=x4lan_gate_64.dll+41d5fc\r\n')
@@ -677,6 +678,28 @@ class Queue(unittest.TestCase):
         self.assertEqual(report.game_end_kind(result, run), 'ended')
         self.assertEqual(report.game_end_kind({'outcome': 'played', 'exited': {'client1': 3221225477}}, run), 'crash')
 
+    def test_a_diagnostic_of_any_name_is_no_crash(self):
+        """24 Dec: 45 of 54 'crashes' in the players' reports were X4 ending with 0 beside the leak scan's rows; a late
+        join's rows and the next diagnostic somebody writes must not do it again."""
+        run = self.local / 'runs' / '20261224-090000-lobby1'
+        note = run / 'client2' / 'x4lan-crash.txt'
+        note.parent.mkdir(parents=True)
+        rows = ('[X4LAN] NATIVE_GATE LEAK_SCAN_EVENT tick=25459 slot=1 scope=0 class=2ba9aa0 leak=0 forwarded=0\r\n'
+                '[X4LAN] NATIVE_GATE LEAK_SCAN_TRY tick=25460 slot=1 no_ship\r\n'
+                '[X4LAN] NATIVE_GATE JOIN_SHAPE tick=900 id=12\r\n'
+                '[X4LAN] NATIVE_GATE BULLET_UNTESTED tick=901\r\n'
+                '[X4LAN] NATIVE_GATE A_ROW_OF_TOMORROW tick=902 crash=0\r\n')
+        note.write_text(rows, encoding='utf-8')
+        result = {'outcome': 'played', 'exited': {'client2': 0}}
+        self.assertEqual(report.game_end_kind(result, run), 'ended')
+        # what the game's end was is told now: the player's PC was dropped, or the PCs disagreed
+        self.assertEqual(report.game_end_kind(dict(result, stopped={'client2': 193}), run), 'stop')
+        self.assertEqual(report.game_end_kind(dict(result, first_desync=7), run), 'desync')
+        # a real one beside the same rows stays a crash: by X4's exit, or by the fault's own row
+        self.assertEqual(report.game_end_kind({'outcome': 'played', 'exited': {'client2': 3221225477}}, run), 'crash')
+        note.write_text(rows + '[X4LAN] NATIVE_GATE CRASH tick=903 code=c0000005 at=X4.exe+12\r\n', encoding='utf-8')
+        self.assertEqual(report.game_end_kind(result, run), 'crash')
+
     def test_an_end_from_outside_is_no_crash(self):
         # 18 Dec (reports I, N, Q, W, AI, D): the host's X4 ended by End task / taskkill /F right after his save: exit
         # code 1, the note with its quit's rows but no exit row and no crash row: the game ended, with the why line
@@ -707,6 +730,12 @@ class Queue(unittest.TestCase):
         self.assertEqual(report.game_end_kind(result, run), 'crash')
         self.assertEqual(report.outside_end_why(result, run), {})
         self.assertEqual(report.outside_end_why(result, None), {})
+        # code 1 after a fault whose crash reporter hung (24 Dec): a crash
+        note.write_text(rows + '[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE tick=9 code=c0000005 at=8aaa3b access=0\r\n'
+                        '[X4LAN] NATIVE_GATE STEP_HANG tick=9 ms=4161 sample=2 main=ntdll.dll+1>crashrpt.dll+1be3\r\n',
+                        encoding='utf-8')
+        self.assertEqual(report.game_end_kind(result, run), 'crash')
+        self.assertEqual(report.outside_end_why(result, run), {})
 
     def test_the_game_of_a_report_is_remembered(self):
         report.remember_game(self.local, 'abcdef0123456789', 2, 3, 'join')

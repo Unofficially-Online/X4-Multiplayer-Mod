@@ -87,6 +87,10 @@ void *x4traffic_tp_filter_call(void *traffic, void *ship, double now, double sta
 #define tp_filter_call x4traffic_tp_filter_call
 void x4traffic_tp_draw(uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h);
 #define tp_draw x4traffic_tp_draw
+char x4traffic_tp_near_view(void *zone, char copy);
+#define tp_near_view x4traffic_tp_near_view
+char x4traffic_tp_near_task(void *zone, char copy);
+#define tp_near_task x4traffic_tp_near_task
 void x4traffic_tp_render(void *network, void *zone, void *view);
 #define tp_render x4traffic_tp_render
 

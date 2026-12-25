@@ -48,5 +48,14 @@ pub const fn marks() -> [Mark; MARKS] {
         Mark::new(data::component::function::BUILD_CACHE.rva, c"build_cache"),
         Mark::new(data::component_view_cache::proposed::function::PUBLISH.rva, c"publish_views"),
         Mark::new(data::release_list::proposed::function::PROCESS.rva, c"release_list"),
+        Mark::new(0x14d_2620, c"slot_ticker"),
+        Mark::new(0xd_cc80, c"slot_input"),
+        Mark::new(0x129_f370, c"slot_characters"),
+        Mark::new(0x14e_a490, c"slot_sound"),
+        Mark::new(0x14_9010, c"slot_steam"),
+        Mark::new(0x8e_7c90, c"flush_orphans"),
+        Mark::new(0xf6_4930, c"particles"),
+        Mark::new(0x71_7ed0, c"pick"),
+        Mark::new(0xd7_f8d0, c"foot_update"),
     ]
 }

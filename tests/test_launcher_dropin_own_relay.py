@@ -102,7 +102,8 @@ class LanDropIn(FlowCase):
 
     def test_a_lan_game_offers_its_drop_in_slot_and_a_late_joiner_gets_it(self):
         host, start = self.lan_host()   # the host alone is the whole common load: it starts at once
-        self.assertEqual((start.mode, start.open_slots, start.adaptive), ('lan', (2,), False))
+        # the adaptive window runs with open slots too (1d414f200, 21 Dec); the joiner's start must say the same
+        self.assertEqual((start.mode, start.open_slots, start.adaptive), ('lan', (2,), True))
         self.assertIsNotNone(start.relay)                       # this PC's own relay: no server
         self.assertTrue(any("join on this PC's relay" in line for line in host.logs), host.logs[-5:])
         joiner = self.joiner('joiner', host)
@@ -110,7 +111,7 @@ class LanDropIn(FlowCase):
         self.assertIsNotNone(late, (joiner.state.lines, joiner.logs[-6:]))
         self.assertEqual((late.slot, late.late, late.mode, late.relay_host, late.port, late.token, late.files_port),
                          (2, True, 'lan', '127.0.0.1', self.port, start.token, self.port))
-        self.assertFalse(late.adaptive)
+        self.assertEqual(late.adaptive, start.adaptive)
         self.assertEqual(joiner.backend.installed, [])          # the hot join starts X4 with the join save
         command = self.builds[0]
         self.assertEqual(command[command.index('--open') + 1], '2')   # the joiner's overlay keeps the open slot

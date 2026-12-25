@@ -10,7 +10,8 @@ enum {
 };
 enum {
     PDOCK_FLAG_ACTIVE = 1,
-    PDOCK_FLAG_ASKED = 2
+    PDOCK_FLAG_ASKED = 2,
+    PDOCK_FLAG_LAST = 4 /* beside one of them, until the order check: it ran behind the group (leavers.rs) */
 };
 static int pdock_mode;
 static uint64_t pdock_rows_from = 1, pdock_rows_to = 0;
@@ -24,6 +25,7 @@ static _Thread_local int pdock_own_thread;
 static uint64_t pdock_passes, pdock_flagged, pdock_merged, pdock_at_risk, pdock_order_differs,
         pdock_last_differs, pdock_rows, pdock_dropped;
 static uint64_t pdock_asked_sum;
+static uint32_t pdock_last_pass_count = 1u;
 static volatile LONG64 pdock_late, pdock_late_tick;
 typedef struct {
     pdock_fields before, after;
@@ -131,10 +133,15 @@ static void pdock_after_pass(uint32_t t) {
     if (!pdock_mode) {
         return;
     }
+    if (!pdock_last_pass_count && !pdock_rows_now()) {
+        return;
+    }
     static uint32_t list[PDOCK_FLAGGED_MAX];
     uint32_t n = 0;
     for (uint32_t i = 0; i < t && n < PDOCK_FLAGGED_MAX; i++) {
-        if (pdock_flag[i]) {
+        if (pdock_flag[i] & PDOCK_FLAG_LAST) {
+            pdock_flag[i] &= (unsigned char)~PDOCK_FLAG_LAST;
+        } else if (pdock_flag[i]) {
             uint32_t at = n++; /* insertion into the merged group's order */
             while (at && pdock_before(i, list[at - 1])) {
                 list[at] = list[at - 1];

@@ -66,6 +66,7 @@ field last_test_time  0x268  status=audited  -- time of the last hit test
 field next_test_time  0x270  status=audited  -- time of the next hit test
 field start_time  0x278  status=verified  -- start time (the save writes it with 17 digits)
 field hits  0x280  status=verified  -- the bullet's hit count
+field last_damage_time  0x288  status=verified  -- time of a beam's or a clinging shot's last 0.1 s damage tick; -1 before the first; no save holds it
 field source_weapon  0x2a0  status=audited  -- the weapon component that fired it
 const size  0x330  status=proposed  -- bullet bytes carried (BULLET)
 const setup_size  0xaa6  status=proposed  -- pinned bytes of bullet_setup
@@ -299,10 +300,13 @@ function waypoint_tree_alloc  0xd03d0  pin=0x100  status=proposed  -- node alloc
 function waypoint_tree_construct  0x96aa80  pin=0xb0  status=proposed  -- node value constructor for BuildLanes 0x8b38b0 waypoint map (group policy)
 pin rbtree_rebalance  0xb32e0  len=0x60  status=proposed  -- red-black tree insert rebalance leaf for BuildLanes 0x8b38b0 waypoint map (group policy)
 function waypoint_tree_emplace  0x966d90  pin=0x60  status=proposed  -- BuildLanes 0x8b38b0 waypoint map emplace (group policy)
+pin repair_box_block  0x89878b  len=0x45  status=proposed  -- 0x45 bytes around the call 0x8987a0 in 0x8985b0 (repair and welding drones' behaviour, made when a repair starts): a part's box laid into its ship's frame (group policy)
+site repair_box_site  0x8987a0  kind=call  target=0x3dde10  status=proposed  -- call 103: e8 call of 0x3dde10 in 0x8985b0, the part to be mended against its ship, group policy
 function ship_update_filters  0x8c0180  status=proposed  -- pin 0x2cf bytes from 0x8c0180 (group traffic_pass)
 function make_real_ship  0x8bfb40  pin=0  status=proposed  -- makes a mass traffic member a real ship, from the reuse cache (comment only)
 function draw  0xfb36d0  pin=0  status=proposed  -- the draw the traffic pass stub replaces (original target of call 53)
 site switch_on_pass_switch_on_site  0x82ee9e  in=switch_on_pass  kind=call  target=0x8aacb0  status=proposed  -- call 14: e8 call of x4_traffic_object_switch_on (0x8aacb0), group policy
+site render_network_near_site  0x82f207  in=render_network  kind=call  target=0x83ef20  status=proposed  -- call 101: e8 call of 0x83ef20(zone, 1): is a player near, by the picture's copy (group traffic_pass)
 site render_network_cutscene_load_site  0x82f224  in=render_network  kind=load  modrm=0x05  target=0x3d19900  status=verified  -- mov r64,[rip+d32] load of the cutscene manager 0x3d19900 (group traffic_views)
 site render_network_universe_load_site  0x82f23c  in=render_network  kind=load  modrm=0x05  target=0x3d198f8  status=proposed  -- mov r64,[rip+d32] load of g_Universe 0x3d198f8 (group traffic_views)
 site update_switch_on_site  0x831a54  in=update  kind=call  target=0x8aacb0  status=proposed  -- call 15: e8 call of x4_traffic_object_switch_on (0x8aacb0), group policy
@@ -322,6 +326,11 @@ site render_hook_site  0x8abd6f  in=render_object  status=proposed  -- movaps xm
 const render_object_hook_resume  0x8abd76  status=proposed  -- where the thunk resumes in X4
 site render_hook_call  0x8abd76  in=render_object  status=proposed  -- call [rax+0x80]: the behaviour's slot-16 hook (TP_HOOK_CALL)
 site render_hook_after  0x8abd7c  in=render_object  status=proposed  -- the instruction after the hook call (TP_HOOK_AFTER)
+site render_start_time_site  0x8abdab  in=render_object  status=proposed  -- movsd xmm2,[r15+0xe8]: the last update time the member window's start test reads: a jump to the start stub (TP_START_SITE)
+const render_object_start_time_resume  0x8abdb4  status=proposed  -- where the thunk resumes in X4
+site render_start_time_skip  0x8abe4c  in=render_object  status=proposed  -- behind the start test: no window starts in this update (TP_START_SKIP)
+site render_end_time_site  0x8acc97  in=render_object  status=proposed  -- movsd [r15+0xe8],xmm12: the update writes its time into the object: a jump to the end stub (TP_END_SITE)
+const render_object_end_time_resume  0x8acca0  status=proposed  -- where the thunk resumes in X4
 site render_early_queue_site  0x8abf2d  in=render_object  status=proposed  -- the render pass 0x8aba40: call [rax+0x48]; test al,al; jne 0x8abf46 -> a jump to the early stub (TQ_EARLY_SITE)
 const render_object_view_test_resume  0x8abf34  status=proposed  -- where the thunk resumes in X4
 site render_early_queue_untracked  0x8abf34  in=render_object  status=proposed  -- the native path for a member not queued (TQ_EARLY_UNTRACKED)
@@ -356,6 +365,8 @@ site build_lanes_wp_filter4_site  0x8b45f7  kind=call  target=0x8b04f0  status=p
 site build_lanes_wp_emplace1_site  0x8b3aca  kind=call  target=0x966d90  status=proposed  -- call 96: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (in-map), group policy
 site build_lanes_wp_emplace2_site  0x8b3bce  kind=call  target=0x966d90  status=proposed  -- call 97: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (out-map insert), group policy
 site build_lanes_wp_emplace3_site  0x8b3c9a  kind=call  target=0x966d90  status=proposed  -- call 98: e8 call of 0x966d90 in BuildLanes 0x8b38b0 (out-map lookup), group policy
+site make_real_call_move_site  0x8beac6  kind=call  target=0x8bfb40  status=proposed  -- e8 call of MakeRealShip (0x8bfb40 / 634655 0x8bfc60) inside Zone::Move mass-traffic pass 0x8be450 (spawn_rng)
+site make_real_call_direct_site  0x8bf416  kind=call  target=0x8bfb40  status=proposed  -- e8 call of MakeRealShip (0x8bfb40 / 634655 0x8bfc60) inside direct promotion helper 0x8bf300 (spawn_rng)
 global ship_cache  0x2f5f190  status=verified  -- reuse cache tree, macro to ship (comment only)
 global lock  0x3949b28  status=audited  -- the lock of the mass traffic
 
@@ -377,7 +388,9 @@ slot is_tracked  9  status=proposed  -- vtable byte offset 0x48 (slot 9): the me
 const entry_size  0x28  status=proposed  -- one member entry
 
 class mass_traffic_network
+field zone  0x100  status=proposed  -- U::Zone* pointer read by MakeRealShip (0x8bfb40 / 634655 0x8bfc60) at +0x100
 function switch_off  0x82f110  pin=0  status=proposed  -- X4's switch-off of a whole network (Zone::Move 0x834cc7, MassTrafficUpdateTask) (TP_NETWORK_OFF)
+global vtable  0x2b96e98  status=proposed  -- vtable of U::MT::MassTrafficNetwork (its type information names it), what a zone's traffic container holds at +0x40
 
 class mass_traffic_object
 field last_update_time  0xe8  status=proposed  -- double: the render pass's last update time (stored at 0x8acc97)
@@ -402,6 +415,7 @@ field wake_event  0xa8  status=proposed  -- event handle that wakes the pass thr
 class mass_traffic_update_task
 pin run_park  0x8c0756  len=0xeb  status=proposed  -- pin 0xeb bytes: Run's ready, park, wake
 pin run_zone_update  0x8c0aba  len=0xb4  status=proposed  -- pin 0xb4 bytes: Run's per-zone lock and update
+site run_near_site  0x8c0b0b  kind=call  target=0x83ef20  status=proposed  -- call 102: e8 call of 0x83ef20(zone, 1) in Run, inside run_zone_update (group traffic_pass)
 field wake_lock  0x60  status=audited  -- the lock of the park/wake handshake (CRITICAL_SECTION)
 field ready  0x88  status=audited  -- ready byte: pass done, ready for the next kick
 global instance  0x6cf23e0  status=audited  -- pointer to U::MT::MassTrafficUpdateTask

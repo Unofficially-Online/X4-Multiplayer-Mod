@@ -20,6 +20,7 @@ import http.client
 import io
 import json
 import os
+import random
 import socket
 import ssl
 import time
@@ -50,6 +51,12 @@ SHA256_HEADER = 'X-X4MP-Sha256'
 LOG_TOKEN_HEADER = 'X-X4MP-Log-Token'   # a report's log_token: only its sender adds the parts of its whole log
 HTTP_PARTIAL = 206
 HTTP_RANGE_NOT_SATISFIABLE = 416
+# The server's answer when one address asks too often (429 'rate_limited', "...; slow down"): wait a little and ask again.
+# Several players in one house share an address and all ask in the second the host's save is ready; until 24 Dec the one who
+# was refused there lost the join at once. The other 'rate_limited' answers (so many games, joins or probes a minute) have
+# no such end and go to the caller as they come.
+SLOW_DOWN = 'slow down'
+SLOW_DOWN_WAITS_S = (0.5, 1, 2, 4, 4)
 NO_CARD = object()   # ready(card=NO_CARD): the ready's 'card' set to null (the start this player brings taken back)
 # The send buffer of a connection to the master. Python's socket on Windows keeps 64 KiB: at most 64 KiB unacknowledged
 # on the way, so an upload ran at 64 KiB per round trip whatever the player's line (field 18 Dec: 1.4-6 Mbit/s at
@@ -160,6 +167,11 @@ class MasterError(Exception):
         self.code = code
         self.why = why
         self.status = status
+
+    @property
+    def slow_down(self):
+        """True for the server's 'too many requests from your address; slow down': the same request is taken a little later."""
+        return self.code == 'rate_limited' and self.why.endswith(SLOW_DOWN)
 
 
 def normalize_base_url(text):
@@ -285,6 +297,23 @@ class MasterClient:
         return request
 
     def _open(self, request, timeout=None):
+        """_open_once, asked again after a wait while the server says 'slow down' (SLOW_DOWN_WAITS_S, about 12 s in all; each
+        a quarter shorter or longer, so that the players of one address do not come back together). A file sent as the body
+        starts again where it began; a body that cannot go back is sent once."""
+        begin = request.data.tell() if hasattr(request.data, 'seek') else None
+        waits = SLOW_DOWN_WAITS_S if begin is not None or not hasattr(request.data, 'read') else ()
+        for wait in waits:
+            try:
+                return self._open_once(request, timeout)
+            except MasterError as error:
+                if not error.slow_down:
+                    raise
+            time.sleep(wait * random.uniform(0.75, 1.25))
+            if begin is not None:
+                request.data.seek(begin)
+        return self._open_once(request, timeout)
+
+    def _open_once(self, request, timeout=None):
         """The response of a 2xx answer; MasterError for an error answer or none at all. Every answer's Date header goes
         to the master's clock estimate (armclock: the common load second by this PC's clock)."""
         sent = time.monotonic()
@@ -331,9 +360,9 @@ class MasterClient:
             raise MasterError(str(answer.get('error') or 'error'), str(answer.get('why') or ''), status)
         return answer
 
-    def _call(self, method, path, body=None, auth=None, query=None, timeout=None):
+    def _call(self, method, path, body=None, auth=None, query=None, timeout=None, patient=True):
         request = self._request(method, path, body=body, auth=auth, query=query)
-        response = self._open(request, timeout)
+        response = (self._open if patient else self._open_once)(request, timeout)
         try:
             with response:
                 raw = response.read(ANSWER_MAX + 1)
@@ -360,8 +389,9 @@ class MasterClient:
         return answer if answer is not None else self.health()
 
     def clock_probe(self):
-        """One timed /health for the clock estimate (armclock.sharpen): its answer's Date is the sample."""
-        return self._call('GET', '/health', timeout=5)
+        """One timed /health for the clock estimate (armclock.sharpen): its answer's Date is the sample. Asked once: a lost
+        probe is only a lost sample, and asking again would spend what the players of one address wait for."""
+        return self._call('GET', '/health', timeout=5, patient=False)
 
     def echo_address(self):
         """(host, port) of the master's UDP echo for nat.public_endpoint(), or None (no health answer, no echo).

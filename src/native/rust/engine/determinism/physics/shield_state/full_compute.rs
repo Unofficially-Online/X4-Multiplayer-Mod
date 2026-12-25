@@ -64,3 +64,32 @@ pub fn full_at(shield: &Shield, now: f64) -> Option<f64> {
     }
     Some(max)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A shield of 100 with that value and time of its last change: 10 points a second after 2 seconds.
+    fn shield(value: f64, changed: f64) -> Shield {
+        Shield {
+            value,
+            changed,
+            maximum: 100.0,
+            delay: 2.0,
+            rate: 10.0,
+            factor: 1.0,
+            generators: 1,
+            modifiers: [1.0; 3],
+        }
+    }
+
+    /// Hit at 50 seconds down to 60: full 6 seconds later, and the same as one that somebody looked at since.
+    #[test]
+    fn a_shield_that_has_come_back_is_full() {
+        let hit = shield(60.0, 50.0);
+        assert_eq!(full_at(&hit, 51.0), None);
+        assert_eq!(full_at(&hit, 55.9), None);
+        assert_eq!(full_at(&hit, 56.1), Some(100.0));
+        assert_eq!(full_at(&shield(100.0, 0.0), 56.1), Some(100.0));
+    }
+}

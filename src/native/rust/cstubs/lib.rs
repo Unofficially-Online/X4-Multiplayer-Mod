@@ -6,7 +6,8 @@
 //! (`fn x4c_row_widest() -> c_int`) answers 0, as a flag C never set.
 //! The engine's own C imports (`c_api!` imports and `c_vars`) are stood in by the macro itself under `cfg(test)`.
 //! mem_count's memory wrappers are the exception: on Windows they are Windows' own VirtualAlloc / VirtualFree (the
-//! counting is C's), so a test can allocate a `RunTable`.
+//! counting is C's), so a test can allocate a `RunTable`; malloc, realloc and free are the C runtime's (a `CBlock`),
+//! and the guarded read is Windows' ReadProcessMemory: it fails where nothing is mapped, as C's does.
 #![no_std]
 
 include!(concat!(env!("OUT_DIR"), "/stubs.rs"));
@@ -63,9 +64,39 @@ mod perf_hooks_stubs {
         0
     }
 
+    /// Stand-in for `x4perf_affinity_pin_sim_worker_thread`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_sim_worker_thread() -> u32 {
+        0
+    }
+
     /// Stand-in for `x4perf_affinity_pin_pres_thread`: reports off (`0`).
     #[unsafe(no_mangle)]
     pub extern "C" fn x4perf_affinity_pin_pres_thread() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_affinity_pin_bg_thread`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_bg_thread() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_affinity_sim_worker_core_count`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_sim_worker_core_count() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_owake_mode`: reports `X4MP_OWN_WAKEWHEEL=0` (off).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_owake_mode() -> u32 {
+        0
+    }
+
+    /// Stand-in for `x4perf_owake_observe_live`: reports off (`0`).
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_owake_observe_live(_entity_key: u64, _wake_tick: u64, _kind: u32) -> u32 {
         0
     }
 
@@ -197,6 +228,24 @@ mod memory {
     unsafe extern "system" {
         fn VirtualAlloc(address: *mut c_void, size: usize, kind: u32, protect: u32) -> *mut c_void;
         fn VirtualFree(address: *mut c_void, size: usize, kind: u32) -> i32;
+        fn GetCurrentProcess() -> *mut c_void;
+        fn ReadProcessMemory(
+            process: *mut c_void,
+            from: *const c_void,
+            to: *mut c_void,
+            size: usize,
+            read: *mut usize,
+        ) -> i32;
+    }
+
+    /// Stand-in for C's `x4c_read` (unit tests only): 1 when all bytes were there.
+    ///
+    /// # Safety
+    /// `dest` is writable for `bytes` bytes.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4c_read(source: *const c_void, dest: *mut c_void, bytes: usize) -> i32 {
+        // SAFETY: Windows checks the source; dest is the caller's.
+        unsafe { ReadProcessMemory(GetCurrentProcess(), source, dest, bytes, core::ptr::null_mut()) }
     }
 
     /// Stand-in for C's `x4c_virtual_alloc` (unit tests only): Windows' VirtualAlloc, uncounted.
@@ -222,5 +271,41 @@ mod memory {
     pub unsafe extern "C" fn x4c_virtual_free(address: *mut c_void, size: usize, kind: u32) -> i32 {
         // SAFETY: as x4c_virtual_alloc.
         unsafe { VirtualFree(address, size, kind) }
+    }
+
+    unsafe extern "C" {
+        fn malloc(size: usize) -> *mut c_void;
+        fn realloc(block: *mut c_void, size: usize) -> *mut c_void;
+        fn free(block: *mut c_void);
+    }
+
+    /// Stand-in for C's `x4c_malloc` (unit tests only): malloc, uncounted.
+    ///
+    /// # Safety
+    /// As malloc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4c_malloc(size: usize) -> *mut c_void {
+        // SAFETY: the caller's argument goes to the C runtime unchanged.
+        unsafe { malloc(size) }
+    }
+
+    /// Stand-in for C's `x4c_realloc` (unit tests only): realloc, uncounted.
+    ///
+    /// # Safety
+    /// As realloc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4c_realloc(block: *mut c_void, size: usize) -> *mut c_void {
+        // SAFETY: as x4c_malloc.
+        unsafe { realloc(block, size) }
+    }
+
+    /// Stand-in for C's `x4c_free` (unit tests only): free, uncounted.
+    ///
+    /// # Safety
+    /// As free.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4c_free(block: *mut c_void) {
+        // SAFETY: as x4c_malloc.
+        unsafe { free(block) }
     }
 }

@@ -5,10 +5,12 @@ import hashlib
 import io
 import math
 import socket
+import tempfile
 import threading
 import time
 import unittest
 import unittest.mock
+from pathlib import Path
 
 from master_support import (HOST_IP, OTHER_IP, PLAYER_IP, RELEASE, MasterCase, MasterLimits)
 from lockstep.master import games
@@ -128,6 +130,45 @@ class RateTests(MasterCase):
             self.assertEqual(self.call('GET', '/api/v1/health', ip=OTHER_IP).status, 200)
         self.assertError(self.call('GET', '/api/v1/health', ip=OTHER_IP), 429, 'rate_limited')
         self.assertEqual(self.call('GET', '/api/v1/health', ip=PLAYER_IP).status, 200)   # another address
+
+
+class OneAddressTests(MasterCase):
+    """Eight players behind one address (a house, a provider's shared address): when the host's save is ready every joiner
+    asks for all of its files and tells its steps in the same second. A small bucket stands for the server's 60: it is
+    empty long before they are through. Nobody may lose the game over it (24 Dec: five of eight launchers left)."""
+    limits = MasterLimits(requests_per_s=20, requests_burst=10)
+
+    def test_eight_players_get_their_files_and_are_ready(self):
+        from lockstep.launcher import masterclient
+        files = {'session.json': b'{}', 'play-recipe.json': b'{"a": 1}', 'session-save.xml.gz': b'save' * 9000}
+        clients = [masterclient.MasterClient(f'http://127.0.0.1:{self.port}', timeout=10) for _ in range(8)]
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        game = clients[0].create_game('Eight', True, RELEASE, 8, 'c' * 64, open_slots=(), want='auto')
+        tickets = [client.join(game['game_id'], RELEASE)['ticket'] for client in clients[1:]]
+        for name, data in files.items():
+            (folder / name).write_bytes(data)
+            clients[0].upload(game['game_id'], game['secret'], name, folder / name)
+        errors, together = [], threading.Barrier(len(tickets))
+
+        def joiner(client, ticket, place):
+            try:
+                together.wait(30)
+                for name, data in files.items():
+                    client.step(game['game_id'], ticket, {'what': 'download', 'done': 0.5})
+                    client.download(game['game_id'], ticket, name, folder / place / name,
+                                    hashlib.sha256(data).hexdigest(), len(data))
+                client.ready(game['game_id'], ticket)
+            except Exception as error:   # noqa: BLE001 - told by the main thread
+                errors.append(f'{place}: {error}')
+        threads = [threading.Thread(target=joiner, args=(client, ticket, f'P{k}'))
+                   for k, (client, ticket) in enumerate(zip(clients[1:], tickets), 2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(60)
+        self.assertEqual(errors, [])
+        rows = clients[0].lobby(game['game_id'], game['host_ticket'], wait=0)['players']
+        self.assertEqual([p['ready'] for p in rows if not p['host']], [True] * 7)
 
 
 class CodeLookupTests(MasterCase):

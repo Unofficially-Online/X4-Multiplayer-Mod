@@ -55,6 +55,11 @@ fn lookup(on: bool) {
     toggle(address(facts::LOOKUP_SLOT), address(facts::LOOKUP), c::lookup_hook(), &c::lookup_installed, on);
 }
 
+/// The lookup's entry is ours.
+pub fn lookup_ours() -> bool {
+    c::lookup_installed.get() != 0
+}
+
 /// Reset exactly the play counters cleared on a fresh arm. Keep lists and near statistics survive.
 fn reset(mode: i32) {
     c::foreign.set(0);

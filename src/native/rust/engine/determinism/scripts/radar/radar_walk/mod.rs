@@ -13,3 +13,5 @@ mod status_write;
 mod types;
 mod warm;
 mod x4_needs;
+
+pub(crate) use lean::pass_begins;

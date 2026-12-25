@@ -32,6 +32,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 import make_release_kit as release_kit  # noqa: E402
+import oldest_python  # noqa: E402
 
 SCRIPTS = ('install.sh', 'uninstall.sh', 'x4-online')
 NEEDED = ('release.json', 'native/x4lan_gate_64.dll', 'repo/src/lockstep/launcher/linuxplat.py',
@@ -56,6 +57,7 @@ def check_kit(kit, expect_release=None):
     release = json.loads((kit / 'release.json').read_text(encoding='utf-8'))
     if expect_release and release.get('release') != expect_release:
         raise SystemExit(f'{kit} is release {release.get("release")}, not {expect_release}')
+    oldest_python.refuse(oldest_python.folder_files(kit, kit_files(kit)), kit)   # a Linux player's own Python runs the launcher
     return release
 
 

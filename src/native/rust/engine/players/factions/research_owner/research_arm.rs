@@ -3,6 +3,7 @@ use x4::CText;
 
 use super::c_api;
 use super::libraries_apply::close;
+use super::lists_kept;
 use super::sites_install::{install, uninstall};
 use super::sites_verify::notices_check;
 use super::state::STATE;
@@ -21,6 +22,7 @@ pub fn arm() -> bool {
     if !install() {
         return false;
     }
+    lists_kept::drop_all();
     STATE.notices_ok.set(notices_check(c_api::pnat_base()));
     STATE.armed.set(true);
     STATE.why.set(CText::of(c"-"));
@@ -54,6 +56,7 @@ pub fn restore() {
     if STATE.open.get() != 0 {
         close(STATE.open.get());
     }
+    lists_kept::drop_all();
     STATE.known.set(false);
     STATE.known_why.set(CText::of(c"off"));
     STATE.pending.set(0);

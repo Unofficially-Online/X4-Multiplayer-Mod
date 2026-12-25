@@ -173,7 +173,12 @@ static const rc_call_t rc_calls[RC_CALLS] = {
         {0x8b45f7u, 0x8b04f0u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b4140 waypoints B filter */
         {0x8b3acau, 0x966d90u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b38b0 in-map emplace */
         {0x8b3bceu, 0x966d90u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b38b0 out-map insert */
-        {0x8b3c9au, 0x966d90u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}}; /* BuildLanes 0x8b38b0 out-map lookup */
+        {0x8b3c9au, 0x966d90u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* BuildLanes 0x8b38b0 out-map lookup */
+        {0x7e5391u, 0x3e1d00u, RC_XS, {0, 0, 0} RC_PAD_ZERO}, /* an XS ship's body: how far is X4's player */
+        {0x7e5404u, 0x3e1d00u, RC_XS, {0, 0, 0} RC_PAD_ZERO}, /* and the ship he steers from elsewhere */
+        {0x82f207u, 0x83ef20u, RC_TRAFFIC_PASS, {0, 0, 0} RC_PAD_ZERO}, /* a zone's traffic: is a player near */
+        {0x8c0b0bu, 0x83ef20u, RC_TRAFFIC_PASS, {0, 0, 0} RC_PAD_ZERO}, /* the same in the traffic task */
+        {0x8987a0u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}}; /* a repair begins: the part's box -> its ship */
 /* Jumps (7-byte instructions replaced by jmp rel32 + 66 90 into a thunk that resumes at a later address). */
 static const rc_jump_t rc_jumps[RC_JUMPS] = {
         {0x78854au,
@@ -215,7 +220,15 @@ static const rc_jump_t rc_jumps[RC_JUMPS] = {
         {RCF_ZONE_REMOVED_SITE,
          RCF_ZONE_REMOVED_KEEP,
          {0xf7, 0x84, 0x01, 0x1c, 0x01, 0x00, 0x00},
-         RC_REGION_SIM}}; /* 0xee7290: test [rcx+rax+0x11c],0x40000 */
+         RC_REGION_SIM}, /* 0xee7290: test [rcx+rax+0x11c],0x40000 */
+        {0x8abdabu,
+         0x8abdb4u,
+         {0xf2, 0x41, 0x0f, 0x10, 0x97, 0xe8, 0x00},
+         RC_TRAFFIC_PASS}, /* 0x8aba40: movsd xmm2,[r15+0xe8] (7 of its 9 bytes): did a window just start */
+        {0x8acc97u,
+         0x8acca0u,
+         {0xf2, 0x45, 0x0f, 0x11, 0xa7, 0xe8, 0x00},
+         RC_TRAFFIC_PASS}}; /* 0x8aba40: movsd [r15+0xe8],xmm12 (7 of its 9 bytes): the update's time */
 #define RC_FPC_FRAME_JUMP 6u /* the first of the two FPC frame jumps (view scenes) */
 _Static_assert(RC_CALLS * 0x20u <= RC_THUNKS && RC_THUNKS + RC_THUNK_SITES * RC_THUNK_SIZE <= RC_JUMP_STUBS &&
                        RC_JUMP_STUBS + 0x80u * RC_JUMPS <= RC_STUB_SIZE,
@@ -468,6 +481,8 @@ static const rc_pin_t rc_pins[RC_PINS] = {
          "c939d2af7fa79df13b7ef99aae95117081999b25b915363e830acd6aed8b7875"},
         {0x8c0180u, 0x2cfu, RC_TRAFFIC_PASS RC_PADS_ZERO,
          "a53207497e887ccba90982cec7470a1a2fc91a27721ed4442af314728a7e6568"},
+        {0x8c0abau, 0xb4u, RC_TRAFFIC_PASS RC_PADS_ZERO,
+         "ccbc04a190bf269c239e665e4801d798b0600c76e00644005dd2bc706e74c528"},
         /* region 'sim': the cached walks the stubs replace (0x3d91e0 behind 0xcd350 and 0x490040, the reference they take). */
         {RCF_CACHED_SECTOR, 0x7bu, RC_REGION RC_PADS_ZERO,
          "73a56173220d007eb71ecce6deed39d0fb1c03a6f7feb40877770e00b5c4efbb"},
@@ -624,7 +639,10 @@ static const rc_pin_t rc_pins[RC_PINS] = {
         {0xb32e0u, 0x60u, RC_POLICY RC_PADS_ZERO,
          "6d300b99dbcc926a081db5fdb5c887f07e6fcf0b26418ea7f2a7dd56c730f9fd"},
         {0x966d90u, 0x60u, RC_POLICY RC_PADS_ZERO,
-         "c7616a7ee0af8958b68989535573d1c65caaa6e4c5036c189fa9e556776734f4"}};
+         "c7616a7ee0af8958b68989535573d1c65caaa6e4c5036c189fa9e556776734f4"},
+        /* The repair drones' behaviour: the call, and what is done with its answer. */
+        {0x89878bu, 0x45u, RC_POLICY RC_PADS_ZERO,
+         "3097e5390840e340390a0d1b12ee334b93b5391eb3bd83e55dbb1a55f8ba692e"}};
 static const char *const rc_group_names[RC_GROUPS] = {
         "region",        "fields",       "traffic",       "effects",       "effect_rows", "highway",
         "scenes",        "context",      "policy",        "shape_refresh", "mining",      "xs_detail",

@@ -75,6 +75,15 @@ static int pilot_slot_enrolled(unsigned slot, uint64_t tick) {
     return !pilot_slot_absent(slot) || tick >= pilot_enroll[slot - 1];
 }
 #endif
+/* The slots somebody plays in the step of tick t (bit s-1): their records apply in it. pilot_absent does not say that: it
+ * names the slots that were open at the start, and a handover leaves it as it is; nor does it know of a player who left. */
+static __attribute__((unused)) unsigned pilot_slots_played(uint64_t t) {
+    unsigned played = 0;
+    for (unsigned s = 1; s <= pilot_slot_count && s <= PILOT_SLOTS; s++) {
+        played |= pilot_slot_silent(s, t, pilot_delay) ? 0u : 1u << (s - 1);
+    }
+    return played;
+}
 /* A slot somebody is at (native_gate_view_present): only such a slot is a view point and has its room inroom.
  *   slot 1          always
  *   a dropped slot  until its records stop (pilot_slot_silent's rule)

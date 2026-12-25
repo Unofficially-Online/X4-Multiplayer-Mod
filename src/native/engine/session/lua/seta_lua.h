@@ -18,7 +18,7 @@ static int lua_seta(lua_State *L) {
 /* ---- Status and state ---- */
 
 static int lua_seta_status(lua_State *L) {
-    char text[768];
+    char text[1024];
     text[0] = 0;
     int n = srow_done("seta_status", text, sizeof(text), seta_status(text, sizeof(text)));
     if (n > 0) {

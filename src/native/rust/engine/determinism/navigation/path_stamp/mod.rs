@@ -7,6 +7,7 @@ mod c_api;
 mod kind_resolve;
 mod list_compute;
 mod lua_export;
+pub(crate) mod publication;
 mod refresh_verify;
 mod rest_apply;
 mod stamp_arm;
@@ -16,7 +17,10 @@ mod state;
 mod status_write;
 mod types;
 
+pub(crate) use kind_resolve::kind_of_with_ptrs;
+pub(crate) use stamps_write::clock;
 pub use state::{STATE, TABLES};
+pub(crate) use types::{ENTRY_BYTES, Kind};
 
 /// Apply this client's new setting at a completed step.
 pub(crate) fn phase(mode: u32) {

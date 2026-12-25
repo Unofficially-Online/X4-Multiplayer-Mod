@@ -21,6 +21,11 @@ fn admitted_count() {
     STATE.frame_admitted.set(STATE.frame_admitted.get().wrapping_add(1));
 }
 
+/// The last admitted frame in which X4 ran its own player's upkeep; None while our hook is not on it.
+pub(crate) fn last_upkeep() -> Option<u64> {
+    STATE.installed.is_set().then(|| STATE.tick.get())
+}
+
 /// Run X4's upkeep `original` of the player controller `object` at `time`; `rng` is the calling thread's word
 /// (None when unreadable).
 pub fn run(original: UpkeepFn, object: Opaque, time: f64, rng: Option<Word<u64>>) {

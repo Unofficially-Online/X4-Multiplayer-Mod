@@ -17,8 +17,10 @@ use super::types::{
 pub struct State {
     /// Reuse of the map in another gate copy was requested.
     pub again_on: Cell<i32>,
-    /// Skipped low slots returned to the main menu.
+    /// Low slots returned to the main menu.
     pub low_given: Cell<u32>,
+    /// Low slots the menu's list still had in front at this start.
+    pub low_room: Cell<u32>,
     /// Old entries still present when the map was inspected.
     pub again_used: Cell<u32>,
     /// Additional blocks detached from the old map.
@@ -191,7 +193,7 @@ pub struct State {
     pub caller_snap_next: Cell<u32>,
     /// native_gate_again_foreign (map_again's floor): 1 asked, 2 the head path ran, 3 the floor path ran.
     pub again_foreign: Cell<i32>,
-    /// The free-list head before << 32 | the head the rebuild started from (0: refused).
+    /// The free-list head before << 32 | the base the rebuild started from (0: refused).
     pub floor_heads: Cell<u64>,
 }
 
@@ -199,6 +201,7 @@ pub struct State {
 pub static STATE: State = State {
     again_on: Cell::new(0),
     low_given: Cell::new(0),
+    low_room: Cell::new(0),
     again_used: Cell::new(0),
     again_blocks: Cell::new(0),
     again_evict: Cell::new(0),

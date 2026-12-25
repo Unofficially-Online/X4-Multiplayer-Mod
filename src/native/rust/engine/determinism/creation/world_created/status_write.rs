@@ -50,6 +50,15 @@ pub fn status(row: &mut Row<'_>) {
     row.u64("load_foreign", STATE.load_foreign.get());
     row.u64("load_assigned", STATE.load_assigned.get());
     row.int("load_skipped", STATE.load_skipped.get());
+    row.u64("load_unkeyed", STATE.load_unkeyed.get());
+    row.append_text(" load_unkeyed_by=");
+    let by = STATE.load_unkeyed_by.get();
+    if by[0].1 == 0 {
+        row.append_text("-");
+    }
+    for (i, &(class, objects)) in by.iter().enumerate().take_while(|(_, by)| by.1 != 0) {
+        row.append_text(if i == 0 { "" } else { "," }).append_hex(class).append_text(":").append_uint(objects);
+    }
 }
 
 /// The thread names of a foreign row.

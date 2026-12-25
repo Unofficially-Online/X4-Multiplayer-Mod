@@ -3,3 +3,20 @@
  * pilot_aim and pilot_aim_present call it. The Rust module calls it through an import. */
 
 static int (*pfire_now)(double *) = pnat_time_tls; /* the frame's game time, as the FFI readers pass it */
+
+/* The launcher's missile flies straight (a dumbfire): X4's own answer, U::MissileLauncher slot 995, which reads the
+ * missile's macro and nothing else. X4 launches such a missile with nothing of this PC in it. The launch of a guided one
+ * (slot 998) from a player's ship reads the lock and the crosshair of the PC it runs on, so a guided missile leaves only
+ * with a target. A launcher without a missile: 0. */
+static int (*pfire_unguided_override)(const unsigned char *); /* tests */
+static int pfire_unguided(unsigned char *launcher) {
+    unsigned char *vtable = NULL;
+    void *entry = NULL;
+    uint64_t missile = 0;
+    if (pfire_unguided_override) {
+        return pfire_unguided_override(launcher);
+    }
+    return read_local(launcher, &vtable, 8) && vtable && read_local(launcher + PFIRE_AMMO, &missile, 8) &&
+           missile && read_local(vtable + PFIRE_UNGUIDED_SLOT, &entry, 8) && entry &&
+           ((unsigned char (*)(void *))entry)(launcher) != 0;
+}

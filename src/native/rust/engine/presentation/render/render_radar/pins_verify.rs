@@ -9,6 +9,17 @@ fn matches_image() -> bool {
         return false;
     }
     for (i, rva) in x4_needs::function_rvas().into_iter().enumerate() {
+        if i == 1
+            && let Some(ok) = crate::perf::camera_guard::pin_view(
+                c_api::base(),
+                &x4::data::camera::proposed::pin::GET_OFFSET_3DC,
+            )
+        {
+            if !ok {
+                return false;
+            }
+            continue;
+        }
         if c_api::hash(i as u32, image::address(rva)) == 0 {
             return false;
         }

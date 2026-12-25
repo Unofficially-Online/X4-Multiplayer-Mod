@@ -3,19 +3,46 @@
 //! Standalone 60 Hz modules live in the sibling `perf_engine` crate (reached through `x4::perf_hooks`).
 
 // Modules (one line each, sorted).
+pub(crate) mod ab;
 pub(crate) mod background;
 pub(crate) mod bank_writer;
 pub(crate) mod bubble_remerge;
-pub(crate) mod camera_guard;
+pub mod camera_guard;
+pub mod dead_listeners;
+pub(crate) mod fight_guns;
+pub(crate) mod fight_move;
+pub(crate) mod font_guard;
 pub(crate) mod m2_bypasses;
 pub(crate) mod m3_bypasses;
+pub(crate) mod octree_store;
 pub(crate) mod oos_stride;
+pub(crate) mod orphans;
+pub(crate) mod own_trim;
 pub(crate) mod own_ui;
 pub mod picture;
+pub(crate) mod pipe_anim;
+pub(crate) mod pipe_far;
+pub(crate) mod pipe_path;
+pub(crate) mod pipe_copy;
+pub(crate) mod pipe_checks;
+pub mod pipe_events;
+pub(crate) mod pipe_hud;
+pub(crate) mod pipe_line;
+pub(crate) mod pipe_sound;
+pub(crate) mod pipe_walk;
 pub(crate) mod pose_guard;
 pub(crate) mod pres_hooks;
 pub(crate) mod rows;
+pub(crate) mod space_guard;
+pub(crate) mod stations;
+pub(crate) mod step_breakdown;
 pub(crate) mod switches;
+pub(crate) mod v3_faction_picture;
+pub(crate) mod v3_register;
+pub(crate) mod v3_scripts;
+pub(crate) mod v3_cuts;
+pub(crate) mod v3_probe;
+pub(crate) mod walk_root;
 
 /// Advance per-step performance bypasses (`m2_bypasses`, `m3_bypasses`, `oos_stride`, `bubble_remerge`)
 /// on the frame thread at the start of every gated simulation step once `boot_phase == 3`.
@@ -23,9 +50,25 @@ pub(crate) fn step_begin(tick: u64) {
     if tick == 0 || x4::gate::boot_phase() != 3 {
         return;
     }
+    ab::step_begin(tick);
+    space_guard::step_begin();
+    pipe_checks::step_begin();
+    v3_cuts::step_begin(); // before own_trim, which asks it for its parts
+    own_trim::step_begin();
+    pipe_line::step_begin(tick);
+    pipe_anim::step_begin();
+    pipe_walk::step_begin();
+    v3_probe::step_begin();
+    step_breakdown::begin_step(tick);
+    pipe_events::step_begin(tick);
+    fight_guns::step_begin();
+    v3_register::step_begin();
+    crate::determinism::random::wake_spot::step_begin();
+    crate::determinism::scripts::ai_timers::step_begin(tick);
     if m2_bypasses::requested() {
         let _ = m2_bypasses::ensure_installed();
     }
+    fight_move::step_begin(tick); // after m2_bypasses: both check X4's bytes at Weapon::Move
     if m3_bypasses::requested() {
         let _ = m3_bypasses::ensure_installed();
         m3_bypasses::on_step(tick);
@@ -46,14 +89,31 @@ pub(crate) fn step_begin(tick: u64) {
 
 /// Put back the sites the perf modules own at the gate's stop; false when any site stays armed.
 pub(crate) fn restore() -> bool {
-    let mut ok = pose_guard::restore();
+    let mut ok = fight_move::restore();
+    ok &= pose_guard::restore();
     ok &= camera_guard::restore();
+    ok &= font_guard::restore();
+    ok &= space_guard::restore();
     ok &= own_ui::restore();
+    ok &= pipe_copy::restore();
+    ok &= pipe_events::restore();
+    ok &= pipe_hud::restore();
+    ok &= crate::players::factions::players_property::restore();
+    crate::players::slots::ship_lost::lift();
+    ok &= pipe_anim::restore(); // its entry first, then the helper it hands to
+    pipe_sound::restore();
+    ok &= pipe_line::restore();
+    ok &= pipe_walk::restore();
+    ok &= v3_register::restore();
+    ok &= crate::determinism::random::wake_spot::restore();
+    pipe_far::lists::restore();
     ok &= m2_bypasses::restore();
     ok &= m3_bypasses::restore();
     ok &= oos_stride::restore();
     ok &= bubble_remerge::restore();
     ok &= pres_hooks::restore();
+    ok &= fight_guns::restore();
+    ok &= walk_root::restore();
     ok &= x4::perf_hooks::restore_all();
     ok
 }

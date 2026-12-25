@@ -33,6 +33,8 @@ pub fn status(row: &mut Row<'_>) -> i32 {
     row.u64("foreign", c_api::FOREIGN.get());
     row.u64("keyed", c_api::KEYED_COUNT.get());
     row.u64("unkeyed", c_api::UNKEYED.get());
+    row.u64("casts_early", c_api::CASTS_EARLY.get());
+    row.u64("unkeyed_early", c_api::UNKEYED_EARLY.get());
     row.u64("full", c_api::FULL.get());
     row.u64("suppressed_in", c_api::SUPPRESSED_IN.get());
     row.u64("native_out", c_api::NATIVE_OUT.get());
@@ -63,5 +65,6 @@ pub fn status(row: &mut Row<'_>) -> i32 {
     row.ctext("stage", c_api::stage());
     row.i64("failures", c_api::failures());
     row.u64("apply_stock", c_api::APPLY_STOCK.get());
+    row.uint("queued_max", c_api::QUEUED_MAX.get());
     row.end()
 }

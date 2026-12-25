@@ -24,6 +24,7 @@
 /* ---- State (UI thread) ---- */
 
 static void fpres_view_mark(unsigned slot); /* players/factions/faction_present.h: company vision's frame */
+static void phr_first_pass(void); /* players/camera/pilot_hud_rooms.h: player 1's rooms of a dock */
 
 static int ophud_armed, ophud_open, ophud_presented, ophud_followed, ophud_ui_installed, ophud_restored;
 #include "presentation/ui/own_predict_hud/c_shared.h"
@@ -89,6 +90,7 @@ static void ophud_ui_move(void *self) {
     ophud_in_ui = 1;
     ophud_enter();
     fpres_view_mark(stats.slot); /* this client's company view (company vision's map) */
+    phr_first_pass(); /* the rooms of a dock player 1 reached in another player's ship */
     __try {
         original(self);
     } __finally {

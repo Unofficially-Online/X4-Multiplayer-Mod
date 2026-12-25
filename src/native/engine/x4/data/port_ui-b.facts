@@ -29,5 +29,13 @@ slot reference_interface_release  0  status=proposed  -- the XLib reference inte
 class map_behavior
 const kind_construction_map  2  status=proposed  -- the kind a construction map's behaviour answers yes to at its slot 3 kind test (SetConstructionSequenceFromConstructionMap asks it)
 
+class conversation
+field options  0x60  status=proposed  -- the choices of the running conversation, a vector (0x80 of the manager is the conversation)
+
+class conversation_option
+const size  0x90  status=proposed  -- a choice
+field section  0x20  status=proposed  -- std::string: the section the choice leads to (event_conversation_next_section's)
+field place  0x40  status=proposed  -- int32: its place on the wheel; 0: its number in the list, from 1
+
 class build_task
 const delete_free  1  status=proposed  -- the flag X4's construction commit passes to a BuildTask's slot 0 deleter for a task it does not keep: the memory goes too

@@ -119,6 +119,10 @@ pub fn status_write(row: &mut Row<'_>) {
     row.append_i64(load(&clock.pending_taken));
     row.append_text("/");
     row.append_i64(load(&clock.pending_expired));
+    row.key("carried");
+    row.append_int(clock.carried_left.get());
+    row.append_text("/");
+    row.append_i64(load(&clock.carried_taken));
     row.key("load");
     row.append_int(clock.load_mode.load(Ordering::SeqCst));
     row.append_text("/");

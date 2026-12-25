@@ -6,7 +6,7 @@ use super::c_api;
 use super::status_write::status;
 
 /// Bytes of the status row's buffer.
-const STATUS_BYTES: usize = 1024;
+const STATUS_BYTES: usize = 4096;
 
 /// gate.path_stamp_status(): the PATH_STAMP row, or nil.
 pub fn path_stamp_status(lua: &mut Lua) -> i32 {

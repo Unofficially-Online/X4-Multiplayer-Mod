@@ -462,6 +462,122 @@ static void test_uirep_scope_run(void) {
 }
 #endif
 
+/* The step driver and the UI cap on the live hook (uirep_ui_move): the probe's step runs exactly once a step, at the
+ * end of the Move or in the place of a Move the cap leaves out. Without the hook's calls no window opens and no Move is
+ * ever left out. Lua's functions are stand-ins; the fake Move is X4's with the probe's onUpdate in it. */
+#ifdef X4_RUST_BRIDGE
+extern int x4step_lua_step_driver(lua_State *L);
+extern uint64_t x4step_count(int which);
+extern void x4step_move_reset(void);
+static uint64_t test_step_state[16], test_step_mark;
+static int test_step_moves, test_step_steps, test_step_deferred, test_step_cap;
+static double test_step_number(__attribute__((unused)) lua_State *L, int at) {
+    return at == 1 ? 2 : at == 3 ? test_step_cap : 0;
+}
+static void test_step_push(__attribute__((unused)) lua_State *L, double value) {
+    test_step_deferred = value != 0;
+}
+static int test_step_type(__attribute__((unused)) lua_State *L, __attribute__((unused)) int at) {
+    return 6; /* a function */
+}
+static int test_step_gettop(__attribute__((unused)) lua_State *L) {
+    return 0;
+}
+static void test_step_index(__attribute__((unused)) lua_State *L, __attribute__((unused)) int at) {
+}
+static void test_step_field(__attribute__((unused)) lua_State *L, __attribute__((unused)) int at,
+                            __attribute__((unused)) const char *key) {
+}
+static int test_step_pcall(__attribute__((unused)) lua_State *L, __attribute__((unused)) int arguments,
+                           __attribute__((unused)) int results, __attribute__((unused)) int handler) {
+    assert(uirep_ui_depth == 1); /* still the UI's local phase */
+    test_step_steps++;
+    return 0;
+}
+static void *test_step_userdata(__attribute__((unused)) lua_State *L, size_t size) {
+    assert(size == sizeof(test_step_mark));
+    return &test_step_mark;
+}
+static void test_step_table(__attribute__((unused)) lua_State *L, __attribute__((unused)) int array,
+                            __attribute__((unused)) int records) {
+}
+static void test_step_closure(__attribute__((unused)) lua_State *L,
+                              __attribute__((unused)) int (*function)(lua_State *),
+                              __attribute__((unused)) int values) {
+}
+static int test_step_metatable(__attribute__((unused)) lua_State *L, __attribute__((unused)) int at) {
+    return 1;
+}
+static int test_step_cpcall(lua_State *L, int (*function)(lua_State *), __attribute__((unused)) void *data) {
+    return function(L);
+}
+static void test_step_move(__attribute__((unused)) void *object) {
+    test_step_moves++;
+    test_step_deferred = 0;
+    x4step_lua_step_driver((lua_State *)test_step_state);
+    test_step_steps += !test_step_deferred; /* not taken over: onUpdate goes on with the step itself */
+}
+static void test_uirep_step_driver(void) {
+    const __typeof__(pcol_lua) old_pcol = pcol_lua;
+    const __typeof__(hbox_lua) old_hbox = hbox_lua;
+    const __typeof__(p_lua_tonumber) old_number = p_lua_tonumber;
+    const __typeof__(p_lua_pushnumber) old_push = p_lua_pushnumber;
+    const __typeof__(uirep_fn.ui_move) old_move = uirep_fn.ui_move;
+    const uint64_t old_issued = stats.issued;
+    const __typeof__(stats.active) old_active = stats.active;
+    const int old_held = uirh_patched, old_phase = boot_phase;
+    pcol_lua = (__typeof__(pcol_lua)){.gettop = test_step_gettop,
+                                      .settop = test_step_index,
+                                      .getfield = test_step_field,
+                                      .type = test_step_type,
+                                      .pushvalue = test_step_index,
+                                      .pcall = test_step_pcall};
+    hbox_lua = (__typeof__(hbox_lua)){.getupvalue = old_hbox.getupvalue ? old_hbox.getupvalue
+                                                                        : (__typeof__(hbox_lua.getupvalue))(void *)test_step_type,
+                                      .setfield = test_step_field,
+                                      .newuserdata = test_step_userdata,
+                                      .createtable = test_step_table,
+                                      .pushcclosure = test_step_closure,
+                                      .setmetatable = test_step_metatable,
+                                      .cpcall = test_step_cpcall};
+    p_lua_tonumber = test_step_number;
+    p_lua_pushnumber = test_step_push;
+    uirep_fn.ui_move = test_step_move;
+    stats.active = 1;
+    boot_phase = 3;
+    uirh_patched = 1;
+    x4step_move_reset();
+    test_step_moves = test_step_steps = 0;
+    test_step_cap = 1; /* one Move a second: every second step of this loop leaves its Move out */
+    for (int i = 0; i < 5; i++) {
+        stats.issued = 100 + (uint64_t)i;
+        uirep_ui_move(NULL);
+        assert(test_step_steps == i + 1 && !uirep_ui_depth);
+    }
+    /* 100: onUpdate asks for the first time; 101: at the Move's end; 102 and 104: without a Move. */
+    assert(test_step_moves == 3 && x4step_count(3) == 4 && x4step_count(6) == 2 && x4step_count(7) == 2);
+    assert(!x4step_count(2) && !x4step_count(4));
+    /* No cap: every Move runs, its step still once and at its end. */
+    test_step_cap = 0;
+    for (int i = 5; i < 9; i++) {
+        stats.issued = 100 + (uint64_t)i;
+        uirep_ui_move(NULL);
+        assert(test_step_steps == i + 1);
+    }
+    assert(test_step_moves == 7 && x4step_count(7) == 2 && !x4step_count(2));
+    x4step_move_reset();
+    assert(!x4step_count(0) && !x4step_count(7));
+    pcol_lua = old_pcol;
+    hbox_lua = old_hbox;
+    p_lua_tonumber = old_number;
+    p_lua_pushnumber = old_push;
+    uirep_fn.ui_move = old_move;
+    stats.issued = old_issued;
+    stats.active = old_active;
+    uirh_patched = old_held;
+    boot_phase = old_phase;
+}
+#endif
 static void test_ui_replay(void) {
     /* The cinematic camera's target / location: a repeat of the same value is not sent again; an activate starts over. */
     {
@@ -620,6 +736,9 @@ static void test_ui_replay(void) {
     test_uirep_call_count = 0;
     uirep_ui_move((void *)5);
     assert(test_uirep_count('U') == 1 && test_uirep_calls[0].b == 1 && !uirep_ui_depth);
+#ifdef X4_RUST_BRIDGE
+    test_uirep_step_driver();
+#endif
     /* Outside the window: refused, nothing runs. */
     test_uirep_call_count = 0;
     stats.issued = 20;
@@ -653,6 +772,11 @@ static void test_ui_replay(void) {
     assert(uirep_stage(2, section, length, 103, &why));
     section[11] = 0;
     assert(!uirep_stage(2, section, length, 103, &why) && !strcmp(why, "ui_early"));
+    pilot_split_tick = 103; /* a held stop dropped the step's pass: its section goes with it */
+    pilot_frame_tick = 102;
+    assert(uirep_stage(2, section, length, 103, &why));
+    pilot_split_tick = 0;
+    assert(!uirep_stage(2, section, length, 103, &why));
     section[11] = 1;
     pilot_early = 0;
     {
@@ -999,6 +1123,58 @@ static void test_ui_replay(void) {
             test_uirep_target[0xd1] = 1;
             assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 1 &&
                    test_uirep_call_count == logged + 1);
+            /* its identity is lost with it: still stale, no stop; in the world another identity stops */
+            test_uirep_portable_salt = 1;
+            test_uirep_target[0xd1] = 0;
+            assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 2 &&
+                   test_uirep_call_count == logged + 1);
+            test_uirep_target[0xd1] = 1;
+            assert(!uirep_run_section(1, &e, &why) && !strcmp(why, "ui_ref_mismatch") &&
+                   test_uirep_call_count == logged + 1);
+            test_uirep_portable_salt = 0;
+            /* sent before the object had an identity (made in that step): it is that object */
+            memset(e.bytes + UIREP_HEAD + 2 + 8, 0, 4);
+            assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 2 &&
+                   test_uirep_call_count == logged + 2);
+            /* sector loading on: the sender's ID names another object here, then none; the identity finds it. With it
+             * off the first is a stop and the second is gone, as ever */
+            {
+                unsigned char *id = e.bytes + UIREP_HEAD + 2;
+                const LONG64 elsewhere = uirep_elsewhere;
+                const unsigned char sector_was = test_uirep_sector[0xd1], zone_was = test_uirep_zone[0xd1];
+                test_uirep_sector[0xd1] = 1; /* the stranger is in the world */
+                uirep_put_ref(id, 0x7001);
+                id[0] = 0x03, id[1] = 0x7a;
+                assert(!uirep_run_section(1, &e, &why) && !strcmp(why, "ui_ref_mismatch"));
+                uirep_elsewhere_test = 0x7001;
+                memset(id + 8, 0, 4); /* no identity sent: gone on every PC, whoever has the ID here */
+                assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 3 &&
+                       uirep_elsewhere == elsewhere && test_uirep_call_count == logged + 2);
+                test_uirep_zone[0xd1] = 1; /* a stranger without an identity either */
+                id[0] = 0x02;
+                assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 4 &&
+                       uirep_elsewhere == elsewhere && test_uirep_call_count == logged + 2);
+                test_uirep_zone[0xd1] = zone_was;
+                uirep_put_ref(id, 0x7001);
+                id[0] = 0x03, id[1] = 0x7a;
+                assert(uirep_run_section(1, &e, &why) && uirep_elsewhere == elsewhere + 1 &&
+                       test_uirep_call_count == logged + 3);
+                id[1] = 0x7f;
+                assert(uirep_run_section(1, &e, &why) && uirep_elsewhere == elsewhere + 2 &&
+                       test_uirep_call_count == logged + 4);
+                uirep_elsewhere_test = 0x7a03; /* the search names an object of another identity: not taken */
+                assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 5 &&
+                       test_uirep_call_count == logged + 4);
+                id[1] = 0x7a; /* the same with a stranger under the ID: gone too, no stop */
+                assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 6 &&
+                       test_uirep_call_count == logged + 4);
+                id[1] = 0x7f;
+                uirep_elsewhere_test = 0;
+                assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 7 &&
+                       uirep_elsewhere == elsewhere + 2 && test_uirep_call_count == logged + 4);
+                uirep_elsewhere = elsewhere;
+                test_uirep_sector[0xd1] = sector_was;
+            }
         }
         test_uirep_target[0xd1] = alive_was;
         memset(test_uirep_player + UIREP_PLAYER_ACTIVITY, 0, 4);
@@ -1753,7 +1929,8 @@ static void test_ui_replay(void) {
             uirep_families = UIREP_FAMILIES & ~UIREP_FAMILY_FLIGHT;
             test_uirep_call_count = 0;
         }
-        /* The stock record: dock and weapon keys replayed, the autopilot key run here, all off without their family. */
+        /* The stock record: dock and weapon keys replayed, the autopilot and the guidance key run here, all off without
+         * their family. */
         assert(pstk_verdict_slot(PSTK_ACTION, 0xaf, 2) == PSTK_REPLAY &&
                pstk_verdict_slot(PSTK_ACTION, 0xd3, 2) == PSTK_REPLAY);
         assert(pstk_verdict_slot(PSTK_ACTION, 0x8c, 2) == PSTK_REPLAY &&
@@ -1761,9 +1938,10 @@ static void test_ui_replay(void) {
                pstk_verdict_slot(PSTK_ACTION, 0x9, 2) == PSTK_REPLAY &&
                pstk_verdict_slot(PSTK_ACTION, 0x141, 2) == PSTK_REPLAY);
         assert(pstk_verdict_slot(PSTK_ACTION, 0xb3, 2) == PSTK_LOCAL &&
-               pstk_verdict(PSTK_ACTION, 0x13f) == PSTK_REFUSE);
+               pstk_verdict_slot(PSTK_ACTION, 0x13f, 2) == PSTK_LOCAL);
         uirep_families = UIREP_FAMILY_TRAVEL;
-        assert(pstk_verdict(PSTK_ACTION, 0xaf) == PSTK_REFUSE &&
+        assert(pstk_verdict(PSTK_ACTION, 0x13f) == PSTK_REFUSE &&
+               pstk_verdict(PSTK_ACTION, 0xaf) == PSTK_REFUSE &&
                pstk_verdict(PSTK_ACTION, 0x8c) == PSTK_REFUSE &&
                pstk_verdict(PSTK_ACTION, 0xb3) == PSTK_REFUSE);
         uirep_families = saved_families;

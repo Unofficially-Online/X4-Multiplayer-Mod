@@ -153,6 +153,16 @@ static int fpres_holds(const uint8_t *faction) {
     }
     return 0;
 }
+/* The player's company with this id (`player`, a pool faction x4lan_player<k>) in X4's faction tree; NULL when there is
+ * none (a joiner's slots, ui_trade). */
+static void *fpres_company(const char *id) {
+    const unsigned char *anchor = fpres_anchor();
+    unsigned char *node = anchor ? fpres_find(anchor, fpres_hash(id)) : NULL;
+    unsigned char *faction = node ? node + FPRES_N_FACTION : NULL;
+    return faction && fpres_named(faction, id) && (fpres_named(faction, "player") || fpres_pool_faction(faction))
+                   ? faction
+                   : NULL;
+}
 /* The cell of g_PlayerFaction. */
 static void *volatile *fpres_cell(void) {
     return fpres_cell_test ? fpres_cell_test() : uitrade_player_faction();

@@ -40,7 +40,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, steamlib
+from . import game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, steamlib, wineplat
 
 PREFIX = '\\\\.\\pipe\\'
 HIDDEN = 0x08000000   # CREATE_NO_WINDOW
@@ -249,9 +249,11 @@ start_label = lobby.start_label
 
 
 def x4_running():
-    out = subprocess.run(['tasklist', '/FI', 'IMAGENAME eq X4.exe', '/FO', 'CSV', '/NH'], capture_output=True, text=True,
-                         errors='replace', creationflags=HIDDEN)
-    return 'x4.exe' in (out.stdout or '').lower()
+    """Whether any X4 runs on this PC; False too when nobody can say."""
+    known = wineplat.listed({'x4.exe'})
+    if known is not None:
+        return bool(known)
+    return 'x4.exe' in (wineplat.asked(['tasklist', '/FI', 'IMAGENAME eq X4.exe', '/FO', 'CSV', '/NH']) or '').lower()
 
 
 class Helper:
@@ -435,25 +437,27 @@ def command_words(line, count=2):
     return words
 
 
+def python_rows():
+    """[(pid, command line)] of every python.exe and pythonw.exe on this PC; [] when nobody can say."""
+    known = wineplat.listed({'python.exe', 'pythonw.exe'})
+    if known is not None:
+        return [(pid, command) for pid, _name, _path, command in known]
+    query = ("Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='python.exe'\" | "
+             "ForEach-Object { [string]$_.ProcessId + '|' + $_.CommandLine }")
+    rows = [line.partition('|')[::2] for line in (wineplat.asked(['powershell', '-NoProfile', '-Command', query]) or '').splitlines()]
+    return [(int(pid), command) for pid, command in rows if pid.strip().isdigit()]
+
+
 def helper_pids(kit):
     """The pythonw/python processes running this kit's helper.pyw, this process left out. Only a Python whose SCRIPT
     (the word after the program) is this kit's own helper.pyw counts: another kit's helper, any other Python, and any
     program that merely names the helper's path among its arguments (a script, a shell, a test) stay (9 Dec)."""
     script = os.path.normcase(os.path.normpath(str(Path(kit) / 'helper.pyw')))
-    query = ("Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='python.exe'\" | "
-             "ForEach-Object { [string]$_.ProcessId + '|' + $_.CommandLine }")
-    try:
-        out = subprocess.run(['powershell', '-NoProfile', '-Command', query], capture_output=True, text=True,
-                             timeout=30, creationflags=HIDDEN).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
     pids = []
-    for line in out.splitlines():
-        pid, _, command = line.partition('|')
+    for pid, command in python_rows():
         words = command_words(command)
-        if (pid.strip().isdigit() and int(pid) != os.getpid() and len(words) == 2
-                and os.path.normcase(os.path.normpath(words[1])) == script):
-            pids.append(int(pid))
+        if pid != os.getpid() and len(words) == 2 and os.path.normcase(os.path.normpath(words[1])) == script:
+            pids.append(pid)
     return pids
 
 
@@ -463,26 +467,18 @@ def other_kit_helpers(kit, is_kit_dir=None):
     release.json or kit-manifest.json count, so arbitrary Python scripts stay untouched (22 Dec, R-NLPE: a v0.27.x helper
     from %LOCALAPPDATA%\\X4 Online kept holding x4online-owner after the player installed v0.28.14 to another folder)."""
     own_script = os.path.normcase(os.path.normpath(str(Path(kit) / 'helper.pyw')))
-    query = ("Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe' OR Name='python.exe'\" | "
-             "ForEach-Object { [string]$_.ProcessId + '|' + $_.CommandLine }")
-    try:
-        out = subprocess.run(['powershell', '-NoProfile', '-Command', query], capture_output=True, text=True,
-                             timeout=30, creationflags=HIDDEN).stdout
-    except (OSError, subprocess.SubprocessError):
-        return []
     check_dir = is_kit_dir or (lambda d: (d / 'release.json').is_file() or (d / 'kit-manifest.json').is_file())
     found = []
-    for line in out.splitlines():
-        pid, _, command = line.partition('|')
+    for pid, command in python_rows():
         words = command_words(command)
-        if not (pid.strip().isdigit() and int(pid) != os.getpid() and len(words) == 2):
+        if pid == os.getpid() or len(words) != 2:
             continue
         script_norm = os.path.normcase(os.path.normpath(words[1]))
         if script_norm == own_script or os.path.basename(script_norm) != 'helper.pyw':
             continue
         other_dir = Path(words[1]).parent
         if check_dir(other_dir):
-            found.append((int(pid), str(other_dir)))
+            found.append((pid, str(other_dir)))
     return found
 
 
@@ -622,13 +618,18 @@ def running_x4s(clients=None):
 
 
 def x4_list(timeout=OTHER_CLIENTS_S):
-    """Every running X4.exe: [(pid, executable path, command line)] (WMI; a broken WMI gives up after timeout)."""
+    """Every running X4.exe: [(pid, executable path, command line)]. subprocess.SubprocessError when neither Windows nor,
+    within timeout, its WMI service can say."""
     if sys.platform != 'win32':
         return []
-    out = subprocess.run(['powershell', '-NoProfile', '-Command',
+    known = wineplat.listed({'x4.exe'})
+    if known is not None:
+        return [(pid, path, command) for pid, _name, path, command in known]
+    out = wineplat.asked(['powershell', '-NoProfile', '-Command',
                           "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object "
-                          "{ '{0}|{1}|{2}' -f $_.ProcessId, $_.ExecutablePath, $_.CommandLine }"],
-                         capture_output=True, text=True, timeout=timeout, creationflags=HIDDEN).stdout
+                          "{ '{0}|{1}|{2}' -f $_.ProcessId, $_.ExecutablePath, $_.CommandLine }"], timeout, late=True)
+    if out is None:
+        raise subprocess.SubprocessError('neither Windows nor PowerShell listed the running programs')
     found = []
     for line in out.splitlines():
         pid, _, rest = line.partition('|')
@@ -1000,8 +1001,11 @@ def remove_lanes(lanes, log=print, clients=None):
     lanes = Path(lanes)
     if not lanes.is_dir() or game.is_link_or_reparse(lanes):
         return []
-    commands = ' '.join(command.lower() for command in running_commands(clients)) if clients is None else \
-        ' '.join(str(item).lower() for item in clients())
+    listed = running_commands() if clients is None else clients()
+    if listed is None:   # nobody can say which X4s run: a view one of them plays from must not go
+        log(f'uninstall: {lanes} stays: the running programs could not be listed')
+        return []
+    commands = ' '.join(str(item).lower() for item in listed)
     removed = []
     for view in sorted(lanes.iterdir()):
         if not (view / game.MARKER).is_file() or str(view).lower().replace('/', '\\') in commands.replace('/', '\\'):
@@ -1019,13 +1023,15 @@ def remove_lanes(lanes, log=print, clients=None):
 
 
 def running_commands(clients=None):
-    """The command lines of the X4s running on this PC."""
+    """The command lines of the X4s running on this PC, or None when nobody can say."""
     if sys.platform != 'win32':
         return []
-    out = subprocess.run(['powershell', '-NoProfile', '-Command',
-                          "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { $_.ExecutablePath + ' ' + $_.CommandLine }"],
-                         capture_output=True, text=True, creationflags=HIDDEN).stdout
-    return [line for line in out.splitlines() if line.strip()]
+    known = wineplat.listed({'x4.exe'})
+    if known is not None:
+        return [f'{path} {command}' for _pid, _name, path, command in known]
+    out = wineplat.asked(['powershell', '-NoProfile', '-Command',
+                          "Get-CimInstance Win32_Process -Filter \"Name='X4.exe'\" | ForEach-Object { $_.ExecutablePath + ' ' + $_.CommandLine }"])
+    return None if out is None else [line for line in out.splitlines() if line.strip()]
 
 
 def shutdown_steam(log=print, wait=60, steam=None, running=None):
@@ -1690,6 +1696,8 @@ class ContinueHandOver(netplay.Job):
         saved = self.flow.saved_game(self.request.save)
         if saved is None:
             raise netplay.JobFailed('This saved game is not on this PC any more.', 'Look at the list of saved games again.')
+        installed_fn = getattr(self.flow.backend, 'installed_dlcs', None)
+        nethost.check_continue_dlcs(saved.get('save'), installed_fn() if callable(installed_fn) else None, self.flow.log)
         if callable(getattr(self.flow, 'activate_saved_mods', None)):
             self.flow.activate_saved_mods(saved)
         self.show('preparing', f"Getting the saved game {saved['game_name'] or saved['label']} ready...",

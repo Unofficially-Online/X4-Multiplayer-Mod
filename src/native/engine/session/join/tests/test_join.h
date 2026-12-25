@@ -36,6 +36,20 @@ static uint64_t tj_key_of(uint64_t runtime, unsigned *klass) {
     *klass = runtime >= 0x9000 ? WORLD_KEY_CREATED : WORLD_KEY_SAVED;
     return runtime + 0x100000;
 }
+static unsigned tj_mesh_erased;
+static unsigned char *tj_mesh_set[4];
+static uint64_t tj_mesh_id[4];
+static int tj_mesh_erase(unsigned char *set, uint64_t id) {
+    tj_mesh_set[tj_mesh_erased & 3u] = set;
+    tj_mesh_id[tj_mesh_erased++ & 3u] = id;
+    return 1;
+}
+/* X4's pool of asteroids: its emptying. */
+static unsigned tj_pool_calls;
+static void tj_pool_empty(void) {
+    ++tj_pool_calls;
+    memset(join_pool_test + JOIN_POOL_COUNT, 0, 8);
+}
 static uint64_t tj_script_of(uintptr_t ctx) {
     uintptr_t s;
     memcpy(&s, (void *)(ctx + JOIN_CTX_SCRIPT), 8);
@@ -149,9 +163,27 @@ static void *tj_erase(void *tree, void **out, void *nodep) {
     *out = (void *)next;
     return out;
 }
+/* X4's wake request: the end of the list the index names; one that never had a place gets it here. */
+static void tj_wake_request(unsigned char *director, uintptr_t ctx) {
+    static uintptr_t grown[2][4];
+    uint32_t index;
+    memcpy(&index, director + JOIN_DIR_VEC_INDEX, 4);
+    const uintptr_t vec = (uintptr_t)(director + JOIN_DIR_VEC + index * 0x18u);
+    if ((int64_t)tj_get(ctx, JOIN_CTX_VEC + index * 8u) != -1) {
+        return;
+    }
+    const uintptr_t old = tj_get(vec, 0), begin = old ? old : (uintptr_t)grown[index];
+    const uint64_t at = old ? (tj_get(vec, 8) - old) / 8 : 0;
+    assert(index < 2 && at < 4);
+    tj_set(begin, (unsigned)(at * 8), ctx);
+    tj_set(vec, 0, begin);
+    tj_set(vec, 8, begin + (at + 1) * 8);
+    tj_set(ctx, JOIN_CTX_VEC + index * 8u, at);
+}
 static join_engine tj_engine(void) {
     join_engine e;
     memset(&e, 0, sizeof(e));
+    join_wake_request = tj_wake_request;
     e.director = tj_dir;
     e.scheduler = tj_sched;
     e.md_seq = &tj_seq;
@@ -720,7 +752,7 @@ static void test_join_golden(void) {
     steer[0].ref[1] = 0x2003;
     assert(!join_steer_shape(flight, 2, steer, 1, steerpt, 1));
     steer[0].ref[1] = 0; /* beside its unmapped bit */
-    steer[0].behaviour[1] = 0x2c4ee80u;
+    steer[0].behaviour[1] = JOIN_DOCKP_VTABLE;
     assert(!join_steer_shape(flight, 2, steer, 1, steerpt, 1)); /* an unknown class not flagged */
     steer[0].flags |= JOIN_STEER_UNCARRIED1;
     assert(!join_steer_shape(flight, 2, steer, 1, steerpt, 1)); /* flagged, its state not 0 */
@@ -1634,6 +1666,94 @@ static void test_join_golden(void) {
         free(fb.data);
         free(f.rrcs);
     }
+    /* ATTK's other kinds beside the same object's attack times, byte for byte. A ship's evasion: two of a kind
+     * for one ship, a kind nobody knows and a row without its time are refused. A gun's chosen target (none is a
+     * choice too) with a time or a method, and an aim point with an attacker or a third time, are refused. */
+    {
+        static join_attk_rec two[2];
+        two[0] = attk[0];
+        memset(&two[1], 0, sizeof(two[1]));
+        two[1].portable = two[0].portable;
+        two[1].times[0] = 0x4093484000000000ull;
+        two[1].times[1] = 0x40a80000u;
+        two[1].pad = JOIN_ATTK_EVASION;
+        for (unsigned bad = 0; bad < 4u; bad++) {
+            join_tables f = t;
+            join_attk_rec rows[2] = {two[0], two[1]};
+            if (bad == 1u) {
+                rows[0] = two[1];
+            } else if (bad == 2u) {
+                rows[1].pad = 5u;
+            } else if (bad == 3u) {
+                rows[1].times[0] = 0;
+            }
+            f.attk = rows;
+            f.nattk = 2;
+            join_buf fb = {0};
+            join_tables fr;
+            const char *fw;
+            assert(join_package_build(&f, &fb) && fb.size == b.size + sizeof(join_attk_rec));
+            const int ok = join_package_parse(fb.data, fb.size, &fr, &fw);
+            assert(bad ? !ok && !strcmp(fw, "attk_shape")
+                       : ok && fr.nattk == 2 && !memcmp(fr.attk, rows, sizeof(rows)));
+            join_tables_free(&fr);
+            free(fb.data);
+        }
+        for (unsigned kind = 0; kind < 8u; kind++) {
+            const int refused = kind == 2u || kind == 3u || kind == 6u || kind == 7u;
+            join_tables f = t;
+            join_attk_rec rows[2] = {two[0], {0}};
+            rows[1].portable = two[0].portable;
+            rows[1].pad = kind < 4u ? JOIN_ATTK_TARGET : JOIN_ATTK_AIM;
+            rows[1].attacker = kind == 1u || kind == 7u ? 0x2002u : 0;
+            rows[1].method = kind == 3u;
+            rows[1].times[0] = kind == 2u || kind == 5u ? 0x3f8000003f000000ull : 0;
+            rows[1].times[2] = kind == 6u;
+            f.attk = rows;
+            f.nattk = 2;
+            join_buf fb = {0};
+            join_tables fr;
+            const char *fw;
+            assert(join_package_build(&f, &fb));
+            const int ok = join_package_parse(fb.data, fb.size, &fr, &fw);
+            assert(refused ? !ok && !strcmp(fw, "attk_shape")
+                           : ok && fr.nattk == 2 && !memcmp(fr.attk, rows, sizeof(rows)));
+            join_tables_free(&fr);
+            free(fb.data);
+        }
+        /* a shooter in two players' lists: one row each; refused: out of order, one twice, without its player,
+         * without a time, with a method */
+        for (unsigned bad = 0; bad < 6u; bad++) {
+            join_tables f = t;
+            join_attk_rec rows[3] = {two[0], {0}, {0}};
+            for (unsigned k = 1; k < 3u; k++) {
+                rows[k].portable = two[0].portable;
+                rows[k].pad = JOIN_ATTK_NOTICED;
+                rows[k].attacker = 0x2000u + k;
+                rows[k].times[0] = 0x4093484000000000ull;
+            }
+            if (bad == 1u || bad == 2u) {
+                rows[1].attacker += bad == 1u ? 2u : 1u;
+            } else if (bad == 3u) {
+                rows[1].attacker = 0;
+            } else if (bad == 4u) {
+                rows[2].times[0] = 0;
+            } else if (bad == 5u) {
+                rows[2].method = 1;
+            }
+            f.attk = rows;
+            f.nattk = 3;
+            join_buf fb = {0};
+            join_tables fr;
+            const char *fw;
+            assert(join_package_build(&f, &fb));
+            const int ok = join_package_parse(fb.data, fb.size, &fr, &fw);
+            assert(bad ? !ok && !strcmp(fw, "attk_shape")
+                       : ok && fr.nattk == 3 && !memcmp(fr.attk, rows, sizeof(rows)));
+            join_tables_free(&fr);
+            free(fb.data);
+        }
+    }
     /* VIEWM (the published motion, optional): two records ride one more section byte for byte; unsorted ones
      * are refused */
     {
@@ -2221,6 +2341,47 @@ static void tj_session_heap(tj_world *w) {
     tj_heap_entry(w, 7, 14.0, 47, 1, tj_cue(w, TJ_F));
     tj_heap_entry(w, 8, 12.0, 42, 1, tj_cue(w, TJ_C1));
 }
+/* The list of the scripts' timers beside the log at a desync (diagnostics/desync_timers.h): `script` first, which has a
+ * deadline and no node, then one row a timer in the tree's order; without the gate nothing is written and the row
+ * says why. */
+static void test_join_timer_list(uintptr_t script) {
+    char folder[MAX_PATH], path[MAX_PATH], out[256], line[160];
+    assert(GetTempPathA(sizeof(folder), folder) && GetTempFileNameA(folder, "x4t", 0, path));
+    join_engine (*const engine)(void) = join_engine_get;
+    const int active = stats.active;
+    join_engine_get = tj_engine;
+    stats.active = 1;
+    const double none = -1.0, missed = 4.5;
+    memcpy((void *)(script + JOIN_CTX_DUE), &none, 8);
+    tj_set(script, JOIN_CTX_NODE, (uintptr_t)(tj_dir + JOIN_DIR_TREE));
+    assert(drows_timers(path, out, sizeof(out)) && strstr(out, "rows=4 ") && strstr(out, " lost=0"));
+    memcpy((void *)(script + JOIN_CTX_DUE), &missed, 8);
+    assert(drows_timers(path, out, sizeof(out)) && strstr(out, "ok=1 rows=5 evicted=0 cut=0") &&
+           strstr(out, " lost=1"));
+    memcpy((void *)(script + JOIN_CTX_DUE), &none, 8);
+    FILE *file = fopen(path, "rb");
+    assert(file && fgets(line, sizeof(line), file) && !strncmp(line, "TIMER_RING_1 tick=", 18));
+    unsigned rows = 0;
+    double before = 0;
+    while (fgets(line, sizeof(line), file) && !strncmp(line, "ROW ", 4)) {
+        unsigned long long owner = 0, due = 0;
+        unsigned name = 0, reason = 0, flags = 0;
+        assert(sscanf(line, "ROW %llx %x %llx %u %u", &owner, &name, &due, &reason, &flags) == 5 && owner);
+        if (++rows == 1) {
+            assert((flags & DROWS_TIMER_LOST) && join_double(due) == missed);
+        } else {
+            assert(!(flags & DROWS_TIMER_LOST) && join_double(due) >= before);
+            before = join_double(due);
+        }
+    }
+    assert(rows == 5 && before == 7.25 && !strncmp(line, "END rows=5 ", 11));
+    fclose(file);
+    stats.active = 0;
+    assert(!drows_timers(path, out, sizeof(out)) && !strcmp(out, "refused=state"));
+    stats.active = active;
+    join_engine_get = engine;
+    DeleteFileA(path);
+}
 static void test_join_capture_restore(void) {
     uint64_t (*key)(uint64_t, unsigned *) = join_key;
     uint64_t (*script)(uintptr_t) = join_script;
@@ -2261,6 +2422,7 @@ static void test_join_capture_restore(void) {
            t.gate.md_seq == 48 && t.gate.vec_index == 1 && t.gate.vec0 == 2 && t.gate.vec1 == 1);
     assert(t.wake[0].owner == 0x101001 && t.wake[1].owner == 0x101003 && join_double(t.wake[3].due) == 7.25 &&
            t.wake[2].owner == 0x101004);
+    test_join_timer_list((uintptr_t)&session.ctx[5]);
     assert(t.vec[0].owner == 0x101004 && t.vec[0].position == 0 && t.vec[1].owner == 0x101000 &&
            t.vec[1].position == 1 && t.vec[1].mask == 1 && t.vec[2].vector == 1);
     /* Cue keys (capture order A, I1, I2, C2, D2, J, F, C1): statics by their script and name path (the
@@ -2330,6 +2492,22 @@ static void test_join_capture_restore(void) {
     assert(mask == 4);
     memcpy(&index, tj_dir + JOIN_DIR_VEC_INDEX, 4);
     assert(index == 1);
+    { /* X4's load queued into its first list only, the second never had a place: the session's context gets one */
+        const int64_t none = -1;
+        for (unsigned at = 0; at < 0x18; at += 8) {
+            tj_set((uintptr_t)tj_dir, JOIN_DIR_VEC + 0x18 + at, 0);
+        }
+        memcpy(joiner.ctx[3].b + JOIN_CTX_VEC + 8, &none, 8);
+        assert(join_admit_ai(&e) && join_rx.vec_applied == 6 && !join_rx.vec_missing);
+        const uintptr_t at = tj_get((uintptr_t)tj_dir, JOIN_DIR_VEC + 0x18);
+        assert(at && tj_get((uintptr_t)tj_dir, JOIN_DIR_VEC + 0x18 + 8) == at + 8 &&
+               tj_get(at, 0) == (uintptr_t)&joiner.ctx[3]);
+        assert(tj_get((uintptr_t)tj_dir, JOIN_DIR_VEC + 8) == (uintptr_t)(joiner.vec[0] + 2) &&
+               joiner.vec[0][0] == (uintptr_t)&joiner.ctx[4]);
+        memcpy(&index, tj_dir + JOIN_DIR_VEC_INDEX, 4);
+        memcpy(&mask, joiner.ctx[3].b + JOIN_CTX_MASK, 4);
+        assert(index == 1 && mask == 2);
+    }
     assert(join_admit_md(&e) && join_rx.md_applied == 8 && !join_rx.md_missing && !join_rx.md_extra &&
            !join_rx.md_ambiguous && tj_seq == 48);
     /* The heap in the session's (time, seq) order with the joiner's own cues. */
@@ -2357,6 +2535,16 @@ static void test_join_capture_restore(void) {
     join_rx.t = t;
     join_rx.mode = JOIN_REPORT;
     assert(join_admit_ai(&e) && join_rx.ctx_missing == 1 && join_rx.wake_applied == 4);
+    { /* a waiting script the joiner cannot find: refused by name, also where a missing wake is only counted */
+        join_vec_rec lost = t.vec[2];
+        lost.owner ^= 1;
+        memset(&join_rx, 0, sizeof(join_rx));
+        join_rx.t = t;
+        join_rx.t.vec = &lost;
+        join_rx.t.nvec = 1;
+        join_rx.mode = JOIN_REPORT;
+        assert(!join_admit_ai(&e) && join_rx.vec_missing == 1 && !strcmp(join_rx.detail, "waiting_scripts:1"));
+    }
     uint32_t state = 1;
     memcpy((void *)(tj_cue(&joiner, TJ_C2) + JOIN_CUE_STATE), &state, 4);
     memset(&join_rx, 0, sizeof(join_rx));
@@ -2995,6 +3183,12 @@ static int tj_pristine_flipped(unsigned rva, unsigned size, unsigned char *out) 
     }
     return 1;
 }
+/* Stands in for X4's call for a dock's moved fence. */
+static void *tcrowd_fence[2];
+static void tcrowd_fence_moved(void *room, void *moved) {
+    tcrowd_fence[0] = room;
+    tcrowd_fence[1] = moved;
+}
 static void test_join_native_image(const char *path) {
     FILE *file = fopen(path, "rb");
     assert(file);
@@ -3025,6 +3219,37 @@ static void test_join_native_image(const char *path) {
     join_pins_reset();
     char why[48];
     assert(join_pins_check(why, sizeof(why)) && join_pins_state == 1 && join_patched == 0);
+    { /* the pool of asteroids: found by its emptying on this build, empty, its first node the tree itself */
+        const unsigned char *pool = join_pool_tree();
+        uint64_t first = 0;
+        assert(pool && !join_pool_rocks());
+        memcpy(&first, pool + JOIN_POOL_FIRST, 8);
+        assert(first == nt.OptionalHeader.ImageBase + (uint64_t)(pool - image));
+    }
+    { /* the rooms' crowds held (join/crowd_hold.h): X4's calls, its lookup hidden and back */
+        static const unsigned char none[3] = {0x31, 0xc0, 0xc3};
+        unsigned char *lookup = X4P(X4_RVA_NAV_MESH_CACHE_WALKABLE_NAV_HELPER), before[16];
+        memcpy(before, lookup, sizeof(before));
+        assert(join_crowd == &join_crowd_x4 && join_crowd_known());
+        assert(join_crowd->hide(1) && !memcmp(lookup, none, 3) && !memcmp(lookup + 5, before + 5, 11));
+        assert(join_crowd->hide(1) && join_pins_check(why, sizeof(why)));
+        assert(join_crowd->hide(0) && !memcmp(lookup, before, sizeof(before)) && join_crowd->hide(0));
+        /* a dock is filled by the call that also checks its places; no other room is one */
+        uintptr_t table[JOIN_CROWD_READY / 8u + 1u] = {0}, dock[2] = {(uintptr_t)table, 0};
+        void (*const to)(void *, void *) = tcrowd_fence_moved;
+        unsigned char *at = X4P(0x80e7d0), jump[12] = {0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xe0};
+        DWORD old = 0;
+        assert(!join_crowd->fill((unsigned char *)dock) && !tcrowd_fence[0]);
+        table[JOIN_CROWD_READY / 8u] = (uintptr_t)(X4P(0x80e7a0));
+        memcpy(before, at, sizeof(before));
+        memcpy(jump + 2, &to, 8);
+        assert(VirtualProtect(at, sizeof(jump), PAGE_EXECUTE_READWRITE, &old));
+        memcpy(at, jump, sizeof(jump)); /* mov rax, to; jmp rax */
+        assert(join_crowd->fill((unsigned char *)dock) == 1);
+        assert(tcrowd_fence[0] == dock && tcrowd_fence[1] == dock);
+        memcpy(at, before, sizeof(before));
+        assert(VirtualProtect(at, sizeof(jump), old, &old) && join_crowd_known());
+    }
     /* native_gate_join_storage_ticks: the storage and retrieval listeners' slots on this build */
     assert(join_anit_storage_layout(JOIN_ANIT_STORE_VT, nt.OptionalHeader.ImageBase));
     assert(join_anit_storage_layout(JOIN_ANIT_RETRIEVE_VT, nt.OptionalHeader.ImageBase));
@@ -3368,10 +3593,14 @@ static void tj_repost_post(void *source, void *event, double time, char immediat
     }
 }
 static unsigned char *tj_jobinit_flag_seen, tj_jobinit_flag; /* a job's +0x469 as Init saw it */
+static double *tj_jobend[3];                             /* waiting ships' times: in Init none is past */
 static uint64_t tj_jobinit(void *engine, void *filter) {
     (void)engine;
     tj_jobinit_filter = filter;
     ++tj_jobinit_n;
+    for (unsigned k = 0; tj_jobend[0] && k < 3u; k++) {
+        assert(*tj_jobend[k] == INFINITY);
+    }
     if (tj_jobinit_flag_seen) {
         tj_jobinit_flag |= *tj_jobinit_flag_seen;
     }
@@ -3395,7 +3624,11 @@ static uint64_t tj_fence_key(unsigned char *listener) {
     return 0x41;
 }
 static uint32_t tj_evqt_type(uint32_t cls) {
-    return cls == 0x2baf650u ? 0x20fu : cls == 0x2ac17b8u ? 0x215u : cls == 0x2ac1710u ? 0x20du : 0u;
+    return cls == 0x2baf650u               ? 0x20fu
+           : cls == 0x2ac17b8u             ? 0x215u
+           : cls == 0x2ac1710u             ? 0x20du
+           : cls == JOIN_TURRET_OFF_EVENT ? 0x1ffu
+                                           : 0u;
 }
 static void *tj_evqt_rm_src[8];
 static int tj_evqt_rm_type[8];
@@ -3470,6 +3703,17 @@ static const uint64_t tw_portable[TW_OBJECTS + 1] = {0x2001, 0x2002, 0x2003, 0x2
                                                      0x2008, 0x2006, 0x2007, 0x2009};
 #define TW_CREATED_RUNTIME 0x6001u
 #define TW_CREATED_KEY ((1ULL << 63) | 0x77u)
+/* The joiner's shots by runtime ID; NULL entries are not found. */
+static unsigned char *tj_shot[3];
+static void *tj_shot_find(void *map, uint64_t runtime, unsigned mode) {
+    assert(map == (void *)tj_shot && mode == 4);
+    for (unsigned i = 0; i < 3; i++) {
+        if (tj_shot[i] && !memcmp(tj_shot[i] + 8, &runtime, 8)) {
+            return tj_shot[i];
+        }
+    }
+    return NULL;
+}
 static void *tw_find(void *map, uint64_t runtime, unsigned mode) {
     assert(map == (void *)tw_find_world && mode == 4);
     for (unsigned i = 0; i < TW_OBJECTS; i++) {
@@ -3494,8 +3738,12 @@ static int tw_ids(join_tables *t) {
     return 1;
 }
 /* The world's portable key of a runtime ID (NAV's references, KEYS' actors). */
+static uint64_t tw_named_dead; /* a destroyed object of the save: no component, its name still in the table */
 static uint64_t tw_key(uint64_t runtime, unsigned *klass) {
     *klass = WORLD_KEY_SAVED;
+    if (tw_named_dead && runtime == tw_named_dead) {
+        return 0x2fff;
+    }
     for (unsigned i = 0; i <= TW_OBJECTS; i++) {
         if (tw_find_world->runtime[i] == runtime) {
             return tw_portable[i];
@@ -4347,6 +4595,116 @@ static void tshape_update(unsigned char *record, unsigned char force) {
 }
 static uint64_t tconn_key(uint64_t runtime,
                           unsigned *klass); /* below: a runtime ID's key, runtime|0x100000 */
+static unsigned tparts_calls, tparts_from, tparts_number;
+static void *tparts_compound;
+static void tparts_bounds(void *compound, uint32_t from, uint32_t number) {
+    ++tparts_calls;
+    tparts_compound = compound;
+    tparts_from = from;
+    tparts_number = number;
+}
+/* Five parts of one shape as two clients added them: two of X4's own at one place, told apart by their component;
+ * one there of another kind; one turned; one elsewhere that belongs to the turned one's component. */
+static void tparts_build(unsigned char *compound, unsigned char entry[5][JOIN_PARTS_ENTRY],
+                         unsigned char leaf[5][0x48], unsigned char *inner, const unsigned *order) {
+    static const float place[5][3] = {{1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {1, 2, 3}, {-4, 0, 9}};
+    static const uint64_t owner[5] = {0x7000u, 0x6000u, 0, 0x5000u, 0x5000u};
+    const uint64_t count = 5;
+    const uint16_t kind = JOIN_PARTS_COMPOUND;
+    unsigned char *p = entry[0];
+    memset(compound, 0, 0x68);
+    memcpy(compound + JOIN_PARTS_KIND, &kind, 2);
+    memcpy(compound + 0x50, &count, 8);
+    memcpy(compound + 0x60, &p, 8);
+    for (unsigned i = 0; i < 5; i++) {
+        const unsigned k = order[i];
+        const float turn[3] = {0.0f, k == 3 ? 0.5f : 0.0f, 0.0f};
+        memset(leaf[k], 0, 0x48);
+        leaf[k][JOIN_PARTS_KIND] = k == 2 ? 0u : JOIN_PARTS_DECORATED;
+        leaf[k][JOIN_PARTS_KIND + 1] = k == 2 ? 6u : JOIN_PARTS_X4;
+        memcpy(leaf[k] + JOIN_PARTS_INNER, &inner, 8);
+        memcpy(leaf[k] + JOIN_PARTS_OWNER, &owner[k], 8);
+        p = leaf[k];
+        memset(entry[i], 0, JOIN_PARTS_ENTRY);
+        memcpy(entry[i], &p, 8);
+        memcpy(entry[i] + 8, place[k], 12);
+        memcpy(entry[i] + 0x14, turn, 12);
+        entry[i][0x24] = k != 3;
+    }
+}
+static void test_join_parts(unsigned char *body) {
+    static unsigned char compound[0x68], around[0x40], entry[5][JOIN_PARTS_ENTRY], leaf[5][0x48], inner[0x40];
+    static unsigned char first[5][JOIN_PARTS_ENTRY], was[0x10];
+    static const unsigned built[5] = {0, 1, 2, 3, 4}, loaded[5] = {3, 4, 1, 0, 2};
+    uint64_t (*const key)(uint64_t, unsigned *) = join_key;
+    const sorder_bounds_fn bounds = join_parts_bounds;
+    const int held = join_shape_hold_on;
+    const uint64_t none = 0;
+    uint64_t names, places;
+    unsigned char *p = compound;
+    memcpy(was, body + 0x40, sizeof(was));
+    join_key = tconn_key;
+    join_parts_bounds = tparts_bounds;
+    join_shape_hold_on = 1;
+    memset(around, 0, sizeof(around)); /* the body's shape: one that moves the centre, around the compound */
+    around[JOIN_PARTS_KIND] = JOIN_PARTS_DECORATED;
+    around[JOIN_PARTS_KIND + 1] = 11u;
+    memcpy(around + JOIN_PARTS_INNER, &p, 8);
+    p = around;
+    memcpy(body + 0x40, &p, 8);
+    tparts_calls = 0;
+    tparts_build(compound, entry, leaf, inner, built);
+    join_parts_order(800);
+    assert(join_parts.shapes == 1 && join_parts.parts == 5 && join_parts.turned == 1 && join_parts.moved &&
+           !join_parts.ties && !join_parts.over && !join_parts.unread);
+    assert(tparts_calls == 1 && tparts_compound == compound && !tparts_from && tparts_number == 5);
+    memcpy(first, entry, sizeof(first));
+    names = join_parts.names;
+    places = join_parts.places;
+    for (unsigned i = 0; i < 5; i++) { /* the one without a component, then by component, then by place */
+        static const unsigned sorted[5] = {2, 4, 3, 1, 0};
+        p = leaf[sorted[i]];
+        assert(!memcmp(entry[i], &p, 8));
+    }
+    join_parts_order(800); /* in order already: nothing is written */
+    assert(join_parts.shapes == 1 && !join_parts.turned && !join_parts.moved && tparts_calls == 1);
+    tparts_build(compound, entry, leaf, inner, loaded); /* another client's order: the same after it */
+    join_parts_order(800);
+    assert(join_parts.turned == 1 && tparts_calls == 2 && !memcmp(first, entry, sizeof(first)));
+    assert(join_parts.names == names && join_parts.places == places);
+    { /* a last bit in one part's place moves no other component's part */
+        float x;
+        memcpy(&x, entry[3] + JOIN_PARTS_POSE, 4);
+        x = nextafterf(x, 9.0f);
+        memcpy(entry[3] + JOIN_PARTS_POSE, &x, 4);
+        join_parts_order(800);
+        assert(!join_parts.turned && join_parts.shapes == 1);
+        assert(join_parts.names == names && join_parts.places != places);
+        memcpy(entry[3], first[3], JOIN_PARTS_ENTRY);
+    }
+    memcpy(leaf[0] + JOIN_PARTS_OWNER, &none, 8); /* two nobody can tell apart: counted */
+    memcpy(leaf[1] + JOIN_PARTS_OWNER, &none, 8);
+    join_parts_order(800);
+    assert(join_parts.ties == 1 && join_parts.turned == 1 && tparts_calls == 3);
+    tparts_build(compound, entry, leaf, inner, loaded);
+    memcpy(entry[2], &none, 8); /* a part without a shape: the whole stays as it is */
+    memcpy(first, entry, sizeof(first));
+    join_parts_order(800);
+    assert(!join_parts.shapes && join_parts.unread == 1 && !memcmp(first, entry, sizeof(first)));
+    tparts_build(compound, entry, leaf, inner, loaded);
+    memcpy(first, entry, sizeof(first));
+    compound[JOIN_PARTS_KIND + 1] = 7u; /* a compound whose parts never change */
+    join_parts_order(800);
+    assert(!join_parts.shapes && !memcmp(first, entry, sizeof(first)));
+    compound[JOIN_PARTS_KIND + 1] = 8u;
+    join_shape_hold_on = 0;
+    join_parts_order(800);
+    assert(!join_parts.shapes && !memcmp(first, entry, sizeof(first)) && tparts_calls == 3);
+    join_shape_hold_on = held;
+    join_parts_bounds = bounds;
+    join_key = key;
+    memcpy(body + 0x40, was, sizeof(was));
+}
 static void test_join_world(void) {
     /* The engine event and join tests must share the initialized slots even in a mixed build. */
     assert(join_flight_alloc == join_flight_alloc_native);
@@ -4586,8 +4944,8 @@ static void test_join_world(void) {
         join_shape_reset(700);
         assert(!rc_shape_keys[5] && !shape_initialized[0][0].holder && join_shape_resets == before + 1u);
         {
-            static _Alignas(16) unsigned char scene[0x60], frame[0x10], system[0x40], body[3][0x80],
-                    record[3][0x40], owner[3][0x10], holder[2][0x40], tls[0x400];
+            static _Alignas(16) unsigned char scene[0x60], frame[0x10], system[0x640], body[3][0x80],
+                    record[3][0x80], owner[3][0x10], holder[2][0x40], tls[0x400];
             static unsigned char *list[4];
             memset(scene, 0, sizeof(scene));
             memset(system, 0, sizeof(system));
@@ -4631,6 +4989,419 @@ static void test_join_world(void) {
             const uint64_t forced = join_shape_hold_forced, held = join_shape_hold_held;
             double before_time = 5.0, due;
             memcpy(tls + 0x300, &before_time, 8);
+            { /* what the solver remembers of a touch: two touches in one bucket, three points, one pair; the cache the
+               * next step writes stays as it is, and a word that names no cache touches nothing */
+                static unsigned char block[0x200], *blocks[1], *other;
+                static uint32_t touches[4], pairs[300];
+                unsigned char *manager = system + JOIN_CONTACT_MANAGER, *cache = manager + JOIN_CONTACT_CACHE;
+                const int hold = join_shape_hold_on;
+                const uint32_t none = JOIN_CONTACT_NONE, short_list = 4, long_list = 300, later = 0x100;
+                const uint16_t two = 2, one = 1;
+                const float push[3] = {5.0f, -1.0f, 0.25f};
+                memset(block, 0x11, sizeof(block));
+                memset(touches, 0xff, sizeof(touches));
+                memset(pairs, 0xff, sizeof(pairs));
+                blocks[0] = block;
+                touches[2] = 0;
+                memcpy(block + JOIN_CONTACT_NEXT, &later, 4);
+                memcpy(block + later + JOIN_CONTACT_NEXT, &none, 4);
+                memcpy(block + JOIN_CONTACT_POINTS, &two, 2);
+                memcpy(block + later + JOIN_CONTACT_POINTS, &one, 2);
+                memcpy(block + JOIN_CONTACT_POINT + JOIN_CONTACT_PUSH, push, 12);
+                memset(block + JOIN_CONTACT_POINT + JOIN_CONTACT_STRIDE + JOIN_CONTACT_PUSH, 0, 12);
+                memcpy(block + later + JOIN_CONTACT_POINT + JOIN_CONTACT_PUSH, push, 12);
+                pairs[299] = 0x40;
+                other = (unsigned char *)blocks;
+                memcpy(cache + JOIN_CONTACT_TOUCHES, &other, 8);
+                other = (unsigned char *)touches;
+                memcpy(cache + JOIN_CONTACT_TOUCHES + 8, &other, 8);
+                memcpy(cache + JOIN_CONTACT_TOUCHES + 16, &short_list, 4);
+                other = (unsigned char *)pairs;
+                memcpy(cache + JOIN_CONTACT_PAIRS, &other, 8);
+                memcpy(cache + JOIN_CONTACT_PAIRS + 8, &long_list, 4);
+                static unsigned char before[0x200], sys[sizeof(system)];
+                memcpy(before, block, sizeof(block));
+                memcpy(sys, system, sizeof(system));
+                join_shape_hold_on = 0;
+                join_contacts_forget(800);
+                assert(!memcmp(before, block, sizeof(block)) && pairs[299] == 0x40);
+                join_shape_hold_on = 1;
+                *(uint32_t *)(manager + JOIN_CONTACT_WRITE) = 2;
+                join_contacts_forget(800);
+                assert(join_contacts.odd == 1 && !join_contacts.scenes && !memcmp(before, block, sizeof(block)) &&
+                       pairs[299] == 0x40);
+                *(uint32_t *)(manager + JOIN_CONTACT_WRITE) = 0;
+                join_contacts_forget(800);
+                assert(join_contacts.scenes == 1 && join_contacts.touches == 2 && join_contacts.points == 3 &&
+                       join_contacts.pushes == 2 && join_contacts.pairs == 1 && !join_contacts.odd);
+                memset(before + JOIN_CONTACT_POINT + JOIN_CONTACT_PUSH, 0, 12);
+                memset(before + later + JOIN_CONTACT_POINT + JOIN_CONTACT_PUSH, 0, 12);
+                assert(!memcmp(before, block, sizeof(block)) && !memcmp(sys, system, sizeof(system)));
+                assert(pairs[299] == none && touches[2] == 0);
+                join_contacts_forget(800); /* again: the touches stand, nothing is left to forget */
+                assert(join_contacts.touches == 2 && !join_contacts.pushes && !join_contacts.pairs);
+                assert(!join_contacts.stuck && !join_contacts.ended && !join_contacts.odd); /* no two ships touch */
+                { /* X4's records of ships that touch, three in its tree, one past its end time: each is as if its
+                   * ships had moved and never ends until it is written anew; ships and tree stay */
+                    static unsigned char node[3][JOIN_STUCK_BYTES], was[3][JOIN_STUCK_BYTES];
+                    uint64_t (*key)(uint64_t, unsigned *) = join_key;
+                    const double now = 100.0, end[3] = {104.0, 99.5, 130.0};
+                    uint64_t count = 3;
+                    join_key = tj_key_of;
+                    memset(node, 0, sizeof(node));
+                    for (unsigned k = 0; k < 3; k++) {
+                        const uint64_t ship[2] = {0x8000u + k, 0x9000u + k};
+                        const float place[3] = {10.0f, 20.0f, (float)k};
+                        memcpy(node[k] + JOIN_STUCK_SHIP, &ship[0], 8);
+                        memcpy(node[k] + JOIN_STUCK_OTHER, &ship[1], 8);
+                        memcpy(node[k] + JOIN_STUCK_PLACE, place, 12);
+                        memcpy(node[k] + JOIN_STUCK_END, &end[k], 8);
+                    }
+                    p = node[1];
+                    memcpy(node[0] + JOIN_STUCK_LEFT, &p, 8);
+                    p = node[2];
+                    memcpy(node[0] + JOIN_STUCK_RIGHT, &p, 8);
+                    p = node[0];
+                    memcpy(system + JOIN_STUCK_RECORDS + 8, &p, 8);
+                    memcpy(system + JOIN_STUCK_RECORDS + 0x28, &count, 8);
+                    memcpy(system + JOIN_STUCK_NOW, &now, 8);
+                    memcpy(was, node, sizeof(node));
+                    memcpy(sys, system, sizeof(system));
+                    join_contacts_show(801); /* names them, writes nothing */
+                    assert(!memcmp(was, node, sizeof(node)) && !memcmp(sys, system, sizeof(system)));
+                    join_contacts_forget(800);
+                    assert(join_contacts.stuck == 3 && join_contacts.ended == 1 && !join_contacts.odd);
+                    assert(!memcmp(sys, system, sizeof(system)));
+                    for (unsigned k = 0; k < 3; k++) {
+                        float place[3];
+                        double until;
+                        memcpy(place, node[k] + JOIN_STUCK_PLACE, 12);
+                        memcpy(&until, node[k] + JOIN_STUCK_END, 8);
+                        /* X4 writes a record anew when the ships moved by more than max(5, a tenth of a size): the
+                         * square of our place must be a number, and more than any ship's */
+                        const float off = place[0] * place[0] + place[1] * place[1] + place[2] * place[2];
+                        assert(off > 1e30f && off < 3e38f && until > 1e200);
+                        memcpy(node[k] + JOIN_STUCK_PLACE, was[k] + JOIN_STUCK_PLACE, 12);
+                        memcpy(node[k] + JOIN_STUCK_END, was[k] + JOIN_STUCK_END, 8);
+                    }
+                    assert(!memcmp(was, node, sizeof(node)));
+                    { /* how the bodies moved: three, one with a name, and that one was pushed; nothing is written */
+                        const uint64_t ship = 0x8000u, nobody = 0;
+                        const float turned = 0.5f;
+                        static unsigned char kept[sizeof(record)];
+                        memcpy(owner[2] + 8, &ship, 8);
+                        memcpy(record[2] + JOIN_MOVED_NOW + 0x30, &turned, 4);
+                        memcpy(kept, record, sizeof(record));
+                        join_moved_rows(801);
+                        assert(join_moved.bodies == 3 && join_moved.nameless == 2 && join_moved.pushed == 1 &&
+                               join_moved.rows == 1 && !memcmp(kept, record, sizeof(record)));
+                        memset(record[2] + JOIN_MOVED_NOW, 0, 2 * JOIN_MOVED_EACH);
+                        join_moved_rows(801);
+                        assert(join_moved.bodies == 3 && !join_moved.pushed && join_moved.rows == 1);
+                        memcpy(owner[2] + 8, &nobody, 8);
+                    }
+                    { /* the touches by name: the first one's two bodies, one shape of 17 parts for both; the second
+                       * names no body of the scene; nothing is written, and nothing said without the hold */
+                        static unsigned char shape[0x68], kids[17][JOIN_SHAPE_KIDS], moving[0x78], pilot[0x19510];
+                        static unsigned char kept[sizeof(block)], bodies[sizeof(body)];
+                        const uint32_t id[4] = {0x01000000u, 7, 0x00800002u, 9}; /* places 0 and 2 */
+                        const uint64_t parts = 17, ship = 0x8000u, nobody = 0;
+                        memcpy(kept, block, sizeof(block));
+                        memcpy(block, id, 16);
+                        shape[JOIN_PARTS_KIND] = JOIN_SHAPE_COMPOUND;
+                        shape[JOIN_PARTS_KIND + 1] = 8u;
+                        memcpy(shape + 0x50, &parts, 8);
+                        p = kids[0];
+                        memcpy(shape + 0x60, &p, 8);
+                        p = shape;
+                        memcpy(body[0] + 0x40, &p, 8);
+                        memcpy(body[1] + 0x40, &p, 8);
+                        p = moving;
+                        memcpy(body[0] + 0x48, &p, 8);
+                        memcpy(owner[0] + 8, &ship, 8);
+                        memcpy(bodies, body, sizeof(body));
+                        join_pairs_rows(801);
+                        assert(join_pairs.touches == 2 && join_pairs.bodies == 2 && join_pairs.parts == 34 &&
+                               !join_pairs.unread && !memcmp(bodies, body, sizeof(body)));
+                        shape[0x18] = JOIN_SHAPE_COMPOUND + 1u; /* another kind of shape has no parts */
+                        join_pairs_rows(801);
+                        assert(join_pairs.bodies == 2 && !join_pairs.parts);
+                        join_pilots_rows(800); /* no player's ship among them */
+                        join_pilot_rows(800, 0x8000u, pilot);
+                        /* a row of the controls: what can be read, up to our bound */
+                        assert(join_stick_row(800, "player_times", pilot, 16) == 1 &&
+                               !join_stick_row(800, "player_times", pilot, JOIN_STICK_BYTES + 1u) &&
+                               !join_stick_row(800, "player_times", NULL, 16));
+                        { /* a block of the solver: nothing, an address (which one says nothing), a last bit */
+                            uint64_t one[8] = {0}, two[8] = {0};
+                            assert(!join_pilot_block(one));
+                            one[3] = 0x20000000010ull;
+                            two[3] = 0x30000000020ull;
+                            assert(join_pilot_block(one) && join_pilot_block(one) == join_pilot_block(two));
+                            one[5] = 0x3ff0000000000001ull;
+                            two[5] = 0x3ff0000000000000ull;
+                            assert(join_pilot_block(one) != join_pilot_block(two));
+                        }
+                        { /* the avoidance of one player's ship: gone, and the time of its last touch */
+                            const float steer[4] = {0.0f, 0.25f, 0.0f, -0.5f}, beside[2] = {7.0f, 8.0f};
+                            const double touched = 95.0;
+                            double last;
+                            memcpy(pilot + JOIN_AVOIDANCE, steer, sizeof(steer));
+                            memcpy(pilot + JOIN_AVOIDANCE - 4, &beside[0], 4);
+                            memcpy(pilot + JOIN_AVOIDANCE + sizeof(steer), &beside[1], 4);
+                            memcpy(pilot + JOIN_LAST_TOUCH, &touched, 8);
+                            join_avoidance_ships = join_avoidance_steered = 0;
+                            join_avoidance_one(800, 0x8000u, pilot);
+                            join_avoidance_one(800, 0x8000u, pilot);
+                            assert(join_avoidance_ships == 2 && join_avoidance_steered == 1);
+                            for (unsigned k = 0; k < JOIN_AVOIDANCE_BYTES; k++) {
+                                assert(!pilot[JOIN_AVOIDANCE + k]);
+                            }
+                            assert(!memcmp(pilot + JOIN_AVOIDANCE - 4, &beside[0], 4) &&
+                                   !memcmp(pilot + JOIN_AVOIDANCE + sizeof(steer), &beside[1], 4));
+                            memcpy(&last, pilot + JOIN_LAST_TOUCH, 8);
+                            assert(last == -1.0);
+                            join_avoidance_forget(800); /* no player's ship in this scene */
+                            assert(!join_avoidance_ships && !join_avoidance_steered);
+                        }
+                        test_join_parts(body[0]);
+                        assert(!memcmp(bodies, body, sizeof(body)));
+                        join_shape_hold_on = 0;
+                        join_pairs_rows(801);
+                        assert(!join_pairs.touches && !join_pairs.bodies);
+                        join_shape_hold_on = 1;
+                        memset(body[0] + 0x40, 0, 0x10);
+                        memset(body[1] + 0x40, 0, 0x10);
+                        memcpy(owner[0] + 8, &nobody, 8);
+                        memcpy(block, kept, sizeof(block));
+                    }
+                    p = node[0]; /* a tree that leads back to its root: counted, and it ends */
+                    memcpy(node[2] + JOIN_STUCK_LEFT, &p, 8);
+                    join_contacts_forget(800);
+                    assert(join_contacts.odd == 1);
+                    count = 0; /* a root without records: not a list as we know it, nothing written */
+                    memcpy(system + JOIN_STUCK_RECORDS + 0x28, &count, 8);
+                    memcpy(node, was, sizeof(node));
+                    join_contacts_forget(800);
+                    assert(join_contacts.odd == 1 && !join_contacts.stuck && !memcmp(was, node, sizeof(node)));
+                    memset(system + JOIN_STUCK_RECORDS, 0, 0x30);
+                    join_key = key;
+                }
+                join_shape_hold_on = hold;
+            }
+            { /* the shots' names and the hits told: gone after T, only while the hits are held back at all */
+                const int hold = join_shape_hold_on, armed = hitn_armed;
+                static unsigned char shot[16];
+                for (int on = 0; on < 2; on++) {
+                    hitn_projectile *e = hitn_lookup(shot, 0xb0b0, 1, 800);
+                    assert(e);
+                    hit_stage_count[5] = 2;
+                    hit_consumed_count = 1;
+                    hitn_queue_count = 1;
+                    join_shape_hold_on = 1;
+                    hitn_armed = on;
+                    join_hits_forget(800);
+                    assert(on ? !hitn_lookup(shot, 0xb0b0, 0, 800) : hitn_lookup(shot, 0xb0b0, 0, 800) == e);
+                    assert(hit_stage_count[5] == (on ? 0u : 2u) && hit_consumed_count == (on ? 0u : 1u) &&
+                           hitn_queue_count == (on ? 0u : 1u));
+                }
+                assert(!hitn_forget());
+                join_shape_hold_on = hold;
+                hitn_armed = armed;
+            }
+            { /* the load's waiting mesh requests: one the thread holds, one still wanted, one of a ship taken down
+               * again (goes), one without a name; a second set with a ship taken down */
+                static unsigned char cache[0x400], node[7][0x28];
+                static const uint64_t id[7] = {0x8003, 0x8001, 0x8005, 0x8006, 0x8007, 0x8001, 0x8006};
+                uint64_t (*key)(uint64_t, unsigned *) = join_key;
+                int (*erase)(unsigned char *, uint64_t) = join_mesh_erase;
+                const int was_held = nmesh_held;
+                const uint64_t was_id = nmesh_held_id;
+                const int was_closed = nmesh_closed, was_joining = nmesh_joining, was_state = nmesh_tstate;
+                const uint32_t asks = join_question_asks;
+                join_nmesh_rec named[2];
+                char why[48] = "";
+                uint64_t count = 2;
+                const uint64_t receipt = nmesh_receipt, builds = nmesh_receipt_builds;
+                const int installed = nmesh_installed, mode = nmesh_mode; /* as an earlier test left them */
+                uint64_t term[2];
+                unsigned char *at;
+                memset(cache, 0, sizeof(cache));
+                memset(node, 0, sizeof(node));
+                for (unsigned k = 0; k < 7; k++) {
+                    memcpy(node[k] + JOIN_MESH_ID, &id[k], 8);
+                }
+#define TJ_MESH_LINK(where, n) (at = node[n], memcpy((where), &at, 8))
+                TJ_MESH_LINK(cache + JOIN_MESH_WAITING + 8, 0); /* 8003: 8001 to its left, 8005 to its right */
+                TJ_MESH_LINK(node[0] + 8, 1);
+                TJ_MESH_LINK(node[0] + 0x10, 2);
+                TJ_MESH_LINK(node[2] + 0x10, 3); /* 8006 */
+                TJ_MESH_LINK(cache + JOIN_MESH_WAITING + 2u * JOIN_MESH_WAITING_EACH + 8, 4);
+                TJ_MESH_LINK(cache + JOIN_MESH_WANTED + 8, 6); /* wanted: 8006, 8001 to its left */
+                TJ_MESH_LINK(node[6] + 8, 5);
+#undef TJ_MESH_LINK
+                join_mesh_cache_test = cache;
+                join_mesh_erase = tj_mesh_erase;
+                join_key = tj_key_of;
+                for (unsigned k = 0; k < 2; k++) { /* the session built 8005's and 8001's before T */
+                    term[k] = nmesh_fnv(nmesh_fnv(nmesh_fnv(0xcbf29ce484222325ull, 0x108005u - 4u * k),
+                                                  WORLD_KEY_SAVED),
+                                        NMESH_K_GENERATE);
+                }
+                if (term[0] > term[1]) {
+                    const uint64_t t = term[0];
+                    term[0] = term[1];
+                    term[1] = t;
+                }
+                nmesh_installed = 1;
+                nmesh_mode = NMESH_SYNC;
+                assert(nmesh_join_adopt(1, 2, term, 2, 810) && nmesh_nskip == 2);
+                /* the thread holds none, but it may be about to take one: nothing goes. In the last two rows it stands
+                 * before its take behind the shut gate, as in every late join measured: all three go. */
+                static const int stands[5][3] = {{1, 0, NS_RUN},
+                                                 {0, 0, NS_TAKE_WAIT},
+                                                 {1, 1, NS_TAKE_WAIT},
+                                                 {1, 0, NS_TAKE_WAIT},
+                                                 {1, 0, NS_PARKED}};
+                nmesh_held = 0;
+                nmesh_held_id = 0x8003; /* the last build's, long done */
+                for (unsigned k = 0; k < 5; k++) {
+                    nmesh_closed = stands[k][0];
+                    nmesh_joining = stands[k][1];
+                    nmesh_tstate = stands[k][2];
+                    tj_mesh_erased = 0;
+                    join_mesh_requests_forget(800);
+                    assert(tj_mesh_erased == (k < 3 ? 0u : 3u) && join_mesh.odd == (k < 3 ? 3u : 0u) &&
+                           join_mesh.waiting == 5 && join_mesh.unwanted == 3 && !join_mesh.held);
+                }
+                assert(tj_mesh_id[0] + tj_mesh_id[1] + tj_mesh_id[2] == 0x8003u + 0x8005u + 0x8007u);
+                tj_mesh_erased = 0;
+                nmesh_tstate = NS_BUILD_WAIT;
+                nmesh_held = 1;
+                nmesh_held_id = 0x8003;
+                join_mesh_requests_forget(800);
+                assert(tj_mesh_erased == 2 && tj_mesh_set[0] == cache + JOIN_MESH_WAITING &&
+                       tj_mesh_id[0] == 0x8005 && tj_mesh_id[1] == 0x8007 &&
+                       tj_mesh_set[1] == cache + JOIN_MESH_WAITING + 2u * JOIN_MESH_WAITING_EACH);
+                assert(join_mesh.waiting == 5 && join_mesh.unwanted == 3 && join_mesh.erased == 2 &&
+                       join_mesh.held == 1 && !join_mesh.odd);
+                /* the saver names the builds of the meshes X4 holds: 8005's here, not 8001's, whose mesh is gone; 8003's
+                 * was never counted. A map that leads back to itself: all of them, as before. */
+                at = node[0];
+                memset(node[0], 0, sizeof(node[0]));
+                memset(node[2], 0, sizeof(node[2]));
+                memcpy(node[0] + JOIN_MESH_ID, &id[0], 8);
+                memcpy(node[2] + JOIN_MESH_ID, &id[2], 8);
+                memcpy(cache + NMESH_MAP + 8, &at, 8);
+                at = node[2];
+                memcpy(node[0] + 0x10, &at, 8);
+                const uint64_t of8005 =
+                        nmesh_fnv(nmesh_fnv(nmesh_fnv(0xcbf29ce484222325ull, 0x108005u), WORLD_KEY_SAVED),
+                                  NMESH_K_GENERATE);
+                assert(join_mesh_held_terms(term, 2, named) == 1 && named[0].v == of8005);
+                assert(!join_mesh_held_terms(term, 0, named));
+                memcpy(node[2] + 8, &at, 8);
+                assert(join_mesh_held_terms(term, 2, named) == 2 && named[0].v == term[0] &&
+                       named[1].v == term[1]);
+                memset(cache + NMESH_MAP, 0, 0x30);
+                assert(!join_mesh_held_terms(term, 2, named)); /* no mesh at all: none */
+                /* the saver waits for a player's missile launchers */
+                assert(!join_launchers_shooting());
+                pfire_missiles[2].shooting = 1;
+                assert(join_launchers_shooting() == 3);
+                pfire_missiles[2].shooting = 0;
+                assert(!join_launchers_shooting());
+                /* the saver declines while a request (or a rebuild) of the session's own waits, but not for ever */
+                assert(!join_mesh_pending(why, sizeof(why)) && !why[0]);
+                for (unsigned k = 0; k < 5; k++) {
+                    memcpy(cache + nmesh_count_offsets[k], &count, 8);
+                    for (join_question_asks = 0; join_question_asks <= JOIN_MESH_ASKS; join_question_asks++) {
+                        assert(join_mesh_pending(why, sizeof(why)) && !strcmp(why, "nav_meshes:2"));
+                    }
+                    assert(!join_mesh_pending(why, sizeof(why)));
+                    memset(cache + nmesh_count_offsets[k], 0, 8);
+                    join_question_asks = 1;
+                    assert(!join_mesh_pending(why, sizeof(why)));
+                }
+                join_question_asks = asks;
+                nmesh_closed = was_closed;
+                nmesh_joining = was_joining;
+                nmesh_tstate = was_state;
+                nmesh_join_forget();
+                nmesh_installed = installed;
+                nmesh_mode = mode;
+                nmesh_receipt = receipt;
+                nmesh_receipt_builds = builds;
+                nmesh_held = was_held;
+                nmesh_held_id = was_id;
+                join_mesh_cache_test = NULL;
+                join_mesh_erase = erase;
+                join_key = key;
+            }
+            { /* the asteroids X4 keeps: emptied once, in step T-1, and the saver waits for one that came later */
+                static unsigned char pool[0x40];
+                void (*empty)(void) = join_pool_empty;
+                const uint64_t mask = join_cap.mask;
+                const int hold = join_shape_hold_on, split = join_question_split_test, joiner = join_shape_joiner;
+                const int based = join_rx.based;
+                const uint64_t at = join_shape_at, jt = join_rx.t.gate.tick, done = join_pool_step_done;
+                const uint32_t asks = join_question_asks;
+                uint64_t count = 3;
+                char why[48] = "";
+                assert(join_pool_rocks() <= 0 && !join_pool_pending(why, sizeof(why))); /* no pool we know */
+                join_pool_test = pool;
+                join_pool_empty = tj_pool_empty;
+                join_shape_hold_on = 1;
+                join_question_split_test = 0;
+                join_question_asks = 1;
+                join_shape_joiner = 0;
+                join_shape_at = 700;
+                join_pool_step(699);
+                assert(!tj_pool_calls); /* nothing kept: X4 is not called */
+                memcpy(pool + JOIN_POOL_COUNT, &count, 8);
+                assert(join_pool_rocks() == 3);
+                join_shape_at = 0;
+                join_pool_step(799); /* no join */
+                join_shape_at = 800;
+                join_pool_step(798);
+                join_pool_step(800);
+                join_shape_joiner = 1; /* a joiner's own T, then a later player's join in its game */
+                join_rx.based = 1;
+                join_rx.t.gate.tick = 799;
+                join_pool_step(799);
+                assert(!tj_pool_calls);
+                join_rx.t.gate.tick = 500;
+                join_pool_step(799);
+                assert(tj_pool_calls == 1 && !join_pool_rocks());
+                assert(!join_pool_pending(why, sizeof(why)) && !why[0]);
+                count = 2; /* two came later: declined, but not for ever, on the questions' counter */
+                memcpy(pool + JOIN_POOL_COUNT, &count, 8);
+                join_pool_step(799); /* X4 may update its world twice in a step: not again */
+                assert(tj_pool_calls == 1);
+                for (join_question_asks = 0; join_question_asks <= JOIN_POOL_ASKS; join_question_asks++) {
+                    assert(join_pool_pending(why, sizeof(why)) && !strcmp(why, "field_rocks:2"));
+                }
+                assert(!join_pool_pending(why, sizeof(why)));
+                join_question_asks = 1;
+                join_question_split_test = 1; /* sector loading, two savers: each has its own fields */
+                join_cap.mask = 3;
+                assert(!join_pool_pending(why, sizeof(why)));
+                join_cap.mask = 1;
+                assert(join_pool_pending(why, sizeof(why)));
+                join_shape_hold_on = 0; /* without the rule for T nothing was emptied: no reason to wait */
+                assert(!join_pool_pending(why, sizeof(why)));
+                join_shape_hold_on = hold;
+                join_question_split_test = split;
+                join_question_asks = asks;
+                join_shape_joiner = joiner;
+                join_shape_at = at;
+                join_rx.based = based;
+                join_rx.t.gate.tick = jt;
+                join_pool_step_done = done;
+                join_cap.mask = (unsigned)mask;
+                join_pool_empty = empty;
+                join_pool_test = NULL;
+            }
             join_shape_hold(800, 40.0, 0); /* a session client: the due times alone */
             assert(!tshape_calls && join_shape_hold_forced == forced && join_shape_hold_held == held + 2u);
             memcpy(&due, holder[0] + 0x28, 8);
@@ -5230,6 +6001,24 @@ static void test_join_world(void) {
         assert(join_admit_world() && join_rx.flight_applied == 1 && !join_rx.flight_fixed &&
                !join_rx.flight_spline && tj_flight_allocs == 2 && join_rx.agent_applied == 1 &&
                !join_rx.agent_fixed);
+        /* A player's ship on the autopilot: X4's PlayerController holds the Agent, its model takes the whole
+         * state too. */
+        {
+            unsigned char a[JOIN_FLIGHT_STATE], c[JOIN_FLIGHT_STATE];
+            const double load = -1.0;
+            memcpy(model[1] + 0x88, &load, 8);
+            model[1][0x94] = 1;
+            *(void **)tw_joiner.nav = X4P(PSLOT_VTABLE);
+            tw_admit(&tw_joiner, &f, JOIN_REPORT);
+            assert(join_admit_world() && join_rx.flight_applied == 1 && join_rx.flight_fixed == 1 &&
+                   !join_rx.flight_shape && !join_rx.flight_kind);
+            assert(join_flight_state_read(model[0], a) && join_flight_state_read(model[1], c) &&
+                   !memcmp(a, c, sizeof(a)));
+            *(void **)tw_joiner.nav = X4P(JOIN_NAV_VTABLE);
+            /* once more as the ship before: nothing differs, and the counters below are of this admission */
+            tw_admit(&tw_joiner, &f, JOIN_REPORT);
+            assert(join_admit_world() && join_rx.flight_applied == 1 && !join_rx.flight_fixed);
+        }
         /* The step of T+1 (JOIN_STATUS t1=): the admission listed the model it wrote; the joiner's step then
          * restarted the leg after a SetState (+0x6d) with another target, the probe counts each; a later tick
          * probes nothing and disarms. */
@@ -5886,9 +6675,9 @@ static void test_join_world(void) {
          * as the session's in every carried byte and keeps its own elsewhere (its pointers, the avoidance
          * cache, the w lanes, the padding). */
         {
-            static __attribute__((aligned(16))) unsigned char beh[2][2][0xa0], pt[JOIN_AGENT_WAYPOINT],
+            static __attribute__((aligned(16))) unsigned char beh[2][2][0xb0], pt[JOIN_AGENT_WAYPOINT],
                     contacts[2 * JOIN_STEER_CONTACT];
-            static unsigned char before[2][0x3a0], bbefore[2][2][0xa0], carried[0x3a0], bcarried[2][0xa0];
+            static unsigned char before[2][0x3a0], bbefore[2][2][0xb0], carried[0x3a0], bcarried[2][0xb0];
 #define TJ_STEER_WORLDS()                                                                            \
     do {                                                                                             \
         TJ_FLIGHT_WORLDS(JOIN_STEER_VTABLE, JOIN_STEER_VTABLE);                                      \
@@ -5908,7 +6697,7 @@ static void test_join_world(void) {
             }                                                                                        \
             for (unsigned b = 0; b < 2; b++) {                                                       \
                 unsigned char *o = beh[side][b];                                                     \
-                for (unsigned i = 0; i < 0xa0; i++)                                                  \
+                for (unsigned i = 0; i < 0xb0; i++)                                                  \
                     o[i] = (unsigned char)(i * 7u + b * 3u + (side ? 50u : 1u));                     \
                 *(void **)o = X4P((b ? 0x2c4edc0u : 0x2c4e840u));                                    \
                 *(unsigned char **)(o + 8) = m;                                                      \
@@ -6036,7 +6825,7 @@ static void test_join_world(void) {
                 assert(avoid == -1.0);
             } /* the avoidance cache: the joiner's own */
             for (unsigned b = 0; b < 2; b++) {
-                for (unsigned i = 0; i < (b ? 0x20u : 0xa0u); i++) {
+                for (unsigned i = 0; i < (b ? 0x20u : 0xb0u); i++) {
                     assert(beh[1][b][i] == (bcarried[b][i]
                                                     ? bbefore[0][b][i]
                                                     : bbefore[1][b][i])); /* vtable and +8: the joiner's */
@@ -6099,7 +6888,7 @@ static void test_join_world(void) {
                 int row = 0;
                 for (unsigned i = 0; i < join_rx.nrows; i++) {
                     row |= strstr(join_rx.rows[i],
-                                  "steer side=session id=0000000000002001 why=other what=2 flags=0 behaviours=2c4e840/2c4edc0 points=1") !=
+                                  "steer side=session id=0000000000002001 why=other what=2 flags=0 behaviours=2c4e840/2c4edc0 points=1 joiner=2c4d288/2c4edc0") !=
                            NULL;
                 }
                 assert(row);
@@ -6109,10 +6898,11 @@ static void test_join_world(void) {
             join_tables_free(&f);
             join_t1_reset();
             TJ_STEER_WORLDS();
-            *(void **)beh[0][1] = X4P(0x2c4ee80u);
-            *(void **)beh[1][1] = X4P(0x2c4ee80u);
+            *(void **)beh[0][1] = X4P(JOIN_DOCKP_VTABLE);
+            *(void **)beh[1][1] = X4P(JOIN_DOCKP_VTABLE);
             TJ_FLIGHT_CAPTURE(f);
-            assert(f.steer[0].flags == JOIN_STEER_UNCARRIED1 && f.steer[0].behaviour[1] == 0x2c4ee80u &&
+            assert(f.steer[0].flags == JOIN_STEER_UNCARRIED1 &&
+                   f.steer[0].behaviour[1] == JOIN_DOCKP_VTABLE &&
                    join_steer_zero(f.steer[0].state[1], JOIN_STEER_STATE) &&
                    join_steer_shape(f.flight, 1, f.steer, 1, f.steerpt, 1));
             tw_tables_reset(1);
@@ -6121,6 +6911,109 @@ static void test_join_world(void) {
                    !memcmp(beh[1][1] + 0x10, bbefore[1][1] + 0x10, 0x10));
             join_tables_free(&f);
             join_t1_reset();
+            /* The big ships' attacks: the distance the ship keeps is the turrets' range on the session (X4
+             * answered long ago) and still the constructor's 2,000 on a fresh load. All five are carried, so
+             * strict admits them and the joiner's ship keeps the session's distance. */
+            {
+                static const uint32_t big[5] = {0x2c4f3c0u, 0x2c4ec38u, 0x2c4eb70u, 0x2c4eaa8u, 0x2c4ee80u};
+                for (unsigned k = 0; k < 5; k++) {
+                    const unsigned at = k == 4 ? 0x80u : 0x18u; /* BigFight's lies behind Dogfight1's fields */
+                    const float range = 6150.0f, fresh = 2000.0f;
+                    TJ_STEER_WORLDS();
+                    for (unsigned side = 0; side < 2; side++) {
+                        *(void **)beh[side][0] = X4P(big[k]);
+                        memcpy(beh[side][0] + at, side ? &fresh : &range, 4);
+                        beh[side][0][at + 4] = (unsigned char)!side;
+                    }
+                    TJ_FLIGHT_CAPTURE(f);
+                    assert(!f.steer[0].flags && f.steer[0].behaviour[0] == big[k] &&
+                           join_steer_shape(f.flight, 1, f.steer, 1, f.steerpt, 1));
+                    tw_tables_reset(1);
+                    tw_admit(&tw_joiner, &f, JOIN_STRICT);
+                    assert(join_admit_world() && join_rx.steer_applied == 1 && !join_rx.steer_other);
+                    float kept;
+                    memcpy(&kept, beh[1][0] + at, 4);
+                    assert(kept == range && beh[1][0][at + 4] == 1 &&
+                           !memcmp(beh[1][0] + 0x10, beh[0][0] + 0x10, 2) &&
+                           beh[1][0][at + 5] == bbefore[1][0][at + 5]); /* the byte behind: the joiner's own */
+                    join_tables_free(&f);
+                    join_t1_reset();
+                }
+            }
+            /* Every kind X4's factory makes (a late join of 24 Dec: one ship of 530,667 objects flew an evasive loop
+             * and the joiner's load had begun it anew): each kind once, its fields in order and within the record.
+             * The session's go into the joiner's behaviour, every other byte stays the joiner's, strict admits. */
+            for (unsigned k = 0; k < JOIN_STEER_NCLASSES; k++) {
+                const join_steer_class *kind = &join_steer_classes[k];
+                const int pilot = kind->vtable == JOIN_STEER_AUTOPILOT;
+                assert(join_steer_class_of(kind->vtable) == (int)k && kind->n && kind->r[0].at == 0x10 &&
+                       join_steer_bytes(kind->r, kind->n) <= JOIN_STEER_STATE);
+                for (unsigned i = 1; i < kind->n; i++) {
+                    assert(kind->r[i].at >= kind->r[i - 1].at + kind->r[i - 1].len);
+                }
+                TJ_STEER_WORLDS();
+                *(void **)beh[0][0] = X4P(kind->vtable);
+                *(void **)beh[1][0] = X4P(kind->vtable);
+                if (pilot) {
+                    memcpy(beh[0][0] + JOIN_STEER_AUTOPILOT_TARGET, &tw_session.runtime[TW_CARGO], 8);
+                }
+                TJ_FLIGHT_CAPTURE(f);
+                assert(!f.steer[0].flags && f.steer[0].behaviour[0] == kind->vtable &&
+                       join_steer_shape(f.flight, 1, f.steer, 1, f.steerpt, 1));
+                tw_tables_reset(1);
+                tw_admit(&tw_joiner, &f, JOIN_STRICT);
+                assert(join_admit_world() && join_rx.steer_applied == 1 && !join_rx.steer_other);
+                for (unsigned at = 0x10; at < 0xb0; at++) {
+                    if (pilot && at - JOIN_STEER_AUTOPILOT_TARGET < 8u) {
+                        continue; /* the runtime ID, below */
+                    }
+                    const unsigned from = join_steer_place(kind->r, kind->n, at) < 0;
+                    assert(beh[1][0][at] == bbefore[from][0][at]);
+                }
+                assert(!pilot || !memcmp(beh[1][0] + JOIN_STEER_AUTOPILOT_TARGET,
+                                         &tw_joiner.runtime[TW_CARGO], 8));
+                join_tables_free(&f);
+                join_t1_reset();
+            }
+            /* What no constructor sets is the memory's until the first step: carried as zeros, or two savers
+             * would not agree; afterwards as it is. */
+            {
+                static const struct {
+                    uint32_t vtable, at, fresh, unset, n;
+                } raw[3] = {{JOIN_STEER_HALF_LOOP, 0x18, 0, 0x1c, 8},
+                            {JOIN_STEER_FULL_LOOP, 0x18, 0, 0x1c, 8},
+                            {JOIN_STEER_OBSERVE, 0x30, JOIN_STEER_OBSERVE_FRESH, 0x20, 12}};
+                for (unsigned k = 0; k < 6; k++) {
+                    const uint32_t vtable = raw[k / 2].vtable, word = k % 2 ? 1u : raw[k / 2].fresh;
+                    const join_steer_class *kind = &join_steer_classes[join_steer_class_of(vtable)];
+                    const int at = join_steer_place(kind->r, kind->n, raw[k / 2].unset);
+                    TJ_STEER_WORLDS();
+                    *(void **)beh[0][0] = X4P(vtable);
+                    memcpy(beh[0][0] + raw[k / 2].at, &word, 4);
+                    TJ_FLIGHT_CAPTURE(f);
+                    assert(k % 2 ? !memcmp(f.steer[0].state[0] + at, bbefore[0][0] + raw[k / 2].unset,
+                                           raw[k / 2].n)
+                                 : join_steer_zero(f.steer[0].state[0] + at, raw[k / 2].n));
+                    join_tables_free(&f);
+                    join_t1_reset();
+                }
+            }
+            /* The autopilot still has another object's box: X4 looks the target up again in the next step, on
+             * the joiner too. */
+            {
+                const uint64_t old = 0x7777, none = 0;
+                TJ_STEER_WORLDS();
+                *(void **)beh[0][0] = X4P(JOIN_STEER_AUTOPILOT);
+                *(void **)beh[1][0] = X4P(JOIN_STEER_AUTOPILOT);
+                memcpy(beh[0][0] + JOIN_STEER_AUTOPILOT_TARGET, &old, 8);
+                TJ_FLIGHT_CAPTURE(f);
+                tw_tables_reset(1);
+                tw_admit(&tw_joiner, &f, JOIN_STRICT);
+                assert(join_admit_world() && !join_rx.steer_other &&
+                       !memcmp(beh[1][0] + JOIN_STEER_AUTOPILOT_TARGET, &none, 8));
+                join_tables_free(&f);
+                join_t1_reset();
+            }
             /* The target without a portable ID: the record flags it, the joiner keeps its IDs (the rest
              * written); strict refuses. */
             TJ_STEER_WORLDS();
@@ -6559,6 +7452,146 @@ static void test_join_world(void) {
                     }
                     join_tables_free(&f);
                     join_t1_reset();
+                    /* The damage clock of a burning shot (p1-3-01, 24 Dec: a beam that last hurt its ship 0.01 s
+                     * before the save hurt it again in the joiner's first step). X4 loads every shot with -1.
+                     * Two burn in the session, the third does not; then one the joiner has no object for, and a
+                     * clock that is no number. */
+                    {
+                        const double none = -1.0, burn[3] = {4870.8066, -1.0, 4870.7166}, nan = NAN;
+                        join_find_fn find = join_world_find;
+                        void *map = join_world_map;
+                        for (unsigned k = 0; k < 3; k++) {
+                            memcpy(bu[k] + 0x288, &burn[k], 8);
+                            tj_shot[k] = bu[k];
+                        }
+                        TJ_FLIGHT_CAPTURE(f);
+                        join_world_find = tj_shot_find;
+                        join_world_map = tj_shot;
+                        for (unsigned pass = 0; pass < 3; pass++) {
+                            unsigned char before[JOIN_BULLET_BYTES];
+                            for (unsigned k = 0; k < 3; k++) {
+                                memcpy(bu[k] + 0x288, &none, 8);
+                            }
+                            tj_shot[2] = pass == 1 ? NULL : bu[2];
+                            if (pass == 2) {
+                                memcpy(f.bullet[0].bullet + 0x288, &nan, 8);
+                            }
+                            memcpy(before, bu[0], sizeof(before));
+                            join_admit_bullets(&f);
+                            assert(join_bul_paired == 3 && !join_bul_missing && !join_bul_extra);
+                            assert(!memcmp(bu[0] + 0x288, pass == 2 ? &none : &burn[0], 8));
+                            assert(!memcmp(bu[1] + 0x288, &none, 8));
+                            assert(!memcmp(bu[2] + 0x288, pass == 1 ? &none : &burn[2], 8));
+                            assert(join_bul_clock == (pass ? 1u : 2u) &&
+                                   join_bul_clock_missing == (pass == 1 ? 1u : 0u));
+                            /* nothing else of the shot is written */
+                            assert(!memcmp(before, bu[0], 0x288) &&
+                                   !memcmp(before + 0x290, bu[0] + 0x290, JOIN_BULLET_BYTES - 0x290));
+                        }
+                        {
+                            char status[8192];
+                            assert(join_status(status, sizeof(status)) && strstr(status, " bullet_clock=1:0 "));
+                        }
+                        { /* the session's shots in another order: each finds its own; a fourth like the first
+                           * finds none left */
+                            join_bullet_rec *more = malloc(4 * sizeof(*more));
+                            assert(more);
+                            for (unsigned k = 0; k < 3; k++) {
+                                memcpy(bu[k] + 0x288, &none, 8);
+                                more[k] = f.bullet[2 - k];
+                            }
+                            memcpy(more[2].bullet + 0x288, &burn[0], 8);
+                            more[3] = more[2];
+                            free(f.bullet);
+                            f.bullet = more;
+                            f.nbullet = 4;
+                            join_admit_bullets(&f);
+                            assert(join_bul_session == 4 && join_bul_paired == 3 && join_bul_missing == 1 &&
+                                   !join_bul_extra && join_bul_clock == 2 && !join_bul_clock_missing);
+                            assert(!memcmp(bu[0] + 0x288, &burn[0], 8) && !memcmp(bu[1] + 0x288, &none, 8) &&
+                                   !memcmp(bu[2] + 0x288, &burn[2], 8));
+                        }
+                        join_world_find = find;
+                        join_world_map = map;
+                        join_tables_free(&f);
+                        join_t1_reset();
+                    }
+                    /* The flight (gk1, 24 Dec: a beam burning at T hit player 1's ship on the joiner alone). X4's save
+                     * keeps a shot's turn as angles, and of a beam's sweep the start only in name: the loaded beam
+                     * sweeps from now on and without an angle. bu[0] flies straight, bu[1] is a beam, bu[2] has no
+                     * controller. */
+                    {
+                        static __attribute__((aligned(16))) unsigned char length[0xd0], sweep[0xa0];
+                        unsigned char straight[JOIN_BULLET_MOTION], beam[sizeof(sweep)], outer[sizeof(length)];
+                        const double began = 59.4686, loaded = 59.733;
+                        const float angle = -0.0125f, none = 0;
+                        join_find_fn find = join_world_find;
+                        void *map = join_world_map;
+                        for (unsigned i = 0; i < sizeof(length); i++) {
+                            length[i] = (unsigned char)(i * 5u + 1u);
+                        }
+                        for (unsigned i = 0; i < sizeof(sweep); i++) {
+                            sweep[i] = (unsigned char)(i * 7u + 3u);
+                        }
+                        *(void **)length = X4P(JOIN_BULLET_SCALE);
+                        *(unsigned char **)(length + JOIN_BULLET_INNER) = sweep;
+                        *(void **)sweep = X4P(JOIN_BULLET_SWEEP);
+                        memcpy(sweep + 0x60, &began, 8);
+                        memcpy(sweep + 0x84, &angle, 4);
+                        *(unsigned char **)(bu[1] + JOIN_CONTROLLER) = length;
+                        for (unsigned k = 0; k < 3; k++) {
+                            tj_shot[k] = bu[k];
+                        }
+                        TJ_FLIGHT_CAPTURE(f);
+                        const join_bullet_rec *r = &f.bullet[1];
+                        assert(f.nbullet == 3 && join_bullet_shape(f.bullet, 3));
+                        assert(r->motion_kind == JOIN_BULLET_SCALE && (r->flags & JOIN_BULLET_BEAM) &&
+                               !(f.bullet[0].flags & JOIN_BULLET_BEAM));
+                        assert(!memcmp(r->motion + 0x60, sweep + 0x60, 8) &&
+                               !memcmp(r->motion + 0x80, sweep + 0x80, 12) &&
+                               !memcmp(r->motion + 0x90, length + 0x60, 8) &&
+                               !memcmp(r->motion + 0xa0, length + 0xa8, 8));
+                        memcpy(straight, mo, sizeof(straight));
+                        memcpy(beam, sweep, sizeof(beam));
+                        memcpy(outer, length, sizeof(outer));
+                        join_world_find = tj_shot_find;
+                        join_world_map = tj_shot;
+                        for (unsigned pass = 0; pass < 4; pass++) {
+                            /* what the load makes of them: other last bits, a sweep that starts now */
+                            mo[0x30] ^= 1u;
+                            mo[0x5c] ^= 1u;
+                            memcpy(sweep + 0x60, &loaded, 8);
+                            memcpy(sweep + 0x84, &none, 4);
+                            if (pass == 1) { /* no object for the first */
+                                tj_shot[0] = NULL;
+                            } else if (pass == 2) { /* another controller around the beam's */
+                                *(void **)length = X4P(JOIN_BULLET_STATIC);
+                            } else if (pass == 3) { /* the joiner's beam has none of its own */
+                                *(unsigned char **)(length + JOIN_BULLET_INNER) = NULL;
+                            }
+                            join_admit_bullets(&f);
+                            assert(join_bul_paired == 3 && join_bul_flight == (pass ? 1u : 2u) &&
+                                   join_bul_flight_missing == (pass ? 1u : 0u));
+                            assert(!memcmp(mo, straight, sizeof(straight)) == (pass != 1));
+                            assert(!memcmp(sweep, beam, sizeof(beam)) == (pass < 2));
+                            tj_shot[0] = bu[0];
+                            memcpy(mo, straight, sizeof(straight));
+                            memcpy(sweep, beam, sizeof(beam));
+                            memcpy(length, outer, sizeof(outer));
+                        }
+                        {
+                            char status[8192];
+                            assert(join_status(status, sizeof(status)) && strstr(status, " bullet_flight=1:1 "));
+                        }
+                        /* a package whose straight shot claims a beam's words */
+                        f.bullet[0].flags |= JOIN_BULLET_BEAM;
+                        assert(!join_bullet_shape(f.bullet, 3));
+                        *(unsigned char **)(bu[1] + JOIN_CONTROLLER) = NULL;
+                        join_world_find = find;
+                        join_world_map = map;
+                        join_tables_free(&f);
+                        join_t1_reset();
+                    }
                     /* A bullet without a parent: counted as a fault, not recorded, the save goes on. */
                     *(unsigned char **)(bu[1] + JOIN_PARENT) = NULL;
                     TJ_FLIGHT_CAPTURE(f);
@@ -6735,7 +7768,9 @@ static void test_join_world(void) {
                         gw[side][AI_SCHED_W_READY] = 1;
                     }
                     join_grav_worker_test = gw[0];
+                    tw_named_dead = 0xdead; /* the destroyed contact: by its number, not by the name it had */
                     TJ_FLIGHT_CAPTURE(f);
+                    tw_named_dead = 0;
                     assert(f.ngravq == 2 && join_gravq_shape(f.gravq, 2) &&
                            f.gravq[0].portable == tw_portable[TW_CARGO] && f.gravq[0].kind == 3 &&
                            !f.gravq[0].flags && f.gravq[0].event == JOIN_GRAVQ_EVENT_VT &&
@@ -6889,15 +7924,18 @@ static void test_join_world(void) {
                     }
                     { /* GRAVN extra (opt-in): a third joiner group the session has no record of (the turret's "zone": a zone the joiner's load
                        * grouped before the session added it), its own neighbour list {0}. Off: group 0 gets the session's list {1} alone;
-                       * on: {1, 2}, the extra group's own list untouched, counted. */
+                       * on: {1, 2}, the extra group's own list untouched, counted. Twice: that zone without a key (2, a region cell's)
+                       * keeps its place the same way, and no row calls it missing. */
                         static __attribute__((aligned(16))) unsigned char g3[3][JOIN_GRAVN_GROUP];
                         static uint64_t nb3[3][4];
-                        for (unsigned on = 0; on < 2; on++) {
+                        static uint64_t bare[2] = {0, 0x9f9f9f}; /* a component's runtime ID, in no table */
+                        for (unsigned on = 0; on < 3; on++) {
                             memset(g3, 0, sizeof(g3));
                             memset(nb3, 0, sizeof(nb3));
                             *(unsigned char **)g3[0] = tw_joiner.object[TW_MODULE];
                             *(unsigned char **)g3[1] = tw_joiner.object[TW_CARGO];
-                            *(unsigned char **)g3[2] = tw_joiner.object[TW_TURRET];
+                            *(unsigned char **)g3[2] =
+                                    on == 2 ? (unsigned char *)bare : tw_joiner.object[TW_TURRET];
                             nb3[2][0] = 0;
                             for (unsigned g = 0; g < 3; g++) {
                                 uintptr_t v[3] = {(uintptr_t)nb3[g], (uintptr_t)(nb3[g] + (g == 2 ? 1 : 0)),
@@ -6906,7 +7944,7 @@ static void test_join_world(void) {
                             }
                             jsectors[1] = (uintptr_t)g3;
                             jsectors[2] = (uintptr_t)(g3 + 3);
-                            join_gravn_extra_on = (int)on;
+                            join_gravn_extra_on = on != 0;
                             join_t1_reset();
                             tw_admit(&tw_joiner, &f, JOIN_REPORT);
                             assert(join_admit_world());
@@ -6922,7 +7960,7 @@ static void test_join_world(void) {
                             assert(v[1] - v[0] == 8 && *(uint64_t *)v[0] == 0);
                             memcpy(v, g3[2] + 0x38, 24);
                             assert(v[1] - v[0] == 8 && *(uint64_t *)v[0] == 0);
-                            assert(join_rx.gravn_missing == 1 && join_rx.gravn_groups == 2);
+                            assert(join_rx.gravn_missing == (on == 2 ? 0 : 1) && join_rx.gravn_groups == 2);
                             if (on) {
                                 char status[8192];
                                 assert(join_status(status, sizeof(status)) &&
@@ -6987,6 +8025,31 @@ static void test_join_world(void) {
                     }
                     join_jobdb_test = db;
                     tj_jobinit_flag_seen = &node[1][0x4b1];
+                    /* The first job waits for three ships (a root and its two children), two past their time.
+                     * Init's updates see none past; one entry goes in between; the others' times come back. */
+                    static __attribute__((aligned(16))) unsigned char jstate[0xc0], jend[3][0x40];
+                    static const double jtime[3] = {4870.5, 12.0625, 9000.0};
+                    memset(jstate, 0, sizeof(jstate));
+                    memset(jend, 0, sizeof(jend));
+                    {
+                        const uint64_t name = 5, three = 3;
+                        void *p = jstate;
+                        memcpy(node[0] + 0x28, "job_a", 5);
+                        memcpy(node[0] + 0x38, &name, 8);
+                        memcpy(node[0] + 0x48 + JOIN_JOBS_STATE, &p, 8);
+                        for (unsigned k = 0; k < 3u; k++) {
+                            const uint64_t ship = 0x10889u + k; /* left, root, right */
+                            *(unsigned char **)jend[k] = k == 1u ? jstate + 0x90 : jend[1];
+                            memcpy(jend[k] + 0x20, &ship, 8);
+                            memcpy(jend[k] + 0x38, &jtime[k], 8);
+                            tj_jobend[k] = (double *)(void *)(jend[k] + 0x38);
+                        }
+                        *(unsigned char **)(jend[1] + 8) = jend[0];
+                        *(unsigned char **)(jend[1] + 0x10) = jend[2];
+                        *(unsigned char **)(jstate + 0x98) = jend[1];
+                        *(unsigned char **)(jstate + 0xb0) = jend[0];
+                        memcpy(jstate + 0xb8, &three, 8);
+                    }
                     join_t1_reset();
                     memset(&join_rx, 0, sizeof(join_rx));
                     join_rx.t.version = 13;
@@ -6997,6 +8060,23 @@ static void test_join_world(void) {
                            tj_jobinit_filter == &join_jobinit_none); /* the load's own filter too (j1-59) */
                     assert(join_jobinit_jobs == 2 && join_jobinit_cleared == 2 && !tj_jobinit_flag &&
                            node[1][0x4b1] == 1); /* off in Init, back after */
+                    assert(join_jobends_n == 3 && join_jobends_back == 3 && !join_jobends_left);
+                    assert(!memcmp(tj_jobend[0], &jtime[0], 8) && !memcmp(tj_jobend[1], &jtime[1], 8) &&
+                           !memcmp(tj_jobend[2], &jtime[2], 8));
+                    {
+                        /* the last entry removed by Init, another ship's put in its place with its own time */
+                        const uint64_t other = 0x20000u;
+                        const double later = 9999.5;
+                        join_jobends(1);
+                        memcpy(jend[2] + 0x20, &other, 8);
+                        memcpy(tj_jobend[2], &later, 8);
+                        join_jobends(0);
+                        assert(join_jobends_n == 3 && join_jobends_back == 2);
+                        assert(!memcmp(tj_jobend[1], &jtime[1], 8) && !memcmp(tj_jobend[2], &later, 8));
+                        char status[8192];
+                        assert(join_status(status, sizeof(status)) && strstr(status, " jobends=3:2:0 "));
+                    }
+                    tj_jobend[0] = NULL;
                     tj_jobinit_flag_seen = NULL;
                     join_rx.admitted = 1;
                     assert(join_job_init(NULL, &own) == 1 && tj_jobinit_filter == &own);
@@ -7064,6 +8144,53 @@ static void test_join_world(void) {
                     join_bootev_calls = join_bootev_held = 0;
                     memset(&join_rx, 0, sizeof(join_rx));
                     join_t1_reset();
+                }
+                { /* an area's hits waiting at T: two sources, the first with another event and two hits, the second with
+                   * another event alone; off, nothing is asked */
+                    static uint64_t head[8], node[2][6], source[2][8], queue[2][8], e[4][6], ev[4][4];
+                    void (*remove_was)(void *, int, double) = join_evqt_remove;
+                    const int hold = join_shape_hold_on;
+                    const uint32_t cls[4] = {JOIN_SENSOR_EVENT, 0x2baf650u, JOIN_SENSOR_EVENT, 0x2baf650u};
+                    memset(head, 0, sizeof(head));
+                    memset(node, 0, sizeof(node));
+                    memset(source, 0, sizeof(source));
+                    memset(queue, 0, sizeof(queue));
+                    memset(e, 0, sizeof(e));
+                    memset(ev, 0, sizeof(ev));
+                    for (unsigned k = 0; k < 4; k++) {
+                        ev[k][0] = (uintptr_t)X4P(cls[k]);
+                        e[k][5] = (uintptr_t)ev[k];
+                        e[k][0] = (uintptr_t)(k == 0 ? queue[0] : k == 3 ? queue[1] : e[k - 1]);
+                        e[k][2] = k < 2 ? (uintptr_t)e[k + 1] : 0; /* each the right child of the one before */
+                    }
+                    for (unsigned k = 0; k < 2; k++) {
+                        queue[k][1] = queue[k][4] = (uintptr_t)e[3 * k];
+                        queue[k][5] = k ? 1 : 3;
+                        source[k][4] = (uintptr_t)queue[k];
+                        node[k][5] = (uintptr_t)source[k];
+                        node[k][0] = (uintptr_t)(k ? node[0] : head);
+                    }
+                    node[0][2] = (uintptr_t)node[1];
+                    head[0] = head[3] = (uintptr_t)node[0];
+                    head[4] = 2;
+                    join_evq_head_test = (unsigned char *)head;
+                    join_evqt_remove = tj_evqt_remove;
+                    tj_evqt_rms = 0;
+                    join_shape_hold_on = 0;
+                    join_sensors_forget(700);
+                    assert(!tj_evqt_rms);
+                    join_shape_hold_on = 1;
+                    join_sensors_forget(700);
+                    assert(tj_evqt_rms == 1 && tj_evqt_rm_src[0] == (void *)source[0] &&
+                           tj_evqt_rm_type[0] == JOIN_SENSOR_TYPE && join_sensor_sources == 1 &&
+                           join_sensor_events == 2 && !join_sensor_left);
+                    head[4] = 0; /* no source waits */
+                    join_sensors_forget(701);
+                    assert(tj_evqt_rms == 1 && !join_sensor_sources && !join_sensor_events);
+                    join_shape_hold_on = hold;
+                    join_evqt_remove = remove_was;
+                    join_evq_head_test = NULL;
+                    tj_evqt_rms = 0;
                 }
                 /* Version 13, EVQT (j1-50: the joiner's own UpdateEngineParametersEvents up to 8 s from the
                  * session's): the session's ship waits for an UpdateEngineParametersEvent at 30.25 and an
@@ -7177,6 +8304,7 @@ static void test_join_world(void) {
                     /* the wrecks' kill checks are rebuilt too (every load posts its own an hour on); the
                      * other event classes are not */
                     assert(join_evqt_is_rebuilt(0x2a36518u) && join_evqt_is_rebuilt(0x2ac1710u) &&
+                           join_evqt_is_rebuilt(JOIN_TURRET_OFF_EVENT) &&
                            !join_evqt_is_rebuilt(0x2a36519u) && !join_evqt_is_rebuilt(0));
                     assert(join_evqt_source_is_object(ship[1]) &&
                            !join_evqt_source_is_object(NULL)); /* an object's own source; none */
@@ -7278,7 +8406,8 @@ static void test_join_world(void) {
                  * the allocator) and writes the carried bytes. */
                 {
                     static __attribute__((aligned(16))) unsigned char sm[2][JOIN_SPLM_BYTES], sblk[2][0x50],
-                            scs[0x50], sseg[JOIN_FLIGHT_SEGMENT], eseg[2 * JOIN_FLIGHT_SEGMENT];
+                            scs[0x50], sseg[JOIN_FLIGHT_SEGMENT], eseg[2 * JOIN_FLIGHT_SEGMENT],
+                            sload[JOIN_SPLM_BYTES];
                     static uintptr_t smap[8];
                     static uint64_t spairs[3];
                     TJ_SOLVER_WORLDS();
@@ -7385,10 +8514,22 @@ static void test_join_world(void) {
                     /* the joiner: an empty route; the admission rebuilds it from a larger pool */
                     void *(*alloc)(size_t) = join_flight_alloc;
                     join_flight_alloc = tj_big_alloc;
-                    tj_big_allocs = 0;
-                    join_t1_reset();
-                    tw_admit(&tw_joiner, &f, JOIN_REPORT);
-                    assert(join_admit_world());
+                    /* first a player's ship on the autopilot (X4's PlayerController holds the Agent), then a
+                     * navigation ship: the same words */
+                    memcpy(sload, sm[1], sizeof(sload));
+                    for (unsigned player = 2; player--;) {
+                        memcpy(sm[1], sload, sizeof(sload));
+                        *(void **)tw_joiner.nav = X4P(player ? PSLOT_VTABLE : JOIN_NAV_VTABLE);
+                        tj_big_allocs = 0;
+                        join_t1_reset();
+                        tw_admit(&tw_joiner, &f, JOIN_REPORT);
+                        assert(join_admit_world() && join_rx.splm_applied == 1 && !join_rx.splm_kind);
+                        for (unsigned k = 0, at = 0; k <= JOIN_SPLM_SKIPS; k++) { /* every carried byte */
+                            const unsigned end = k < JOIN_SPLM_SKIPS ? join_splm_skip[k].at : JOIN_SPLM_BYTES;
+                            assert(end <= at || !memcmp(sm[1] + at, f.splm[0].model + at, end - at));
+                            at = k < JOIN_SPLM_SKIPS ? join_splm_skip[k].at + join_splm_skip[k].len : end;
+                        }
+                    }
                     assert(join_rx.splm_applied == 1 && join_rx.splm_entries == 2 && !join_rx.splm_missing &&
                            !join_rx.splm_kind && !join_rx.splm_shape && !join_rx.splm_alloc &&
                            !join_rx.splm_other);
@@ -8664,6 +9805,8 @@ static void test_join_rcnt_kept(void) {
     join_rx.t.nevqt = 1;
     s.rcnt = rc;
     s.nrcnt = 2;
+    s.evqt = q; /* the same tables as join_rx.t's in a join */
+    s.nevqt = 1;
     memcpy(&s.gate.game, &now, 8);
     mine.ids = ids;
     mine.nids = 2;
@@ -8689,7 +9832,7 @@ static void test_join_rcnt_kept(void) {
         join_admit_rcnt(&s, &mine);
         uint32_t a;
         memcpy(&a, obj[0] + 0x40, 4);
-        assert(a == 3u && !join_rcnt_held_objects);
+        assert(a == 3u && !join_rcnt_held_objects && !join_rcnt_event_objects);
     }
     join_bootev_items = prior_items;
     join_bootev_n = prior_n;
@@ -8699,6 +9842,148 @@ static void test_join_rcnt_kept(void) {
     join_world_map = map;
     join_key = key;
     puts("join RCNT: the kept boot events' references PASS (synthetic)");
+}
+static void *trce_find(void *map, uint64_t runtime, unsigned mode) {
+    (void)mode;
+    return runtime >= 0x200u && runtime < 0x20cu ? (unsigned char *)map + (runtime - 0x200u) * 0x100u : NULL;
+}
+/* RCNT with waiting events (synthetic memory; C33): an event holds a reference on its source; the joiner's own
+ * go behind RCNT, when due or by EVQT, which posts the session's. Compared without them on both sides, an
+ * object ends at the session's count whichever PC has more of them; lowered with them inside, the first one
+ * ended at 0 and X4 deleted it. */
+static void test_join_rcnt_events(void) {
+    static const struct {
+        uint32_t own, queued, standins, count, events, payload, left;
+    } row[12] = {
+            {2, 1, 0, 1, 0, 0, 2}, /* the load's own event, none in the session: left alone (was 1, then 0) */
+            {1, 0, 0, 2, 1, 0, 1}, /* the session's event alone: its post brings the reference */
+            {5, 2, 0, 3, 1, 0, 4}, /* events here and there, and one reference a load leaves for good */
+            {5, 2, 0, 1, 0, 0, 3}, /* C33: two events and the two views' references, which VIEWK drops unreturned */
+            {3, 0, 0, 2, 0, 1, 2}, /* a payload record is no event of this object */
+            {2, 0, 0, 1, 0, 0, 2}, /* a kept boot event the session has not due */
+            {3, 0, 0, 2, 1, 0, 2}, /* a kept boot event the session has due as well, and one left for good */
+            {3, 1, 1, 1, 0, 0, 2}, /* a stand-in beside the event holds nothing */
+            {1, 2, 0, 1, 0, 0, 1}, /* more events than references: nothing is touched */
+            {3, 0, 0, 1, 2, 0, 3}, /* the same in the package */
+            {3, 1, 0, 1, 1, 0, 3}, /* the event is the session's only reference: never down to it alone */
+            {5, 1, 0, 1, 0, 0, 5}, /* a queue longer than EVQT walks (below) */
+    };
+    _Alignas(16) static unsigned char obj[12][0x100], queue[12][0x30], ev[2][0x40];
+    static uint64_t node[12][2][6], event[12][2][4];
+    join_find_fn find = join_world_find;
+    void *map = join_world_map;
+    uint64_t (*key)(uint64_t, unsigned *) = join_key;
+    join_bootev_item item[2], *prior_items = join_bootev_items;
+    const uint32_t prior_n = join_bootev_n;
+    const int on = join_rcnt_on;
+    const join_tables rx = join_rx.t;
+    const double now = 30.0;
+    join_tables s, mine;
+    join_rcnt_rec rc[13];
+    join_id_rec ids[12];
+    join_evqt_rec q[12];
+    uint32_t nq = 0;
+    memset(obj, 0, sizeof(obj));
+    memset(queue, 0, sizeof(queue));
+    memset(ev, 0, sizeof(ev));
+    memset(item, 0, sizeof(item));
+    memset(&s, 0, sizeof(s));
+    memset(&mine, 0, sizeof(mine));
+    memset(rc, 0, sizeof(rc));
+    memset(ids, 0, sizeof(ids));
+    memset(q, 0, sizeof(q));
+    join_world_find = trce_find;
+    join_world_map = obj;
+    join_key = trc_key;
+    for (unsigned k = 0; k < 12; k++) {
+        const uint64_t runtime = 0x200u + k, queued = row[k].queued + row[k].standins;
+        const uint32_t state = 2u;
+        const uintptr_t v = (uintptr_t)X4P(0x1000u);
+        void *tree = queue[k];
+        memcpy(obj[k], &v, 8);
+        memcpy(obj[k] + 8, &runtime, 8);
+        memcpy(obj[k] + 0x40, &row[k].own, 4);
+        memcpy(obj[k] + 0x44, &state, 4);
+        for (unsigned i = 0; i < queued; i++) { /* a tree of right children, in the order of the walk */
+            void *first = node[k][0], *holder = obj[k] + 0x38;
+            node[k][i][0] = i ? (uintptr_t)node[k][i - 1] : (uintptr_t)queue[k];
+            node[k][i][1] = node[k][i][2] = 0;
+            node[k][i][5] = (uintptr_t)event[k][i];
+            if (i) {
+                node[k][i - 1][2] = (uintptr_t)node[k][i];
+            }
+            memset(event[k][i], 0, sizeof(event[k][i]));
+            if (i >= row[k].standins) {
+                memcpy(&event[k][i][2], &holder, 8);
+            }
+            memcpy(queue[k] + 0x20, &first, 8);
+        }
+        memcpy(queue[k] + 0x28, &queued, 8);
+        if (k == 11) {
+            const uint64_t many = JOIN_RCNT_QUEUED_MAX + 1u;
+            memcpy(queue[k] + 0x28, &many, 8);
+        }
+        if (queued || k == 1) {
+            memcpy(obj[k] + 0x20, &tree, 8); /* an object that never waited for one has no tree */
+        }
+        ids[k].runtime = runtime;
+        rc[k].portable = ids[k].portable = 0x8000000000000200ull + k;
+        rc[k].count = row[k].count;
+        for (uint32_t i = 0; i < row[k].events + row[k].payload; i++) {
+            q[nq].portable = rc[k].portable;
+            q[nq].cls = 0x2baf880u;
+            q[nq].flags = i < row[k].events ? 0u : JOIN_EVQT_PAYLOAD;
+            memcpy(&q[nq].time, &now, 8);
+            q[nq++].index = i;
+        }
+    }
+    rc[12].portable = 0x800000000000020cull; /* the joiner has no such object */
+    rc[12].count = 1;
+    for (unsigned k = 0; k < 2; k++) { /* the kept boot events */
+        const uintptr_t evt = (uintptr_t)X4P(0x2baf880u);
+        void *held = obj[5 + k] + 0x38;
+        memcpy(ev[k], &evt, 8);
+        memcpy(ev[k] + JOIN_EVENT_CONTEXT, &held, 8);
+        item[k].source = obj[5 + k];
+        item[k].event = ev[k];
+        item[k].time = now;
+    }
+    s.rcnt = rc;
+    s.nrcnt = 13;
+    s.evqt = q;
+    s.nevqt = nq;
+    memcpy(&s.gate.game, &now, 8);
+    mine.ids = ids;
+    mine.nids = 12;
+    join_rx.t.evqt = q;
+    join_rx.t.nevqt = nq;
+    join_bootev_items = item;
+    join_bootev_n = 2;
+    join_rcnt_on = 1;
+    join_admit_rcnt(&s, &mine);
+    for (unsigned k = 0; k < 12; k++) {
+        uint32_t left;
+        memcpy(&left, obj[k] + 0x40, 4);
+        assert(left == row[k].left);
+        /* behind the admission: the joiner's own events gone, the session's posted */
+        if (k < 8) {
+            assert(left - row[k].queued - (k == 5 || k == 6) + row[k].events == row[k].count);
+        }
+    }
+    assert(join_rcnt_equal == 3 && join_rcnt_lowered == 5 && join_rcnt_kept == 4 && join_rcnt_missing == 1);
+    assert(join_rcnt_event_objects == 5 && join_rcnt_event_refs == 6 && join_rcnt_event_alone == 1);
+    assert(join_rcnt_held_objects == 1 && join_rcnt_held_refs == 1);
+    join_rcnt_on = 0;
+    join_admit_rcnt(&s, &mine);
+    assert(!join_rcnt_event_objects && !join_rcnt_event_refs && !join_rcnt_event_alone);
+    join_bootev_items = prior_items;
+    join_bootev_n = prior_n;
+    join_rcnt_on = on;
+    join_rx.t = rx;
+    join_world_find = find;
+    join_world_map = map;
+    join_key = key;
+    puts("join RCNT: counted without the waiting events of either side PASS (synthetic)");
 }
 static unsigned char *tks_class_of[2];
 static uint32_t tks_class[2];
@@ -10698,7 +11983,7 @@ static void test_join_bclk(void) {
                    lo = rs < ss ? rs : ss, hi = rs < ss ? ss : rs;
     const uint32_t other = (hi + 1u) & (BCLK_ENTRIES - 1u);
     bclk_entries[other] =
-            (bclk_entry_t){0x2006u, 0, 0x07000003u, 0u, 1.0, 2.0, 0u, 0.0}; /* not used: left out */
+            (bclk_entry_t){0x2006u, 0, 0x07000003u, 0u, 1.0, 2.0, 0u, 0u, 0.0}; /* not used: left out */
     join_tables t;
     memset(&t, 0, sizeof(t));
     t.version = JOIN_PACKAGE_VERSION;
@@ -10717,7 +12002,7 @@ static void test_join_bclk(void) {
     /* the joiner: one note of its own, in a slot of its own */
     const uint32_t mine = (hi + 2u) & (BCLK_ENTRIES - 1u);
     memset(bclk_entries, 0, sizeof(bclk_entries));
-    bclk_entries[mine] = (bclk_entry_t){0x2001u, 0, 0x07000001u, 1u, 210.0, 6.0, 0u, 0.0};
+    bclk_entries[mine] = (bclk_entry_t){0x2001u, 0, 0x07000001u, 1u, 210.0, 6.0, 0u, 0u, 0.0};
     join_bclk_on = 0;
     join_admit_bclk(&t);
     assert(bclk_entries[mine].used && !bclk_entries[rs].used && !join_bclk_written);
@@ -10729,6 +12014,7 @@ static void test_join_bclk(void) {
            bclk_entries[ss].motion == 0x07000002u);
     assert(bclk_entries[rs].observed && isinf(bclk_entries[rs].seen) &&
            !bclk_entries[ss].observed); /* observed, never refined on the joiner */
+    assert(bclk_entries[rs].carried && bclk_entries[ss].carried && bclk_carried_left == 1);
     {
         char status[8192];
         assert(join_status(status, sizeof(status)) && strstr(status, " bclk=1:2:1 "));
@@ -10757,7 +12043,7 @@ static void test_join_bclk(void) {
         memset(&e, 0, sizeof(e));
         e.version = JOIN_PACKAGE_VERSION;
         join_admit_bclk(&e);
-        assert(!join_bclk_written && join_bclk_own == 2 && !bclk_entries[rs].used);
+        assert(!join_bclk_written && join_bclk_own == 2 && !bclk_entries[rs].used && !bclk_carried_left);
     }
     free(t.bclk);
     join_bclk_on = 0;
@@ -12335,6 +13621,20 @@ static uint64_t tconn_key(uint64_t runtime, unsigned *klass) {
     *klass = 0;
     return runtime ? runtime | 0x100000ull : 0;
 }
+/* Two ships (runtime 0x71, 0x72), a part of the second (0x73) and a turret on each (0x74, 0x75; the second on
+ * the part). tj_fold_gone is not there. */
+static _Alignas(16) unsigned char tj_fold_obj[5][0x100];
+static uint64_t tj_fold_gone;
+static void *tj_fold_find(void *map, uint64_t runtime, unsigned mode) {
+    (void)map;
+    (void)mode;
+    return runtime >= 0x71ull && runtime <= 0x75ull && runtime != tj_fold_gone ? tj_fold_obj[runtime - 0x71ull]
+                                                                               : NULL;
+}
+/* The same, but 0x91 to 0x93 have no portable ID (a shot). */
+static uint64_t tj_shot_key(uint64_t runtime, unsigned *klass) {
+    return runtime >= 0x91ull && runtime <= 0x93ull ? 0 : tconn_key(runtime, klass);
+}
 static void *tconn_find(void *map, uint64_t runtime, unsigned mode) {
     (void)map;
     (void)mode;
@@ -12574,6 +13874,131 @@ static void tattn_destroy(unsigned char *ev) {
 static int tattn_swap(int on) {
     ++tattn_swaps;
     return on ? (int)tattn_swap_ok : 1;
+}
+/* A zone, a ship in it, a mount on the ship and a part on the mount. The records come by portable ID, so the
+ * part's stands first. */
+enum { TNEAR_PART, TNEAR_ZONE, TNEAR_SHIP, TNEAR_MOUNT, TNEAR_OBJECTS };
+static _Alignas(16) unsigned char tnear_obj[TNEAR_OBJECTS][0x200];
+static unsigned tnear_calls, tnear_order[8], tnear_take;
+static void *tnear_find(void *map, uint64_t runtime, unsigned mode) {
+    (void)map;
+    (void)mode;
+    return runtime >= 0x81ull && runtime < 0x81ull + TNEAR_OBJECTS ? tnear_obj[runtime - 0x81ull] : NULL;
+}
+static uint32_t tnear_level(unsigned i) {
+    uint32_t level;
+    memcpy(&level, tnear_obj[i] + JOIN_ATTENTION, 4);
+    return level;
+}
+static void tnear_set(unsigned char *object, uint32_t level) { /* as X4: its own level, then its parts */
+    unsigned i = 0;
+    while (object != tnear_obj[i]) {
+        ++i;
+    }
+    assert(tnear_calls < 8 && join_ids_admit_load);
+    tnear_order[tnear_calls++] = i;
+    memcpy(object + JOIN_ATTENTION, &level, 4);
+    if (tnear_take && i == TNEAR_SHIP) {
+        memcpy(tnear_obj[TNEAR_MOUNT] + JOIN_ATTENTION, &level, 4);
+        memcpy(tnear_obj[TNEAR_PART] + JOIN_ATTENTION, &level, 4);
+    }
+}
+static void tnear_admit(uint32_t was, uint32_t level, int take) {
+    static const unsigned up[TNEAR_OBJECTS] = {TNEAR_MOUNT, TNEAR_OBJECTS, TNEAR_ZONE, TNEAR_SHIP};
+    join_attn_rec attn[TNEAR_OBJECTS];
+    join_id_rec ids[TNEAR_OBJECTS];
+    join_tables s, mine;
+    memset(&s, 0, sizeof(s));
+    memset(&mine, 0, sizeof(mine));
+    memset(attn, 0, sizeof(attn));
+    memset(tnear_obj, 0, sizeof(tnear_obj));
+    for (unsigned i = 0; i < TNEAR_OBJECTS; i++) {
+        const uint64_t runtime = 0x81ull + i;
+        const uint32_t loaded = i == TNEAR_ZONE ? 5u : was;
+        unsigned char *parent = up[i] < TNEAR_OBJECTS ? tnear_obj[up[i]] : NULL;
+        void *vt = X4P(0x4500);
+        memcpy(tnear_obj[i], &vt, 8);
+        memcpy(tnear_obj[i] + 8, &runtime, 8);
+        memcpy(tnear_obj[i] + JOIN_PARENT, &parent, 8);
+        memcpy(tnear_obj[i] + JOIN_ATTENTION, &loaded, 4);
+        ids[i] = (join_id_rec){runtime, runtime | 0x100000ull, 0, 0};
+        attn[i].portable = runtime | 0x100000ull;
+        attn[i].level = i == TNEAR_ZONE ? 5u : level;
+    }
+    s.attn = attn;
+    mine.ids = ids;
+    s.nattn = mine.nids = TNEAR_OBJECTS;
+    memset(&join_rx, 0, sizeof(join_rx));
+    tnear_calls = 0;
+    tnear_take = (unsigned)take;
+    assert(join_admit_attn(&s, &mine) && join_rx.attn_applied == TNEAR_OBJECTS && !join_attn_post_on);
+    assert(tnear_level(TNEAR_ZONE) == 5);
+    for (unsigned i = 0; i < TNEAR_OBJECTS; i++) {
+        assert(i == TNEAR_ZONE || tnear_level(i) == level);
+    }
+}
+static void test_join_attn_parents(void) {
+    unsigned char (*flag)(unsigned char *, uint32_t, int) = join_attn_flag;
+    void (*set)(unsigned char *, uint32_t) = join_set_attention;
+    void (*pass)(void) = join_bootev_fn;
+    uint64_t (*key)(uint64_t, unsigned *) = join_key;
+    int (*swap)(int) = join_attn_post_swap;
+    unsigned char *head = join_evq_head_test;
+    join_find_fn find = join_world_find;
+    void *map = join_world_map;
+    const unsigned classes = world_class_count;
+    join_attn_flag = tattn_flag;
+    join_set_attention = tnear_set;
+    join_bootev_fn = tj_bootev;
+    join_key = tconn_key;
+    join_attn_post_swap = tattn_swap;
+    memset(tattn_sched, 0, sizeof(tattn_sched));
+    join_evq_head_test = tattn_sched;
+    join_world_find = tnear_find;
+    join_world_map = tnear_obj;
+    world_classes[world_class_count++] = (world_class_cache){(uintptr_t)(X4P(0x4500)), 1};
+    tattn_state[0] = tattn_need[0] = 1; /* the states agree */
+    tattn_swap_ok = 1;
+    join_attn_set_on = 1;
+    /* off: the levels are written, nothing is called */
+    tnear_admit(9, 8, 0);
+    assert(!tnear_calls && join_rx.attn_level_fixed == 3);
+    /* down from 9: the ship before its mount, the mount before the part */
+    join_attn_leave_on = 1;
+    tnear_admit(9, 8, 0);
+    assert(tnear_calls == 3 && tnear_order[0] == TNEAR_SHIP && tnear_order[1] == TNEAR_MOUNT &&
+           tnear_order[2] == TNEAR_PART);
+    assert(join_attn_leave_calls == 3 && !join_attn_leave_drift && join_rx.attn_level_fixed == 3 &&
+           join_attn_high == 3 &&
+           join_attn_high_ids[0].portable == ((0x81ull + TNEAR_SHIP) | 0x100000ull));
+    /* the ship's handler takes both along: one call, and their records find the level done */
+    tnear_admit(9, 8, 1);
+    assert(tnear_calls == 1 && tnear_order[0] == TNEAR_SHIP && join_attn_leave_calls == 1 &&
+           join_rx.attn_level_fixed == 1 && join_attn_high == 1);
+    /* up to 9 the same, with its own switch */
+    tnear_admit(8, 9, 0);
+    assert(!tnear_calls);
+    join_attn_arrive_on = 1;
+    tnear_admit(8, 9, 0);
+    assert(tnear_calls == 3 && tnear_order[0] == TNEAR_SHIP && tnear_order[2] == TNEAR_PART &&
+           join_attn_arrive_calls == 3 && !join_attn_leave_calls);
+    /* a change below 9 keeps the records' order and calls nothing here */
+    tnear_admit(3, 4, 0);
+    assert(!tnear_calls && join_rx.attn_level_fixed == 3);
+    join_attn_set_on = join_attn_leave_on = join_attn_arrive_on = 0;
+    join_attn_arrive_calls = join_attn_arrive_loaded = join_attn_arrive_drift = 0;
+    join_attn_high = 0;
+    join_attn_high_n = 0;
+    memset(&join_rx, 0, sizeof(join_rx));
+    world_class_count = classes;
+    join_attn_flag = flag;
+    join_set_attention = set;
+    join_bootev_fn = pass;
+    join_key = key;
+    join_attn_post_swap = swap;
+    join_evq_head_test = head;
+    join_world_find = find;
+    join_world_map = map;
 }
 static void test_join_attn_set(void) {
     unsigned char (*flag)(unsigned char *, uint32_t, int) = join_attn_flag;
@@ -13283,6 +14708,59 @@ static void test_join_attn_set(void) {
         assert(join_bootev_session_keep(src81, ev_adj, now) &&
                !join_bootev_session_keep(src81, ev_other, now) &&
                !join_bootev_session_keep(src91, ev_adj, now) && !join_bootev_session_keep(NULL, ev_adj, now));
+        /* A shot has no portable ID. The package names it by the session's runtime ID, its ID in the save
+         * (0x500091); the loader may give it another (0x91). Its event due at T goes back; another class, an
+         * event due later (0x92) and a shot the import did not see do not. A record's flag tells the two kinds
+         * of ID apart: neither the portable 0x91 nor the runtime 0x100081 names this client's sources. */
+        {
+            static join_evqt_rec shots[5];
+            static _Alignas(16) unsigned char src92[0x40], src93[0x40], ev_check[0x40];
+            const double later = 10.05;
+            uint64_t r92 = 0x92ull, r93 = 0x93ull, portable = 0;
+            void *check = X4P(JOIN_EVQT_KILLCHECK);
+            memcpy(src92 + 8, &r92, 8);
+            memcpy(src93 + 8, &r93, 8);
+            memcpy(ev_check, &check, 8);
+            shots[0] = (join_evqt_rec){0x91ull, JOIN_ATTN_ADJ_EVENT, 0, 0, 0, 0};
+            shots[1] = (join_evqt_rec){0x100081ull, JOIN_ATTN_ADJ_EVENT, 0, 0, JOIN_EVQT_RUNTIME, 0};
+            shots[2] = (join_evqt_rec){0x500091ull, JOIN_ATTN_ADJ_EVENT, 0, 0, JOIN_EVQT_RUNTIME, 0};
+            shots[3] = (join_evqt_rec){0x500092ull, JOIN_ATTN_ADJ_EVENT, 0, 0, JOIN_EVQT_RUNTIME, 0};
+            /* a class the admission rebuilds from the same records */
+            shots[4] = (join_evqt_rec){0x500093ull, JOIN_EVQT_KILLCHECK, 0, 0, JOIN_EVQT_RUNTIME, 0};
+            for (unsigned i = 0; i < 5; i++) {
+                memcpy(&shots[i].time, i != 3 ? &now : &later, 8);
+            }
+            join_rx.t.evqt = shots;
+            join_rx.t.nevqt = 5;
+            join_key = tj_shot_key;
+            assert(!join_bootev_session_keep(src91, ev_adj, now) &&
+                   !join_bootev_session_keep(src81, ev_adj, now));
+            assert(join_import(0x500091ull, 0x91ull, &portable) == 2 &&
+                   join_import(0x500092ull, 0x92ull, &portable) == 2 &&
+                   join_import(0x500093ull, 0x93ull, &portable) == 2 && join_rx.named_found == 1);
+            assert(join_bootev_session_keep(src91, ev_adj, now) &&
+                   !join_bootev_session_keep(src91, ev_other, now) &&
+                   !join_bootev_session_keep(src92, ev_adj, now) &&
+                   !join_bootev_session_keep(src93, ev_check, now) &&
+                   !join_bootev_session_keep(src81, ev_adj, now));
+            /* and through the repost, with the session filter on */
+            void (*post)(void *, void *, double, char) = join_evqt_post;
+            const int session_on = join_bootev_session_on;
+            join_evqt_post = tj_repost_post;
+            join_bootev_session_on = 1;
+            join_bootev_reposted = 0;
+            tj_repost_posts = 0;
+            join_bootev_items = calloc(1, sizeof(*join_bootev_items));
+            join_bootev_n = join_bootev_cap = 1;
+            join_bootev_items[0] = (join_bootev_item){src91, ev_adj, now};
+            join_bootev_repost();
+            assert(tj_repost_posts == 1 && join_bootev_reposted == 1 && !join_bootev_session_dropped);
+            /* two due (the runtime 0x100081, which no load made, and the shot), one found, one back */
+            assert(join_rx.named_due == 2 && join_rx.named_found == 1 && join_rx.named_back == 1);
+            join_evqt_post = post;
+            join_bootev_session_on = session_on;
+            join_bootev_reposted = 0;
+        }
         join_key = key;
         join_rx.t.evqt = NULL;
         join_rx.t.nevqt = 0;
@@ -13328,6 +14806,122 @@ static void test_join_attn_set(void) {
         join_bootev_reposted = 0;
         join_bootev_released = 0;
         memset(&join_rx, 0, sizeof(join_rx));
+    }
+    /* A folded turret's event (join p1-3-01, 13 of them, in no save): the capture names the turret in a PAYLOAD
+     * record; the admission posts the event to the ship with the joiner's turret inside. Two ships whose turrets
+     * fold in at the same time and place get each its own; without the turret the event is missing. */
+    {
+        static uint64_t head[8], node[6], q[8], e[6], ev[4];
+        static join_id_rec id[5];
+        static join_evqt_rec rec[4];
+        uint64_t (*key)(uint64_t, unsigned *) = join_key;
+        uint32_t (*type)(uint32_t) = join_evqt_type;
+        void (*rm)(void *, int, double) = join_evqt_remove;
+        void (*post)(void *, void *, double, char) = join_evqt_post;
+        void *(*alloc)(size_t) = join_flight_alloc;
+        void *map = join_world_map;
+        join_find_fn find = join_world_find;
+        const double now = 10.0, folded = 12.5;
+        join_key = tconn_key;
+        join_evqt_type = tj_evqt_type;
+        join_evqt_remove = tj_evqt_remove;
+        join_evqt_post = tj_evqt_post;
+        join_flight_alloc = tj_big_alloc;
+        join_world_map = tj_fold_obj;
+        join_world_find = tj_fold_find;
+        tj_fold_gone = 0;
+        memset(tj_fold_obj, 0, sizeof(tj_fold_obj));
+        memset(head, 0, sizeof(head));
+        memset(node, 0, sizeof(node));
+        memset(q, 0, sizeof(q));
+        memset(e, 0, sizeof(e));
+        memset(ev, 0, sizeof(ev));
+        memset(id, 0, sizeof(id));
+        for (unsigned i = 0; i < 5; i++) {
+            static const unsigned parent[5] = {5, 5, 1, 0, 2};
+            const uint64_t runtime = 0x71ull + i, up = parent[i] < 5 ? (uintptr_t)tj_fold_obj[parent[i]] : 0;
+            memcpy(tj_fold_obj[i] + 8, &runtime, 8);
+            memcpy(tj_fold_obj[i] + JOIN_KEEP_LIVE_PARENT, &up, 8);
+            id[i].runtime = runtime;
+            id[i].portable = runtime | 0x100000ull;
+        }
+        {
+            uint64_t qa = (uintptr_t)q;
+            memcpy(tj_fold_obj[0] + 0x20, &qa, 8);
+        }
+        ev[0] = (uintptr_t)X4P(JOIN_TURRET_OFF_EVENT);
+        ev[3] = 0x74ull;
+        e[0] = (uintptr_t)q;
+        memcpy(&e[4], &folded, 8);
+        e[5] = (uintptr_t)ev;
+        q[1] = q[4] = (uintptr_t)e;
+        q[5] = 1;
+        node[0] = (uintptr_t)head;
+        memcpy(&node[4], &folded, 8);
+        node[5] = (uintptr_t)tj_fold_obj[0];
+        head[0] = head[3] = (uintptr_t)node;
+        head[4] = 1;
+        join_evq_head_test = (unsigned char *)head;
+        join_tables f, mine;
+        memset(&f, 0, sizeof(f));
+        memset(&mine, 0, sizeof(mine));
+        join_capture_evqt(&f);
+        assert(f.nevqt == 2 && join_evqt_shape(f.evqt, 2) && f.evqt[0].portable == 0x100071ull &&
+               !f.evqt[0].flags && f.evqt[0].type == 0x1ffu && f.evqt[1].portable == 0x100074ull &&
+               f.evqt[1].flags == JOIN_EVQT_PAYLOAD && f.evqt[1].cls == JOIN_TURRET_OFF_EVENT &&
+               f.evqt[1].time == f.evqt[0].time && f.evqt[1].index == f.evqt[0].index);
+        /* the session's second ship, its turret folded in at the same time and place */
+        rec[0] = rec[1] = f.evqt[0];
+        rec[1].portable = 0x100072ull;
+        rec[2] = rec[3] = f.evqt[1];
+        rec[3].portable = 0x100075ull;
+        join_tables_free(&f);
+        memset(&f, 0, sizeof(f));
+        assert(join_evqt_shape(rec, 4));
+        f.evqt = rec;
+        f.nevqt = 4;
+        mine.ids = id;
+        mine.nids = 5;
+        memset(&join_rx, 0, sizeof(join_rx));
+        tj_evqt_rms = tj_evqt_posts = 0;
+        tj_big_allocs = 0;
+        join_admit_evqt(&f, &mine); /* the joiner's own event of the class goes first */
+        assert(tj_evqt_rms == 1 && tj_evqt_rm_src[0] == tj_fold_obj[0] && tj_evqt_rm_type[0] == 0x1ff);
+        assert(tj_evqt_posts == 2 && join_rx.evqt_posted == 2 && !join_rx.evqt_missing && !join_rx.evqt_other);
+        for (unsigned i = 0; i < 2; i++) {
+            assert(tj_evqt_post_src[i] == tj_fold_obj[i] && tj_evqt_post_t[i] == folded &&
+                   tj_evqt_post_ev[i][0] == (uintptr_t)X4P(JOIN_TURRET_OFF_EVENT) && !tj_evqt_post_ev[i][1] &&
+                   !tj_evqt_post_ev[i][2] && tj_evqt_post_ev[i][3] == 0x74ull + i);
+        }
+        /* the second turret is gone: its ship's event is missing, not the first ship's turret's */
+        join_evq_head_test = NULL;
+        memset(&join_rx, 0, sizeof(join_rx));
+        tj_evqt_posts = 0;
+        tj_big_allocs = 0;
+        tj_fold_gone = 0x75ull;
+        join_admit_evqt(&f, &mine);
+        assert(tj_evqt_posts == 1 && tj_evqt_post_src[0] == tj_fold_obj[0] && join_rx.evqt_missing == 1);
+        /* a turret by its runtime ID that has a key here is another object */
+        tj_fold_gone = 0;
+        rec[2].portable = 0x74ull;
+        rec[2].flags = JOIN_EVQT_PAYLOAD | JOIN_EVQT_RUNTIME;
+        memset(&join_rx, 0, sizeof(join_rx));
+        tj_evqt_posts = 0;
+        tj_big_allocs = 0;
+        join_admit_evqt(&f, &mine);
+        assert(tj_evqt_posts == 1 && tj_evqt_post_src[0] == tj_fold_obj[1] && join_rx.evqt_missing == 1);
+        /* and it is never held at a boot pass: the admission brings it */
+        join_rx.t.evqt = rec;
+        join_rx.t.nevqt = 4;
+        assert(!join_evqt_session_due(0x100071ull, 0, folded) && now < folded);
+        memset(&join_rx, 0, sizeof(join_rx));
+        join_world_map = map;
+        join_world_find = find;
+        join_flight_alloc = alloc;
+        join_evqt_post = post;
+        join_evqt_remove = rm;
+        join_evqt_type = type;
+        join_key = key;
     }
     /* NPC created events (run d4, T=7669): every one comes from the universe's one source, so the capture
      * adds a PAYLOAD record per event naming its NPC (event +0x18); the joiner's repost (mute_load_npcs)
@@ -13797,6 +15391,343 @@ static void test_join_undk(void) {
 /* VIEWM: the saver takes the motion of both view blocks (the current view first) where one is not zero; the
  * joiner writes each record's into its views, zeros its own motion where the session had none, keeps the
  * poses; off: no records, nothing written. */
+/* A join into a running fight: how far the guns' aim at a ship is off follows the ship's evasion, which X4's save
+ * leaves out and a load starts over. The joiner must hold the session's value and time for every ship somebody
+ * has aimed at, or its guns shoot elsewhere than everybody else's for as long as the value runs down. */
+static _Alignas(16) unsigned char tevade_host[3][0xb40], tevade_mine[3][0xb40], tevade_worker[0x7000];
+static unsigned char (*tevade_side)[0xb40];
+static void *tevade_find(void *map, uint64_t runtime, unsigned mode) {
+    (void)map;
+    (void)mode;
+    return runtime >= 0x401u && runtime <= 0x403u ? tevade_side[runtime - 0x401u] : NULL;
+}
+static void tevade_set(unsigned char *object, uint32_t vtable, float value, double at) {
+    void *vt = X4P(vtable);
+    memcpy(object, &vt, 8);
+    memcpy(object + JOIN_EVADE_VALUE, &value, 4);
+    memcpy(object + JOIN_EVADE_AT, &at, 8);
+}
+static void test_join_evasion(void) {
+    join_find_fn find = join_world_find;
+    void *map = join_world_map;
+    unsigned char *worker = join_grav_worker_test;
+    static join_id_rec ids[3];
+    memset(ids, 0, sizeof(ids));
+    memset(tevade_host, 0, sizeof(tevade_host));
+    memset(tevade_mine, 0, sizeof(tevade_mine));
+    for (unsigned i = 0; i < 3; i++) {
+        ids[i].runtime = 0x401u + i;
+        ids[i].portable = 0x41u + i;
+        memcpy(tevade_host[i] + 8, &ids[i].runtime, 8); /* an object whose own ID is another is not found */
+        memcpy(tevade_mine[i] + 8, &ids[i].runtime, 8);
+        /* the load's start on the joiner: 1.0, never aimed at */
+        tevade_set(tevade_mine[i], i == 2 ? 0x2b43330u : 0x2b7feb8u, 1.0f, -1.0);
+    }
+    /* the session: 0x41 under fire (with an attack time the save cannot hold), 0x42 never aimed at, 0x43 a
+     * destructible that is no ship, whose bytes there mean something else */
+    tevade_set(tevade_host[0], 0x2b7feb8u, 5.25f, 1234.0625);
+    tevade_set(tevade_host[1], 0x2b7feb8u, 1.0f, -1.0);
+    tevade_set(tevade_host[2], 0x2b43330u, 3.0f, 77.0);
+    const double hit = 1234.03333333;
+    memcpy(tevade_host[0] + JOIN_ATTK_TIMES, &hit, 8);
+    join_world_find = tevade_find;
+    join_world_map = tevade_host;
+    tevade_side = tevade_host;
+    join_tables t;
+    memset(&t, 0, sizeof(t));
+    t.ids = ids;
+    t.nids = 3;
+    join_capture_attk(&t);
+    assert(t.nattk == 2 && t.attk[0].portable == 0x41 && !t.attk[0].pad && t.attk[1].portable == 0x41 &&
+           t.attk[1].pad == JOIN_ATTK_EVASION);
+    /* the joiner, freshly loaded, before its first step */
+    join_world_map = tevade_mine;
+    tevade_side = tevade_mine;
+    memset(tevade_worker, 0, sizeof(tevade_worker));
+    void *vt = X4P(JOIN_GRAV_WORKER_VT);
+    memcpy(tevade_worker, &vt, 8);
+    join_grav_worker_test = tevade_worker;
+    join_tables mine;
+    memset(&mine, 0, sizeof(mine));
+    mine.ids = ids;
+    mine.nids = 3;
+    t.version = 13;
+    assert(join_admit_grav(&t, &mine));
+    for (unsigned i = 0; i < 2; i++) {
+        assert(!memcmp(tevade_mine[i] + JOIN_EVADE_VALUE, tevade_host[i] + JOIN_EVADE_VALUE, 12));
+    }
+    float other;
+    memcpy(&other, tevade_mine[2] + JOIN_EVADE_VALUE, 4);
+    assert(other == 1.0f); /* no ship: its bytes stay its own */
+    free(t.attk);
+    join_grav_worker_test = worker;
+    join_world_find = find;
+    join_world_map = map;
+}
+
+/* A join into a running fight: a gun that may fire at any part of a big ship keeps the part it chose, and a big
+ * ship's gun its aim point beside the middle of its target. X4's save has neither. Without them the joiner's guns
+ * aim elsewhere than everybody else's: six fired in its first step that were silent in the session (p1-3-01, 24
+ * Dec). 0x501 chose the part 0x506; 0x502 is a big ship's gun; 0x503 has chosen nothing; 0x504 chose a part the
+ * joiner does not have; 0x505 has a controller of another class. */
+static _Alignas(16) unsigned char tgun_obj[2][7][0x340], tgun_ctl[2][5][0xd0], tgun_worker[0x7000];
+static unsigned tgun_side;
+static void *tgun_find(void *map, uint64_t runtime, unsigned mode) {
+    (void)map;
+    (void)mode;
+    return runtime < 0x501u || runtime > 0x507u || (tgun_side && runtime == 0x507u)
+                   ? NULL
+                   : tgun_obj[tgun_side][runtime - 0x501u];
+}
+static uint64_t tgun_key(uint64_t runtime, unsigned *klass) {
+    *klass = 0;
+    return runtime >= 0x501u && runtime <= 0x507u ? runtime - 0x4c0u : 0; /* 0x41 to 0x47 */
+}
+static void test_join_gun_choice(void) {
+    static const uint32_t weapon[5] = {0x2b68278u, 0x2b5fce8u, 0x2b68278u, 0x2b68278u, 0x2b68278u};
+    static const uint32_t ctl[5] = {0x2b7cdf8u, 0x2b7d088u, 0x2b7cdf8u, 0x2b7cdf8u, 0x2b7fcc0u};
+    static const float aim[4] = {12.5f, -3.0f, 40.25f, 0.0f};
+    uint64_t (*key)(uint64_t, unsigned *) = join_key;
+    join_find_fn find = join_world_find;
+    void *map = join_world_map;
+    unsigned char *worker = join_grav_worker_test;
+    static join_id_rec ids[7];
+    memset(ids, 0, sizeof(ids));
+    memset(tgun_obj, 0, sizeof(tgun_obj));
+    memset(tgun_ctl, 0, sizeof(tgun_ctl));
+    for (unsigned i = 0; i < 7u; i++) {
+        ids[i].runtime = 0x501u + i;
+        ids[i].portable = 0x41u + i;
+        for (unsigned side = 0; side < 2u; side++) {
+            unsigned char *o = tgun_obj[side][i], *c = i < 5u ? tgun_ctl[side][i] : NULL;
+            const LONG count = 3, state = 1;
+            void *vt = X4P(i < 5u ? weapon[i] : 0x2b43330u);
+            memcpy(o, &vt, 8);
+            memcpy(o + 8, &ids[i].runtime, 8);
+            memcpy(o + JOIN_REF_COUNT, &count, 4);
+            memcpy(o + JOIN_REF_STATE, &state, 4);
+            if (c) {
+                vt = X4P(ctl[i]);
+                memcpy(c, &vt, 8);
+                memcpy(o + 0x318, &c, 8);
+            }
+        }
+    }
+    unsigned char *part = tgun_obj[0][5], *gone = tgun_obj[0][6];
+    memcpy(tgun_ctl[0][0] + JOIN_GUN_CHOSEN, &part, 8);
+    memcpy(tgun_ctl[0][1] + JOIN_GUN_AIM, aim, 16);
+    memcpy(tgun_ctl[0][3] + JOIN_GUN_CHOSEN, &gone, 8);
+    memcpy(tgun_ctl[0][4] + JOIN_GUN_AIM, aim, 16); /* what another class keeps there is not carried */
+    join_key = tgun_key;
+    join_world_find = tgun_find;
+    join_world_map = tgun_obj;
+    tgun_side = 0;
+    join_tables t;
+    memset(&t, 0, sizeof(t));
+    t.ids = ids;
+    t.nids = 7;
+    join_capture_attk(&t);
+    assert(t.nattk == 4 && !join_gun_unkeyed);
+    assert(t.attk[0].portable == 0x41 && t.attk[0].pad == JOIN_ATTK_TARGET && t.attk[0].attacker == 0x46);
+    assert(t.attk[1].portable == 0x42 && t.attk[1].pad == JOIN_ATTK_AIM && !t.attk[1].attacker &&
+           !memcmp(t.attk[1].times, aim, 16));
+    assert(t.attk[2].portable == 0x43 && t.attk[2].pad == JOIN_ATTK_TARGET && !t.attk[2].attacker);
+    assert(t.attk[3].portable == 0x44 && t.attk[3].attacker == 0x47);
+    /* a chosen target no key names is counted and not carried */
+    {
+        const uint64_t nobody = 0x5ff;
+        join_tables u;
+        memset(&u, 0, sizeof(u));
+        u.ids = ids;
+        u.nids = 7;
+        memcpy(gone + 8, &nobody, 8);
+        join_capture_attk(&u);
+        assert(u.nattk == 3 && join_gun_unkeyed == 1);
+        free(u.attk);
+        memcpy(gone + 8, &ids[6].runtime, 8);
+    }
+    /* the joiner, freshly loaded, before its first step: nothing chosen, except that 0x503 holds a target the
+     * session's gun does not have */
+    tgun_side = 1;
+    unsigned char *mine_part = tgun_obj[1][5], *now = NULL;
+    memcpy(tgun_ctl[1][2] + JOIN_GUN_CHOSEN, &mine_part, 8);
+    memset(tgun_worker, 0, sizeof(tgun_worker));
+    void *vt = X4P(JOIN_GRAV_WORKER_VT);
+    memcpy(tgun_worker, &vt, 8);
+    join_grav_worker_test = tgun_worker;
+    join_tables mine;
+    memset(&mine, 0, sizeof(mine));
+    mine.ids = ids;
+    mine.nids = 7;
+    t.version = 13;
+    for (unsigned pass = 0; pass < 2u; pass++) { /* again: nothing left to write */
+        LONG count = 0, state = 0;
+        assert(join_admit_grav(&t, &mine));
+        assert(join_gun_target == (pass ? 0u : 2u) && join_gun_target_missing == 1);
+        assert(join_gun_aim == (pass ? 0u : 1u) && !join_gun_aim_missing);
+        memcpy(&now, tgun_ctl[1][0] + JOIN_GUN_CHOSEN, 8);
+        assert(now == mine_part);
+        memcpy(&now, tgun_ctl[1][2] + JOIN_GUN_CHOSEN, 8);
+        assert(!now);
+        memcpy(&now, tgun_ctl[1][3] + JOIN_GUN_CHOSEN, 8);
+        assert(!now);
+        assert(!memcmp(tgun_ctl[1][1] + JOIN_GUN_AIM, aim, 16));
+        /* one reference taken by 0x501's gun, one given back by 0x503's */
+        memcpy(&count, mine_part + JOIN_REF_COUNT, 4);
+        memcpy(&state, mine_part + JOIN_REF_STATE, 4);
+        assert(count == 3 && state == 2);
+    }
+    {
+        char status[8192];
+        assert(join_status(status, sizeof(status)) && strstr(status, " guns=0:1:0:0:1 "));
+    }
+    free(t.attk);
+    join_grav_worker_test = worker;
+    join_key = key;
+    join_world_find = find;
+    join_world_map = map;
+}
+
+/* A join into a running fight: X4 raises the evasion of the player's ship when a gun has it in its line of fire, but
+ * one shooter only once in a while, and which ones it counted lately stands in a list of the player's object that no
+ * save has. Without it the joiner counted a shooter again 8 steps after the join and its guns aimed elsewhere than
+ * everybody else's (gk4, 24 Dec). 0x601 is the player, 0x602 to 0x604 shooters; the session's list has 0x602, 0x604
+ * and 0x6ff, which has no key; the joiner's load put 0x603 and 0x604 into its own. */
+static _Alignas(16) unsigned char tnot_obj[2][4][0x7410], tnot_node[2][4][0x30], tnot_worker[0x7000];
+static unsigned tnot_side, tnot_used, tnot_added;
+static void *tnot_find(void *map, uint64_t runtime, unsigned mode) {
+    (void)map;
+    (void)mode;
+    return runtime >= 0x601u && runtime <= 0x604u ? tnot_obj[tnot_side][runtime - 0x601u] : NULL;
+}
+static uint64_t tnot_key(uint64_t runtime, unsigned *klass) {
+    *klass = 0;
+    return runtime >= 0x601u && runtime <= 0x604u ? runtime - 0x5c0u : 0; /* 0x41 to 0x44 */
+}
+/* A node into a list, where its number belongs, as X4 does, but without the balance. */
+static void tnot_add(unsigned char *map, uint64_t shooter, uint64_t until) {
+    unsigned char *node = tnot_node[tnot_side][tnot_used++], *up = map, *at = NULL, *first;
+    size_t side = 8;
+    uint64_t key, count;
+    assert(tnot_used <= 4u);
+    memset(node, 0, 0x30);
+    for (memcpy(&at, map + 8, 8); at; memcpy(&at, up + side, 8)) {
+        up = at;
+        memcpy(&key, up + JOIN_NOTICED_KEY, 8);
+        assert(key != shooter); /* what is in the list already is not put in again */
+        side = shooter < key ? 8 : 0x10;
+    }
+    memcpy(node, &up, 8);
+    memcpy(up + side, &node, 8);
+    memcpy(node + JOIN_NOTICED_KEY, &shooter, 8);
+    memcpy(node + JOIN_NOTICED_KEY + 8, &until, 8);
+    memcpy(&first, map + 0x20, 8);
+    if (!first || (up == first && side == 8)) {
+        memcpy(map + 0x20, &node, 8);
+    }
+    memcpy(&count, map + 0x28, 8);
+    ++count;
+    memcpy(map + 0x28, &count, 8);
+    ++tnot_added;
+}
+static double tnot_until(unsigned side, uint64_t shooter) {
+    for (unsigned i = 0; i < 4u; i++) {
+        if (!memcmp(tnot_node[side][i] + JOIN_NOTICED_KEY, &shooter, 8)) {
+            double until;
+            memcpy(&until, tnot_node[side][i] + JOIN_NOTICED_KEY + 8, 8);
+            return until;
+        }
+    }
+    return 0.0;
+}
+static void test_join_noticed(void) {
+    static const double until[3] = {66.6, 65.9, 67.1}, own = 64.5, never = -1.0, cleaned[2] = {0.0, 63.25};
+    static const uint64_t listed[3] = {0x604u, 0x602u, 0x6ffu};
+    uint64_t (*key)(uint64_t, unsigned *) = join_key;
+    join_find_fn find = join_world_find;
+    void *map = join_world_map;
+    unsigned char *worker = join_grav_worker_test;
+    join_noticed_add_fn add = join_noticed_add;
+    static join_id_rec ids[4];
+    uint64_t bits;
+    memset(ids, 0, sizeof(ids));
+    memset(tnot_obj, 0, sizeof(tnot_obj));
+    memset(tnot_node, 0, sizeof(tnot_node));
+    for (unsigned i = 0; i < 4u; i++) {
+        ids[i].runtime = 0x601u + i;
+        ids[i].portable = 0x41u + i;
+        for (unsigned side = 0; side < 2u; side++) {
+            void *vt = X4P(i ? 0x2b43330u : JOIN_PLAYER_VT);
+            memcpy(tnot_obj[side][i], &vt, 8);
+            memcpy(tnot_obj[side][i] + 8, &ids[i].runtime, 8);
+            memset(tnot_obj[side][i] + JOIN_NOTICED, i ? 0x5a : 0, 0x40); /* no player: something else stands there */
+        }
+    }
+    tnot_side = tnot_used = tnot_added = 0;
+    for (unsigned i = 0; i < 3u; i++) {
+        memcpy(&bits, &until[i], 8);
+        tnot_add(tnot_obj[0][0] + JOIN_NOTICED, listed[i], bits);
+    }
+    join_key = tnot_key;
+    join_world_find = tnot_find;
+    join_world_map = tnot_obj;
+    join_tables t;
+    memset(&t, 0, sizeof(t));
+    t.ids = ids;
+    t.nids = 4;
+    join_capture_attk(&t);
+    assert(t.nattk == 2 && join_noticed_unkeyed == 1);
+    for (unsigned i = 0; i < 2u; i++) {
+        assert(t.attk[i].portable == (i ? 0x44u : 0x42u) && t.attk[i].pad == JOIN_ATTK_NOTICED &&
+               t.attk[i].attacker == 0x41 && !memcmp(&t.attk[i].times[0], &until[!i], 8) && !t.attk[i].times[1]);
+    }
+    /* the joiner */
+    tnot_side = 1;
+    tnot_used = tnot_added = 0;
+    memcpy(&bits, &own, 8);
+    tnot_add(tnot_obj[1][0] + JOIN_NOTICED, 0x603u, bits);
+    tnot_add(tnot_obj[1][0] + JOIN_NOTICED, 0x604u, bits);
+    join_noticed_add = tnot_add;
+    memset(tnot_worker, 0, sizeof(tnot_worker));
+    void *vt = X4P(JOIN_GRAV_WORKER_VT);
+    memcpy(tnot_worker, &vt, 8);
+    join_grav_worker_test = tnot_worker;
+    join_tables mine;
+    memset(&mine, 0, sizeof(mine));
+    mine.ids = ids;
+    mine.nids = 4;
+    t.version = 13;
+    for (unsigned pass = 0; pass < 2u; pass++) { /* again: every shooter has its node */
+        /* a list never cleaned would be emptied at the next Move of a player on foot; a real time stays */
+        memcpy(tnot_obj[1][0] + JOIN_NOTICED + JOIN_NOTICED_CLEANED, pass ? &cleaned[1] : &never, 8);
+        assert(join_admit_grav(&t, &mine));
+        assert(!memcmp(tnot_obj[1][0] + JOIN_NOTICED + JOIN_NOTICED_CLEANED, &cleaned[pass], 8));
+        assert(join_noticed_written == 2 && !join_noticed_missing && tnot_added == 3);
+        assert(tnot_until(1, 0x602u) == until[1] && tnot_until(1, 0x604u) == until[0]);
+        assert(tnot_until(1, 0x603u) == -1.0); /* the load's own: past */
+    }
+    /* a shooter and a player the joiner has not */
+    {
+        join_attk_rec rows[2] = {t.attk[0], t.attk[1]};
+        join_tables u = t;
+        rows[0].portable = 0x40;
+        rows[1].attacker = 0x42;
+        u.attk = rows;
+        assert(join_admit_grav(&u, &mine) && !join_noticed_written && join_noticed_missing == 2);
+        assert(tnot_until(1, 0x602u) == -1.0 && tnot_until(1, 0x604u) == -1.0);
+    }
+    {
+        char status[8192];
+        assert(join_status(status, sizeof(status)) && strstr(status, " noticed=0:2:1 "));
+    }
+    free(t.attk);
+    join_noticed_add = add;
+    join_grav_worker_test = worker;
+    join_key = key;
+    join_world_find = find;
+    join_world_map = map;
+}
+
 static _Alignas(16) unsigned char tviewm_obj[3][0x200], tviewm_block[3][2][0x70];
 static void *tviewm_find(void *map, uint64_t runtime, unsigned mode) {
     (void)map;
@@ -13894,7 +15825,7 @@ static struct {
     _Alignas(16) unsigned char batch[JOIN_PATH_BATCH];
     _Alignas(16) unsigned char agent[3][0x1000];
     _Alignas(16) unsigned char owner[3][0x20];
-    _Alignas(16) unsigned char model[3][0x400];
+    _Alignas(16) unsigned char model[3][0x480];
     _Alignas(16) unsigned char contact[2][JOIN_AVDC_CONTACT];
     tp_node sentinel[2], node[3];
 } tavdc;
@@ -13961,6 +15892,10 @@ static void *tsjob_release(void *list, uintptr_t head, uintptr_t *slot) {
     assert(list == tsjob_list && head == *(uintptr_t *)tsjob_list && tsjob_n < 4);
     tsjob_released[tsjob_n++] = *slot;
     return NULL;
+}
+static int tjq_ask(uint64_t tick, char *why, size_t cap) {
+    join_questions_ask(tick);
+    return join_questions_pending(why, cap);
 }
 static void tavdc_check_digest(void) {
     /* A fixed answer shared with the Rust test. Padding is ignored, pose bytes are significant. */
@@ -14060,6 +15995,84 @@ static void test_join_avdc(void) {
     *(uintptr_t *)(tavdc.model[0] + JOIN_SJOB_AT) = 0;
     assert(join_sjob_count() == 0);
     *(uintptr_t *)(tavdc.model[1] + JOIN_SJOB_AT) = 0;
+    { /* route questions: a spline model's only; the save asked for again, then it goes ahead */
+        static _Alignas(16) unsigned char cache[0x100], room[3][0x30], helper[3][0x20], crowd[3][0x10],
+                agent[3][3 * JOIN_WALKER_AGENT_SIZE];
+        char why[48] = "";
+        *(uint64_t *)(tavdc.model[0] + JOIN_QUESTION_COUNT) = 3;
+        assert(join_questions_open() == 0 && !tjq_ask(7000, why, sizeof(why)) && !why[0]);
+        *(uint64_t *)(tavdc.model[1] + JOIN_QUESTION_COUNT) = 2;
+        assert(join_questions_open() == 2);
+        for (unsigned k = 0; k < JOIN_QUESTION_ASKS; k++) {
+            assert(tjq_ask(7100 + 40 * k, why, sizeof(why)) &&
+                   !strcmp(why, "path_questions:2,walkers:0,call:0"));
+        }
+        assert(!tjq_ask(7600, why, sizeof(why)));
+        assert(tjq_ask(7640, why, sizeof(why)) && join_question_asks == 1);
+        /* a later join, and a new session's first steps: counted from the start */
+        assert(tjq_ask(7640 + JOIN_QUESTION_GAP + 1, why, sizeof(why)) && join_question_asks == 1);
+        assert(tjq_ask(30, why, sizeof(why)) && join_question_asks == 1);
+        *(uint64_t *)(tavdc.model[1] + JOIN_QUESTION_COUNT) = 0;
+        assert(!tjq_ask(70, why, sizeof(why)) && !join_question_asks);
+        /* walkers: active agents with a target, in every room; for fewer saves than a question */
+        memset(cache, 0, sizeof(cache));
+        memset(room, 0, sizeof(room));
+        memset(agent, 0, sizeof(agent));
+        join_walker_cache_test = cache;
+        assert(!join_walkers());
+        *(uintptr_t *)(cache + JOIN_WALKER_CACHE_MAP + 8) = (uintptr_t)room[0];
+        *(uintptr_t *)(room[0] + 8) = (uintptr_t)room[1];
+        *(uintptr_t *)(room[0] + 0x10) = (uintptr_t)room[2];
+        for (unsigned k = 0; k < 3; k++) {
+            *(uintptr_t *)(room[k] + 0x28) = k == 1 ? 0 : (uintptr_t)helper[k]; /* room 1: no helper yet */
+            *(uintptr_t *)(helper[k] + JOIN_WALKER_HELPER_CROWD) = (uintptr_t)crowd[k];
+            *(int32_t *)crowd[k] = 3;
+            *(uintptr_t *)(crowd[k] + 8) = (uintptr_t)agent[k];
+        }
+        agent[0][0] = 1;                                                    /* stands */
+        agent[0][JOIN_WALKER_AGENT_SIZE + JOIN_WALKER_AGENT_TARGET] = 2;    /* a free place's rest */
+        assert(!join_walkers() && !tjq_ask(80, why, sizeof(why)));
+        agent[0][2 * JOIN_WALKER_AGENT_SIZE] = 1;
+        agent[0][2 * JOIN_WALKER_AGENT_SIZE + JOIN_WALKER_AGENT_TARGET] = 2;
+        agent[2][0] = 1;
+        agent[2][JOIN_WALKER_AGENT_TARGET] = 5;
+        assert(join_walkers() == 2);
+        for (unsigned k = 0; k < JOIN_WALKER_ASKS; k++) {
+            assert(tjq_ask(120 + 40 * k, why, sizeof(why)) &&
+                   !strcmp(why, "path_questions:0,walkers:2,call:0"));
+        }
+        assert(!tjq_ask(600, why, sizeof(why)) && !join_question_asks);
+        /* two savers: declined alike without sector loading, never with it */
+        const uint32_t mask = join_cap.mask;
+        join_cap.mask = 3;
+        join_question_split_test = 0;
+        assert(tjq_ask(640, why, sizeof(why)) && join_busy_alike(640, "steer_jobs:1"));
+        join_question_split_test = 2;
+        assert(!tjq_ask(680, why, sizeof(why)) && !join_question_asks && !join_busy_alike(680, "steer_jobs:1"));
+        join_cap.mask = 2; /* one saver */
+        assert(tjq_ask(720, why, sizeof(why)) && join_busy_alike(720, "steer_jobs:1"));
+        /* another reason declined between: its ask counts */
+        join_questions_ask(760);
+        assert(join_question_asks == 2);
+        /* a call that waits for a player's answer: asked for again until the relay's limit is near */
+        *(uintptr_t *)(cache + JOIN_WALKER_CACHE_MAP + 8) = 0;
+        join_question_asks = 0;
+        join_question_call_test = 1;
+        for (unsigned k = 0; k < JOIN_CALL_ASKS; k++) {
+            assert(tjq_ask(800 + 40 * k, why, sizeof(why)) &&
+                   !strcmp(why, "path_questions:0,walkers:0,call:1"));
+        }
+        assert(!tjq_ask(1600, why, sizeof(why)) && !join_question_asks && JOIN_CALL_ASKS < 20u);
+        assert(tjq_ask(1640, why, sizeof(why)));
+        join_question_call_test = 0;
+        assert(!tjq_ask(1680, why, sizeof(why)) && !join_question_asks);
+        join_question_split_test = -1;
+        join_cap.mask = mask;
+        join_question_asks = 0;
+        join_walker_cache_test = NULL;
+        *(uint64_t *)(tavdc.model[0] + JOIN_QUESTION_COUNT) = 0;
+        join_question_tick = 0;
+    }
     join_sjob_lock_test = NULL;
     join_sjob_list_test = NULL;
     join_sjob_release_test = NULL;
@@ -14614,7 +16627,170 @@ static void test_join_warp(void) {
     printf("join WARP: a source's pending warp by place (other events skipped, the tree walked), the capture by key and place with its due "
            "time, the admission's destination write, equal, missing and extra PASS\n");
 }
+/* ---- The rooms' crowds at a join (session/join/join/crowd_hold.h) ---- */
+
+/* X4's calls played: people 5, 7, 9 in room 0x30, person 11 in room 0x20. */
+#define TCROWD_PEOPLE 4u
+static struct {
+    _Alignas(16) unsigned char cache[0x100], node[2][0x30], helper[2][0x50], crowd[2][0x270],
+            agent[2][4 * JOIN_WALKER_AGENT_SIZE], room[2][0x10], person[TCROWD_PEOPLE][0x430];
+    unsigned hides, shows, takes, adds, lost, places; /* room 0x20 is a dock with places for people */
+    int hidden, backwards;
+} tcrowd;
+static const uint64_t tcrowd_ids[TCROWD_PEOPLE] = {5, 7, 9, 11};
+static int32_t *tcrowd_index(unsigned i) {
+    return (int32_t *)(void *)(tcrowd.person[i] + JOIN_CROWD_INDEX);
+}
+static unsigned char *tcrowd_agent(unsigned room, unsigned place) {
+    return tcrowd.agent[room] + place * JOIN_WALKER_AGENT_SIZE;
+}
+static unsigned char *tcrowd_find(uint64_t id) {
+    for (unsigned i = 0; i < TCROWD_PEOPLE; i++) {
+        if (tcrowd_ids[i] == id) {
+            return tcrowd.person[i];
+        }
+    }
+    return id == 0x30 ? tcrowd.room[0] : id == 0x20 ? tcrowd.room[1] : NULL;
+}
+static unsigned tcrowd_who(const unsigned char *person) {
+    return (unsigned)((size_t)(person - tcrowd.person[0]) / sizeof(tcrowd.person[0]));
+}
+static void tcrowd_take(unsigned char *person, unsigned char *room) {
+    const unsigned i = tcrowd_who(person), r = i == 3u;
+    assert(room == tcrowd.room[r] && *tcrowd_index(i) >= 0);
+    tcrowd_agent(r, (unsigned)*tcrowd_index(i))[0] = 0;
+    *tcrowd_index(i) = -1;
+    ++tcrowd.takes;
+}
+/* As X4's addAgent: the lowest free place, and nobody while the lookup answers none. */
+static void tcrowd_add(unsigned char *person) {
+    const unsigned i = tcrowd_who(person), r = i == 3u;
+    if (tcrowd.hidden) {
+        ++tcrowd.lost;
+        return;
+    }
+    for (unsigned k = 0; k < 4u && *tcrowd_index(i) < 0; k++) {
+        if (!tcrowd_agent(r, k)[0]) {
+            memset(tcrowd_agent(r, k), 0, JOIN_WALKER_AGENT_SIZE);
+            tcrowd_agent(r, k)[0] = 1;
+            memcpy(tcrowd_agent(r, k) + JOIN_CROWD_PERSON, &tcrowd_ids[i], 8);
+            *tcrowd_index(i) = (int32_t)k;
+            ++tcrowd.adds;
+        }
+    }
+}
+/* X4's check of a dock's places: the old ones go first, and a hidden room gets none. */
+static void tcrowd_check_places(void) {
+    tcrowd.places = tcrowd.hidden ? 0u : 6u;
+}
+/* The room's own order: another one on each client. */
+static int tcrowd_fill(unsigned char *room) {
+    for (unsigned k = 0; k < TCROWD_PEOPLE; k++) {
+        const unsigned i = tcrowd.backwards ? TCROWD_PEOPLE - 1u - k : k;
+        if (room == tcrowd.room[i == 3u]) {
+            tcrowd_add(tcrowd.person[i]);
+        }
+    }
+    if (room != tcrowd.room[1]) {
+        return 0;
+    }
+    tcrowd_check_places();
+    return 1;
+}
+static int tcrowd_hide(int on) {
+    tcrowd.hidden = on;
+    ++*(on ? &tcrowd.hides : &tcrowd.shows);
+    return 1;
+}
+static const join_crowd_calls tcrowd_calls = {tcrowd_find, tcrowd_take, tcrowd_add, tcrowd_fill, tcrowd_hide};
+static void tcrowd_world(int backwards) {
+    memset(&tcrowd, 0, sizeof(tcrowd));
+    tcrowd.backwards = backwards;
+    for (unsigned i = 0; i < TCROWD_PEOPLE; i++) {
+        *tcrowd_index(i) = -1;
+    }
+    *(uintptr_t *)(void *)(tcrowd.cache + JOIN_WALKER_CACHE_MAP + 8) = (uintptr_t)tcrowd.node[0];
+    *(uintptr_t *)(void *)(tcrowd.node[0] + 8) = (uintptr_t)tcrowd.node[1];
+    for (unsigned r = 0; r < 2u; r++) {
+        *(uint64_t *)(void *)(tcrowd.node[r] + 0x20) = r ? 0x20u : 0x30u;
+        *(uintptr_t *)(void *)(tcrowd.node[r] + 0x28) = (uintptr_t)tcrowd.helper[r];
+        *(uintptr_t *)(void *)(tcrowd.helper[r] + JOIN_WALKER_HELPER_CROWD) = (uintptr_t)tcrowd.crowd[r];
+        *(int32_t *)(void *)tcrowd.crowd[r] = 4;
+        *(uintptr_t *)(void *)(tcrowd.crowd[r] + 8) = (uintptr_t)tcrowd.agent[r];
+    }
+}
+static void tcrowd_check_back(double now) {
+    const uint32_t first = 1;
+    assert(*tcrowd_index(0) == 0 && *tcrowd_index(1) == 1 && *tcrowd_index(2) == 2 && *tcrowd_index(3) == 0);
+    for (unsigned r = 0; r < 2u; r++) {
+        assert(!memcmp(tcrowd.helper[r] + JOIN_CROWD_HELPER_TIME, &now, 8));
+        for (unsigned q = 0; q < 8u; q++) {
+            const unsigned char *query = tcrowd.crowd[r] + JOIN_CROWD_QUEUE + q * JOIN_CROWD_QUEUE_STRIDE;
+            assert(!*(const uint32_t *)(const void *)query &&
+                   !*(const uint64_t *)(const void *)(query + JOIN_CROWD_QUEUE_STATUS));
+        }
+        assert(!memcmp(tcrowd.crowd[r] + JOIN_CROWD_QUEUE_HANDLE, &first, 4) &&
+               !*(uint32_t *)(void *)(tcrowd.crowd[r] + JOIN_CROWD_QUEUE_HANDLE + 8));
+    }
+    assert(!tcrowd.hidden && !join_crowd_until && !tcrowd.lost && tcrowd.places == 6u);
+}
+static void test_join_crowd(void) {
+    const join_crowd_calls *calls = join_crowd;
+    const unsigned char *cache = join_walker_cache_test;
+    const int hold = join_shape_hold_on;
+    const uint64_t gone = 99;
+    join_crowd = &tcrowd_calls;
+    join_walker_cache_test = tcrowd.cache;
+    join_crowd_until = 0;
+    /* the session: 9, 5, 7 came in that order, a place names a person who is gone, the queue is in use */
+    tcrowd_world(0);
+    tcrowd_add(tcrowd.person[2]);
+    tcrowd_agent(0, 1)[0] = 1;
+    memcpy(tcrowd_agent(0, 1) + JOIN_CROWD_PERSON, &gone, 8);
+    tcrowd_add(tcrowd.person[0]);
+    tcrowd_add(tcrowd.person[1]);
+    tcrowd_add(tcrowd.person[3]);
+    assert(*tcrowd_index(0) == 2 && *tcrowd_index(1) == 3 && *tcrowd_index(2) == 0);
+    memset(tcrowd.crowd[0] + JOIN_CROWD_QUEUE, 0x11, 0x270u - JOIN_CROWD_QUEUE);
+    join_shape_hold_on = 0; /* off: nothing is touched */
+    join_crowd_out(800);
+    join_crowd_back(900, 1.0);
+    assert(!tcrowd.takes && !tcrowd.hides && !tcrowd.shows && !join_crowd_until);
+    join_shape_hold_on = 1;
+    join_crowd_out(800);
+    assert(tcrowd.takes == 4 && tcrowd.hidden && join_crowd_until == 800u + JOIN_CROWD_STEPS);
+    for (unsigned k = 0; k < 4u; k++) {
+        assert(!tcrowd_agent(0, k)[0] && !tcrowd_agent(1, k)[0]);
+    }
+    assert(!join_walkers()); /* so no save waits for walkers */
+    join_crowd_back(800u + JOIN_CROWD_STEPS - 1u, 7.0);
+    assert(tcrowd.hidden && *tcrowd_index(0) == -1);
+    join_crowd_back(800u + JOIN_CROWD_STEPS, 8.0);
+    tcrowd_check_back(8.0);
+    join_crowd_back(800u + JOIN_CROWD_STEPS + 1u, 9.0); /* once */
+    tcrowd_check_back(8.0);
+    /* the joiner: no room yet at T, the rooms built meanwhile, the people in another order */
+    tcrowd_world(1);
+    *(uintptr_t *)(void *)(tcrowd.cache + JOIN_WALKER_CACHE_MAP + 8) = 0;
+    join_crowd_out(800);
+    *(uintptr_t *)(void *)(tcrowd.cache + JOIN_WALKER_CACHE_MAP + 8) = (uintptr_t)tcrowd.node[0];
+    tcrowd_check_places(); /* the joiner's dock is built while the lookup is hidden */
+    assert(!tcrowd.takes && tcrowd.hidden && !tcrowd.places);
+    join_crowd_back(800u + JOIN_CROWD_STEPS, 8.0);
+    tcrowd_check_back(8.0);
+    /* a later join within the hold: longer; a new round or the stop: X4's lookup back, nobody put back */
+    join_crowd_out(900);
+    join_crowd_out(905);
+    assert(join_crowd_until == 905u + JOIN_CROWD_STEPS && tcrowd.hidden);
+    join_crowd_restore();
+    assert(!tcrowd.hidden && !join_crowd_until && *tcrowd_index(0) == -1);
+    join_shape_hold_on = hold;
+    join_walker_cache_test = cache;
+    join_crowd = calls;
+}
 static void test_join(void) {
+    join_crowd = &tcrowd_calls; /* the boundaries below: no call into X4 */
+    test_join_crowd();
     test_join_precise();
     test_join_golden();
     test_join_capture_restore();
@@ -14642,6 +16818,7 @@ static void test_join(void) {
     test_join_smov();
     test_join_stnw();
     test_join_rcnt_kept();
+    test_join_rcnt_events();
     test_join_config_refused();
     test_join_identities_and_wire();
     test_join_world();
@@ -14662,12 +16839,18 @@ static void test_join(void) {
     test_join_bnds_layout();
     test_join_warp();
     test_join_attn_set();
+    test_join_attn_parents();
     test_join_ares();
     test_join_undk();
     test_join_avdc();
     test_join_viewm();
+    test_join_evasion();
+    test_join_gun_choice();
+    test_join_noticed();
     test_join_srcs();
     test_join_agcb_nav();
     test_join_dock_frame();
     test_join_dock_approach();
+    join_crowd_until = 0;
+    join_crowd = &join_crowd_x4;
 }

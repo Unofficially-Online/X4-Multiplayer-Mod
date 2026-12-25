@@ -93,6 +93,10 @@ pub struct Clock {
     pub runtime_plays: AtomicI64,
     /// Notes moved from a runtime key to the portable ID.
     pub rekeyed: AtomicI64,
+    /// 1 from a join's admission until no brought note runs any more.
+    pub carried_left: Cell<i32>,
+    /// Brought notes taken to this PC's number of the clip.
+    pub carried_taken: AtomicI64,
     /// The character -> body map.
     pub chars: Cell<[CharacterBody; CHARS]>,
     /// Plays waiting for their body.
@@ -162,6 +166,8 @@ pub static STATE: State = State {
         refined: AtomicI64::new(0),
         runtime_plays: AtomicI64::new(0),
         rekeyed: AtomicI64::new(0),
+        carried_left: Cell::new(0),
+        carried_taken: AtomicI64::new(0),
         chars: Cell::new([CharacterBody::ZERO; CHARS]),
         pending: Cell::new([Pending::ZERO; PENDING]),
         pending_taken: AtomicI64::new(0),

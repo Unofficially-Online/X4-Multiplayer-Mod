@@ -1,5 +1,8 @@
-//! Deterministic OOS Wake-Wheel Staggering & Sector Stride Policy (`X4MP_OOS_STRIDE=0|1|2`, default OFF).
+//! Deterministic OOS Wake-Wheel Staggering & Sector Stride Policy (`X4MP_OOS_STRIDE=0|1|2`, default 2).
 //! Spreads thundering-herd OOS AI timed wakes and off-stride OOS `Sector::Move` ticks deterministically.
+//! One pace and one window for every sector without a player. X4's attention level must not choose them: with
+//! Dynamic Sector Loading it is raised only around this PC's own player, so two PCs would move the sectors next to
+//! a player at different steps.
 
 use core::ffi::CStr;
 use core::sync::atomic::{
@@ -10,9 +13,7 @@ use core::sync::atomic::{
 use x4::Row;
 
 use super::oos_shard_live::{self, SHARD_MODE_ACTIVE, SHARD_MODE_OFF};
-use super::oos_sharding::{
-    OosSectorLoad, OosStridePolicy, STRIDE_EMPTY_4X, STRIDE_EVERY_TICK, STRIDE_QUIET_2X,
-};
+use super::oos_sharding::{OosSectorLoad, OosStridePolicy};
 
 /// Environment switch key (`0` off default, `1` observe, `2` active OOS wake stagger + sector stride).
 pub const OOS_STRIDE_SWITCH: &CStr = c"X4MP_OOS_STRIDE";
@@ -25,12 +26,10 @@ pub const OOS_MODE_ACTIVE: u8 = 2;
 
 /// Minimum X4 component attention level considered High Attention / In-Sector (`U::Sector::Move` threshold `5`).
 pub const HIGH_ATTENTION_MIN: i32 = 5;
-/// Maximum X4 attention level treated as far/empty OOS (`4x` sector stride, `16`-tick wake spread).
+/// Maximum X4 attention level treated as far/empty OOS (the shard map's load estimate only).
 pub const EMPTY_OOS_MAX_ATT: i32 = 2;
-/// Quiet/low OOS wake spread window in ticks (`8` ticks = `~133 ms` at 60 Hz).
-pub const QUIET_OOS_WAKE_WINDOW: u64 = 8;
-/// Far/empty OOS wake spread window in ticks (`16` ticks = `~267 ms` at 60 Hz).
-pub const EMPTY_OOS_WAKE_WINDOW: u64 = 16;
+/// Wake spread window in ticks in a sector without a player (`16` ticks = `~267 ms` at 60 Hz).
+pub const OOS_WAKE_WINDOW: u64 = 16;
 
 /// Sentinel stored before `X4MP_OOS_STRIDE` has been read from the environment.
 const UNREAD: u8 = u8::MAX;
@@ -112,28 +111,11 @@ pub const fn fold_rid_u16(rid: u64) -> u16 {
     (lo as u16) ^ ((lo >> 16) as u16)
 }
 
-/// Map an X4 attention level to its deterministic OOS sector tick stride (`1`, `2`, or `4`).
-#[inline]
-pub const fn stride_for_attention(attention: i32) -> u8 {
-    if attention >= HIGH_ATTENTION_MIN {
-        STRIDE_EVERY_TICK
-    } else if attention <= EMPTY_OOS_MAX_ATT {
-        STRIDE_EMPTY_4X
-    } else {
-        STRIDE_QUIET_2X
-    }
-}
-
-/// Map an X4 attention level to its deterministic OOS AI wake-wheel stagger window (`1`, `8`, or `16` ticks).
-#[inline]
-pub const fn wake_window_for_attention(attention: i32) -> u64 {
-    if attention >= HIGH_ATTENTION_MIN {
-        1
-    } else if attention <= EMPTY_OOS_MAX_ATT {
-        EMPTY_OOS_WAKE_WINDOW
-    } else {
-        QUIET_OOS_WAKE_WINDOW
-    }
+/// Whether a player is in the sector: by the session's list of players, the same on every PC. Before the first list
+/// X4's level tells it; nothing has split yet, so it is the same too.
+fn player_here(sector_key: u64, attention: i32) -> bool {
+    super::player_in_sector(oos_shard_live::fold_sector_id_u32(sector_key))
+        .unwrap_or(attention >= HIGH_ATTENTION_MIN)
 }
 
 /// Compute a deterministic staggered OOS wake time (`>= orig_wake_s`) from portable `(sector_key, entity_key)`.
@@ -142,11 +124,9 @@ pub fn compute_staggered_wake(
     step_dt_s: f64,
     sector_key: u64,
     entity_key: u64,
-    attention: i32,
 ) -> f64 {
-    let window = wake_window_for_attention(attention);
-    if window <= 1
-        || sector_key == 0
+    let window = OOS_WAKE_WINDOW;
+    if sector_key == 0
         || entity_key == 0
         || !orig_wake_s.is_finite()
         || orig_wake_s <= 0.0
@@ -156,7 +136,7 @@ pub fn compute_staggered_wake(
         return orig_wake_s;
     }
     let ratio = orig_wake_s / step_dt_s;
-    if !ratio.is_finite() || ratio < 0.0 || ratio > 4_503_599_627_370_496.0 {
+    if !ratio.is_finite() || !(0.0..=4_503_599_627_370_496.0).contains(&ratio) {
         return orig_wake_s;
     }
     let orig_tick = ratio as u64;
@@ -181,22 +161,17 @@ pub fn stagger_wake(
 ) -> f64 {
     let sm = stride_mode_only();
     let shm = oos_shard_live::mode();
-    if (sm == OOS_MODE_OFF && shm == SHARD_MODE_OFF)
-        || attention >= HIGH_ATTENTION_MIN
-        || sector_key == 0
-        || entity_key == 0
-    {
+    if (sm == OOS_MODE_OFF && shm == SHARD_MODE_OFF) || sector_key == 0 || entity_key == 0 {
         return orig_wake_s;
     }
-    let player_here = super::is_player_sector(oos_shard_live::fold_sector_id_u32(sector_key));
-    if player_here {
+    if player_here(sector_key, attention) {
         return orig_wake_s;
     }
     if shm != SHARD_MODE_OFF {
         oos_shard_live::observe_wake(sector_key, attention);
     }
     STATE.wakes_seen.fetch_add(1, Relaxed);
-    let staggered = compute_staggered_wake(orig_wake_s, step_dt_s, sector_key, entity_key, attention);
+    let staggered = compute_staggered_wake(orig_wake_s, step_dt_s, sector_key, entity_key);
     if staggered.to_bits() != orig_wake_s.to_bits() {
         STATE.wakes_staggered.fetch_add(1, Relaxed);
     }
@@ -210,23 +185,19 @@ pub fn should_tick_sector(tick: u64, sector_key: u64, attention: i32) -> bool {
     if (sm == OOS_MODE_OFF && shm == SHARD_MODE_OFF) || sector_key == 0 {
         return true;
     }
-    let player_here = super::is_player_sector(oos_shard_live::fold_sector_id_u32(sector_key));
+    let player_here = player_here(sector_key, attention);
     let shard_due = if shm != SHARD_MODE_OFF {
         oos_shard_live::on_sector_move(tick, sector_key, attention, player_here)
     } else {
         true
     };
-    if attention >= HIGH_ATTENTION_MIN || player_here {
+    if player_here {
         return true;
     }
     let stride_due = if sm != OOS_MODE_OFF {
         STATE.sectors_seen.fetch_add(1, Relaxed);
         let sector_id = fold_rid_u16(sector_key);
-        let load = if attention <= EMPTY_OOS_MAX_ATT {
-            OosSectorLoad { sector_id, ..OosSectorLoad::EMPTY }
-        } else {
-            OosSectorLoad { sector_id, ship_count: 3, ..OosSectorLoad::EMPTY }
-        };
+        let load = OosSectorLoad { sector_id, ..OosSectorLoad::EMPTY };
         let due = OosStridePolicy::DEFAULT.should_tick_oos_sector(tick, sector_id, load, false);
         if !due {
             STATE.sectors_skipped.fetch_add(1, Relaxed);

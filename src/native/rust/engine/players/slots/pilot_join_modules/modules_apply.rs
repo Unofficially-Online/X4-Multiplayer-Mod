@@ -66,7 +66,8 @@ fn hits_apply() {
     }
 }
 
-/// Restore the armed modules, then the staged and consumed hits regardless of the native hit flag.
+/// Restore the armed modules, then the staged and consumed hits regardless of the native hit flag, unless every client
+/// forgot them at T (session/join/join/hits.h).
 pub fn apply() {
     if c_api::death_armed() != 0 {
         c_api::death_restore();
@@ -80,5 +81,7 @@ pub fn apply() {
     if c_api::ui_armed() != 0 {
         ui_apply();
     }
-    hits_apply();
+    if c_api::hits_forgotten() == 0 {
+        hits_apply();
+    }
 }

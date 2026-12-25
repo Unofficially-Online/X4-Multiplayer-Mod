@@ -7,6 +7,7 @@
 #define HITN_SITE 0xd4fc61u
 #define HITN_BLOCK 0xd4fc60u
 #define HITN_CAST 0xbc4d0u
+#define HITN_NEAREST 0xb54d0u /* the nearest-hit collector takes a hit (through.h) */
 #define HITN_UPDATE X4_RVA_BULLET_UPDATE_FLIGHT
 #define HITN_ONHIT 0xd50500u
 #define HITN_CANCEL 0x99aa90u
@@ -20,10 +21,10 @@
 #define HITN_PLAYER_VTABLE X4_RVA_PLAYER_CONTROLLER_VTABLE
 #define HITN_KILL_SLOT 0x1548u
 #define HITN_STOP_REASON 111u
-#define HITN_TABLE 32768u         /* projectile identities, open addressing by runtime ID (hitn_lookup) */
-#define HITN_PROBES 64u           /* slots a lookup looks at from its home */
+#define HITN_TABLE 131072u        /* projectile identities, open addressing by runtime ID (hitn_lookup) */
+#define HITN_PROBES 64u           /* slots a lookup looks at from its home, + hitn_far */
 #define HITN_ORDINALS 1024u       /* per-tick shooter ordinals */
-#define HITN_EVICT_TICKS 1800u    /* identities older than 30 s may be reused */
+#define HITN_EVICT_TICKS 1800u    /* identities older than 30 s are reused first */
 #define HITN_PAGE 0x2000u         /* page 0 code (RX), page 1 data (RW) */
 #define HITN_RADIUS_MM 1500000    /* claim point bound around the target */
 #define HITN_RANGE 2000.0f        /* m: owner evaluation radius around its ship */
@@ -40,6 +41,7 @@ static const struct {
         {HITN_UPDATE, 0x60u,
          "39ae065c42c7708e6dec09326157db9779e943116c83ed68668a854034718794"}, /* prologue; R14 = bullet */
         {HITN_CAST, 0x7cu, "04ec9321fcf84631fd64d5474383f9d77ac235c7388e2708cfab82cda04097c8"},
+        {HITN_NEAREST, 0x3au, "90c65cae0ed0f7836e310308ba97c79d33ee4a37ea314cfda088119199cb4a05"},
         {HITN_ONHIT, 0x179u, "69cefeeff88c8704648ce8e254bed3bcf3773c424a3fae596300360517110ad7"},
         {HITN_CANCEL, 0x84u, "395c5fb2eff06c142fc90e48fcc67d4bb26384cfe89886d88280f740d4fedb12"},
         {HITN_DEFAULTS, 0xc0u, "a9e422d6e9752bb78457efaab2b9b40da8a0ddf0132a5c77f6713e27168249dd"},
@@ -92,4 +94,7 @@ typedef struct {
     unsigned char *bullet;
     uint64_t observe;
 } hitn_candidate;
-#define HITN_QUEUE 32u
+/* Room for a burst: 6 or 7 claims leave a tick behind a firing player's own record (HIT_CLAIMS_MAX without one) and
+ * a claim waits HIT_WINDOW ticks, so too many end in expired=, not in dropped=. Both must stay 0; queued_max= says
+ * how near a game came (docs/native/history/hit_native.md, 24 Dec). */
+#define HITN_QUEUE 256u

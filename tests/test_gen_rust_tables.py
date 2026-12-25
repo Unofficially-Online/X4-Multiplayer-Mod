@@ -40,7 +40,7 @@ class RustTableTests(unittest.TestCase):
         self.assertIn('rva: 0x14f70b9, length: 8, count: 2, digest: 0x01b8390d302a9424,', windows[-1])
 
     def test_ui_entries(self):
-        entries = self.converted(tables.GUARD, 'Entry', 284, r'^    \{"(\w+)"', r'name: CText::of\(c"(\w+)"')
+        entries = self.converted(tables.GUARD, 'Entry', 285, r'^    \{"(\w+)"', r'name: CText::of\(c"(\w+)"')
         self.assertIn('kind: 0, group: 0, covered: 512, ret: 0,', entries[0])
         self.assertIn('checkonly: -1, prefix: 5, tail: 0x0,', entries[0])
         self.assertIn('bytes: [0x48, 0x89, 0x5c, 0x24, 0x08, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]', entries[0])

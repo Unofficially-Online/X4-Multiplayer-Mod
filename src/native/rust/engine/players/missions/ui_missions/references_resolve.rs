@@ -1,6 +1,8 @@
 //! A cue reference from the wire resolved on this PC: the same cue, gone here, or another cue under that ID.
 use super::checks_compute::compute_check;
 use super::cues_find::cue;
+use super::names_compute::Name;
+use super::names_find;
 use super::types::REF;
 
 /// What a reference names on this PC.
@@ -25,7 +27,8 @@ impl Resolved {
     }
 }
 
-/// The reference's ID into `id` (always written) and what it names here (uimis_resolve).
+/// The reference's ID into `id` (always written) and what it names here (uimis_resolve). With dynamic sector loading
+/// the ID is this PC's own cue of that name.
 pub fn resolve_reference(input: &[u8; REF], id: &mut u64) -> Resolved {
     let mut id_bytes = [0u8; 8];
     id_bytes.copy_from_slice(&input[..8]);
@@ -33,9 +36,19 @@ pub fn resolve_reference(input: &[u8; REF], id: &mut u64) -> Resolved {
     check_bytes.copy_from_slice(&input[8..]);
     *id = u64::from_le_bytes(id_bytes);
     let check = u32::from_le_bytes(check_bytes);
+    if names_find::on() {
+        *id = names_find::own_id(Name { key: *id, alike: check });
+        return if *id == 0 { Resolved::Gone } else { Resolved::Same };
+    }
     let found = cue(*id);
     if found.is_null() {
         return Resolved::Gone;
     }
-    if compute_check(found, *id) == check { Resolved::Same } else { Resolved::Mismatch }
+    if compute_check(found, *id) == check {
+        Resolved::Same
+    } else if crate::core::net::adaptive::replays() {
+        Resolved::Gone // a journal replay on another build (test only): its cues have other IDs
+    } else {
+        Resolved::Mismatch
+    }
 }

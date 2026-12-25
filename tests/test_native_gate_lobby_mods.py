@@ -137,6 +137,10 @@ class NativeForm(views.Views):
         self.assertEqual(self.requests(g)[-3:],
                          ['MOD|after_the_fall|on', 'MOD|after_the_fall|off', 'MOD|after_the_fall|on'])
 
+    def host_rows(self, drawn):
+        """The dropdowns of the host's section: without the joiner's own start picker above them (its first choice has no ID)."""
+        return [c for c in drawn.of_type('dropdown') if [str(o.id) for o in fake.lua_list(c.options)][:1] != ['']]
+
     def test_continue_section_shows_open_saves_folder_and_desync_description(self):
         lua, g = self.start()
         saved = [{
@@ -148,8 +152,11 @@ class NativeForm(views.Views):
             'list': [{'id': 'a' * 16, 'kind': 'player', 'save': 'desync',
                       'description': 'X4 game - Terran Coop (desync)', 'by': '',
                       'players': 2, 'names': 'Ana, Tobi', 'date': '2026-12-20 08:30',
-                      'when': 'Today 08:30', 'played': '1:15', 'note': 'You play player 1 (Ana).', 'slot': 1}],
-        }]
+                      'when': 'Today 08:30', 'played': '1:15', 'note': 'You play player 1 (Ana).', 'slot': 1},
+                     {'id': 'c' * 16, 'kind': 'auto', 'save': 'autosave_01', 'description': '', 'by': '',
+                      'players': 2, 'names': 'Ana, Tobi', 'date': '2026-12-20 08:00',
+                      'when': 'Today 08:00', 'played': '0:45', 'note': 'You play player 1 (Ana).', 'slot': 1}],
+        }]   # two saves: a game with one has no list to choose from
         drawn = self.show(lua, g, state(saved_games=saved))
         self.clean(g)
         self.assertIn('Open saves folder', drawn.buttons())
@@ -178,7 +185,7 @@ class NativeForm(views.Views):
         drawn = self.show(lua, g, state(host_starts=STARTS))
         self.clean(g)
         self.assertNotIn('Other players', drawn.texts())
-        start = drawn.of_type('dropdown')[0]
+        start = self.host_rows(drawn)[0]
         self.assertEqual([o.text for o in fake.lua_list(start.options)], ['Discover', 'Terran Cadet', 'Lost Fish'])
         self.assertIn("The mod's own start, made by X4 for you",
                       fake.lua_list(start.options)[2].mouseovertext)
@@ -189,7 +196,7 @@ class NativeForm(views.Views):
         drawn = self.show(lua, g, state(host_starts=STARTS))
         self.clean(g)
         self.assertIn('Other players', drawn.texts())
-        others = drawn.of_type('dropdown')[1]
+        others = self.host_rows(drawn)[1]
         self.assertEqual([o.id for o in fake.lua_list(others.options)], ['x4ep1_gamestart_discover', 'x4ep1_gamestart_terran1'])
         self.assertEqual(g.props_of(others.properties).startOption, 'x4ep1_gamestart_discover')
         drawn.press('Host the game')
@@ -210,7 +217,7 @@ class NativeForm(views.Views):
         lua, g = self.start()
         drawn = self.show(lua, g, state(host_starts=starts))
         self.clean(g)
-        others = drawn.of_type('dropdown')[1]   # Discover (a base start) is the host's: the row is there, its default the host's
+        others = self.host_rows(drawn)[1]   # Discover (a base start) is the host's: the row is there, its default the host's
         self.assertEqual(g.props_of(others.properties).startOption, 'x4ep1_gamestart_discover')
         options = fake.lua_list(others.options)
         self.assertEqual([o.id for o in options], ['x4ep1_gamestart_discover', 'x4ep1_gamestart_terran1', 'eod_lostfish', 'eod_odd'])
@@ -224,7 +231,7 @@ class NativeForm(views.Views):
         others.handlers.onDropDownConfirmed(None, 'eod_odd')   # greyed: unchanged
         drawn.press('Host the game')
         self.assertEqual(self.requests(g)[-1], 'HOST|0|2|X4 game|x4ep1_gamestart_discover|others=eod_lostfish')
-        drawn.of_type('dropdown')[0].handlers.onDropDownConfirmed(None, 'eod_lostfish')   # the host on the mod's start too
+        self.host_rows(drawn)[0].handlers.onDropDownConfirmed(None, 'eod_lostfish')   # the host on the mod's start too
         drawn = self.show(lua, g, state(host_starts=starts))
         self.clean(g)
         drawn.press('Host the game')
@@ -238,7 +245,7 @@ class NativeForm(views.Views):
         lua, g = self.start()
         drawn = self.show(lua, g, state(host_starts=starts))
         self.clean(g)
-        drawn.of_type('dropdown')[0].handlers.onDropDownConfirmed(None, 'eod_lostfish')
+        self.host_rows(drawn)[0].handlers.onDropDownConfirmed(None, 'eod_lostfish')
         count = next(c for c in drawn.of_type('dropdown')
                      if {str(o.id) for o in fake.lua_list(c.options)} >= {'3', '4'})
         count.handlers.onDropDownConfirmed(None, '3')
@@ -266,10 +273,10 @@ class NativeForm(views.Views):
         lua, g = self.start()
         drawn = self.show(lua, g, state(host_starts=near))
         self.clean(g)
-        drawn.of_type('dropdown')[0].handlers.onDropDownConfirmed(None, 'eod_lostfish')
+        self.host_rows(drawn)[0].handlers.onDropDownConfirmed(None, 'eod_lostfish')
         drawn = self.show(lua, g, state(host_starts=near))
         self.clean(g)
-        others = drawn.of_type('dropdown')[1]
+        others = self.host_rows(drawn)[1]
         self.assertEqual(g.props_of(others.properties).startOption, 'x4ep1_gamestart_terran1')
         drawn.press('Host the game')
         self.assertEqual(self.requests(g)[-1], 'HOST|0|2|X4 game|eod_lostfish|others=x4ep1_gamestart_terran1')
@@ -286,26 +293,26 @@ class NativeForm(views.Views):
             {'id': 'tc_cap', 'label': 'Captain', 'story': False, 'galaxy': True, 'mod': 'ws_777', 'universe': 'tc_galaxy_macro', 'others': False}]
         lua, g = self.start()
         drawn = self.show(lua, g, state(host_starts=starts))
-        start = drawn.of_type('dropdown')[0]
+        start = self.host_rows(drawn)[0]
         self.assertIn('the whole game plays in that galaxy', fake.lua_list(start.options)[5].mouseovertext)
         start.handlers.onDropDownConfirmed(None, 'tc_cap')
         self.assertTrue(g.X4LAN_LOBBY.redraw_next)
         drawn = self.show(lua, g, state(host_starts=starts))
         self.clean(g)
-        others = fake.lua_list(drawn.of_type('dropdown')[1].options)
+        others = fake.lua_list(self.host_rows(drawn)[1].options)
         self.assertEqual([o.id for o in others], ['tc_trader', 'tc_pilot', 'x4ep1_gamestart_discover', 'x4ep1_gamestart_terran1'])
         self.assertEqual([o.active for o in others], [None, None, False, False])
         self.assertEqual(others[2].mouseovertext, "Another galaxy than the host's")
         drawn.press('Host the game')
         self.assertEqual(self.requests(g)[-1], 'HOST|0|2|X4 game|tc_cap|others=tc_trader')
-        drawn.of_type('dropdown')[1].handlers.onDropDownConfirmed(None, 'x4ep1_gamestart_discover')   # greyed: unchanged
-        drawn.of_type('dropdown')[1].handlers.onDropDownConfirmed(None, 'tc_pilot')
+        self.host_rows(drawn)[1].handlers.onDropDownConfirmed(None, 'x4ep1_gamestart_discover')   # greyed: unchanged
+        self.host_rows(drawn)[1].handlers.onDropDownConfirmed(None, 'tc_pilot')
         drawn.press('Host the game')
         self.assertEqual(self.requests(g)[-1], 'HOST|0|2|X4 game|tc_cap|others=tc_pilot')
         start.handlers.onDropDownConfirmed(None, 'eod_lostfish')     # back to the default galaxy: its own list again
         drawn = self.show(lua, g, state(host_starts=starts))
         self.clean(g)
-        others = fake.lua_list(drawn.of_type('dropdown')[1].options)
+        others = fake.lua_list(self.host_rows(drawn)[1].options)
         self.assertEqual([o.id for o in others], ['x4ep1_gamestart_discover', 'x4ep1_gamestart_terran1', 'tc_trader', 'tc_pilot'])
         self.assertEqual([o.active for o in others], [None, None, False, False])
 

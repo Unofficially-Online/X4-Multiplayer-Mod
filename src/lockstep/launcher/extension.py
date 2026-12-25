@@ -15,6 +15,8 @@ import re
 from pathlib import Path
 import shutil
 
+from . import hostswitches
+
 EXTENSION_ID = 'x4_lan_lab'
 BASE = Path(__file__).resolve().parents[1] / 'base'  # sha256.lua, player faction data, x4lan_net DLL
 BASE_UI = ['ui/sha256.lua']
@@ -98,7 +100,8 @@ def ui_xml(files):
 
 
 def config_text(overlay, slot, port, token, clients, profile_id=None, config_tail=''):
-    """ui/config.lua of client `slot`: the overlay's config.lua.append with its placeholders filled, then config_tail."""
+    """ui/config.lua of client `slot`: the overlay's config.lua.append with its placeholders filled, the game's simulation
+    switches (hostswitches.config_lines), then config_tail."""
     config = (Path(overlay) / 'ui/config.lua.append').read_text()
     for placeholder, value in zip(PLACEHOLDERS, (str(port), token, f'p{slot}', str(clients))):
         config = config.replace(placeholder, value)
@@ -106,7 +109,7 @@ def config_text(overlay, slot, port, token, clients, profile_id=None, config_tai
         raise SystemExit('overlay config has an unknown @X4LANE_ placeholder')
     if profile_id is not None:
         config = re.sub(r'(X4LAN_CONFIG\.test_profile = )"\d+"', rf'\g<1>"{profile_id}"', config)
-    return 'X4LAN_CONFIG = {enabled = false}\n' + config + config_tail
+    return 'X4LAN_CONFIG = {enabled = false}\n' + config + hostswitches.config_lines() + config_tail
 
 
 def plot_copies(overlay, target, game, cache=None):

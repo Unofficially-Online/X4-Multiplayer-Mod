@@ -90,6 +90,27 @@ static void ppar_picture_wait(void) {
 }
 static void ppar_picture_presented(void) {
 }
+/* X4MP_PIPE_PATH (Rust perf/pipe_path) has no C form either: the pass is joined at its release. */
+static void ppar_pipe_before(void) {
+}
+static int ppar_pipe_begin(unsigned char *manager) {
+    (void)manager;
+    return 0;
+}
+static int ppar_pipe_plain(unsigned char *manager, void *done, DWORD ms) {
+    (void)manager;
+    (void)done;
+    (void)ms;
+    return 0;
+}
+static int ppar_pipe_rest(unsigned char *manager) {
+    (void)manager;
+    return 0;
+}
+static void ppar_pipe_joined(void) {
+}
+static void ppar_pipe_stop(void) {
+}
 static void ppar_ui_thread_install(void) {
 }
 static void ppar_ui_thread_restore(void) {
@@ -212,15 +233,16 @@ static int ppar_arm(unsigned helpers, int order) {
     }
     return ppar_install(helpers, order);
 }
+#define PPAR_PERIOD_MAX 48u /* the longest turn; the row shows and times turns below PPAR_KEYED_MAX */
 /* gate.path_keyed(P, N, every, count, P1, ..): after gate.path_parallel, before the first admitted frame. */
 static int ppar_keyed_arm(unsigned period, unsigned deal, unsigned every, const unsigned *alts,
                           unsigned count) {
     static int set;
-    if (period > PPAR_KEYED_MAX || count > PPAR_ALTS || (every != 0) != (count != 0)) {
+    if (period > PPAR_PERIOD_MAX || count > PPAR_ALTS || (every != 0) != (count != 0)) {
         return 0;
     }
     for (unsigned i = 0; i < count; i++) {
-        if (alts[i] > PPAR_KEYED_MAX) {
+        if (alts[i] > PPAR_PERIOD_MAX) {
             return 0;
         }
     }

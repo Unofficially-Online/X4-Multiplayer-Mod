@@ -152,7 +152,7 @@ pub static LOADS: Cell<[LoadSite; 26]> = Cell::new([
 
 /// Call sites in stub order. Read-only after initialization.
 #[rustfmt::skip]
-pub static CALL_SITES: Cell<[CallSite; 99]> = Cell::new([
+pub static CALL_SITES: Cell<[CallSite; 104]> = Cell::new([
     call(&data::field::proposed::site::MOVE_CAMERA_ZONE_SITE, group::FIELDS, NO_MOVE),
     call(&data::mass_traffic::proposed::site::TEST_NEAR_CAMERA_CLUSTER_SITE, group::TRAFFIC, R12_TO_R8),
     direct(
@@ -281,11 +281,16 @@ pub static CALL_SITES: Cell<[CallSite; 99]> = Cell::new([
     call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_EMPLACE1_SITE, group::POLICY, NO_MOVE),
     call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_EMPLACE2_SITE, group::POLICY, NO_MOVE),
     call(&data::mass_traffic::proposed::site::BUILD_LANES_WP_EMPLACE3_SITE, group::POLICY, NO_MOVE),
+    call(&data::ship_extra_small::proposed::site::WANTS_BODY_PLAYER_DISTANCE_SITE, row_group::XS, NO_MOVE),
+    call(&data::ship_extra_small::proposed::site::WANTS_BODY_PLAYER_SHIP_DISTANCE_SITE, row_group::XS, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::RENDER_NETWORK_NEAR_SITE, group::TRAFFIC_PASS, NO_MOVE),
+    call(&data::mass_traffic_update_task::proposed::site::RUN_NEAR_SITE, group::TRAFFIC_PASS, NO_MOVE),
+    call(&data::mass_traffic::proposed::site::REPAIR_BOX_SITE, group::POLICY, NO_MOVE),
 ]);
 
 /// Jumps in the order checked by the ownership pass. Read-only after initialization.
 #[rustfmt::skip]
-pub static JUMP_SITES: Cell<[JumpSite; 10]> = Cell::new([
+pub static JUMP_SITES: Cell<[JumpSite; 12]> = Cell::new([
     jump(
         data::mining::proposed::site::FIND_REGION_OBJECT_PLAYER_LOAD_SITE.rva,
         data::mining::proposed::FIND_REGION_OBJECT_PLAYER_LOAD_RESUME,
@@ -336,11 +341,21 @@ pub static JUMP_SITES: Cell<[JumpSite; 10]> = Cell::new([
         data::region::proposed::GENERATE_ENTRY_ZONE_REMOVED_KEEP, [0xf7, 0x84, 0x01, 0x1c, 0x01, 0, 0],
         group::REGION_SIM,
     ),
+    jump(
+        data::mass_traffic::proposed::site::RENDER_START_TIME_SITE.rva,
+        data::mass_traffic::proposed::RENDER_OBJECT_START_TIME_RESUME,
+        [0xf2, 0x41, 0x0f, 0x10, 0x97, 0xe8, 0x00], group::TRAFFIC_PASS,
+    ),
+    jump(
+        data::mass_traffic::proposed::site::RENDER_END_TIME_SITE.rva,
+        data::mass_traffic::proposed::RENDER_OBJECT_END_TIME_RESUME,
+        [0xf2, 0x45, 0x0f, 0x11, 0xa7, 0xe8, 0x00], group::TRAFFIC_PASS,
+    ),
 ]);
 
 /// Code checks in first-failure order. Read-only after initialization.
 #[rustfmt::skip]
-pub static PINS: Cell<[Pin; 187]> = Cell::new([
+pub static PINS: Cell<[Pin; 189]> = Cell::new([
     pin(&data::region_manager::proposed::function::RUN_PASS, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_POSITION, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_TRANSFORM, group::REGION),
@@ -463,6 +478,7 @@ pub static PINS: Cell<[Pin; 187]> = Cell::new([
     pin(&data::mass_traffic::proposed::function::RENDER_NETWORK, group::TRAFFIC_PASS),
     pin(&data::mass_traffic::proposed::function::PLACE_FILTER, group::TRAFFIC_PASS),
     pin(&data::mass_traffic::proposed::function::SHIP_UPDATE_FILTERS, group::TRAFFIC_PASS),
+    pin(&data::mass_traffic_update_task::proposed::pin::RUN_ZONE_UPDATE, group::TRAFFIC_PASS),
     pin(&data::component::proposed::function::GET_CACHED_SECTOR, group::REGION),
     pin(&data::component::proposed::function::GET_CACHED_CLUSTER, group::REGION),
     pin(&data::component::proposed::function::FIND_CACHED_ANCESTOR, group::REGION),
@@ -534,6 +550,7 @@ pub static PINS: Cell<[Pin; 187]> = Cell::new([
     pin(&data::mass_traffic::proposed::function::WAYPOINT_TREE_CONSTRUCT, group::POLICY),
     pin(&data::mass_traffic::proposed::pin::RBTREE_REBALANCE, group::POLICY),
     pin(&data::mass_traffic::proposed::function::WAYPOINT_TREE_EMPLACE, group::POLICY),
+    pin(&data::mass_traffic::proposed::pin::REPAIR_BOX_BLOCK, group::POLICY),
 ]);
 
 /// Names used by the status row. Read-only after initialization.

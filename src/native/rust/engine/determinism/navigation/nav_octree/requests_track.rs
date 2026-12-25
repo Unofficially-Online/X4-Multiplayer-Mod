@@ -2,25 +2,30 @@
 use x4::Address;
 use x4::data::{component, nav_octree_cache};
 
-use super::types::{FOUND, HIDDEN, INVALIDATED, Invalidation, MISS, NOCT_INVALS};
-use super::{c_api as c, lookups_count, records_apply, snapshots_track, visibility_apply};
+use super::types::{BUILT, FOUND, HIDDEN, INVALIDATED, Invalidation, MISS, NOCT_INVALS};
+use super::{builds_track, c_api as c, lookups_count, records_apply, snapshots_track, visibility_apply};
+use crate::determinism::navigation::nav_local_hold;
 
 /// Track a request whenever either the visibility or the snapshot path needs it.
 fn enabled() -> bool {
     c::installed() != 0 && c::lock_ready() != 0 && (records_apply::deadline() || c::snapshot() != 0)
 }
 
-/// Open both records before passing the request to X4.
+/// Open both records before passing the request to X4. X4 is not asked for the octree its builder thread is
+/// working on: it would build it once more from nothing.
 pub fn request(id: u64, flag: u32, original: impl FnOnce()) {
-    if enabled() {
-        c::locked(|| {
-            if records_apply::deadline() {
+    let building = enabled()
+        && c::locked(|| {
+            let building = records_apply::deadline() && {
                 records_apply::request(id, flag);
-            }
+                id != 0 && builds_track::building() == id.wrapping_mul(2) | u64::from(flag & 1)
+            };
             snapshots_track::note(id, flag);
+            building
         });
+    if !building {
+        original();
     }
-    original();
 }
 
 /// Keep an invalidation serial for an outstanding build or a record that was discarded.
@@ -37,6 +42,7 @@ fn discard(id: u64, site: u32) {
         return;
     }
     let mut kept = c::held() != 0 && c::held_id() == id;
+    builds_track::invalidate(id);
     if c::record_count.get() != 0 {
         for flag in 0..2 {
             let key = id.wrapping_mul(2) | u64::from(flag);
@@ -68,8 +74,9 @@ pub fn invalidated(site: u32, object: Address) {
     }
 }
 
-/// Count only hidden results or live requests, using the low flag bit for the lookup key.
-fn hidden(id: u64, site: u32, octree: Address, flag: u32, ask: bool) -> bool {
+/// Count only hidden results or live requests, using the low flag bit for the lookup key. The second answer:
+/// this is the finished octree of a live record, which X4 would only build again.
+fn hidden(id: u64, site: u32, octree: Address, flag: u32, ask: bool) -> (bool, bool) {
     let hidden = !octree.is_null() && visibility_apply::find(octree).is_some();
     if hidden {
         c::add_hide();
@@ -85,10 +92,24 @@ fn hidden(id: u64, site: u32, octree: Address, flag: u32, ask: bool) -> bool {
         };
         lookups_count::note(id, site, flag, u32::from(ask), result);
     }
-    hidden
+    let finished = record.is_some_and(|r| r.get().state == BUILT && r.get().octree == octree);
+    (hidden, hidden && finished)
 }
 
-/// Return a hidden reference and clear the caller's output before asking the cache again.
+/// The ask flag X4 may act on. A missing octree is asked for by the simulation only: what this PC's own HUD, camera or
+/// picture asks for would take a place in the list every PC shares, on this PC alone. The display reads what is there.
+/// The step of an agreed click runs inside X4's UI move on every PC: its asks are taken away too, on all PCs alike.
+pub fn asks(ask: u32) -> u32 {
+    let mask = nav_octree_cache::proposed::LOOKUP_ASK_BYTE;
+    if ask & mask == 0 || !records_apply::deadline() || !nav_local_hold::own_phase() {
+        return ask;
+    }
+    c::locked(|| c::add_view_ask());
+    ask & !mask
+}
+
+/// Return a hidden reference and clear the caller's output before asking the cache again. A finished octree is
+/// not asked for: every lookup until its due tick would build it again while the requests behind it wait.
 pub fn filter(
     site: u32,
     octree: Address,
@@ -104,12 +125,13 @@ pub fn filter(
     }
     let mask = nav_octree_cache::proposed::LOOKUP_ASK_BYTE;
     let ask = ask & mask != 0;
-    if !c::locked(|| hidden(id, site, octree, flag & 1, ask)) {
+    let (hidden, finished) = c::locked(|| hidden(id, site, octree, flag & 1, ask));
+    if !hidden {
         return;
     }
     octree.decrement_i32();
     clear();
-    if ask && id != 0 {
+    if ask && id != 0 && !finished {
         c::locked(|| c::add_rerequest());
         request(id, flag & mask, || rerequest(id, flag & mask));
     }

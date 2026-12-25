@@ -7,7 +7,8 @@ use super::c_api;
 use super::chains_read::{ref_read, stepping_ship};
 use super::state::STATE;
 use super::types::{
-    INPUT_BYTES, MATRIX, Matrix, Outcome, PortableRef, RING, ROWS_PER_TICK, RowCells, SITE_DOCK, row_kind,
+    INPUT_BYTES, MATRIX, Matrix, Outcome, PortableRef, RING, ROWS_PER_TICK, RowCells, SITE_DOCK, SITE_WALK,
+    row_kind,
 };
 
 /// What a row of a call holds besides its references.
@@ -56,7 +57,8 @@ pub fn call_row_write(call: &CallRow<'_>) {
     let Some(ring) = STATE.ring.get() else {
         return;
     };
-    if !row_allowed() {
+    // The window's walk rows are few, and one missing would look like one call fewer: no limit for them.
+    if (call.win == 0 || call.site != SITE_WALK) && !row_allowed() {
         return;
     }
     let (index, row) = row_begin(&ring);

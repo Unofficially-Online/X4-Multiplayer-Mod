@@ -6,7 +6,7 @@
  *      world_identity_key via perf_engine's x4perf_oos_should_tick_sector (fail closed on key == 0).
  *   2. WakeTreeInsert (0x10f32f0): deterministically staggers OOS AI timed wakes via
  *      perf_engine's x4perf_oos_stagger_wake (matching Windows bit-for-bit when switches match).
- *   3. X4MP_AI_BUDGET (default 0 = off on stable; 1 = observe; 2 = 160 OOS wakes/tick; 20..2000 = custom):
+ *   3. X4MP_AI_BUDGET (default 2 = 160 OOS wakes/tick on experimental; 0 = off; 1 = observe; 20..2000 = custom):
  *      runs right before AIDirector::Move (0x10e27a0, via gate_boot_hold.h or fallback entry hook),
  *      sorts due OOS wakes by ascending (wake_bits, entity_key), and deterministically defers
  *      excess OOS wakes across now + (1 + excess_idx % 8) * step_dt using X4's WakeTreeRebalanceForErase
@@ -61,6 +61,7 @@ static uint64_t lx_oos_wake_orig, lx_oos_wake_patched;
 static uint64_t lx_oos_aimove_orig, lx_oos_aimove_patched;
 static unsigned lx_oos_refused;
 
+static int lx_oos_attempted;
 static int lx_aib_parsed;
 static unsigned lx_aib_mode; /* 0 off, 1 observe, 2 active */
 static unsigned lx_aib_budget;
@@ -85,8 +86,8 @@ static void lx_aib_read_env(void) {
     lx_aib_parsed = 1;
     const char *env = getenv("X4MP_AI_BUDGET");
     if (!env || !env[0]) {
-        lx_aib_mode = 0u;
-        lx_aib_budget = 0u;
+        lx_aib_mode = 2u;
+        lx_aib_budget = LX_OOS_DEFAULT_BUDGET;
         return;
     }
     char *end = NULL;
@@ -109,6 +110,11 @@ static void lx_aib_read_env(void) {
         lx_aib_mode = 0u;
         lx_aib_budget = 0u;
     }
+}
+
+static unsigned lx_aib_mode_now(void) {
+    lx_aib_read_env();
+    return lx_aib_mode;
 }
 
 typedef struct {
@@ -172,7 +178,20 @@ static uint64_t lx_oos_entity_sector_rid(const unsigned char *entity) {
 }
 
 static int lx_oos_is_player_sector_rid(uint64_t sector_rid) {
-    if (!sector_rid || !lx_view_count) {
+    if (!sector_rid) {
+        return 0;
+    }
+    int have_cached = 0;
+    for (unsigned i = 0; i < 8u; i++) {
+        uint64_t cached = __atomic_load_n(&lx_view_player_sector_rids[i], __ATOMIC_RELAXED);
+        if (cached) {
+            have_cached = 1;
+            if (cached == sector_rid) {
+                return 1;
+            }
+        }
+    }
+    if (have_cached || !lx_view_count) {
         return 0;
     }
     for (unsigned i = 0; i < lx_view_count && i < 8u; i++) {
@@ -299,10 +318,8 @@ static void lx_oos_before_ai_move(void *director) {
         unsigned char *entity = NULL;
         if (gate_read_local(node + 0x28, &ctx, 8) && ctx &&
             gate_read_local(ctx + 0x120, &entity, 8) && entity) {
-            int32_t attention = LX_OOS_HIGH_ATT_MIN;
             uint64_t entity_rid = 0;
-            if (gate_read_local(entity + 0x1ec, &attention, 4) &&
-                gate_read_local(entity + 0x08, &entity_rid, 8) && attention < LX_OOS_HIGH_ATT_MIN) {
+            if (gate_read_local(entity + 0x08, &entity_rid, 8)) {
                 uint64_t entity_key = lx_oos_portable_key(entity_rid);
                 uint64_t sector_rid = lx_oos_entity_sector_rid(entity);
                 uint64_t sector_key = lx_oos_sector_key(sector_rid);
@@ -412,8 +429,9 @@ static __attribute__((noinline)) void *lx_oos_wake_insert_hook(void *tree, doubl
             if (gate_read_local(ctx + 0x120, &entity, 8) && entity) {
                 int32_t attention = LX_OOS_HIGH_ATT_MIN;
                 uint64_t entity_rid = 0;
+                /* asked of the session's list of players' sectors, not of this PC's attention */
                 if (gate_read_local(entity + 0x1ec, &attention, 4) &&
-                    gate_read_local(entity + 0x08, &entity_rid, 8) && attention < LX_OOS_HIGH_ATT_MIN) {
+                    gate_read_local(entity + 0x08, &entity_rid, 8)) {
                     uint64_t entity_key = lx_oos_portable_key(entity_rid);
                     uint64_t sector_rid = lx_oos_entity_sector_rid(entity);
                     uint64_t sector_key = lx_oos_sector_key(sector_rid);
@@ -447,8 +465,12 @@ static __attribute__((noinline)) void *lx_oos_wake_insert_hook(void *tree, doubl
 
 /* Fallback detour for AIDirector::Move (0x10e27a0) when boot_hold is not armed. */
 static __attribute__((noinline)) void lx_oos_aimove_hook(void *director) {
+    LARGE_INTEGER t0, t1;
+    QueryPerformanceCounter(&t0);
     lx_oos_before_ai_move(director);
     ((lx_oos_unary_fn)(void *)(lx_oos_page + LX_OOS_TRAMP_AIMOVE))(director);
+    QueryPerformanceCounter(&t1);
+    lx_sb_add_move_us(ft_us(t0, t1));
 }
 
 static int lx_oos_patch_entry(uintptr_t va, unsigned jmp_off, const unsigned char *expect, size_t expect_len,
@@ -512,11 +534,10 @@ static int lx_oos_prepare_page(void) {
 
 /* Called on admitted ticks once boot_phase == 3; installs lazily with zero start-time pin conflicts. */
 static void lx_oos_ensure_installed(void) {
-    static int attempted;
-    if (attempted || !stats.active || boot_phase != 3) {
+    if (lx_oos_attempted || !stats.active || boot_phase != 3) {
         return;
     }
-    attempted = 1;
+    lx_oos_attempted = 1;
     lx_aib_read_env();
     const unsigned oos_mode = lx_oos_stride_mode_now();
     if (!oos_mode && !lx_aib_mode) {
@@ -557,6 +578,7 @@ static int lx_oos_owned(void) {
 }
 
 static void lx_oos_restore(void) {
+    lx_oos_attempted = 0;
     memset(lx_oos_sec_cache, 0, sizeof(lx_oos_sec_cache));
     if (lx_oos_sector_installed &&
         gate_code_swap64(LX(LX_OOS_SECTOR_MOVE_VA), lx_oos_sector_patched, lx_oos_sector_orig)) {

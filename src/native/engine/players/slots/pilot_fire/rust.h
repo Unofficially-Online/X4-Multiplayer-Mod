@@ -21,6 +21,10 @@ pfire_missile_slot (*x4pfire_state_pfire_missiles(void))[PILOT_SLOTS];
 #define pfire_missiles (*x4pfire_state_pfire_missiles())
 pfire_why_entry (*x4pfire_state_pfire_why(void))[PILOT_SLOTS];
 #define pfire_why (*x4pfire_state_pfire_why())
+pfire_second_counts (*x4pfire_state_pfire_second(void))[PILOT_SLOTS];
+#define pfire_second (*x4pfire_state_pfire_second())
+int *x4pfire_state_pfire_both_on(void);
+#define pfire_both_on (*x4pfire_state_pfire_both_on())
 int *x4pfire_state_pfire_mode(void);
 #define pfire_mode (*x4pfire_state_pfire_mode())
 int *x4pfire_state_pfire_pins_checked(void);

@@ -2,7 +2,8 @@
  * A round freezes pending keys into small tables, exchanges the cells over the IDs input
  * section and decodes differences by group. Undecodable groups wait for a later round.
  * Each client prepends the intersection in slot order on the same tick. During a hot join
- * the package carries the round and blocks new freezes until the handover. */
+ * the package carries the round and blocks new freezes until the handover.
+ * With the players apart no slot is free on all clients: each takes its own back (recycle_apart.h). */
 #define RID_SLOT_MASK ((1u << 25) - 1u)
 static CRITICAL_SECTION *rid_map_lock(unsigned char *map) {
     return (CRITICAL_SECTION *)(map + 0x10);
@@ -77,6 +78,11 @@ typedef struct {
             held; /* the round linked last: its keys offered, linked back, held (offered, not linked) */
     uint64_t disputes, dropped; /* keys set aside so far; pool keys dropped for good */
     const char *stage;
+    /* players apart (recycle_apart.h): the last wave's slots, the list's length and blocks right after it, its
+     * generation; waves made and missed, times one was used up too early, fresh slots taken, the longest */
+    uint32_t apart, run, run_free, run_blocks, generation;
+    uint64_t waves, waves_missed, run_out, fresh;
+    int64_t wave_count;
 } rrc_t;
 static rrc_t rrc_main;
 static rrc_t *rrc = &rrc_main; /* tests point it at a simulated client's */
@@ -334,8 +340,30 @@ static int rrc_due(uint64_t tick, uint64_t hold, int joining) {
     return tick && !(tick % RRC_ROUND) && tick >= hold && !joining;
 }
 #endif
+__attribute__((unused)) static void rid_slot_set_generation(unsigned char *map, uint32_t slot, uint32_t gen) {
+    unsigned entry;
+    unsigned char *b = rid_bucket(map, slot, &entry);
+    if (!b) {
+        return;
+    }
+    volatile uint32_t *w = (volatile uint32_t *)(b + 0x18 + (entry >> 1) * 4u);
+    const unsigned shift = (entry & 1u) * 16u;
+    *w = (*w & ~((uint32_t)UINT16_MAX << shift)) | ((gen & (uint32_t)UINT16_MAX) << shift);
+}
+/* The shared blocks: one past the highest block index the shared list uses (below the join, view and
+ * ui blocks). */
+__attribute__((unused)) static uint32_t rrc_blocks(unsigned char *map) {
+    uint32_t blocks = 0;
+    for (uint32_t b = 0; b < RID_BLOCK_LIMIT; b++) {
+        if (*(void *volatile *)(map + RID_F_BLOCKS + b * 8u)) {
+            blocks = b + 1u;
+        }
+    }
+    return blocks;
+}
+#include "determinism/creation/runtime_ids/recycle_apart.h"
 /* Under the map's critical section at the gate boundary of tick (rid_frame): link a decided round,
- * then freeze the next. */
+ * then freeze the next; with the players apart this client's own wave. */
 static int rrc_frame(rrc_t *r, unsigned char *map, uint64_t tick) {
     if (!r->on) {
         return 1;
@@ -345,6 +373,9 @@ static int rrc_frame(rrc_t *r, unsigned char *map, uint64_t tick) {
             return 0;
         }
         r->phase = RRC_IDLE;
+    }
+    if (r->apart && r->phase == RRC_IDLE) {
+        return rrc_apart_frame(r, map, tick);
     }
     const int joining = r->join_open && tick > r->join_t && tick < r->join_end;
     if (r->phase == RRC_IDLE && rrc_due(tick, r->hold_until, joining)) {
@@ -666,10 +697,12 @@ __attribute__((unused)) static void rrc_reset(rrc_t *r) {
  * state). A round open at T may still decide while the joiner is silent: its frozen set is the
  * saver's, imported here, so it links the same slots. A hold not closed within RRC_JOIN_HOLD steps of
  * T (a join that died without its ABORT) ends by itself on every client. The dispute list and the
- * load level come along (the joiner offers what the others offer). Format, little endian: "RRC2" |
+ * load level come along (the joiner offers what the others offer). With the players apart the last wave comes
+ * along too: the joiner hands out the saver's next IDs until their worlds differ. Format, little endian: "RRC3" |
  * round, phase, ok_mask, uni_n u32 | frozen, decided, link_at, hold_until, join_t, join_end u64 |
  * join_open u32 | released, rounds, decisions, groups agreed, groups failed u64 (the same on every
- * client) | high, blocks u32 | level, offered u32 | own table | per slot: got u32, have bits
+ * client) | high, blocks u32 | level, offered u32 | apart, slots left of the last wave, generation u32 |
+ * own table | per slot: got u32, have bits
  * (RRC_TOTAL/8 bytes), table | uni_n keys u64 | dispute count u32, (key u64, until u32, strikes u16)
  * each | pool count u32, (slot u32, round u32, gen u16, flags u16) each | list count u32, (slot u32,
  * gen u16) each. A table is RRC_TOTAL cells of RRC_CELL_BYTES. */
@@ -753,30 +786,9 @@ __attribute__((unused)) static void rrc_get_table(rrc_in *in, rrc_cell *t) {
         rrc_cell_get(p, &t[i]);
     }
 }
-__attribute__((unused)) static void rid_slot_set_generation(unsigned char *map, uint32_t slot, uint32_t gen) {
-    unsigned entry;
-    unsigned char *b = rid_bucket(map, slot, &entry);
-    if (!b) {
-        return;
-    }
-    volatile uint32_t *w = (volatile uint32_t *)(b + 0x18 + (entry >> 1) * 4u);
-    const unsigned shift = (entry & 1u) * 16u;
-    *w = (*w & ~((uint32_t)UINT16_MAX << shift)) | ((gen & (uint32_t)UINT16_MAX) << shift);
-}
-/* The shared blocks: one past the highest block index the shared list uses (below the join, view and
- * ui blocks). */
-__attribute__((unused)) static uint32_t rrc_blocks(unsigned char *map) {
-    uint32_t blocks = 0;
-    for (uint32_t b = 0; b < RID_BLOCK_LIMIT; b++) {
-        if (*(void *volatile *)(map + RID_F_BLOCKS + b * 8u)) {
-            blocks = b + 1u;
-        }
-    }
-    return blocks;
-}
 
 static void rrc_write_round(const rrc_t *r, unsigned char *map, rrc_buf *out) {
-    rrc_put(out, "RRC2", 4);
+    rrc_put(out, "RRC3", 4);
     rrc_put32(out, r->round);
     rrc_put32(out, r->phase);
     rrc_put32(out, r->ok_mask);
@@ -797,6 +809,9 @@ static void rrc_write_round(const rrc_t *r, unsigned char *map, rrc_buf *out) {
     rrc_put32(out, rrc_blocks(map));
     rrc_put32(out, r->level);
     rrc_put32(out, r->offered);
+    rrc_put32(out, r->apart);
+    rrc_put32(out, r->run ? rrc_run_left(r, map) : 0u);
+    rrc_put32(out, r->generation);
 }
 
 /* Under the map's critical section, at the join's boundary. The caller frees out->b. 0: out of memory
@@ -870,6 +885,9 @@ static void rrc_read_round(rrc_in *input, rrc_t *t, uint32_t *high, uint32_t *bl
     *blocks = rrc_get32(input);
     t->level = rrc_get32(input);
     t->offered = rrc_get32(input);
+    t->apart = rrc_get32(input);
+    t->run = rrc_get32(input);
+    t->generation = rrc_get32(input);
     rrc_get_table(input, t->own);
     for (unsigned k = 0; k < RRC_CLIENTS && !input->bad; k++) {
         t->got[k] = rrc_get32(input);
@@ -998,7 +1016,7 @@ __attribute__((unused)) static int rrc_join_import(rrc_t *r, unsigned char *map,
         return 0;
     }
     const unsigned char *magic = rrc_get(&in, 4);
-    if (!magic || memcmp(magic, "RRC2", 4) || !own_slot || own_slot > RRC_CLIENTS) {
+    if (!magic || memcmp(magic, "RRC3", 4) || !own_slot || own_slot > RRC_CLIENTS) {
         free(t);
         r->stage = "join_format";
         return 0;
@@ -1006,7 +1024,8 @@ __attribute__((unused)) static int rrc_join_import(rrc_t *r, unsigned char *map,
     uint32_t high, blocks;
     rrc_read_round(&in, t, &high, &blocks);
     const char *why = NULL;
-    if (in.bad || t->phase > RRC_DECIDED || t->join_open > 1u || t->uni_n > RRC_UNION_MAX ||
+    if (in.bad || t->phase > RRC_DECIDED || t->join_open > 1u || t->apart > 1u ||
+        t->generation > RRC_GENERATIONS || t->uni_n > RRC_UNION_MAX ||
         blocks > RID_BLOCK_LIMIT || rrc_blocks(map) < blocks || t->level > RRC_LEVEL_MAX) {
         why = "join_format";
     }
@@ -1040,6 +1059,8 @@ __attribute__((unused)) static int rrc_join_import(rrc_t *r, unsigned char *map,
         return 0;
     }
     rrc_restore_list(t, map, bytes, in.at, length, count);
+    t->run_free = count;
+    t->run_blocks = rrc_blocks(map);
     rrc_adopt_round(r, t, own_slot, high);
     return 1;
 }
@@ -1099,7 +1120,7 @@ __attribute__((unused)) static int rrc_join_peek(const unsigned char *bytes, siz
                                                  uint32_t *high) {
     rrc_in in = {bytes, length, 0, 0};
     const unsigned char *magic = rrc_get(&in, 4);
-    if (!magic || memcmp(magic, "RRC2", 4)) {
+    if (!magic || memcmp(magic, "RRC3", 4)) {
         return 0;
     }
     rrc_get(&in, 4u * 4u + 6u * 8u + 4u + 5u * 8u);
@@ -1111,13 +1132,15 @@ static const char *rrc_phase_name(uint32_t phase) {
     return phase == RRC_SENDING ? "sending" : phase == RRC_DECIDED ? "decided" : "idle";
 }
 __attribute__((unused)) static int rrc_status_text(const rrc_t *r, char *out, size_t cap) {
+    LARGE_INTEGER f = {0};
+    QueryPerformanceFrequency(&f);
     int n = snprintf(out, cap,
                      "on=%d slot=%u stage=%s round=%u phase=%s frozen=%llu decided=%llu link=%llu hold=%llu "
                      "join=%llu cursor=%u agreed=%x differ=%u "
                      "released=%llu pending=%u peak=%llu kept=%llu forgotten=%llu frees=%llu overflow=%llu "
                      "late=%llu rounds=%llu decisions=%llu groups=%llu/%llu high=%u "
                      "last=%u:%u:%u:%u ok=%u/%u offer=%u disputed=%u banned=%u disputes=%llu dropped=%llu "
-                     "level=%u got=",
+                     "level=%u apart=%u waves=%llu/%llu run=%u gen=%u fresh=%llu run_out=%llu wave_us=%llu got=",
                      r->on, r->own_slot, r->stage ? r->stage : "off", r->round, rrc_phase_name(r->phase),
                      (unsigned long long)r->frozen_tick, (unsigned long long)r->decided_tick,
                      (unsigned long long)r->link_at, (unsigned long long)r->hold_until,
@@ -1129,7 +1152,10 @@ __attribute__((unused)) static int rrc_status_text(const rrc_t *r, char *out, si
                      (unsigned long long)r->decisions, (unsigned long long)r->groups_ok,
                      (unsigned long long)r->groups_failed, rid_high, r->link_round, r->link_offered,
                      r->linked, r->held, r->last_ok, RRC_GROUPS, r->offered, r->disp_n - r->banned, r->banned,
-                     (unsigned long long)r->disputes, (unsigned long long)r->dropped, r->level);
+                     (unsigned long long)r->disputes, (unsigned long long)r->dropped, r->level, r->apart,
+                     (unsigned long long)r->waves, (unsigned long long)r->waves_missed, r->run, r->generation,
+                     (unsigned long long)r->fresh, (unsigned long long)r->run_out,
+                     (unsigned long long)(f.QuadPart ? r->wave_count * 1000000 / f.QuadPart : 0));
     for (unsigned k = 0; n > 0 && (size_t)n < cap && k < RRC_CLIENTS; k++) {
         n += snprintf(out + n, cap - (size_t)n, "%s%u", k ? "," : "", r->got[k]);
     }

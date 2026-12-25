@@ -5,7 +5,7 @@ use x4::{Ordering, gate};
 
 use super::c_api;
 use super::clock_compute::{now_read, x4_answer};
-use super::notes_find::{entry_find, motion_key};
+use super::notes_find::{carried_end, entry_find, motion_key};
 use super::rows_log::clock_row_log;
 use super::state::STATE;
 use super::types::{Entry, PENDING, PENDING_TICKS, Pending, RUNTIME_MASK, RUNTIME_TAG, ask};
@@ -88,6 +88,7 @@ pub fn play_adopt(character: u64, motion: u64) {
         return;
     };
     let play = clock.pending.at(f);
+    carried_end(npc);
     let at = entry_find(npc, m, true).expect("made");
     let e = clock.entries.at(at);
     clock.entries.set_at(
@@ -135,6 +136,7 @@ pub fn play_set(object: Opaque, character: u64, motion: u64, started: bool, sim:
     if (npc & !RUNTIME_MASK) == RUNTIME_TAG {
         clock.runtime_plays.fetch_add(1, Ordering::SeqCst);
     }
+    carried_end(npc);
     let at = entry_find(npc, motion_key(motion), true).expect("made");
     let e = clock.entries.at(at);
     clock.entries.set_at(at, Entry { whole: -1.0, over_tick: 0, observed: 0, ..e });

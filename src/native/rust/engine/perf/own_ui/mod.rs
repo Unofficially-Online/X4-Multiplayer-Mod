@@ -1,10 +1,10 @@
-//! Client-local UI pose feed and listener-table guard (`X4MP_OWN_UI`, default `2` serve; `=0` disables).
+//! Client-local UI pose feed (`X4MP_OWN_UI`, default `0`).
 //! `X4MP_OWN_UI=1` (verify): compares UI Move pose asks on MoveWorker against the prior step's finished copy.
 //! `X4MP_OWN_UI=2` (serve, default): answers UI helper pose asks from a published `FRONT` copy (recording `BACK` on
-//! MoveWorker and prefetching missed keys before publish) and guards the 7 listener-table routines under the
-//! shared event lock while a helper job is in flight. Shares `PlayerController::GetTransform` via `perf/pose_guard`.
+//! MoveWorker and prefetching missed keys before publish). Shares `PlayerController::GetTransform` via
+//! `perf/pose_guard`. `listeners` guards X4's listener tables for every helper job, whatever this switch is.
 mod hook;
-mod listeners;
+pub(crate) mod listeners;
 mod x4_needs;
 
 use core::sync::atomic::{
@@ -147,7 +147,7 @@ const NAMES: [&str; ALL] = [
     "oui_prefetched",
 ];
 
-/// Parse `X4MP_OWN_UI`: unset defaults to `0` (off; opt-in `=1` verify, `=2` serve + 7 listener hooks); invalid fails closed.
+/// Parse `X4MP_OWN_UI`: unset defaults to `0` (off; opt-in `=1` verify, `=2` serve); invalid fails closed.
 fn parse_mode(len: u32, first: u8) -> u32 {
     if len == 1 && (b'1'..=b'2').contains(&first) { u32::from(first - b'0') } else { 0 }
 }
@@ -169,7 +169,7 @@ pub(crate) fn requested() -> bool {
     requested_mode() != 0
 }
 
-/// Install the shared pose hook (and the 7 listener hooks in mode 2) once tick > 0 (after arm-time pins).
+/// Install the shared pose hook once tick > 0 (after arm-time pins).
 pub(crate) fn ensure_armed() {
     let want = requested_mode();
     if want == 0 || MODE.load(Acquire) == want || TRIED.load(Acquire) {
@@ -180,9 +180,6 @@ pub(crate) fn ensure_armed() {
         return;
     }
     TRIED.store(true, Release);
-    if want >= 2 {
-        listeners::install();
-    }
     if hook::install() {
         N[INSTALLS].fetch_add(1, Relaxed);
         MODE.store(want, Release);
@@ -192,11 +189,11 @@ pub(crate) fn ensure_armed() {
     }
 }
 
-/// At the run's end: disarm and remove the 7 listener hooks (`pose_guard::restore` restores GetTransform).
+/// At the run's end: disarm (`pose_guard::restore` restores GetTransform).
 pub(crate) fn restore() -> bool {
     MODE.store(0, Release);
     TRIED.store(false, Release);
-    listeners::remove()
+    true
 }
 
 /// Called from `pose_guard::pose_hook` before calling X4: answers UI helper asks from FRONT in mode 2.
@@ -361,7 +358,7 @@ fn verify(controller: usize, flag: usize, time: u64, value: [u32; POSE_FLOATS]) 
             N[if done.value == value { STALE_EQUAL_POSE } else { STALE }].fetch_add(1, Relaxed);
             let dt = f64::from_bits(time) - f64::from_bits(done.time);
             if dt.is_finite() && dt > 0.0 && dt < 10.0 {
-                N[DT_NS_SUM].fetch_add((dt * 1.0e9) as u64, Relaxed);
+                N[DT_NS_SUM].fetch_add(x4::float::to_u64_c(dt * 1.0e9), Relaxed);
                 N[DT_N].fetch_add(1, Relaxed);
             }
         }
@@ -375,7 +372,6 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     let mode = MODE.load(Relaxed);
     row.u64("oui_mode", u64::from(mode));
     row.u64("oui_hooked", u64::from(hook::installed()));
-    listeners::fields(row);
     for (idx, (name, n)) in NAMES.iter().zip(N.iter()).enumerate() {
         let value = n.load(Relaxed);
         let always = match mode {

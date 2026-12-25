@@ -60,6 +60,124 @@ static void tphr_check_move(tphr_fixture *w) {
     assert(phr_status(status, sizeof(status)) > 0 && strstr(status, " hud_rooms=1/") &&
            strstr(status, "/2/2/0/440004:2"));
 }
+
+/* Player 1's PC, no scope: that player came to a dock in another player's ship, X4 told it none of the rooms. */
+static void tphr_check_first(tphr_fixture *w) {
+    const unsigned saved_slot = stats.slot, saved_scope = pstk_scope_slot;
+    const int saved_active = stats.active, saved_asked = phz_asked;
+    tphr_setup_rooms(w);
+    tphr_setup_manager(w);
+    phr_reset();
+    tphr_adds = tphr_removes = 0;
+    phz_on = 0; /* as the arming leaves them there */
+    phr_on = 0;
+    phz_asked = 1;
+    stats.active = 1;
+    stats.slot = 1;
+    pstk_scope_slot = 0;
+    InterlockedExchange(&pres_open, 0);
+    SetEnvironmentVariableA("X4MP_FIRST_ROOMS", "0");
+    phr_first_pass();
+    assert(!phr_passes && !tphr_adds); /* switched off: X4 as it is, nothing to click on */
+    phr_first = -1;
+    SetEnvironmentVariableA("X4MP_FIRST_ROOMS", NULL);
+    stats.slot = 2;
+    phr_first_pass();
+    stats.slot = 1;
+    pstk_scope_slot = 2;
+    phr_first_pass();
+    pstk_scope_slot = 0;
+    phz_asked = 0;
+    phr_first_pass();
+    phz_asked = 1;
+    assert(!phr_passes && !tphr_adds); /* a guest's PC, a slot's scope, the HUD module off */
+    phr_scope_pass();
+    assert(!phr_passes); /* the guests' pass stays off there */
+    phr_first_pass();
+    assert(phr_collects == 1 && tphr_adds == 4 && phr_added_n == 4 &&
+           phr_listens(w->rooms[1], w->scanners[0]) == 1 && phr_listens(w->rooms[2], w->scanners[2]) == 1);
+    char status[160];
+    assert(phr_status(status, sizeof(status)) > 0 && strstr(status, " hud_rooms=1/1/1/4/0/0/2/0"));
+    /* The usual case: X4 told the rooms itself, so there is nothing to add. */
+    tphr_listen(w->rooms[4], w->scanners[0], 1);
+    tphr_listen(w->rooms[4], w->scanners[2], 1);
+    w->rooms[5][TPHR_HIDDEN] = 0;
+    tphr_listen(w->rooms[5], w->scanners[0], 1);
+    tphr_listen(w->rooms[5], w->scanners[2], 1);
+    TPHR_PUT(w->p1, PHZ_PARENT, w->rooms[4]);
+    phr_first_pass();
+    assert(phr_collects == 2 && phr_added_n == 4 && phr_removed_n == 4 && !phr_nheld);
+    phr_fail();
+    phr_first_pass();
+    assert(phr_collects == 2 && phr_faults == 1); /* a fault ends it for the session */
+    stats.slot = saved_slot;
+    stats.active = saved_active;
+    pstk_scope_slot = saved_scope;
+    phz_asked = saved_asked;
+}
+/* The same through the UI entry as the arming leaves it on player 1's PC: X4 calls its table, our entry runs the pass
+ * and then X4's own move (a bare return here). On a guest's PC the entry stays the presentation's. */
+static void tphr_check_entry(tphr_fixture *w) {
+    unsigned char *const saved_base = pnat_base, *const saved_image = image;
+    const DWORD saved_ui = ui_thread;
+    const unsigned saved_slot = stats.slot, saved_scope = pstk_scope_slot, saved_pres = pres_slot;
+    const int saved_active = stats.active, saved_asked = phz_asked, saved_opred = opred_armed,
+              saved_mode = opred_mode, saved_rdisp = rdisp_pins_checked, saved_pins = pres_pins_checked,
+              saved_armed = ophud_armed, saved_installed = ophud_ui_installed, saved_in_ui = ophud_in_ui;
+    unsigned char *const region =
+            VirtualAlloc(NULL, TEST_PNAT_REGION, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    assert(region);
+    tphr_setup_rooms(w);
+    tphr_setup_manager(w);
+    phr_reset();
+    tphr_adds = tphr_removes = 0;
+    phz_on = 0;
+    phr_on = 0;
+    phz_asked = 1;
+    stats.active = 1;
+    pstk_scope_slot = 0;
+    InterlockedExchange(&pres_open, 0);
+    ui_thread = GetCurrentThreadId();
+    pnat_base = image = region;
+    void *const x4_move = X4P(PRES_UI_MOVE);
+    void *entry = NULL;
+    X4P(PRES_UI_MOVE)[0] = 0xc3;
+    memcpy(X4P(PRES_UI_ENTRY), &x4_move, 8);
+    rdisp_pins_checked = pres_pins_checked = 1;
+    opred_mode = OPRED_PRESENT;
+    ophud_armed = ophud_ui_installed = 0;
+    for (unsigned slot = 1; slot <= 2; slot++) {
+        opred_armed = 1;
+        stats.slot = slot;
+        pres_slot = slot == 1 ? 0 : slot; /* as pres_arm_using sets it */
+        assert(ophud_arm());
+        opred_armed = 0; /* no predicted pose in this test */
+        memcpy(&entry, X4P(PRES_UI_ENTRY), 8);
+        assert((entry != x4_move) == (slot == 1));
+        ((void (*)(void *))entry)(NULL);
+        assert(phr_passes == 1 && phr_collects == 1 && tphr_adds == 4); /* player 1's only */
+        ophud_restore();
+        memcpy(&entry, X4P(PRES_UI_ENTRY), 8);
+        assert(entry == x4_move);
+    }
+    assert(phr_listens(w->rooms[1], w->scanners[0]) == 1 && phr_listens(w->rooms[2], w->scanners[2]) == 1);
+    ophud_armed = saved_armed;
+    ophud_ui_installed = saved_installed;
+    ophud_in_ui = saved_in_ui;
+    opred_armed = saved_opred;
+    opred_mode = saved_mode;
+    rdisp_pins_checked = saved_rdisp;
+    pres_pins_checked = saved_pins;
+    pres_slot = saved_pres;
+    pnat_base = saved_base;
+    image = saved_image;
+    ui_thread = saved_ui;
+    stats.slot = saved_slot;
+    stats.active = saved_active;
+    pstk_scope_slot = saved_scope;
+    phz_asked = saved_asked;
+    VirtualFree(region, 0, MEM_RELEASE);
+}
 #undef TPHR_PUT
 
 static void test_pilot_hud_rooms(void) {
@@ -92,6 +210,8 @@ static void test_pilot_hud_rooms(void) {
     tphr_adds = tphr_removes = tphr_frees = tphr_allocs = 0;
     tphr_check_add(w);
     tphr_check_move(w);
+    tphr_check_first(w);
+    tphr_check_entry(w);
     pslot_p1 = saved_p1;
     phz_manager_at = saved_at;
     phz_on = saved_phz;

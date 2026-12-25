@@ -12,6 +12,7 @@ mod hook_install;
 mod hook_restore;
 mod job_count;
 mod job_filter;
+mod obstacle_order;
 mod page_write;
 mod phase_arm;
 mod queue_apply;

@@ -103,6 +103,8 @@ static void mdv_status_routes(status_row *row) {
     status_append_i64(row, mdv_answers_refused);
     status_append_text(row, "/");
     status_append_i64(row, mdv_answers_foreign);
+    status_i64(row, "same_key", mdv_same_key);
+    status_i64(row, "menu_key", mdv_same_key_menu);
 }
 
 /* The MD_MEDIA_STATUS row. */

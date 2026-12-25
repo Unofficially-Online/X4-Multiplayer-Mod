@@ -56,6 +56,7 @@ fn should_notify_ui_exit() -> bool {
 pub fn leave() {
     leave_scope();
     if should_notify_ui_exit() {
+        crate::perf::step_breakdown::end_ui();
         crate::perf::background::window::ui_exit();
     }
 }

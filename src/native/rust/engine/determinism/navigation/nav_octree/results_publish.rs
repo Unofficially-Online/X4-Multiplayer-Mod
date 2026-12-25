@@ -2,8 +2,12 @@
 use x4::Address;
 use x4::c::Word;
 
-use super::types::{BUILT, NEVER, NOCT_RECORDS, NOOP, REQUESTED, Record, SHOWN_ROWS, Shown, VISIBLE};
-use super::{c_api as c, order_compute, records_apply, requests_read, visibility_apply};
+use super::types::{
+    BUILT, KEY_NONE, NEVER, NOCT_RECORDS, NOOP, REQUESTED, Record, SHOWN_ROWS, Shown, VISIBLE,
+};
+use super::{
+    apart_track, c_api as c, models_track, order_compute, records_apply, requests_read, visibility_apply,
+};
 
 /// Use the deadline or the agreed assignment to select the release rule and row fields.
 #[derive(Clone, Copy)]
@@ -47,6 +51,11 @@ fn publish(slot: Word<Record>, mut item: Record, tick: u64, release: Release) {
             let wait = tick.saturating_sub(assigned);
             if wait > c::max_wait() {
                 c::set_max_wait(wait);
+            }
+            if !apart_track::on() {
+                let mut class = KEY_NONE;
+                let portable = c::world_key(item.key >> 1, &mut class);
+                models_track::shown(portable, item.key & 1, item.content);
             }
             (assigned, index, 0)
         }
@@ -106,6 +115,17 @@ fn show(index: u64, tick: u64) {
             publish(slot, item, tick, Release::Agreed { index, assigned: order.assigned });
         }
     }
+}
+
+/// With the players apart: what X4 finished since the last join shows. Nothing is built or waited for.
+pub fn apart(tick: u64) {
+    apart_track::take(|slot| {
+        let item = slot.get();
+        if matches!(item.state, BUILT | NOOP) {
+            publish(slot, item, tick, Release::Agreed { index: 0, assigned: item.opened });
+        }
+    });
+    c::set_visible_tick(tick);
 }
 
 /// Enumerate at most once. Advance the contiguous shown prefix even when assignment fails.

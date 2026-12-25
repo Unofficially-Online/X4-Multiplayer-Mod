@@ -286,6 +286,30 @@ void x4ppar_ppar_picture_presented(void);
 static inline void ppar_picture_presented(void) {
     x4ppar_ppar_picture_presented();
 }
+void x4ppar_ppar_pipe_before(void);
+static inline void ppar_pipe_before(void) {
+    x4ppar_ppar_pipe_before();
+}
+int x4ppar_ppar_pipe_begin(uint8_t *manager);
+static inline int ppar_pipe_begin(uint8_t *manager) {
+    return x4ppar_ppar_pipe_begin(manager);
+}
+int x4ppar_ppar_pipe_plain(uint8_t *manager, void *done, unsigned long ms);
+static inline int ppar_pipe_plain(uint8_t *manager, void *done, unsigned long ms) {
+    return x4ppar_ppar_pipe_plain(manager, done, ms);
+}
+int x4ppar_ppar_pipe_rest(uint8_t *manager);
+static inline int ppar_pipe_rest(uint8_t *manager) {
+    return x4ppar_ppar_pipe_rest(manager);
+}
+void x4ppar_ppar_pipe_joined(void);
+static inline void ppar_pipe_joined(void) {
+    x4ppar_ppar_pipe_joined();
+}
+void x4ppar_ppar_pipe_stop(void);
+static inline void ppar_pipe_stop(void) {
+    x4ppar_ppar_pipe_stop();
+}
 void x4ppar_ppar_ui_thread_install(void);
 static inline void ppar_ui_thread_install(void) {
     x4ppar_ppar_ui_thread_install();

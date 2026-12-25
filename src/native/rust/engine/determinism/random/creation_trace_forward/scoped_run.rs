@@ -5,7 +5,9 @@ use x4::image::IMAGE_SPAN;
 use x4::os::{last_error, set_last_error};
 
 use super::c_api::{self, SpawnScope};
-use super::types::{CHAIN_FRAMES, CHAIN_KEPT, GenerateFn, SPAWN_SCOPE_WORDS};
+use super::types::{
+    CHAIN_FRAMES, CHAIN_KEPT, GenerateFn, SPAWN_SCOPE_WORDS, StationGenerateFn, StationLoadoutFn,
+};
 
 /// Room for C's spawn_rng_scope (the neighbour's record; spawn_rng_begin fills all of it).
 #[repr(C, align(16))]
@@ -52,6 +54,33 @@ fn chain_note(scope: *mut SpawnScope, caller: usize) {
     }
 }
 
+/// Open the spawn RNG scope for `state_ptr` / `caller`, preserving `GetLastError`.
+fn open_scope(state_ptr: usize, caller: usize, spawn: *mut SpawnScope) {
+    let error = last_error();
+    c_api::spawn_begin(state_ptr, spawn);
+    set_last_error(error);
+    // The call site tells job, god and script spawns apart.
+    c_api::spawn_site_set(spawn, image_rva(caller).map_or(0, u64::from));
+    if c_api::spawn_active(spawn) {
+        chain_note(spawn, caller);
+    }
+}
+
+/// Run `body` inside an open spawn RNG scope, closing on both normal return and SEH unwind.
+fn run_scoped(state_ptr: usize, caller: usize, body: impl FnOnce() -> usize) -> usize {
+    let mut room = SpawnRoom([0; SPAWN_SCOPE_WORDS]);
+    let spawn = room.scope();
+    open_scope(state_ptr, caller, spawn);
+    finally_flow(
+        || Flow::Done(body()),
+        |abnormal| {
+            let error = last_error();
+            c_api::spawn_end(spawn, flag(!abnormal));
+            set_last_error(error);
+        },
+    )
+}
+
 /// Call the original once with the explicit generator state inside the spawn scope.
 #[allow(clippy::too_many_arguments)]
 pub fn generate(
@@ -68,23 +97,70 @@ pub fn generate(
     i: u8,
     j: u8,
 ) -> usize {
-    let mut room = SpawnRoom([0; SPAWN_SCOPE_WORDS]);
-    let spawn = room.scope();
     // native_gate_spawn_rng: g is the caller's explicit generator state.
-    let error = last_error();
-    c_api::spawn_begin(g, spawn);
-    set_last_error(error);
-    // The call site tells job, god and script spawns apart.
-    c_api::spawn_site_set(spawn, image_rva(caller).map_or(0, u64::from));
-    if c_api::spawn_active(spawn) {
-        chain_note(spawn, caller);
+    run_scoped(g, caller, || original(a, b, c, d, e, f, g, h, i, j))
+}
+
+/// Call `StationGenerator::Generate` with its 8th argument (`h`) keying the thread's RNG word.
+#[allow(clippy::too_many_arguments)]
+pub fn station_generate(
+    original: StationGenerateFn,
+    caller: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+    f: usize,
+    g: usize,
+    h: usize,
+    i: usize,
+    j: c_uint,
+) -> usize {
+    // native_gate_spawn_rng: h (arg 8) is the caller's explicit generator state.
+    run_scoped(h, caller, || original(a, b, c, d, e, f, g, h, i, j))
+}
+
+/// Call `StationGenerator::ApplyLoadout` with its 5th argument (`e`) keying the thread's RNG word.
+pub fn station_loadout(
+    original: StationLoadoutFn,
+    caller: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+) -> usize {
+    // native_gate_spawn_rng: e (arg 5) is the caller's explicit generator state.
+    run_scoped(e, caller, || original(a, b, c, d, e))
+}
+
+/// Read `*(usize *)(entry + 0x170)` safely and return `god + 8` (the GodEngine explicit RNG state), or 0.
+fn god_state(entry: usize) -> usize {
+    if entry == 0 {
+        return 0;
     }
-    finally_flow(
-        || Flow::Done(original(a, b, c, d, e, f, g, h, i, j)),
-        |abnormal| {
-            let error = last_error();
-            c_api::spawn_end(spawn, flag(!abnormal));
-            set_last_error(error);
-        },
-    )
+    let Some(slot) = entry.checked_add(0x170) else {
+        return 0;
+    };
+    let mut bytes = [0u8; size_of::<usize>()];
+    if !x4::guard::copy(&mut bytes, slot as *const u8) {
+        return 0;
+    }
+    let god = usize::from_le_bytes(bytes);
+    if god == 0 { 0 } else { god.checked_add(8).unwrap_or(0) }
+}
+
+/// Call `GodProductionEntry::Spawn` or `GodStationEntry::Spawn` keyed from `*(this + 0x170) + 8`.
+pub fn god_spawn(
+    original: StationLoadoutFn,
+    caller: usize,
+    a: usize,
+    b: usize,
+    c: usize,
+    d: usize,
+    e: usize,
+) -> usize {
+    // native_gate_spawn_rng: station manager NPCs created after StationGenerator::Generate draw from TLS+0x318.
+    run_scoped(god_state(a), caller, || original(a, b, c, d, e))
 }

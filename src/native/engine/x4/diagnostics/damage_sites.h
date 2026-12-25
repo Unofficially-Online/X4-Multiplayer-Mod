@@ -206,7 +206,7 @@ static int dring_arm(const char *path) {
     DeleteFileW(dring_path);   /* an earlier game's dump in this profile: never sent as this game's */
     {   /* and its siblings, the desync rings' dumps (lockstep_desync_rings.h) */
         static const WCHAR *const siblings[] = {L"x4lan-event-ring.txt", L"x4lan-view-ring.txt",
-                                                L"x4lan-script-ring.txt"};
+                                                L"x4lan-script-ring.txt", L"x4lan-timer-ring.txt"};
         WCHAR other[MAX_PATH];
         const WCHAR *slash = wcsrchr(dring_path, L'/'), *back = wcsrchr(dring_path, L'\\');
         if (back > slash) {

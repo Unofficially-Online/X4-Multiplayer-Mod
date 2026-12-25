@@ -12,8 +12,13 @@ use x4::{Address, image, tls};
 
 use super::x4_needs as n;
 
+/// Function signature of X4's `U::Component::PropagateCacheFlags(component, bank, &flags)`.
+type PcfFn = extern "C" fn(usize, u32, usize);
+/// Function signature of X4's `ChildBlockIterBegin(container, out) -> out`.
+type IterBeginFn = extern "C" fn(usize, usize) -> usize;
+
 /// One inherited specification entry, frozen at the deferral.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct SnapEntry {
     /// Its flags (+4).
     pub flags: u32,
@@ -36,6 +41,8 @@ pub(super) const SNAP_MAX: usize = 64;
 const MARKS: usize = 128;
 /// X4's MAX_CACHE_SPECIFICATIONS.
 const LISTS: usize = 99;
+/// Minimum direct view-cache children for a deferred subtree to be scheduled in the heavy (LPT-first) bucket.
+const HEAVY_CHILD_THRESHOLD: usize = 8;
 
 /// Entries both after-join queues hold (ancestor count-downs, emptied lists). A pass defers a subtree only while the
 /// specifications below the deferred subtrees fit (`admit`): a removal queues at most one count-down and empties at
@@ -81,6 +88,267 @@ fn st<T: x4::mem::Plain>(at: usize, value: T) {
     Address::new(at).store_plain::<T>(value)
 }
 
+/// All 18 X4 addresses resolved once per image base (eliminates hundreds of millions of `image::address` FFI calls).
+#[derive(Clone, Copy)]
+pub(super) struct Resolved {
+    /// Image base these addresses were resolved against (`0` = unresolved).
+    pub base: usize,
+    /// `U::Component::PropagateCacheFlags`.
+    pub propagate_cache_flags: usize,
+    /// `ChildBlockIterBegin`.
+    pub child_block_iter_begin: usize,
+    /// `g_BuildCacheTruncStackDepth`.
+    pub trunc_stack_depth: usize,
+    /// `g_BuildCacheSpecEntryTotal`.
+    pub spec_entry_total: usize,
+    /// `g_BuildCacheSpecStackDepth`.
+    pub spec_stack_depth: usize,
+    /// `g_BuildCacheSpecStack`.
+    pub spec_stack: usize,
+    /// `g_BuildCacheTruncStack`.
+    pub trunc_stack: usize,
+    /// `g_CacheFlagsNone`.
+    pub cache_flags_none: usize,
+    /// `g_CacheFlagsAll`.
+    pub cache_flags_all: usize,
+    /// `SMem` sized free.
+    pub smem_free: usize,
+    /// Native free.
+    pub native_free: usize,
+    /// `Component::GetLocalTransform`.
+    pub component_local_transform: usize,
+    /// `Positional::GetLocalTransform`.
+    pub positional_local_transform: usize,
+    /// Pose-safe movement controller slot-6 functions.
+    pub pose_safe_controllers: [usize; 2],
+    /// `PlayerController::vfunc34`.
+    pub player_controller_slot34: usize,
+    /// `BuildCache`'s two direct `PropagateCacheFlags` call sites.
+    pub pcf_sites: [usize; 2],
+}
+
+impl Resolved {
+    /// Unresolved placeholder for static initialization.
+    pub const EMPTY: Self = Self {
+        base: 0,
+        propagate_cache_flags: 0,
+        child_block_iter_begin: 0,
+        trunc_stack_depth: 0,
+        spec_entry_total: 0,
+        spec_stack_depth: 0,
+        spec_stack: 0,
+        trunc_stack: 0,
+        cache_flags_none: 0,
+        cache_flags_all: 0,
+        smem_free: 0,
+        native_free: 0,
+        component_local_transform: 0,
+        positional_local_transform: 0,
+        pose_safe_controllers: [0; 2],
+        player_controller_slot34: 0,
+        pcf_sites: [0; 2],
+    };
+
+    /// Resolve every RVA once for the current `base` (caller verified `rvas_mapped()`).
+    pub(super) fn load(base: usize) -> Self {
+        let a = |rva: u32| image::address(rva).value();
+        Self {
+            base,
+            propagate_cache_flags: a(n::PROPAGATE_CACHE_FLAGS),
+            child_block_iter_begin: a(n::CHILD_BLOCK_ITER_BEGIN),
+            trunc_stack_depth: a(n::TRUNC_STACK_DEPTH),
+            spec_entry_total: a(n::SPEC_ENTRY_TOTAL),
+            spec_stack_depth: a(n::SPEC_STACK_DEPTH),
+            spec_stack: a(n::SPEC_STACK),
+            trunc_stack: a(n::TRUNC_STACK),
+            cache_flags_none: a(n::CACHE_FLAGS_NONE),
+            cache_flags_all: a(n::CACHE_FLAGS_ALL),
+            smem_free: a(n::SMEM_FREE),
+            native_free: a(n::NATIVE_FREE),
+            component_local_transform: a(n::COMPONENT_LOCAL_TRANSFORM),
+            positional_local_transform: a(n::POSITIONAL_LOCAL_TRANSFORM),
+            pose_safe_controllers: n::POSE_SAFE_CONTROLLERS.map(a),
+            player_controller_slot34: a(n::PLAYER_CONTROLLER_SLOT34),
+            pcf_sites: n::PCF_SITES.map(a),
+        }
+    }
+
+    /// BuildCache's two PropagateCacheFlags call sites hold X4's direct `0xe8 rel32` call (plain L1 read, zero FFI).
+    #[inline]
+    pub(super) fn sites_plain(&self) -> bool {
+        let target = self.propagate_cache_flags;
+        target != 0
+            && self.pcf_sites.iter().all(|&site| {
+                site != 0
+                    && ld::<u8>(site) == 0xe8
+                    && (site as i64 + 5 + i64::from(ld::<i32>(site + 1))) as usize == target
+            })
+    }
+
+    /// X4's gate of a BuildCache body from the global counters (false: X4 returns at once).
+    #[inline(always)]
+    pub(super) fn gate_open(&self, c: usize) -> bool {
+        ld::<u64>(self.spec_entry_total) != ld::<u64>(self.trunc_stack_depth)
+            || ld::<i32>(c + n::SPECS_BELOW) != 0
+    }
+
+    /// A key of X4's stacks at a deferral (siblings share one snapshot).
+    #[inline]
+    pub(super) fn stack_key(&self) -> u64 {
+        let depth = ld::<u64>(self.spec_stack_depth) as usize;
+        let tdepth = ld::<u64>(self.trunc_stack_depth) as usize;
+        let stack = self.spec_stack;
+        let tstack = self.trunc_stack;
+        let mut h = 0xcbf2_9ce4_8422_2325u64 ^ (depth as u64) ^ ((tdepth as u64) << 32);
+        for i in 0..depth.min(LISTS) {
+            h = (h ^ ld::<u64>(stack + i * 8)).wrapping_mul(0x100_0000_01b3);
+        }
+        for i in 0..tdepth.min(LISTS) {
+            h = (h ^ ld::<u64>(tstack + i * 8)).wrapping_mul(0x100_0000_01b3);
+        }
+        h
+    }
+
+    /// Mode 1's deferral: the snapshot of X4's global stacks at this call (None: too many entries).
+    #[allow(clippy::wrong_self_convention)] // from the globals this map names
+    pub(super) fn from_globals(&self, now: f64, out: &mut [SnapEntry; SNAP_MAX]) -> Option<(usize, u64, u64)> {
+        let depth = ld::<u64>(self.spec_stack_depth) as usize;
+        let stack = self.spec_stack;
+        let mut k = 0;
+        for level in 0..depth.min(LISTS) {
+            let (data, count) = entries(ld::<usize>(stack + level * 8));
+            for i in 0..count {
+                let e = data + i * n::ENTRY_SIZE;
+                *out.get_mut(k)? = SnapEntry {
+                    flags: ld::<u32>(e + n::ENTRY_FLAGS),
+                    class: ld::<u32>(e + n::ENTRY_CLASS),
+                    trunc: ld::<u8>(e + n::ENTRY_TRUNC) != 0,
+                    due: now >= ld::<f64>(e + n::ENTRY_INTERVAL) + ld::<f64>(e + n::ENTRY_LAST),
+                };
+                k += 1;
+            }
+        }
+        let total = ld::<u64>(self.spec_entry_total);
+        let tcount = ld::<u64>(self.trunc_stack_depth);
+        Some((k, total, tcount))
+    }
+
+    /// What X4's body of `c` has ready when it begins its child loop (X4's stacks stay as they are): the inherited
+    /// entries and `c`'s own, with the marks `c` sets. None: too many entries.
+    pub(super) fn level(&self, c: usize, now: f64, out: &mut [SnapEntry; SNAP_MAX]) -> Option<Level> {
+        let (mut k, mut total, mut truncated) = self.from_globals(now, out)?;
+        let list = ld::<usize>(c + n::SPEC_LIST);
+        if list != 0 {
+            let (data, count) = entries(list);
+            for i in 0..count {
+                let e = data + i * n::ENTRY_SIZE;
+                *out.get_mut(k)? = SnapEntry {
+                    flags: ld::<u32>(e + n::ENTRY_FLAGS),
+                    class: ld::<u32>(e + n::ENTRY_CLASS),
+                    trunc: ld::<u8>(e + n::ENTRY_TRUNC) != 0,
+                    due: now >= ld::<f64>(e + n::ENTRY_INTERVAL) + ld::<f64>(e + n::ENTRY_LAST),
+                };
+                k += 1;
+            }
+            total += count as u64;
+        }
+        let mut due = ld::<u32>(self.cache_flags_none);
+        if truncated < total {
+            for e in out[..k].iter_mut().filter(|e| !e.trunc) {
+                if e.class != n::CLASS_NEVER_TRUNCATES && is_class(c, e.class) {
+                    e.trunc = true;
+                    truncated += 1;
+                }
+                if e.due {
+                    due |= e.flags;
+                }
+            }
+        }
+        Some(Level { entries: k, total, truncated, due })
+    }
+
+    /// X4's PropagateCacheFlags(component, bank, &flags) as its child loop calls it, on the frame thread.
+    pub(super) fn propagate(&self, component: usize, bank: u32, flags: u32) {
+        if let Some(pcf) = Address::new(self.propagate_cache_flags).as_c_fn::<PcfFn>() {
+            let mut word = u64::from(flags);
+            pcf(component, bank, &mut word as *mut u64 as usize);
+        }
+    }
+
+    /// Construct `PoseKnown` from the cached addresses and live `pose_guard` hook status (zero FFI).
+    #[inline]
+    pub(super) fn pose_known(&self) -> PoseKnown {
+        PoseKnown {
+            component: self.component_local_transform,
+            positional: self.positional_local_transform,
+            safe: self.pose_safe_controllers,
+            player34: self.player_controller_slot34,
+            hooked: crate::perf::pose_guard::installed(),
+        }
+    }
+}
+
+/// What a component's body hands to every child.
+pub(super) struct Level {
+    /// The entries on the stack.
+    pub entries: usize,
+    /// X4's g_BuildCacheSpecEntryTotal below the component.
+    pub total: u64,
+    /// X4's g_BuildCacheTruncStackDepth below it.
+    pub truncated: u64,
+    /// The due flags each child is propagated with.
+    pub due: u32,
+}
+
+/// The children of `c` in bank `bank`'s view: the first slot and how many.
+#[inline]
+pub(super) fn children(c: usize, bank: u32) -> (usize, usize) {
+    let vector = c + n::VIEW_CHILDREN + bank as usize * n::VIEW_BANK_STRIDE;
+    let (begin, end) = (ld::<usize>(vector), ld::<usize>(vector + 8));
+    (begin, end.saturating_sub(begin) >> 3)
+}
+
+/// The child in the slot at `at`.
+#[inline(always)]
+pub(super) fn child_at(at: usize) -> usize {
+    ld::<usize>(at)
+}
+
+/// The lines `releases` reads of a child, asked for.
+#[inline]
+pub(super) fn ask_child(child: usize, bank: u32) {
+    let view = child + n::VIEW_CACHE + bank as usize * n::VIEW_BANK_STRIDE;
+    for at in [child + n::PENDING_FLAGS, child + n::PARENT, view, view + n::VIEW_DIRTY] {
+        x4::mem::prefetch(Address::new(at));
+    }
+}
+
+/// The flags X4's child loop propagates `child` with.
+#[inline(always)]
+pub(super) fn child_flags(child: usize, due: u32) -> u32 {
+    due | ld::<u32>(child + n::PENDING_FLAGS)
+}
+
+/// What X4's PropagateCacheFlags of `child` may do beside its pose: drop the reference to a former parent (0) or to
+/// former children (1), which can end an object and give its runtime ID back; or ask its animations (2). None: it
+/// writes the child's own entry only.
+#[inline]
+pub(super) fn beside(child: usize, bank: u32, flags: u32) -> Option<usize> {
+    let view = child + n::VIEW_CACHE + bank as usize * n::VIEW_BANK_STRIDE;
+    let asked = flags & ld::<u32>(view + n::VIEW_DIRTY);
+    if asked & n::DIRTY_PARENT != 0 {
+        let former = ld::<usize>(view);
+        if former != 0 && former != ld::<usize>(child + n::PARENT) {
+            return Some(0);
+        }
+    }
+    if asked & n::DIRTY_CHILDREN != 0 {
+        return Some(1);
+    }
+    let animated = ld::<u32>(view + n::VIEW_DIRTY) & n::DIRTY_ANIMATED != 0;
+    (flags & n::DIRTY_ATTACHED != 0 && animated).then_some(2)
+}
+
 /// A specification list's entries (begin, count): inline when the capacity is 4, else behind the first word.
 #[inline(always)]
 fn entries(list: usize) -> (usize, usize) {
@@ -97,15 +365,6 @@ fn is_class(component: usize, class: u32) -> bool {
     match Address::new(f).as_c_fn::<IsClass>() {
         Some(call) => call(component, class) != 0,
         None => false,
-    }
-}
-
-/// X4's PropagateCacheFlags(component, bank, &flags).
-#[inline(always)]
-fn pcf(component: usize, bank: u32, flags: usize) {
-    type Pcf = extern "C" fn(usize, u32, usize);
-    if let Some(call) = image::address(n::PROPAGATE_CACHE_FLAGS).as_c_fn::<Pcf>() {
-        call(component, bank, flags);
     }
 }
 
@@ -133,27 +392,17 @@ pub(super) struct PoseKnown {
     pub hooked: bool,
 }
 
-impl PoseKnown {
-    /// The pose facts as they are now (read once per walk).
-    fn now() -> Self {
-        let a = |rva: u32| image::address(rva).value();
-        Self {
-            component: a(n::COMPONENT_LOCAL_TRANSFORM),
-            positional: a(n::POSITIONAL_LOCAL_TRANSFORM),
-            safe: n::POSE_SAFE_CONTROLLERS.map(a),
-            player34: a(n::PLAYER_CONTROLLER_SLOT34),
-            hooked: crate::perf::pose_guard::installed(),
-        }
-    }
-}
-
 /// With the hook: is the component's own movement controller a player's? `local` = its slot 648, `slot34` = its
 /// controller's slot 34 (0 = no controller, or not asked because `local` is not Positional's).
+#[cfg(test)]
+#[inline(always)]
 pub(super) fn player_owned(local: usize, slot34: usize, k: &PoseKnown) -> bool {
     local == k.positional && slot34 != 0 && slot34 == k.player34
 }
 
 /// The guard of a live component's call: `player_owned` with the hook, else `pose_risk`.
+#[cfg(test)]
+#[inline]
 fn guard_of(component: usize, k: &PoseKnown) -> bool {
     if !k.hooked {
         return pose_risk_of(component, k);
@@ -171,6 +420,8 @@ fn guard_of(component: usize, k: &PoseKnown) -> bool {
 
 /// May X4's PropagateCacheFlags of a component reach another object's pose? Unknown functions count as a risk.
 /// `local`: its local transform function (slot 648); `controller`: its movement controller's (slot 6; 0 = none).
+#[cfg(test)]
+#[inline(always)]
 pub(super) fn pose_risk(local: usize, controller: usize, k: &PoseKnown) -> bool {
     // (the doc, continued) `controller` is also 0 when not asked because `local` is not Positional's.
     if local == k.component {
@@ -183,6 +434,8 @@ pub(super) fn pose_risk(local: usize, controller: usize, k: &PoseKnown) -> bool 
 }
 
 /// `pose_risk` of a live component.
+#[cfg(test)]
+#[inline]
 fn pose_risk_of(component: usize, k: &PoseKnown) -> bool {
     let local = ld::<usize>(ld::<usize>(component) + n::LOCAL_TRANSFORM_SLOT * 8);
     let mut controller = 0;
@@ -204,7 +457,12 @@ enum Mark {
     Live(usize),
 }
 
-/// One walk: a deferred subtree.
+/// Direct-mapped per-`Walk` component vtable cache slots (power of two; eliminates `.rdata` slot-648 chases).
+const VT_CACHE_SLOTS: usize = 8;
+/// Direct-mapped per-`Walk` controller vtable cache slots (power of two; eliminates `.rdata` slot-34 chases).
+const CTRL_CACHE_SLOTS: usize = 4;
+
+/// Reusable per-thread walk scratch across every deferred subtree a thread drains in one pass.
 pub(super) struct Walk {
     /// The view bank the walk builds (X4's `bank` argument).
     bank: u32,
@@ -214,6 +472,12 @@ pub(super) struct Walk {
     snap: [SnapEntry; SNAP_MAX],
     /// Used length of `snap`.
     nsnap: usize,
+    /// Number of non-truncated entries currently in `snap[..nsnap]` (0 skips the `snap` loop completely).
+    snap_active: usize,
+    /// Snapshot index currently loaded into `snap` (`u32::MAX` = none).
+    last_snap: u32,
+    /// True if a walk limit hit left `snap` potentially mutated (forces reload on next job).
+    snap_dirty: bool,
     /// The spec lists pushed inside the subtree (the walk's own stack).
     lists: [usize; LISTS],
     /// Used length of `lists`.
@@ -222,73 +486,300 @@ pub(super) struct Walk {
     marks: [Mark; MARKS],
     /// Used length of `marks`.
     nmarks: usize,
+    /// Number of `Mark::Live` entries currently in `marks[..nmarks]` (0 skips linear scan in `marked`).
+    nlive_marks: usize,
     /// Entries on the stack (X4's g_BuildCacheSpecEntryTotal).
     total: u64,
     /// Truncation marks set (X4's g_BuildCacheTruncStackDepth).
     tcount: u64,
     /// For `pose_risk` (the walk's calls).
     known: PoseKnown,
-    /// The job's index in the pass (X4's order of the deferred calls).
+    /// Cached `PropagateCacheFlags` function pointer (resolved once per drain).
+    pcf_fn: Option<PcfFn>,
+    /// Cached `ChildBlockIterBegin` function pointer (resolved once per drain).
+    iter_begin_fn: Option<IterBeginFn>,
+    /// Cached `g_CacheFlagsNone` address (still needed by `epilogue` if cleared).
+    cache_flags_none: usize,
+    /// Cached constant value of `*g_CacheFlagsNone` (loaded once per drain instead of 68M times).
+    cache_flags_none_val: u32,
+    /// Cached `g_CacheFlagsAll` address.
+    cache_flags_all: usize,
+    /// Per-walk L1 cache of `(component_vtable -> local_transform_fn)` (0 = empty slot).
+    vt_cache: [(usize, usize); VT_CACHE_SLOTS],
+    /// Per-walk L1 cache of `(controller_vtable -> is_player34_or_risk)` (0 = empty slot).
+    ctrl_cache: [(usize, bool); CTRL_CACHE_SLOTS],
+    /// The job's original X4 deferral index in the pass (preserves exact serial free order).
     job: u32,
     /// Lists this walk emptied so far (their order inside the job).
     emptied: u32,
+    /// Thread-local bodies counter (flushed once per drain to eliminate cross-core atomic contention).
+    local_bodies: u64,
+    /// Thread-local `PropagateCacheFlags` calls counter (flushed once per drain).
+    local_calls: u64,
+    /// Thread-local limit hits counter (flushed once per drain).
+    local_limits: u64,
+    /// Thread-local pose-locked calls counter (flushed once per drain).
+    local_pose_locked: u64,
+    /// Children of zones this walk wrote (taken by `zones::flush`).
+    pub(super) local_children: u64,
 }
 
 impl Walk {
-    /// A walk of a deferred subtree from its snapshot (inherited entries, total entries, marks set); `job` is the
-    /// deferred call's index in the pass.
-    pub(super) fn new(bank: u32, now: f64, snap: &[SnapEntry], total: u64, tcount: u64, job: u32) -> Self {
-        let mut w = Self {
+    /// Allocate one reusable walk state per thread per pass (eliminates per-job 3.6 KB stack zeroing and FFI).
+    pub(super) fn for_pass(bank: u32, now: f64, res: &Resolved) -> Self {
+        let cache_flags_none_val = if res.cache_flags_none != 0 { ld::<u32>(res.cache_flags_none) } else { 0 };
+        Self {
             bank,
             now,
             snap: [SnapEntry::EMPTY; SNAP_MAX],
-            nsnap: snap.len().min(SNAP_MAX),
+            nsnap: 0,
+            snap_active: 0,
+            last_snap: u32::MAX,
+            snap_dirty: false,
             lists: [0; LISTS],
             nlists: 0,
             marks: [Mark::Snap(0); MARKS],
             nmarks: 0,
-            total,
-            tcount,
-            known: PoseKnown::now(),
-            job,
+            nlive_marks: 0,
+            total: 0,
+            tcount: 0,
+            known: res.pose_known(),
+            pcf_fn: Address::new(res.propagate_cache_flags).as_c_fn::<PcfFn>(),
+            iter_begin_fn: Address::new(res.child_block_iter_begin).as_c_fn::<IterBeginFn>(),
+            cache_flags_none: res.cache_flags_none,
+            cache_flags_none_val,
+            cache_flags_all: res.cache_flags_all,
+            vt_cache: [(0, 0); VT_CACHE_SLOTS],
+            ctrl_cache: [(0, false); CTRL_CACHE_SLOTS],
+            job: 0,
             emptied: 0,
-        };
-        w.snap[..w.nsnap].copy_from_slice(&snap[..w.nsnap]);
-        w
+            local_bodies: 0,
+            local_calls: 0,
+            local_limits: 0,
+            local_pose_locked: 0,
+            local_children: 0,
+        }
+    }
+
+    /// Resolve a component's slot-648 `local_transform` through this walk's 8-entry L1 vtable cache.
+    #[inline(always)]
+    fn cached_local_transform(&mut self, vtable: usize) -> usize {
+        let slot = (vtable >> 4) & (VT_CACHE_SLOTS - 1);
+        let (k, v) = self.vt_cache[slot];
+        if k == vtable {
+            return v;
+        }
+        let local = ld::<usize>(vtable + n::LOCAL_TRANSFORM_SLOT * 8);
+        self.vt_cache[slot] = (vtable, local);
+        local
+    }
+
+    /// Fast cached equivalent of `guard_of(component, &self.known)` using per-walk vtable caches.
+    #[inline(always)]
+    fn needs_pose_guard(&mut self, component: usize) -> bool {
+        let vtable = ld::<usize>(component);
+        let local = self.cached_local_transform(vtable);
+        if self.known.hooked {
+            if local != self.known.positional {
+                return false;
+            }
+            let c = ld::<usize>(component + n::MOVEMENT_CONTROLLER);
+            if c == 0 {
+                return false;
+            }
+            let cvt = ld::<usize>(c);
+            let cslot = (cvt >> 4) & (CTRL_CACHE_SLOTS - 1);
+            let (ck, cv) = self.ctrl_cache[cslot];
+            if ck == cvt {
+                return cv;
+            }
+            let is_player = ld::<usize>(cvt + n::CONTROLLER_SLOT34 * 8) == self.known.player34;
+            self.ctrl_cache[cslot] = (cvt, is_player);
+            is_player
+        } else {
+            if local == self.known.component {
+                return false;
+            }
+            if local != self.known.positional {
+                return true;
+            }
+            let c = ld::<usize>(component + n::MOVEMENT_CONTROLLER);
+            if c == 0 {
+                return false;
+            }
+            let cvt = ld::<usize>(c);
+            let cslot = (cvt >> 4) & (CTRL_CACHE_SLOTS - 1);
+            let (ck, cv) = self.ctrl_cache[cslot];
+            if ck == cvt {
+                return cv;
+            }
+            let ctrl_fn = ld::<usize>(cvt + n::CONTROLLER_TRANSFORM_SLOT * 8);
+            let risky = ctrl_fn != 0 && !self.known.safe.contains(&ctrl_fn);
+            self.ctrl_cache[cslot] = (cvt, risky);
+            risky
+        }
+    }
+
+    /// `load`, then the job's subtree.
+    #[cfg(test)]
+    #[inline]
+    pub(super) fn run_job(
+        &mut self,
+        component: usize,
+        job: u32,
+        snap_idx: u32,
+        start: usize,
+        len: usize,
+        total: u64,
+        tcount: u64,
+        read_entry: impl Fn(usize) -> SnapEntry,
+    ) {
+        self.load(job, snap_idx, (start as u32, len as u32, total, tcount), read_entry);
+        self.build(component);
+    }
+
+    /// Prepare this reusable walk for deferred job `job` with snapshot `snap_idx` (skips copying `snap` on sibling reuse).
+    /// The snapshot: its first entry, its length, the two depths.
+    #[inline]
+    pub(super) fn load(
+        &mut self,
+        job: u32,
+        snap_idx: u32,
+        (start, len, total, tcount): (u32, u32, u64, u64),
+        read_entry: impl Fn(usize) -> SnapEntry,
+    ) {
+        let (start, clamped) = (start as usize, (len as usize).min(SNAP_MAX));
+        if snap_idx != self.last_snap || self.snap_dirty {
+            let mut active = 0usize;
+            for j in 0..clamped {
+                let entry = read_entry(start + j);
+                self.snap[j] = entry;
+                active += usize::from(!entry.trunc);
+            }
+            self.nsnap = clamped;
+            self.snap_active = active;
+            self.last_snap = snap_idx;
+            self.snap_dirty = false;
+        }
+        self.nlists = 0;
+        self.nmarks = 0;
+        self.nlive_marks = 0;
+        self.total = total;
+        self.tcount = tcount;
+        self.job = job;
+        self.emptied = 0;
+    }
+
+    /// A zone's `count` children from the slot at `first`, as X4's child loop: each propagated, then its subtree.
+    /// `keep` takes a child whose pose is a player's (true: it is written after the join).
+    pub(super) fn span(&mut self, first: usize, count: usize, due: u32, keep: impl Fn(usize, usize) -> bool) {
+        for i in 0..count {
+            let child = child_at(first + i * 8);
+            ask_child(child, self.bank);
+            x4::mem::prefetch(Address::new(child));
+            x4::mem::prefetch(Address::new(child + n::MOVEMENT_CONTROLLER));
+        }
+        for i in 0..count {
+            let child = child_at(first + i * 8);
+            if self.needs_pose_guard(child) && keep(child, i) {
+                continue;
+            }
+            self.child(child, due);
+        }
+    }
+
+    /// One child as X4's child loop handles it.
+    #[inline]
+    pub(super) fn child(&mut self, child: usize, due: u32) {
+        let flags = child_flags(child, due);
+        if flags != 0 {
+            self.call(child, flags, 1);
+        }
+        self.local_children += 1;
+        self.build(child);
+    }
+
+    /// The end of a zone's body, after its children: its attachments and its own entries. The lists it empties are
+    /// freed after those of job `job`.
+    pub(super) fn close(&mut self, zone: usize, job: u32) {
+        self.job = job;
+        self.emptied = 1 << 31;
+        self.attachments(zone);
+        let list = ld::<usize>(zone + n::SPEC_LIST);
+        if list != 0 {
+            self.epilogue(zone, list);
+        }
+    }
+
+    /// The lists emptied from here on are freed after the first `place` million of the job's.
+    pub(super) fn empties_from(&mut self, place: u32) {
+        self.emptied = place << 20;
+    }
+
+    /// Flush accumulated thread-local counters into the shared telemetry atomics once at the end of `drain()`.
+    pub(super) fn flush_stats(&mut self) {
+        if self.local_bodies != 0 {
+            BODIES.fetch_add(self.local_bodies, Relaxed);
+            self.local_bodies = 0;
+        }
+        if self.local_calls != 0 {
+            CALLS.fetch_add(self.local_calls, Relaxed);
+            self.local_calls = 0;
+        }
+        if self.local_limits != 0 {
+            LIMITS.fetch_add(self.local_limits, Relaxed);
+            self.local_limits = 0;
+        }
+        if self.local_pose_locked != 0 {
+            POSE_LOCKED.fetch_add(self.local_pose_locked, Relaxed);
+            self.local_pose_locked = 0;
+        }
     }
 
     /// The live entry is truncated (X4's byte or our mark).
+    #[inline(always)]
     fn marked(&self, entry: usize) -> bool {
-        ld::<u8>(entry + n::ENTRY_TRUNC) != 0
-            || self.marks[..self.nmarks].iter().any(|m| matches!(m, Mark::Live(e) if *e == entry))
+        if ld::<u8>(entry + n::ENTRY_TRUNC) != 0 {
+            return true;
+        }
+        self.nlive_marks != 0
+            && self.marks[..self.nmarks].iter().any(|m| matches!(m, Mark::Live(e) if *e == entry))
     }
 
     /// Record a truncation mark (counted in `tcount`; a full table is a limit hit).
+    #[inline]
     fn mark(&mut self, m: Mark) {
         if self.nmarks < MARKS {
             self.marks[self.nmarks] = m;
             self.nmarks += 1;
+            if matches!(m, Mark::Live(_)) {
+                self.nlive_marks += 1;
+            }
         } else {
-            LIMITS.fetch_add(1, Relaxed);
+            self.local_limits += 1;
+            self.snap_dirty = true;
         }
         self.tcount += 1;
     }
 
     /// X4's PropagateCacheFlags(component) from site 1 (children, `flags`) or 2 (attachments, all flags), under the
     /// pose lock when the component may reach a player's pose.
+    #[inline]
     fn call(&mut self, component: usize, flags: u32, site: u8) {
-        CALLS.fetch_add(1, Relaxed);
+        self.local_calls += 1;
+        let Some(pcf) = self.pcf_fn else { return };
         let bank = self.bank;
+        let all_addr = self.cache_flags_all;
         let run = || {
             if site == 1 {
                 let mut word = u64::from(flags);
                 pcf(component, bank, &mut word as *mut u64 as usize);
             } else {
-                pcf(component, bank, image::address(n::CACHE_FLAGS_ALL).value());
+                pcf(component, bank, all_addr);
             }
         };
-        if guard_of(component, &self.known) {
-            POSE_LOCKED.fetch_add(1, Relaxed);
+        if self.needs_pose_guard(component) {
+            self.local_pose_locked += 1;
             crate::perf::pose_guard::locked(run);
         } else {
             run();
@@ -300,55 +791,64 @@ impl Walk {
         if self.total == self.tcount && ld::<i32>(c + n::SPECS_BELOW) == 0 {
             return;
         }
-        BODIES.fetch_add(1, Relaxed);
+        self.local_bodies += 1;
         let list = ld::<usize>(c + n::SPEC_LIST);
+        let mut list_count = 0u64;
         if list != 0 {
             if self.nsnap / 4 + self.nlists >= LISTS {
-                LIMITS.fetch_add(1, Relaxed);
+                self.local_limits += 1;
                 return;
             }
+            list_count = entries(list).1 as u64;
             self.lists[self.nlists] = list;
             self.nlists += 1;
-            self.total += entries(list).1 as u64;
+            self.total += list_count;
         }
         let marks0 = self.nmarks;
+        let nlive0 = self.nlive_marks;
         let tcount0 = self.tcount;
-        let mut acc = ld::<u32>(image::address(n::CACHE_FLAGS_NONE).value());
-        for i in 0..self.nsnap {
-            let e = self.snap[i];
-            if e.trunc {
-                continue;
-            }
-            if e.class != n::CLASS_NEVER_TRUNCATES && is_class(c, e.class) {
-                self.snap[i].trunc = true;
-                self.mark(Mark::Snap(i));
-            }
-            if acc | e.flags != acc && e.due {
-                acc |= e.flags;
-            }
-        }
-        for li in 0..self.nlists {
-            let (data, count) = entries(self.lists[li]);
-            for i in 0..count {
-                let e = data + i * n::ENTRY_SIZE;
-                if self.marked(e) {
-                    continue;
+        let mut acc = self.cache_flags_none_val;
+        if self.tcount < self.total {
+            if self.snap_active != 0 {
+                for i in 0..self.nsnap {
+                    let e = self.snap[i];
+                    if e.trunc {
+                        continue;
+                    }
+                    if e.class != n::CLASS_NEVER_TRUNCATES && is_class(c, e.class) {
+                        self.snap[i].trunc = true;
+                        self.snap_active -= 1;
+                        self.mark(Mark::Snap(i));
+                    }
+                    if acc | e.flags != acc && e.due {
+                        acc |= e.flags;
+                    }
                 }
-                let class = ld::<u32>(e + n::ENTRY_CLASS);
-                if class != n::CLASS_NEVER_TRUNCATES && is_class(c, class) {
-                    self.mark(Mark::Live(e));
-                }
-                let flags = ld::<u32>(e + n::ENTRY_FLAGS);
-                if acc | flags != acc
-                    && self.now >= ld::<f64>(e + n::ENTRY_INTERVAL) + ld::<f64>(e + n::ENTRY_LAST)
-                {
-                    acc |= flags;
+            }
+            for li in 0..self.nlists {
+                let (data, count) = entries(self.lists[li]);
+                for i in 0..count {
+                    let e = data + i * n::ENTRY_SIZE;
+                    if self.marked(e) {
+                        continue;
+                    }
+                    let class = ld::<u32>(e + n::ENTRY_CLASS);
+                    if class != n::CLASS_NEVER_TRUNCATES && is_class(c, class) {
+                        self.mark(Mark::Live(e));
+                    }
+                    let flags = ld::<u32>(e + n::ENTRY_FLAGS);
+                    if acc | flags != acc
+                        && self.now >= ld::<f64>(e + n::ENTRY_INTERVAL) + ld::<f64>(e + n::ENTRY_LAST)
+                    {
+                        acc |= flags;
+                    }
                 }
             }
         }
         let vector = c + n::VIEW_CHILDREN + self.bank as usize * n::VIEW_BANK_STRIDE;
         let (begin, end) = (ld::<usize>(vector), ld::<usize>(vector + 8));
         let mut p = begin;
+        let all_truncated = self.total == self.tcount;
         while p != end {
             if p + 4 * 8 < end {
                 let ahead = ld::<usize>(p + 4 * 8);
@@ -359,19 +859,26 @@ impl Walk {
             if flags != 0 {
                 self.call(child, flags, 1);
             }
-            self.build(child);
+            // Inline leaf-gate check (`SPECS_BELOW` +0x1e8 shares the same cache line as `PENDING_FLAGS` +0x1e0).
+            if !all_truncated || ld::<i32>(child + n::SPECS_BELOW) != 0 {
+                self.build(child);
+            }
             p += 8;
         }
-        for m in &self.marks[marks0..self.nmarks] {
-            if let Mark::Snap(i) = *m {
-                self.snap[i].trunc = false;
+        if self.nmarks != marks0 {
+            for m in &self.marks[marks0..self.nmarks] {
+                if let Mark::Snap(i) = *m {
+                    self.snap[i].trunc = false;
+                    self.snap_active += 1;
+                }
             }
+            self.nmarks = marks0;
+            self.nlive_marks = nlive0;
+            self.tcount = tcount0;
         }
-        self.nmarks = marks0;
-        self.tcount = tcount0;
         self.attachments(c);
         if list != 0 {
-            self.total -= entries(list).1 as u64;
+            self.total -= list_count;
             self.nlists -= 1;
             self.epilogue(c, list);
         }
@@ -379,12 +886,11 @@ impl Walk {
 
     /// The attachments (+0xa0) each get PropagateCacheFlags(all flags), in X4's bucket order.
     fn attachments(&mut self, c: usize) {
-        type Begin = extern "C" fn(usize, usize) -> usize;
         let container = ld::<usize>(c + n::ATTACHMENTS);
         if container == 0 {
             return;
         }
-        let Some(begin) = image::address(n::CHILD_BLOCK_ITER_BEGIN).as_c_fn::<Begin>() else { return };
+        let Some(begin) = self.iter_begin_fn else { return };
         let mut out = [0u64; 3];
         let it = begin(container, out.as_mut_ptr() as usize);
         let (mut bucket, last, mut idx) = (ld::<usize>(it), ld::<usize>(it + 8), ld::<u32>(it + 16) as usize);
@@ -454,7 +960,7 @@ impl Walk {
                 }
             }
             if ld::<i32>(e) == n::KIND_CLEARS_PENDING {
-                st::<u32>(c + n::PENDING_FLAGS, ld::<u32>(image::address(n::CACHE_FLAGS_NONE).value()));
+                st::<u32>(c + n::PENDING_FLAGS, ld::<u32>(self.cache_flags_none));
             }
             for j in i..count - 1 {
                 let to = data + j * n::ENTRY_SIZE;
@@ -479,15 +985,23 @@ impl Walk {
     }
 
     /// The entry's timer as X4's epilogue writes it.
+    #[inline(always)]
     fn write_entry(&mut self, e: usize, last: f64, interval: f64) {
         st::<f64>(e + n::ENTRY_LAST, last);
         st::<f64>(e + n::ENTRY_INTERVAL, interval);
     }
 }
 
+impl Drop for Walk {
+    /// Flush any remaining thread-local telemetry counters when this per-drain walk exits.
+    fn drop(&mut self) {
+        self.flush_stats();
+    }
+}
+
 /// Frame thread, after the join: free the emptied lists as X4's epilogue does (grown storage, then the list), in X4's
 /// serial order (job, then walk order): the same frees in the same order on every client.
-pub(super) fn free_queued() {
+pub(super) fn free_queued(res: &Resolved) {
     // SMem's free takes the size rounded up to 0x40 and alignment 0x40; without the frame thread's allocator set up
     // nothing is freed.
     let k = FREE_N.swap(0, Relaxed).min(FREES);
@@ -499,8 +1013,8 @@ pub(super) fn free_queued() {
     let ready = !block.is_null() && block.offset(n::TLS_ALLOCATOR_READY).load_plain::<u8>() != 0;
     type SizedFree = extern "C" fn(usize, usize, u32);
     type Free = extern "C" fn(usize);
-    let sized = image::address(n::SMEM_FREE).as_c_fn::<SizedFree>();
-    let free = image::address(n::NATIVE_FREE).as_c_fn::<Free>();
+    let sized = Address::new(res.smem_free).as_c_fn::<SizedFree>();
+    let free = Address::new(res.native_free).as_c_fn::<Free>();
     let (Some(sized), Some(free), true) = (sized, free, ready) else {
         LEAKED.fetch_add(k as u64, Relaxed);
         return;
@@ -518,6 +1032,7 @@ pub(super) fn free_queued() {
 
 /// The deferral's budget: Some(used + below) while the subtree's removals (at most `below`, one count-down and one
 /// emptied list each) still fit the queues' `capacity`; None: X4's body runs it in place (a negative count too).
+#[inline(always)]
 pub(super) fn admit(used: u64, below: i32, capacity: u64) -> Option<u64> {
     let below = u64::try_from(below).ok()?;
     let total = used.checked_add(below)?;
@@ -571,55 +1086,21 @@ pub(super) fn apply_queued() {
     }
 }
 
-/// Mode 1's deferral: the snapshot of X4's global stacks at this call (None: too many entries).
-pub(super) fn from_globals(now: f64, out: &mut [SnapEntry; SNAP_MAX]) -> Option<(usize, u64, u64)> {
-    let depth = ld::<u64>(image::address(n::SPEC_STACK_DEPTH).value()) as usize;
-    let stack = image::address(n::SPEC_STACK).value();
-    let mut k = 0;
-    for level in 0..depth.min(LISTS) {
-        let (data, count) = entries(ld::<usize>(stack + level * 8));
-        for i in 0..count {
-            let e = data + i * n::ENTRY_SIZE;
-            *out.get_mut(k)? = SnapEntry {
-                flags: ld::<u32>(e + n::ENTRY_FLAGS),
-                class: ld::<u32>(e + n::ENTRY_CLASS),
-                trunc: ld::<u8>(e + n::ENTRY_TRUNC) != 0,
-                due: now >= ld::<f64>(e + n::ENTRY_INTERVAL) + ld::<f64>(e + n::ENTRY_LAST),
-            };
-            k += 1;
-        }
-    }
-    let total = ld::<u64>(image::address(n::SPEC_ENTRY_TOTAL).value());
-    let tcount = ld::<u64>(image::address(n::TRUNC_STACK_DEPTH).value());
-    Some((k, total, tcount))
-}
-
-/// X4's gate of a BuildCache body from the global counters (false: X4 returns at once).
-pub(super) fn gate_open(c: usize) -> bool {
-    ld::<u64>(image::address(n::SPEC_ENTRY_TOTAL).value())
-        != ld::<u64>(image::address(n::TRUNC_STACK_DEPTH).value())
-        || ld::<i32>(c + n::SPECS_BELOW) != 0
-}
-
 /// X4's count of the specifications in the subtree of `c` (its own lists and every descendant's).
+#[inline(always)]
 pub(super) fn specs_below(c: usize) -> i32 {
     ld::<i32>(c + n::SPECS_BELOW)
 }
 
-/// A key of X4's stacks at a deferral (siblings share one snapshot).
-pub(super) fn stack_key() -> u64 {
-    let depth = ld::<u64>(image::address(n::SPEC_STACK_DEPTH).value()) as usize;
-    let tdepth = ld::<u64>(image::address(n::TRUNC_STACK_DEPTH).value()) as usize;
-    let stack = image::address(n::SPEC_STACK).value();
-    let tstack = image::address(n::TRUNC_STACK).value();
-    let mut h = 0xcbf2_9ce4_8422_2325u64 ^ (depth as u64) ^ ((tdepth as u64) << 32);
-    for i in 0..depth.min(LISTS) {
-        h = (h ^ ld::<u64>(stack + i * 8)).wrapping_mul(0x100_0000_01b3);
+/// Heuristic for LPT scheduling: true when `c` has specs below it or at least `HEAVY_CHILD_THRESHOLD` direct view children.
+#[inline(always)]
+pub(super) fn is_heavy(c: usize, bank: u32, below: i32) -> bool {
+    if below > 0 {
+        return true;
     }
-    for i in 0..tdepth.min(LISTS) {
-        h = (h ^ ld::<u64>(tstack + i * 8)).wrapping_mul(0x100_0000_01b3);
-    }
-    h
+    let vector = c + n::VIEW_CHILDREN + bank as usize * n::VIEW_BANK_STRIDE;
+    let (begin, end) = (ld::<usize>(vector), ld::<usize>(vector + 8));
+    end > begin && (end - begin) >= HEAVY_CHILD_THRESHOLD * 8
 }
 
 #[cfg(test)]
@@ -738,5 +1219,202 @@ mod tests {
         assert_eq!(previous, Some((36u64 << 32) | ((n as u64 - 1 - 36) / 37)));
         sort_pairs(&keys[..0], &lists[..0]);
         sort_pairs(&keys[..1], &lists[..1]);
+    }
+
+    /// Mock `PropagateCacheFlags` counting invocations and accumulating flags for determinism verification.
+    static MOCK_PCF_CALLS: AtomicU64 = AtomicU64::new(0);
+    /// Mock `PropagateCacheFlags` flags hash for bit-identical verification.
+    static MOCK_PCF_HASH: AtomicU64 = AtomicU64::new(0);
+
+    /// Mock `PropagateCacheFlags(component, bank, &flags)` callback.
+    extern "C" fn mock_pcf(component: usize, bank: u32, flags_ptr: usize) {
+        let flags = ld::<u32>(flags_ptr);
+        MOCK_PCF_CALLS.fetch_add(1, Relaxed);
+        MOCK_PCF_HASH.fetch_xor(
+            (component as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ u64::from(flags) ^ u64::from(bank),
+            Relaxed,
+        );
+    }
+
+    /// Microbenchmark `Walk::build` on a realistic 5,000-component view tree (80% leaves + vtable pose guard).
+    #[test]
+    fn ws_b_bench_bank_writer_walk_5k() {
+        extern crate std;
+        use std::vec;
+        use std::vec::Vec;
+        use x4::os;
+
+        // Fake vtables: 4 component classes (3 positional, 1 base) + 2 controller vtables (non-player).
+        let mut comp_vts: Vec<[usize; 660]> = vec![[0usize; 660]; 4];
+        let mut ctrl_vts: Vec<[usize; 40]> = vec![[0usize; 40]; 2];
+        let mut ctrls: Vec<[usize; 4]> = vec![[0usize; 4]; 2];
+        let pos_fn = 0x14074_61c0usize;
+        let base_fn = 0x1403d_b640usize;
+        let player34_fn = 0x140d9_8e50usize;
+        for (i, vt) in comp_vts.iter_mut().enumerate() {
+            vt[n::LOCAL_TRANSFORM_SLOT] = if i == 0 { base_fn } else { pos_fn };
+        }
+        ctrl_vts[0][n::CONTROLLER_SLOT34] = 0x14011_1111;
+        ctrl_vts[1][n::CONTROLLER_SLOT34] = 0x14022_2222;
+        ctrls[0][0] = ctrl_vts[0].as_ptr() as usize;
+        ctrls[1][0] = ctrl_vts[1].as_ptr() as usize;
+
+        // Build 500 subtrees x 10 children = 5,500 components (500 roots + 5,000 leaves).
+        let n_roots = 500usize;
+        let children_per_root = 10usize;
+        let total_comps = n_roots * (1 + children_per_root);
+        let comps: Vec<[u8; 0x220]> = vec![[0u8; 0x220]; total_comps];
+        let mut child_vecs: Vec<[usize; 10]> = vec![[0usize; 10]; n_roots];
+
+        let comp_base = comps.as_ptr() as usize;
+        for r in 0..n_roots {
+            let root_idx = r * (1 + children_per_root);
+            let root_addr = comp_base + root_idx * 0x220;
+            st::<usize>(root_addr, comp_vts[r & 3].as_ptr() as usize);
+            st::<usize>(root_addr + n::MOVEMENT_CONTROLLER, ctrls[r & 1].as_ptr() as usize);
+            st::<i32>(root_addr + n::SPECS_BELOW, 1);
+            for c in 0..children_per_root {
+                let cidx = root_idx + 1 + c;
+                let caddr = comp_base + cidx * 0x220;
+                st::<usize>(caddr, comp_vts[(r + c) & 3].as_ptr() as usize);
+                st::<usize>(caddr + n::MOVEMENT_CONTROLLER, ctrls[(r + c) & 1].as_ptr() as usize);
+                st::<u32>(caddr + n::PENDING_FLAGS, if (c & 1) == 0 { 0x3 } else { 0 });
+                st::<i32>(caddr + n::SPECS_BELOW, 0);
+                child_vecs[r][c] = caddr;
+            }
+            let v_begin = child_vecs[r].as_ptr() as usize;
+            let v_end = v_begin + children_per_root * 8;
+            st::<usize>(root_addr + n::VIEW_CHILDREN, v_begin);
+            st::<usize>(root_addr + n::VIEW_CHILDREN + 8, v_end);
+        }
+
+        let cache_none: u32 = 0;
+        let cache_all: u32 = 0xffff;
+        let mut res = Resolved::EMPTY;
+        res.propagate_cache_flags = mock_pcf as *const () as usize;
+        res.cache_flags_none = &cache_none as *const u32 as usize;
+        res.cache_flags_all = &cache_all as *const u32 as usize;
+        res.component_local_transform = base_fn;
+        res.positional_local_transform = pos_fn;
+        res.player_controller_slot34 = player34_fn;
+
+        // 4 truncated snap entries simulating realistic inherited specs that truncated above DEFER_DEPTH.
+        let snap = [
+            SnapEntry { flags: 1, class: n::CLASS_NEVER_TRUNCATES, trunc: true, due: false },
+            SnapEntry { flags: 2, class: n::CLASS_NEVER_TRUNCATES, trunc: true, due: false },
+            SnapEntry { flags: 4, class: n::CLASS_NEVER_TRUNCATES, trunc: true, due: false },
+            SnapEntry { flags: 8, class: n::CLASS_NEVER_TRUNCATES, trunc: true, due: false },
+        ];
+
+        let mut walk = Walk::for_pass(0, 100.0, &res);
+        walk.known.hooked = true;
+
+        let freq = os::performance_frequency() as f64;
+        let iters = 60usize;
+        MOCK_PCF_CALLS.store(0, Relaxed);
+        MOCK_PCF_HASH.store(0, Relaxed);
+        // Warmup & capture deterministic reference count/hash.
+        for r in 0..n_roots {
+            let root_addr = comp_base + r * (1 + children_per_root) * 0x220;
+            walk.run_job(root_addr, r as u32, 0, 0, snap.len(), 4, 4, |k| snap[k]);
+        }
+        let expected_calls = MOCK_PCF_CALLS.load(Relaxed);
+        let expected_hash = MOCK_PCF_HASH.load(Relaxed);
+        assert_eq!(expected_calls, (n_roots * (children_per_root / 2)) as u64);
+
+        let t0 = os::performance_counter();
+        for _ in 0..iters {
+            MOCK_PCF_CALLS.store(0, Relaxed);
+            MOCK_PCF_HASH.store(0, Relaxed);
+            for r in 0..n_roots {
+                let root_addr = comp_base + r * (1 + children_per_root) * 0x220;
+                walk.run_job(root_addr, r as u32, 0, 0, snap.len(), 4, 4, |k| snap[k]);
+            }
+            assert_eq!(MOCK_PCF_CALLS.load(Relaxed), expected_calls);
+            assert_eq!(MOCK_PCF_HASH.load(Relaxed), expected_hash);
+        }
+        let t1 = os::performance_counter();
+        let ns = ((t1 - t0) as f64 * 1e9 / freq) / iters as f64;
+        std::println!(
+            "WS_B_BENCH bank_writer_walk_5k: {:.0}ns/pass ({:.1}ns/comp, calls={})",
+            ns,
+            ns / total_comps as f64,
+            expected_calls,
+        );
+    }
+
+    /// Prove cached `Walk::needs_pose_guard` matches reference `guard_of` bit-for-bit across hooked and unhooked
+    /// modes, base/positional/custom vtables, and safe/player/unknown controllers.
+    #[test]
+    fn needs_pose_guard_matches_reference_guard_of() {
+        extern crate std;
+        use std::vec;
+
+        let base_fn = 0x1001usize;
+        let pos_fn = 0x1002usize;
+        let custom_fn = 0x1003usize;
+        let safe0_fn = 0x2001usize;
+        let safe1_fn = 0x2002usize;
+        let risky_fn = 0x2003usize;
+        let player34_fn = 0x3001usize;
+        let other34_fn = 0x3002usize;
+
+        let mut vtables = vec![[0usize; 660]; 6];
+        vtables[0][n::LOCAL_TRANSFORM_SLOT] = base_fn;
+        vtables[1][n::LOCAL_TRANSFORM_SLOT] = pos_fn;
+        vtables[2][n::LOCAL_TRANSFORM_SLOT] = custom_fn;
+        vtables[3][n::LOCAL_TRANSFORM_SLOT] = base_fn;
+        vtables[4][n::LOCAL_TRANSFORM_SLOT] = pos_fn;
+        vtables[5][n::LOCAL_TRANSFORM_SLOT] = custom_fn;
+
+        let mut ctrl_vts = vec![[0usize; 40]; 4];
+        ctrl_vts[0][n::CONTROLLER_TRANSFORM_SLOT] = safe0_fn;
+        ctrl_vts[0][n::CONTROLLER_SLOT34] = other34_fn;
+        ctrl_vts[1][n::CONTROLLER_TRANSFORM_SLOT] = safe1_fn;
+        ctrl_vts[1][n::CONTROLLER_SLOT34] = player34_fn;
+        ctrl_vts[2][n::CONTROLLER_TRANSFORM_SLOT] = risky_fn;
+        ctrl_vts[2][n::CONTROLLER_SLOT34] = other34_fn;
+        ctrl_vts[3][n::CONTROLLER_TRANSFORM_SLOT] = risky_fn;
+        ctrl_vts[3][n::CONTROLLER_SLOT34] = player34_fn;
+
+        let mut ctrls = vec![[0usize; 4]; 4];
+        for (i, c) in ctrls.iter_mut().enumerate() {
+            c[0] = ctrl_vts[i].as_ptr() as usize;
+        }
+
+        let mut comps = vec![[0u8; 0x220]; 24];
+        for (i, comp) in comps.iter_mut().enumerate() {
+            let base = comp.as_ptr() as usize;
+            let vt = vtables[i % vtables.len()].as_ptr() as usize;
+            let ctrl = if i % 5 == 0 { 0usize } else { ctrls[i % ctrls.len()].as_ptr() as usize };
+            Address::new(base).store_plain::<usize>(vt);
+            Address::new(base + n::MOVEMENT_CONTROLLER).store_plain::<usize>(ctrl);
+        }
+
+        let cache_none: u32 = 0;
+        let cache_all: u32 = 0xffff;
+        let mut res = Resolved::EMPTY;
+        res.cache_flags_none = &cache_none as *const u32 as usize;
+        res.cache_flags_all = &cache_all as *const u32 as usize;
+        res.component_local_transform = base_fn;
+        res.positional_local_transform = pos_fn;
+        res.pose_safe_controllers = [safe0_fn, safe1_fn];
+        res.player_controller_slot34 = player34_fn;
+
+        for hooked in [false, true] {
+            let mut walk = Walk::for_pass(0, 1.0, &res);
+            walk.known.hooked = hooked;
+            // Run twice so both cold misses and warm L1 cache hits are checked.
+            for pass in 0..2 {
+                for (i, comp) in comps.iter().enumerate() {
+                    let addr = comp.as_ptr() as usize;
+                    assert_eq!(
+                        walk.needs_pose_guard(addr),
+                        guard_of(addr, &walk.known),
+                        "mismatch hooked={hooked} pass={pass} comp={i}",
+                    );
+                }
+            }
+        }
     }
 }

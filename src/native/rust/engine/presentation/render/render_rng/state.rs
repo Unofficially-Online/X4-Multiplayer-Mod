@@ -28,7 +28,7 @@ pub(crate) fn on_slot_thread() -> bool {
     }
     let owner = SLOT_THREAD.load(Ordering::Acquire);
     if owner != 0 {
-        owner == tid
+        owner == tid || crate::perf::pipe_walk::helping()
     } else {
         IN_SLOT.load(Ordering::Acquire) != 0 && gate::on_frame_thread()
     }

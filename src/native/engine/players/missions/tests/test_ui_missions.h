@@ -124,7 +124,10 @@ static unsigned test_uimis_queued(unsigned at, unsigned char *op, unsigned char 
     memcpy(data, e->data, e->length);
     return e->length;
 }
+uint32_t x4perf_satt_mode_test(uint32_t mode);
 static void test_ui_missions(void) {
+    /* A mission travels by its ID here, as with sector loading off; the names it has with it on: the Rust tests. */
+    const uint32_t saved_loading = x4perf_satt_mode_test(0);
     unsigned char *saved_base = pnat_base, *saved_image = image;
     uirep_fns saved_fn = uirep_fn;
     DWORD saved_ui = ui_thread;
@@ -618,6 +621,21 @@ static void test_ui_missions(void) {
                 assert(uimis_run(2, ev, 1 + UIMIS_REF, what, sizeof(what)) == 0 &&
                        !strcmp(what, "SetActiveMission:owner") && test_uimis_call_count == 0);
                 assert(uimis_applied == applied_before);
+                /* A dead player's click runs nowhere and stops nobody, on their own cue too (report of 23 Dec:
+                 * the scope's exit failed for the dead player and every client stopped with 164). */
+                {
+                    const unsigned was_dead = pilot_slots[1].dead;
+                    pilot_slots[1].dead = 1;
+                    ev[0] = UIMIS_ACTIVE;
+                    assert(uimis_put_cue(ev + 1, 0x9001));
+                    assert(uimis_run(2, ev, 1 + UIMIS_REF, what, sizeof(what)) == 0 &&
+                           !strcmp(what, "SetActiveMission:dead") && test_uimis_call_count == 0);
+                    ev[0] = UIMIS_ABORT;
+                    assert(uimis_run(2, ev, 1 + UIMIS_REF, what, sizeof(what)) == 0 &&
+                           !strcmp(what, "AbortMission:dead") && test_uimis_call_count == 0);
+                    assert(uimis_applied == applied_before);
+                    pilot_slots[1].dead = was_dead;
+                }
                 /* StopBriefing on a foreign cue still applies cleanly (returns 1). */
                 ev[0] = UIMIS_BRIEFING_STOP;
                 assert(uimis_put_cue(ev + 1, 0x9001));
@@ -808,6 +826,7 @@ static void test_ui_missions(void) {
     uirep_armed = saved_rep;
     uiguard_armed = saved_guard;
     rid_mode = saved_rid;
+    x4perf_satt_mode_test(saved_loading);
     printf("UI missions and conversations on stand-ins and the guard's hook verified\n");
 }
 /* The pinned image: the pins, what each export raises, the offsets read, and the guard's table holding every entry the

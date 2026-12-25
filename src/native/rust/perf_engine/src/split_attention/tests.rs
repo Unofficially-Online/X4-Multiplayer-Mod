@@ -1094,7 +1094,7 @@ fn oos_stride_flattens_thundering_herd_wakes_and_respects_modes() {
     use super::oos_stride;
 
     crate::with_runtime_lock(|| {
-        assert!(oos_stride::restore());
+        assert!(restore()); // no list of players yet
         assert_eq!(oos_stride::parse_mode(0, 0), oos_stride::OOS_MODE_ACTIVE);
         assert_eq!(oos_stride::parse_mode(1, b'0'), oos_stride::OOS_MODE_OFF);
         assert_eq!(oos_stride::parse_mode(1, b'1'), oos_stride::OOS_MODE_OBSERVE);
@@ -1126,17 +1126,13 @@ fn oos_stride_flattens_thundering_herd_wakes_and_respects_modes() {
         // Mode 2 (active): 800 simultaneous far-OOS AI wakes flatten evenly across 16 ticks (~50/tick vs 800)!
         assert!(oos_stride::restore());
         oos_stride::set_mode(oos_stride::OOS_MODE_ACTIVE);
-        assert_eq!(oos_stride::wake_window_for_attention(5), 1);
-        assert_eq!(oos_stride::wake_window_for_attention(3), oos_stride::QUIET_OOS_WAKE_WINDOW);
-        assert_eq!(oos_stride::wake_window_for_attention(2), oos_stride::EMPTY_OOS_WAKE_WINDOW);
-        assert_eq!(oos_stride::QUIET_OOS_WAKE_WINDOW, 8);
-        assert_eq!(oos_stride::EMPTY_OOS_WAKE_WINDOW, 16);
+        assert_eq!(oos_stride::OOS_WAKE_WINDOW, 16);
         let mut buckets = [0u32; 16];
         for i in 0..800u64 {
             let sec = 100 + (i / 10);
             let rid = 20_000 + i;
             let shifted_a = oos_stride::stagger_wake(burst_time, dt, sec, rid, 2);
-            let shifted_b = oos_stride::compute_staggered_wake(burst_time, dt, sec, rid, 2);
+            let shifted_b = oos_stride::compute_staggered_wake(burst_time, dt, sec, rid);
             assert_eq!(shifted_a.to_bits(), shifted_b.to_bits(), "must be bit-exact across clients");
             assert!(shifted_a >= burst_time, "must never wake earlier than original deadline");
             let delta = ((shifted_a - burst_time) / dt + 0.5) as usize;
@@ -1146,18 +1142,7 @@ fn oos_stride_flattens_thundering_herd_wakes_and_respects_modes() {
         let peak = *buckets.iter().max().expect("buckets");
         assert!(peak <= 70, "800-ship wake spike should flatten ~16x (~50/tick), got peak={peak}");
 
-        // Quiet OOS (attention 3..=4) spreads deterministically across 8 ticks.
-        let mut quiet_buckets = [0u32; 8];
-        for i in 0..400u64 {
-            let shifted = oos_stride::compute_staggered_wake(burst_time, dt, 300 + (i / 10), 40_000 + i, 3);
-            let delta = ((shifted - burst_time) / dt + 0.5) as usize;
-            assert!(delta < 8);
-            quiet_buckets[delta] += 1;
-        }
-        let quiet_peak = *quiet_buckets.iter().max().expect("quiet_buckets");
-        assert!(quiet_peak <= 70, "400-ship quiet wake spike should flatten ~8x (~50/tick), got peak={quiet_peak}");
-
-        // High-Attention (attention >= 5) NEVER staggers wakes and NEVER skips Sector::Move!
+        // Before the first list of players X4's level (>= 5) still keeps the player's sector at every step.
         for att in [5, 6, 8, 10] {
             let hi = oos_stride::stagger_wake(burst_time, dt, 101, 9999, att);
             assert_eq!(hi.to_bits(), burst_time.to_bits());
@@ -1178,6 +1163,64 @@ fn oos_stride_flattens_thundering_herd_wakes_and_respects_modes() {
 
         assert!(oos_stride::restore());
         oos_stride::set_mode(oos_stride::OOS_MODE_OFF);
+    });
+}
+
+/// Two players far apart, Dynamic Sector Loading on: X4's attention is raised around the own player only, so the PCs
+/// see other levels in the sectors next to a player. Both must still move the same sectors in the same steps and
+/// put every script wake at the same time, and both players' sectors move in every step on both.
+#[test]
+fn far_sectors_keep_one_pace_whatever_the_local_attention() {
+    use super::{oos_shard_live, oos_stride};
+
+    /// Sectors of the world; players sit in the first and the last.
+    const SECTORS: u64 = 152;
+    /// First sector's key.
+    const FIRST: u64 = 5_000;
+    /// Steps played.
+    const STEPS: u64 = 16;
+    /// A sector's or script's place in one PC's list, for every step.
+    const PLACES: usize = (SECTORS * STEPS) as usize;
+
+    crate::with_runtime_lock(|| {
+        let step = 1.0 / 60.0;
+        // The level this PC's X4 holds: 5 in the own sector, 3 or 4 beside it, 1 or 2 elsewhere.
+        let run = |own: u64| -> ([bool; PLACES], [u64; PLACES]) {
+            assert!(restore());
+            oos_stride::set_mode(oos_stride::OOS_MODE_ACTIVE);
+            oos_shard_live::set_mode(oos_shard_live::SHARD_MODE_OFF);
+            let level = |i: u64| match i.abs_diff(own) {
+                0 => 5,
+                1 => 4,
+                2 | 3 => 3,
+                _ => 1 + (i % 2) as i32,
+            };
+            let (mut moved, mut wakes) = ([false; PLACES], [0u64; PLACES]);
+            for n in 0..STEPS {
+                let tick = 100 + n;
+                for (slot, sector) in [(1, 0), (2, SECTORS - 1)] {
+                    let id = oos_shard_live::fold_sector_id_u32(FIRST + sector);
+                    update_player(slot, id, 0.0, 0.0, 0.0, tick);
+                }
+                for i in 0..SECTORS {
+                    let (key, at) = (FIRST + i, (n * SECTORS + i) as usize);
+                    moved[at] = oos_stride::should_tick_sector(tick, key, level(i));
+                    let due = tick as f64 * step;
+                    wakes[at] = oos_stride::stagger_wake(due, step, key, 70_000 + i, level(i)).to_bits();
+                }
+            }
+            assert!(restore());
+            oos_stride::set_mode(oos_stride::OOS_MODE_OFF);
+            (moved, wakes)
+        };
+        let (moved, wakes) = run(0);
+        let (moved_two, wakes_two) = run(SECTORS - 1);
+        assert_eq!(moved, moved_two, "both PCs move the same sectors in every step");
+        assert_eq!(wakes, wakes_two, "both PCs wake every script at the same time");
+        for of_step in moved.chunks(SECTORS as usize) {
+            assert!(of_step[0] && of_step[SECTORS as usize - 1], "a player's sector moves in every step");
+        }
+        assert!(moved.iter().any(|&m| !m), "far sectors do skip steps");
     });
 }
 

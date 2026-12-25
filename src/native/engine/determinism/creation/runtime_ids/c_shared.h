@@ -3,7 +3,13 @@
  * joiner's load list (session/join/join_ids.h). Included by runtime_ids.h, and by runtime_ids/rust.h when
  * the module is Rust (Rust reads them by import). */
 
-static volatile LONG pres_open; /* players/slots/pilot_present.h: its scope is open, on the UI thread */
+/* players/slots/pilot_present.h: its scope is open, on the UI thread (or on the HUD helper: core/gate/hud_thread.h) */
+#ifdef X4MP_GATE_HUD_THREAD_H
+static volatile LONG pres_opens[2];
+#define pres_open (pres_opens[hud_here()])
+#else
+static volatile LONG pres_open;
+#endif
 #ifndef RID_OWN_PLATFORM
 /* players/input/pilot_inputs.h: the stock dispatch of this client's presentation ids */
 static volatile LONG uirep_dispatch_depth;

@@ -21,6 +21,7 @@
  *   pres_ui_move(self)                  X4: the UI controller's VBI entry (slot 6), ours on client k
  *   pres_render_call(original, self)    render_rng.h: the render split's wrapper of VBI slot 10
  *   pres_sound_move(self)               X4: the sound update's VBI entry (slot 9), ours on client k
+ *   pres_sound_listen(), _unlisten()    perf/pipe_sound: the listener's room around an update kept for slot 10
  *   pres_refill_call, pres_pick_call    X4: the camera's view-bank refill and pick in UniverseFrameUpdate
  *   pres_source_rule, pres_stop_own,    X4: the stubs at the sound start, the voice stop and the first play,
  *   pres_play_rule                        on any thread that starts or stops a sound
@@ -135,8 +136,16 @@ void x4pres_pres_before_sound(void);
 static void pres_before_sound(void) {
     x4pres_pres_before_sound();
 }
+int x4pres_pres_sound_keep(void *manager);
+static int pres_sound_keep(void *manager) {
+    return x4pres_pres_sound_keep(manager);
+}
 #else
 static void pres_before_sound(void) {}
+static int pres_sound_keep(void *manager) {
+    (void)manager;
+    return 0;
+}
 #endif
 
 /* ---- Modules that run inside the scope (own modules) ---- */

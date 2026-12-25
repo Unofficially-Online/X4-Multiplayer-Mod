@@ -16,6 +16,8 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -116,11 +118,14 @@ def inspect_elf64_so(path):
 
     needed = []
     has_textrel = False
+    has_symtab = False
     defined_exports = []
     undefined_dynsyms = []
 
     for _sh_name, sh_type, sh_offset, sh_size, sh_link, sh_entsize in sections:
-        if sh_type == 6:  # SHT_DYNAMIC
+        if sh_type == 2:  # SHT_SYMTAB
+            has_symtab = True
+        elif sh_type == 6:  # SHT_DYNAMIC
             str_off, str_sz = sections[sh_link][2], sections[sh_link][3]
             dynstr = data[str_off:str_off + str_sz]
             step = sh_entsize or 16
@@ -152,16 +157,61 @@ def inspect_elf64_so(path):
         'size': len(data),
         'needed': sorted(set(needed)),
         'has_textrel': has_textrel,
+        'stripped': not has_symtab,
         'exports': sorted(set(defined_exports)),
         'undefined': sorted(set(undefined_dynsyms)),
     }
 
 
-def verify_gate_so(path, expected_exports):
+def find_llvm_tool(name, toolchain=None):
+    """Locate an LLVM binary (e.g. llvm-strip, llvm-objdump) from Rust's sysroot or PATH."""
+    exe = f'{name}.exe' if os.name == 'nt' else name
+    cmd = ['rustc']
+    if toolchain:
+        cmd.append(f'+{toolchain}')
+    cmd += ['--print', 'sysroot']
+    try:
+        sysroot = Path(subprocess.check_output(cmd, text=True, stderr=subprocess.DEVNULL).strip())
+        for candidate in sysroot.glob(f'lib/rustlib/*/bin/{exe}'):
+            if candidate.is_file():
+                return str(candidate)
+    except Exception:
+        pass
+    found = shutil.which(name)
+    return found
+
+
+def strip_unneeded(path, toolchain=None):
+    """Strip local symbols & debug sections (`llvm-strip --strip-unneeded`) while preserving dynamic exports."""
+    tool = find_llvm_tool('llvm-strip', toolchain=toolchain) or shutil.which('strip')
+    if not tool:
+        raise SystemExit(f'{path}: llvm-strip (or strip) not found; install rustup component llvm-tools')
+    subprocess.run([tool, '--strip-unneeded', str(path)], check=True)
+
+
+_FMA_RE = re.compile(r'\bvf(?:n?madd|n?msub|maddsub|msubadd)(?:132|213|231)?[ps][sd]\b')
+
+
+def verify_zero_fma(path, toolchain=None):
+    """Fail closed if any x86-64 FMA instruction was emitted into `path` (preserves IEEE-754 lockstep)."""
+    objdump = find_llvm_tool('llvm-objdump', toolchain=toolchain) or shutil.which('objdump')
+    if not objdump:
+        return None
+    out = subprocess.check_output([objdump, '-d', str(path)], text=True, errors='replace')
+    hits = _FMA_RE.findall(out)
+    if hits:
+        sample = ', '.join(sorted(set(hits))[:8])
+        raise SystemExit(f'{path}: found {len(hits)} FMA instruction(s): {sample}')
+    return 0
+
+
+def verify_gate_so(path, expected_exports, require_stripped=False):
     """Fail closed if the linked .so has TEXTREL, unexpected NEEDED libs, or missing/extra exports."""
     info = inspect_elf64_so(path)
     if info['has_textrel']:
         raise SystemExit(f'{path}: ELF contains TEXTREL')
+    if require_stripped and not info['stripped']:
+        raise SystemExit(f'{path}: ELF still contains SHT_SYMTAB (not stripped)')
     extra_needed = set(info['needed']) - ALLOWED_NEEDED
     if extra_needed:
         raise SystemExit(f'{path}: unexpected DT_NEEDED libraries: {sorted(extra_needed)}')
@@ -199,7 +249,9 @@ def build(zig, out, rust=True, fast=False, jobs=None, toolchain=None):
             '-o', str(module),
         ]
         subprocess.run(cmd, check=True)
-        info = verify_gate_so(module, exports)
+        strip_unneeded(module, toolchain=toolchain)
+        info = verify_gate_so(module, exports, require_stripped=True)
+        info['fma'] = verify_zero_fma(module, toolchain=toolchain)
     else:
         exports = CORE_EXPORTS
         module = out / 'x4lan_gate.so'
@@ -211,24 +263,30 @@ def build(zig, out, rust=True, fast=False, jobs=None, toolchain=None):
             '-o', str(module),
         ]
         subprocess.run(cmd, check=True)
-        info = verify_gate_so(module, exports)
+        strip_unneeded(module, toolchain=toolchain)
+        info = verify_gate_so(module, exports, require_stripped=True)
+        info['fma'] = verify_zero_fma(module, toolchain=toolchain)
 
     # The relay's wire crypto for a Linux relay host (tools/dev/native_gate_crypto.py, ctypes).
+    crypto_so = out / 'libx4mp_wire_crypto.so'
     subprocess.run([cc, 'cc', *FLAGS, '-Wl,--no-undefined',
                     str(ENGINE / 'core/net/wire_crypto_lib.c'), *MONOCYPHER_SOURCES,
-                    '-o', str(out / 'libx4mp_wire_crypto.so')], check=True)
+                    '-o', str(crypto_so)], check=True)
+    strip_unneeded(crypto_so, toolchain=toolchain)
     # Headless Vulkan discard layer (VK_LAYER_X4MP_discard) for software Vulkan (lavapipe) servers.
     vk_src = ENGINE / 'linux/vk_discard'
     if (vk_src / 'vk_discard.c').is_file():
         vk_dir = out / 'vklayer'
         vk_dir.mkdir(parents=True, exist_ok=True)
+        vk_so = vk_dir / 'libVkLayer_x4mp_discard.so'
         subprocess.run([
             cc, 'cc', '-target', 'x86_64-linux-gnu.2.17', '-std=c11', '-O2',
             '-Wall', '-Wextra', '-Werror', '-fPIC', '-shared', '-fvisibility=hidden',
             '-Wl,-Bsymbolic', '-Wl,--no-undefined',
             str(vk_src / 'vk_discard.c'), '-lpthread',
-            '-o', str(vk_dir / 'libVkLayer_x4mp_discard.so'),
+            '-o', str(vk_so),
         ], check=True)
+        strip_unneeded(vk_so, toolchain=toolchain)
         (vk_dir / 'VkLayer_x4mp_discard.json').write_bytes(
             (vk_src / 'VkLayer_x4mp_discard.json').read_bytes().replace(b'\r\n', b'\n')
         )
@@ -249,7 +307,9 @@ def main():
     module, info = build(args.zig, args.out, rust=not args.no_rust, fast=args.fast,
                          jobs=args.jobs, toolchain=args.toolchain)
     digest = hashlib.sha256(module.read_bytes()).hexdigest()
-    print(f'{module}  {digest}  ({info["size"]} bytes, exports={len(info["exports"])}, '
+    fma_str = 'n/a' if info.get('fma') is None else str(info['fma'])
+    print(f'{module}  {digest}  ({info["size"]} bytes, stripped={int(info["stripped"])}, '
+          f'textrel={int(info["has_textrel"])}, fma={fma_str}, exports={len(info["exports"])}, '
           f'needed={",".join(info["needed"])}, undef_glibc={len(info["undefined"])})')
 
 

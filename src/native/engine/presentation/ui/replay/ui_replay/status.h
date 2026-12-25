@@ -38,6 +38,9 @@ static void uirep_status_counts(status_row *row) {
     status_i64(row, "lua", uirep_applied_lua);
     status_i64(row, "lua_errors", uirep_lua_errors);
     status_i64(row, "stale", uirep_stale);
+    if (uirep_elsewhere) { /* only with sector loading on, and each PC's own number */
+        status_i64(row, "elsewhere", uirep_elsewhere);
+    }
     status_i64(row, "passed", uirep_passed);
     status_i64(row, "target_passed", uirep_target_passed);
     status_key(row, "scope");
@@ -112,6 +115,13 @@ static int uirep_status(char *out, size_t capacity) {
     }
     if (status_fits(&row)) {
         status_counted(&row, uipev_status(status_at(&row), status_room(&row)));
+    }
+    if (status_fits(&row) && x4step_count(0)) { /* the step driver and the UI cap, while asked for */
+        static const char *const names[] = {"driver_mode", "driver_checks", "driver_mismatch", "driver_runs",
+                                            "driver_fallback", "ui_cap_hz", "ui_cap_due", "ui_cap_skipped"};
+        for (int i = 0; i < 8; i++) {
+            status_i64(&row, names[i], (int64_t)x4step_count(i));
+        }
     }
     if (status_fits(&row)) { /* the last activity starts/stops' callers (diagnostics), when they fit */
         char act[UIREP_ACT_ROWS * (48 + 9 * UIREP_ACT_FRAMES)];

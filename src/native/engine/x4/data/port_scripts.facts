@@ -83,3 +83,12 @@ pin handle_script_event_whole  0x1066750  len=0x157  in=handle_script_event  sta
 
 class exec_state
 pin step_whole  0xb58b00  len=0xa4  in=step  status=proposed  -- the whole of the ExecState step function (164 bytes: one script instruction), hashed before its entry is sent to the interrupt step observer's thunk
+
+class job
+field id_hash  0x8  type=u64  status=proposed  -- deterministic 64-bit FNV-1a hash of job->id written by U::Job base constructor 0xf26950 (634655: 0xf26a70)
+field id  0x10  status=proposed  -- MSVC std::string job->id (size +0x10, capacity +0x18)
+
+class job_engine
+function organise_subordinates  0xeff400  pin=0  status=proposed  -- JobEngine::OrganiseSubordinates (634655: 0xeff520); iterates local std::map<U::Job*, uint32_t> at [rbp - 0x19]
+site organise_subordinates_map_loop  0xeff560  in=organise_subordinates  status=proposed  -- 8 RIP-free bytes (mov rbx,[rbp+7]; lea rax,[rbp-0x19]) before walking local subordinate job map (634655: 0xeff680, resume 0xeff568 / 0xeff688)
+pin organise_subordinates_map_loop_pin  0xeff560  len=0x15  in=organise_subordinates  status=proposed  -- 21-byte RIP-free loop entry block at 0xeff560 (identical on 9.00 and 634655)

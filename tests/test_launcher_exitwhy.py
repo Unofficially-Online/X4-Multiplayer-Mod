@@ -55,6 +55,25 @@ class ReasonTest(unittest.TestCase):
                          'at=x4lan_gate_64.dll+48de8c access=0\r\n')
         self.assertIn('ended from outside', exitwhy.reason(1, note))
 
+    def test_a_fault_whose_crash_reporter_hung(self):
+        """24 Dec: a fault while a save was written, X4's crash reporter hung, the player ended X4: a crash."""
+        fault = ('[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE tick=209548 code=c0000005 at=8aaa3b access=0 '
+                 'data=ffffffffffffffff thread=main\r\n')
+        stood = ('[X4LAN] NATIVE_GATE STEP_HANG tick={tick} ms={ms} sample=5 at=2026-12-22T17:40:01.679Z where=gate '
+                 'loading=0 main=ntdll.dll+166f44>KERNELBASE.dll+1aa21>crashrpt.dll+1be3>8aaa3b>830c6b frame=-\r\n')
+        note = FILTER + fault + stood.format(tick=209548, ms=2143) + stood.format(tick=209548, ms=32239)
+        for code in (1, 9):
+            self.assertEqual(exitwhy.reason(code, note),
+                             'X4 crashed: an access violation at 8aaa3b in step 209548; its own crash reporter then '
+                             f'hung for at least 32 s, and X4 was ended from outside (code {code})')
+        # the parts alone are none: a handled fault, a held step elsewhere, a fault of an earlier step, a step that ended
+        ended = '[X4LAN] NATIVE_GATE STEP_HANG_END tick=209548 ms=33000 samples=5 ended=loop\r\n'
+        for other in (FILTER + fault, FILTER + fault + HANG, FILTER + stood.format(tick=209548, ms=9000),
+                      FILTER + fault + stood.format(tick=209600, ms=9000), note + ended):
+            self.assertIsNone(exitwhy.hung_reporter(other))
+            self.assertIn('ended from outside without a fault', exitwhy.reason(1, other))
+        self.assertIn('X4 ended itself', exitwhy.reason(1, note + EXIT.format(code=1, teardown=0)))
+
     def test_exception_codes_without_a_row(self):
         """A fail-fast ends with its code and runs no filter; Python gives a negative returncode on some builds."""
         self.assertIn('a fail-fast', exitwhy.reason(0xC0000409, FILTER))

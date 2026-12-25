@@ -52,8 +52,9 @@ pub fn find(rip: u64, epoch: i32, out: *mut Fast, found: *mut *mut Fast) -> i32 
         if seq & 1 != 0 {
             continue;
         }
-        if c_api::rip(candidate) != rip {
-            if c_api::rip(candidate) == 0 {
+        let cand_rip = c_api::rip(candidate);
+        if cand_rip != rip {
+            if cand_rip == 0 {
                 return 0;
             }
             continue;
@@ -71,4 +72,13 @@ pub fn find(rip: u64, epoch: i32, out: *mut Fast, found: *mut *mut Fast) -> i32 
 /// Sum the low word of each frame only when capture has a hash output.
 pub fn hash(frames: *mut *mut c_void, count: u16) -> u32 {
     slice(frames, count as usize).iter().fold(0u32, |sum, &frame| sum.wrapping_add(frame as usize as u32))
+}
+
+#[cfg(all(test, debug_assertions))]
+mod tests {
+    /// Verify `EXTRA_FAST` overflow/fp_rel/multi-guard_delta cache, `PINNED` DLLs, and live Windows terminal-frame learning.
+    #[test]
+    fn unwind_extra_cache_and_live_terminal_frame_verified() {
+        ::x4::stack::self_test_unwind_cache();
+    }
 }

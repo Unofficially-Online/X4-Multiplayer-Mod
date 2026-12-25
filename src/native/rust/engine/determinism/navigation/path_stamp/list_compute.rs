@@ -68,6 +68,7 @@ pub fn identities_same() -> bool {
 
 /// path_release before the release: last step's signal is gone.
 pub fn before_release() {
+    crate::perf::pipe_far::lists::before_release();
     STATE.step.listed.set(false);
     STATE.step.open.set(false);
     STATE.step.recorded.set(false);

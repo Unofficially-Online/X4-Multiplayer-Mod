@@ -50,6 +50,10 @@ class FakeTurnServer:
         self.channels: dict[int, tuple[str, int]] = {}
         self.peer_to_chan: dict[tuple[str, int], int] = {}
         self.refreshes: list[int] = []
+        self.nonce = self.NONCE
+        self.lose: dict[int, int] = {}      # message type -> how many of its next requests get lost
+        self.asked: list[int] = []          # the type of every request that arrived or got lost
+        self.forbidden: set[str] = set()    # addresses a permission is refused for (403)
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
@@ -95,6 +99,23 @@ class FakeTurnServer:
         if not parsed:
             return
         mtype, txid, attrs = parsed
+        self.asked.append(mtype)
+        if self.lose.get(mtype, 0) > 0:
+            self.lose[mtype] -= 1
+            return
+        if mtype in (lturn.MSG_REFRESH_REQ, lturn.MSG_CREATE_PERM_REQ, lturn.MSG_CHANNEL_BIND_REQ):
+            peer = lturn.unpack_xor_addr(attrs.get(lturn.ATTR_XOR_PEER_ADDRESS, b''))
+            refused = None
+            if attrs[lturn.ATTR_NONCE].decode() != self.nonce:
+                refused = b'\x00\x00\x04\x26Stale Nonce'
+            elif mtype == lturn.MSG_CREATE_PERM_REQ and peer and peer[0] in self.forbidden:
+                refused = b'\x00\x00\x04\x03Forbidden'
+            if refused:
+                self.ctrl.sendto(lturn.build_message(mtype | 0x0110, txid, [
+                    lturn.pack_attr(lturn.ATTR_ERROR_CODE, refused),
+                    lturn.pack_attr(lturn.ATTR_NONCE, self.nonce.encode()),
+                ], key=self.key), addr)
+                return
         if mtype == lturn.MSG_ALLOCATE_REQ:
             if lturn.ATTR_MESSAGE_INTEGRITY not in attrs:
                 resp = lturn.build_message(lturn.MSG_ALLOCATE_ERR, txid, [
@@ -289,6 +310,88 @@ class TurnHostBridgeTests(unittest.TestCase):
 
         bridge.close()
         self.assertIn(0, fake.refreshes)   # clean lifetime=0 release
+
+    # A request counts when it is answered. Before, each counted when it was SENT: one lost renewal (or one answered 'stale
+    # nonce') was next tried 200 s later, and the permission of 300 s ended in between: that player's X4 heard nothing for
+    # up to 100 s, or for good when the bridge's first word about a new address was the lost one.
+
+    def bridge(self, *peers):
+        fake = FakeTurnServer('u1', 'p1')
+        self.addCleanup(fake.close)
+        self.rows = []
+        made = lturn.TurnHostBridge(9, {'urls': [f'turn:127.0.0.1:{fake.port}?transport=udp'], 'username': 'u1',
+                                        'credential': 'p1'}, peers=peers, log=self.rows.append)
+        self.addCleanup(made.close)
+        return fake, made
+
+    def until(self, wanted, seconds=3.0):
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not wanted():
+            time.sleep(0.02)
+        return wanted()
+
+    def test_a_lost_permission_request_goes_out_again(self):
+        fake, bridge = self.bridge()
+        fake.lose[lturn.MSG_CREATE_PERM_REQ] = 1
+        bridge.allow_peer('198.51.100.7')
+        self.assertTrue(self.until(lambda: '198.51.100.7' in fake.permissions))
+        self.assertTrue(self.until(lambda: any('permission request was answered after' in r for r in self.rows)), self.rows)
+        self.assertFalse([r for r in self.rows if '198.51.100.7' in r])   # no player's address in a row
+
+    def test_a_lost_renewal_of_a_permission_goes_out_again(self):
+        fake, bridge = self.bridge('198.51.100.7')
+        fake.permissions.clear()                       # the server's 300 s are over
+        fake.lose[lturn.MSG_CREATE_PERM_REQ] = 1
+        bridge._allowed_ips['198.51.100.7'] = time.monotonic() - lturn.PERM_REFRESH_S
+        self.assertTrue(self.until(lambda: '198.51.100.7' in fake.permissions))
+        self.assertEqual(fake.asked.count(lturn.MSG_CREATE_PERM_REQ), 3)
+        time.sleep(1.3)                                # answered: not asked again before it runs out
+        self.assertEqual(fake.asked.count(lturn.MSG_CREATE_PERM_REQ), 3)
+
+    def test_a_permission_refused_for_an_old_nonce_goes_out_again_with_the_new_one(self):
+        fake, bridge = self.bridge('198.51.100.7')
+        fake.permissions.clear()
+        fake.nonce = 'nonce-of-the-next-hour'
+        bridge._allowed_ips['198.51.100.7'] = time.monotonic() - lturn.PERM_REFRESH_S
+        self.assertTrue(self.until(lambda: '198.51.100.7' in fake.permissions))
+
+    def test_a_lost_channel_request_goes_out_again(self):
+        fake, bridge = self.bridge('127.0.0.1')
+        fake.lose[lturn.MSG_CHANNEL_BIND_REQ] = 1
+        joiner = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(joiner.close)
+        joiner.sendto(b'NGHI|first', fake.relayed_addr)
+        self.assertTrue(self.until(lambda: bridge._chan_bound))
+        self.assertEqual(fake.asked.count(lturn.MSG_CHANNEL_BIND_REQ), 2)
+
+    def test_a_lost_renewal_of_the_lifetime_goes_out_again(self):
+        fake, bridge = self.bridge()
+        fake.lose[lturn.MSG_REFRESH_REQ] = 1
+        bridge._last_refresh = time.monotonic() - 300.0
+        self.assertTrue(self.until(lambda: fake.refreshes))
+
+    def test_one_refused_address_does_not_hold_up_the_others(self):
+        fake, bridge = self.bridge()
+        fake.forbidden.add('10.0.0.9')
+        for ip in ('10.0.0.9', '198.51.100.7', '198.51.100.8'):
+            bridge.allow_peer(ip)
+        self.assertTrue(self.until(lambda: {'198.51.100.7', '198.51.100.8'} <= fake.permissions))
+        time.sleep(1.3)
+        self.assertEqual([r for r in self.rows if 'refused' in r], ['turn: the permission request was refused (403 Forbidden)'])
+        self.assertEqual(fake.asked.count(lturn.MSG_CREATE_PERM_REQ), 3)   # the refused one again after ASK_SLOW_S only
+
+    def test_a_channel_nobody_renewed_is_not_used_any_more(self):
+        fake, bridge = self.bridge('127.0.0.1')
+        joiner = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.addCleanup(joiner.close)
+        joiner.sendto(b'NGHI|first', fake.relayed_addr)
+        self.assertTrue(self.until(lambda: bridge._chan_bound))
+        fake.lose[lturn.MSG_CHANNEL_BIND_REQ] = 10**6
+        channel = next(iter(bridge._chan_bound))
+        bridge._chan_bound_at[channel] = time.monotonic() - lturn.CHAN_LIFE_S
+        self.assertTrue(self.until(lambda: not bridge._chan_bound))
+        fake.lose.clear()
+        self.assertTrue(self.until(lambda: bridge._chan_bound))
 
 
 class MasterTurnApiTests(unittest.TestCase):

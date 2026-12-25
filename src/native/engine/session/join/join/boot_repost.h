@@ -5,7 +5,10 @@
 
 /* native_gate_join_bootev_session: the hold keeps every due event of a held class, the load's own with the
  * session's. With the option a kept event goes back only when the session's EVQT names its source and class
- * due at T, as ATTN set's drop; the others are destroyed unheard. Status bootev_session=on:dropped. */
+ * due at T, as ATTN set's drop; the others are destroyed unheard. A source without a portable ID is asked for
+ * by the session's runtime ID (join_named_saved): without it the kill of a shot that hit in step T was thrown
+ * away, and the shot stayed in the joiner's world for good. Status bootev_session=on:dropped, and
+ * bootev_named=the session's due events of such sources:sources found by the load:events posted back. */
 #ifndef X4MP_RUST_JOIN /* the part's C; Rust: src/native/rust/engine */
 static int join_bootev_session_on;
 static uint32_t join_bootev_session_dropped;
@@ -37,7 +40,14 @@ static int join_bootev_session_keep(unsigned char *source, unsigned char *event,
     }
     const uint64_t portable =
             source && join_read(source + 8, &runtime, 8) && runtime ? join_key(runtime, &klass) : 0;
-    return portable && join_evqt_session_due(portable, (uint32_t)(X4R(vt)), now);
+    if (portable) {
+        return join_evqt_session_due(portable, (uint32_t)(X4R(vt)), now);
+    }
+    /* A shot or an effect: no portable ID; the package names it by the session's runtime ID. Never a class the
+     * admission rebuilds from the same records: that event would be there twice. */
+    const uint64_t saved = join_named_saved(runtime);
+    return saved && !join_evqt_is_rebuilt((uint32_t)(X4R(vt))) &&
+           join_evqt_source_due(saved, 1, (uint32_t)(X4R(vt)), now);
 }
 #endif /* X4MP_RUST_JOIN */
 
@@ -91,6 +101,8 @@ static void join_bootev_repost(void) {
     join_bootev_session_dropped = 0;
     join_bootev_released = 0;
     join_npc_dropped = 0;
+    join_rx.named_due = join_evqt_runtime_dues(now);
+    join_rx.named_back = 0;
     const uint32_t npc_payloads = join_mute_load_npcs_on ? join_npc_payloads(now) : 0u;
     for (uint32_t i = 0; i < join_bootev_n; i++) {
         if (npc_payloads && join_npc_event_is(join_bootev_items[i].event) &&
@@ -104,6 +116,11 @@ static void join_bootev_repost(void) {
             join_event_destroy(join_bootev_items[i].event);
             ++join_bootev_session_dropped;
             continue;
+        }
+        uint64_t runtime = 0;
+        if (join_bootev_session_on && join_read(join_bootev_items[i].source + 8, &runtime, 8) &&
+            join_named_saved(runtime)) {
+            ++join_rx.named_back;
         }
         unsigned char *held = join_bootev_first_reference(join_bootev_items[i].event);
         join_evqt_post(join_bootev_items[i].source, join_bootev_items[i].event, join_bootev_items[i].time, 0);

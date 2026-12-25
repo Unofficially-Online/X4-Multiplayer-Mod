@@ -46,6 +46,9 @@ static void hitn_candidate_add(unsigned kind, unsigned char *bullet, uint64_t ke
         return;
     }
     hitn_candidate *c = &hitn_queue[hitn_queue_count++];
+    if (hitn_queue_count > hitn_queue_max) {
+        hitn_queue_max = hitn_queue_count;
+    }
     memset(c, 0, sizeof(*c));
     c->claim.kind = kind;
     c->claim.observe16 = (uint16_t)tick;

@@ -233,6 +233,23 @@ unsafe extern "C" {
     static x4_guard_sample_fast_recovery: u8;
 }
 
+/// Whether a fault at `address` is one of the guarded copies' own reads (the crash note leaves those to the guard).
+#[cfg(windows)]
+pub fn owns_fault(address: usize) -> bool {
+    let fast = (&raw const x4_guard_fast_start) as usize..(&raw const x4_guard_fast_end) as usize;
+    let sample = (&raw const x4_guard_sample_fast_start) as usize..(&raw const x4_guard_sample_fast_end) as usize;
+    fast.contains(&address)
+        || sample.contains(&address)
+        || address == (&raw const x4_guard_fault_point) as usize
+        || address == (&raw const x4_guard_sample_fault_point) as usize
+}
+
+/// Whether a fault at `address` is the guarded copy's own read.
+#[cfg(not(windows))]
+pub fn owns_fault(address: usize) -> bool {
+    address == (&raw const x4_guard_fault_point) as usize
+}
+
 #[cfg(windows)]
 #[repr(C)]
 struct ExceptionPointers {
@@ -249,6 +266,10 @@ extern "system" fn handler(info: *mut ExceptionPointers) -> i32 {
             return EXCEPTION_CONTINUE_SEARCH;
         }
         let rip = (*info).context.add(CONTEXT_RIP).cast::<u64>();
+        if let Some(on) = crate::guard_small::recovery(*rip) {
+            *rip = on;
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
         let pc = *rip;
         if pc >= (&raw const x4_guard_fast_start) as u64 && pc < (&raw const x4_guard_fast_end) as u64 {
             *rip = (&raw const x4_guard_fast_recovery) as u64;
@@ -319,6 +340,10 @@ mod linux_signal {
                     *rip = (&raw const super::x4_guard_recovery_point) as u64;
                     return;
                 }
+                if let Some(on) = crate::guard_small::recovery(*rip) {
+                    *rip = on;
+                    return;
+                }
             }
         }
         // Not our `rep movsb` fault point: chain to the prior handler (if any) or restore SIG_DFL.
@@ -370,11 +395,27 @@ mod linux_signal {
     }
 }
 
+/// The handler is there: guarded copies and small loads may run.
+pub(crate) fn ready() -> bool {
+    #[cfg(windows)]
+    {
+        install()
+    }
+    #[cfg(not(windows))]
+    {
+        linux_signal::install()
+    }
+}
+
 /// The bytes at `source` into `dest`; false when any byte of the source was unreadable (null source: false).
 #[inline]
 pub fn copy(dest: &mut [u8], source: *const u8) -> bool {
     if source.is_null() {
         return false;
+    }
+    if crate::guard_small::mode_for(source, dest.len()) == 2 {
+        // SAFETY: dest is a live slice; mode_for allowed the read.
+        return unsafe { crate::guard_small::copy(dest.as_mut_ptr(), source, dest.len()) };
     }
     #[cfg(not(windows))]
     {

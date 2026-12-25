@@ -1,7 +1,7 @@
 /* Runtime IDs: X4 hands out the same runtime component IDs on every client, from the snapshot load
  * on. IDs seed, hash and order much of the simulation; allocations that differ per client shifted all
  * later IDs. Set before the load: the free list starts at an agreed slot, shared frees wait for
- * agreement, client-only stacks go local. Turn on: native_gate_runtime_ids = true (slot 65536;
+ * agreement, client-only stacks go local. Turn on: native_gate_runtime_ids = true (slot 524288;
  * 'observe' only reports), on in every session. Limits: a simulation allocation on one client only
  * still moves later IDs; the head reaching block 29 stops. History:
  * docs/native/history/runtime_ids.md */

@@ -606,7 +606,7 @@ class LauncherHookTests(unittest.TestCase):
         stub = mock.Mock()
         stub.rejoin.side_effect = lambda *args: calls.append(args)
         flow = mock.Mock()
-        start = mock.Mock(slot=1, host_slot=1, arm_at=0)
+        start = mock.Mock(slot=1, host_slot=1, arm_at=0, open_slots=(), overlay=None)
         with mock.patch.object(progress, 'FEED', stub), TempFolder() as tmp:
             watch = netlobby.rejoin_watch(flow, start, None, Path(tmp), lambda text: None, {'players': 2})
             watch.show('saving', rejoin.TEXT['saving'], True)

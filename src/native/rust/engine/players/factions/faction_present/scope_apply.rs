@@ -7,7 +7,7 @@ use x4::{Address, CText, Ordering, image};
 use super::answers_resolve::pool_faction;
 use super::c_api;
 use super::state::STATE;
-use super::tree_read::{holds as tree_holds, listed, named};
+use super::tree_read::{find, hash, holds as tree_holds, listed, named};
 use super::tree_write::exchange;
 use super::types::{LAST_SLOT, PLAYER_ID};
 
@@ -32,6 +32,19 @@ fn anchor() -> Address {
 /// faction kept from an earlier read is used only while it is X4's (fpres_holds; ui_trade's slot faction).
 pub fn holds(faction_at: Address) -> bool {
     !faction_at.is_null() && tree_holds(anchor(), c_api::node_of(faction_at))
+}
+
+/// The player's company with this id (`player`, a pool faction x4lan_player<k>) in X4's faction tree; null when there is
+/// none (fpres_company).
+pub fn company(id: &[u8]) -> Address {
+    let anchor = anchor();
+    let node_at = if anchor.is_null() { Address::NULL } else { find(anchor, hash(id)) };
+    if node_at.is_null() {
+        return Address::NULL;
+    }
+    let faction_at = c_api::faction_of_node(node_at);
+    let company = named(faction_at, id) && (named(faction_at, PLAYER_ID) || pool_faction(faction_at));
+    if company { faction_at } else { Address::NULL }
 }
 
 /// One refusal of the scope's entry: its reason, counted; always false.

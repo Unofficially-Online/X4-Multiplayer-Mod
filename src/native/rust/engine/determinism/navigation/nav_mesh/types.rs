@@ -253,7 +253,9 @@ pub const RELEASE_MS: u64 = 600000;
 
 /// No installed mode after a failed claim.
 pub const OFF: i32 = 0;
-/// The worker, builder, publisher and pose call sites, in installation order.
-pub const SITES: u32 = 11;
+/// The worker, builder, publisher, pose and floor plan event call sites, in installation order.
+pub const SITES: u32 = 15;
+/// A saved term this joiner's catch-up built again; its floor plan's event stays unsent.
+pub const SKIP_BUILT: u8 = 2;
 /// The semaphore wait is an import call through a pointer cell.
 pub const WAIT_SITE: u32 = 2;

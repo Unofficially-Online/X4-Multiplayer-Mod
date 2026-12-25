@@ -1,6 +1,7 @@
 //! The few Windows calls the gate's Rust makes, declared by hand (no crate, no import library of our own: the C
 //! unit's link already brings kernel32's).
 use core::ffi::c_void;
+use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 pub(crate) const MEM_COMMIT: u32 = 0x1000;
 pub(crate) const MEM_RESERVE: u32 = 0x2000;
@@ -367,15 +368,70 @@ pub fn set_last_error(code: u32) {
     }
 }
 
+/// Nanoseconds a count of the performance counter where that is a whole number and `clock_short` asked for it, else 0.
+static NS_PER_COUNT: AtomicU64 = AtomicU64::new(0);
+
+/// `count` in nanoseconds by the 128-bit division.
+fn ns_divided(count: i64, frequency: i64) -> u64 {
+    ((count as i128 * 1_000_000_000) / frequency.max(1) as i128) as u64
+}
+
+/// Whole nanoseconds a count at `frequency`, 0 when a count is no whole number of them (Windows' 10 MHz: 100).
+fn ns_whole(frequency: i64) -> u64 {
+    if frequency > 0 && 1_000_000_000 % frequency == 0 { (1_000_000_000 / frequency) as u64 } else { 0 }
+}
+
 /// A performance-counter reading in nanoseconds (benchmarks).
 pub fn now_ns() -> u64 {
-    let (mut count, mut frequency) = (0i64, 0i64);
-    // SAFETY: out-parameters on the stack.
-    unsafe {
-        QueryPerformanceCounter(&mut count);
-        QueryPerformanceFrequency(&mut frequency);
+    let per_count = NS_PER_COUNT.load(Relaxed);
+    if per_count != 0 {
+        return (performance_counter() as u64).wrapping_mul(per_count);
     }
-    ((count as i128 * 1_000_000_000) / frequency.max(1) as i128) as u64
+    ns_divided(performance_counter(), performance_frequency())
+}
+
+/// `now_ns` by one multiplication (`on`) instead of asking for the frequency and a 128-bit division each time: the same
+/// value; false when this PC's counter has no whole number of nanoseconds a count (the division stays).
+pub fn clock_short(on: bool) -> bool {
+    let per_count = if on { ns_whole(performance_frequency()) } else { 0 };
+    NS_PER_COUNT.store(per_count, Relaxed);
+    per_count != 0
+}
+
+/// Whether both ways give one reading the same nanoseconds; None where there is no short way.
+pub fn clock_compared() -> Option<bool> {
+    let (count, frequency) = (performance_counter(), performance_frequency());
+    let per_count = ns_whole(frequency);
+    (per_count != 0).then(|| (count as u64).wrapping_mul(per_count) == ns_divided(count, frequency))
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::{clock_compared, clock_short, now_ns, ns_divided, ns_whole};
+
+    /// The product is the division's result wherever a count is a whole number of nanoseconds.
+    #[test]
+    fn the_short_clock_is_the_long_one() {
+        for frequency in [1i64, 1_000, 10_000_000, 25_000_000, 1_000_000_000] {
+            let per_count = ns_whole(frequency);
+            assert_ne!(per_count, 0);
+            for count in [0i64, 1, 7, 9_999_999, 10_000_001, 123_456_789_012_345, 9_000_000_000_000_000] {
+                assert_eq!((count as u64).wrapping_mul(per_count), ns_divided(count, frequency));
+            }
+        }
+        assert_eq!((ns_whole(3_579_545), ns_whole(0), ns_whole(-1), ns_whole(3_000_000_000)), (0, 0, 0, 0));
+    }
+
+    /// The switch changes the way, not the clock: it goes on from the reading before.
+    #[test]
+    fn the_switch_keeps_the_clock() {
+        assert_ne!(clock_compared(), Some(false));
+        let before = now_ns();
+        let _ = clock_short(true);
+        let short = now_ns();
+        let _ = clock_short(false);
+        assert!(before <= short && short <= now_ns());
+    }
 }
 
 /// The return addresses of this thread's stack by RtlCaptureStackBackTrace (stops at the gate's stub pages).

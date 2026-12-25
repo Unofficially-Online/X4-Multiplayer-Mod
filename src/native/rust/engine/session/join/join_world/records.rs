@@ -110,6 +110,8 @@ pub const BULLET_NO_SHOOTER: u32 = 1;
 pub const BULLET_NO_MACRO: u32 = 2;
 /// BULLET: no motion (C's JOIN_BULLET_NO_MOTION).
 pub const BULLET_NO_MOTION: u32 = 4;
+/// BULLET: the motion holds the beam's own controller's words (C's JOIN_BULLET_BEAM).
+pub const BULLET_BEAM: u32 = 8;
 
 /// The bytes of a GRAV record's unit (C's JOIN_GRAV_BYTES).
 pub const GRAV_BYTES: usize = 0xc8;
@@ -153,7 +155,7 @@ pub const JOBE_CURSOR: usize = 112;
 pub const EVQT_UNMAPPED: u32 = 1;
 /// EVQT: a source by its runtime ID (C's JOIN_EVQT_RUNTIME).
 pub const EVQT_RUNTIME: u32 = 2;
-/// EVQT: an NPC created event's second record (C's JOIN_EVQT_PAYLOAD).
+/// EVQT: the second record of an NPC created or a turret folded event (C's JOIN_EVQT_PAYLOAD).
 pub const EVQT_PAYLOAD: u32 = 4;
 /// The children a VIEWK record may count (C's JOIN_VIEWK_CHILDREN).
 pub const VIEWK_CHILDREN: u32 = 65536;
@@ -903,7 +905,7 @@ pub struct JobeRecord {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EvqtRecord {
-    /// The source's portable key (with EVQT_RUNTIME its runtime ID; with EVQT_PAYLOAD the NPC's).
+    /// The source's portable key (with EVQT_RUNTIME its runtime ID; with EVQT_PAYLOAD the NPC's or turret's).
     pub portable: u64,
     /// The event's class: its vtable's 9.00 RVA.
     pub cls: u32,
@@ -1116,19 +1118,22 @@ pub struct ShootRecord {
     pub tol: u32,
 }
 
-/// An ATTK record: a destructible's attack times at full precision.
+/// An ATTK record: a destructible's attack times at full precision, a ship's evasion (ATTK_EVASION), or what a gun's
+/// controller chose (ATTK_TARGET, ATTK_AIM), or a shooter in a player's list (ATTK_NOTICED).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct AttkRecord {
     /// The destructible's portable key.
     pub portable: u64,
-    /// Its attacker's portable key (0 none).
+    /// Its attacker's portable key (0 none); the target a gun chose; the player whose list holds the shooter.
     pub attacker: u64,
-    /// attacktime, shipattacktime, intentionalattacktime (the bits of doubles).
+    /// attacktime, shipattacktime, intentionalattacktime (the bits of doubles); an evasion's time and value; a gun's
+    /// aim point; until when a shooter does not count again.
     pub times: [u64; 3],
     /// Its attack method.
     pub method: u32,
-    /// 0 (C's pad).
+    /// The kind: 0 attack times, ATTK_EVASION a ship's evasion, ATTK_TARGET and ATTK_AIM a gun's choice,
+    /// ATTK_NOTICED a shooter in a player's list.
     pub pad: u32,
 }
 
@@ -1261,7 +1266,7 @@ pub struct SteerClass {
     /// The ranges used.
     pub n: u32,
     /// The ranges.
-    pub r: [SteerRange; 5],
+    pub r: [SteerRange; 6],
 }
 
 /// The Agent times an AGTT record carries (C's JOIN_AGTT_FIELDS).
@@ -1600,8 +1605,8 @@ pub struct BclkEntry {
     pub whole: f64,
     /// 1 when the note came from X4's answers.
     pub observed: u32,
-    /// C's padding.
-    pub pad: u32,
+    /// 1 for a note a join brought that no ask has taken yet.
+    pub carried: u32,
     /// The last time seen.
     pub seen: f64,
 }
@@ -1616,7 +1621,7 @@ impl BclkEntry {
         start: 0.0,
         whole: 0.0,
         observed: 0,
-        pad: 0,
+        carried: 0,
         seen: 0.0,
     };
 }

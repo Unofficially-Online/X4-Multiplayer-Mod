@@ -157,3 +157,4 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pres_plan_set), void (int
 _Static_assert(__builtin_types_compatible_p(__typeof__(pres_plan_home), void (void)), "c_api.rs function pres_plan_home: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pres_plan_canon), void (void)), "c_api.rs function pres_plan_canon: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pres_before_sound), void (void)), "c_api.rs function pres_before_sound: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pres_sound_keep), int (void *manager)), "c_api.rs function pres_sound_keep: not the C prototype");

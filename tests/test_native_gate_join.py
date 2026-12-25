@@ -52,6 +52,7 @@ class Client:
         self.saved_delay = 0                   # ticks between the save and its SAVED record (the writer thread's gzip and write)
         self.early_busy = False                # its next SAVE_AT is answered busy at once, before T (its gate still writes)
         self.portable_salt = b''               # a saver whose package content differs from the others'
+        self.own_world = False                 # its world is its own (sector loading, players apart): it tells no key
         self.clock = 0.0                       # this process's own real clock base (--relative-real compares elapsed time)
 
     def digest(self):
@@ -67,7 +68,8 @@ class Client:
         if self.saved and not self.saved.get('announced') and self.tick > self.saved['tick']+self.saved_delay:
             self.saved['announced'] = True
             return join.record_blob(join.encode_record(join.OP_SAVED, self.saved['k'], self.saved['tick'], size=1234,
-                                                       package=self.saved['package'], portable=self.saved['portable']))
+                                                       package=self.saved['package'],
+                                                       portable=b'\0'*16 if self.own_world else self.saved['portable']))
         if self.joined_from is not None and (self.handover is None or self.tick < self.handover):
             return ''                         # a joiner proposes nothing before its handover
         return self.inputs.get(self.tick, '')
@@ -636,6 +638,12 @@ class Package(unittest.TestCase):
         for records in ([smov[1], smov[0]], [smov[0], smov[0]], [(0, bytes(64))]):
             with self.subTest(smov=records), self.assertRaisesRegex(join.JoinError, 'smov_shape'):
                 join.read_package(join.write_package(gate, {**base, join.SEC_SMOV: records}))
+        # ATTK's fifth kind (24 Dec): who shot at a player lately, a row for each player that has the shooter in its list.
+        rows = [(0x2001, 0x2002, bits(66.6), 0, 0, 0, 4), (0x2001, 0x2003, bits(65.9), 0, 0, 0, 4)]
+        self.assertEqual(join.read_package(join.write_package(gate, {**base, join.SEC_ATTK: rows}))['sections']['attk'], rows)
+        for bad in ([rows[1], rows[0]], [rows[0], rows[0]], [(0x2001, 0)+rows[0][2:]], [(0x2001, 0x2002, 0)+rows[0][3:]], [rows[0][:5]+(1, 4)], [rows[0][:6]+(5,)]):
+            with self.subTest(attk=bad), self.assertRaisesRegex(join.JoinError, 'attk_shape'):
+                join.read_package(join.write_package(gate, {**base, join.SEC_ATTK: bad}))
         self.assertEqual(join.read_package(join.write_package(gate, {**base, join.SEC_TURT: turt}))['sections']['turt'], turt)
         for records in ([(0x2003, 12.5), (0x2001, 7.0)], [(0x2001, 7.0), (0x2001, 8.0)], [(0, 1.0)]):
             with self.subTest(turt=records), self.assertRaisesRegex(join.JoinError, 'turt_shape'):
@@ -1026,6 +1034,9 @@ class Package(unittest.TestCase):
                     [first[:4]+(8,)+first[5:]], [first, second[:5]+(1,)+second[6:]]):
             self.assertFalse(join.bullet_shape(bad))
         self.assertTrue(join.bullet_shape([first, second]))
+        beam = first[:4]+(first[4] | join.BULLET_BEAM, join.BULLET_SCALE)+first[6:]
+        self.assertTrue(join.bullet_shape([beam, second]))
+        self.assertFalse(join.bullet_shape([beam[:4]+(16,)+beam[5:], second]))
         # A version 9 header may not carry them.
         with self.assertRaisesRegex(join.JoinError, 'package_version'):
             join.write_package({name: 0 for name in join.GATE_FIELDS}, {join.SEC_SOLVER: []}, version=9)
@@ -1166,6 +1177,16 @@ class Package(unittest.TestCase):
         with self.assertRaisesRegex(join.JoinError, 'package_version'):
             join.write_package({name: 0 for name in join.GATE_FIELDS}, {join.SEC_JOBE: []}, version=12)
 
+    def test_the_steering_kinds_are_the_gates(self):
+        """The relay's table of steering behaviours is C's join_steer_classes, range by range."""
+        text = (ROOT/'src/native/engine/session/join/join_world/steering.h').read_text(encoding='utf-8')
+        table = text.split('join_steer_classes[JOIN_STEER_NCLASSES] = {', 1)[1].split('};', 1)[0]
+        table = re.sub(r'/\*.*?\*/', '', table, flags=re.S)
+        kinds = {int(vtable, 16): tuple(tuple(int(word, 0) for word in one.split(',')) for one in re.findall(r'\{([^{}]+)\}', ranges))
+                 for vtable, ranges in re.findall(r'\{(0x[0-9a-f]+)u,\s*\d+,\s*\{(.*?)\}\}(?=,|\s*$)', table, flags=re.S)}
+        self.assertEqual(kinds, join.STEER_CLASSES)
+        self.assertEqual(len(kinds), 47)
+
     def test_version_9_steer(self):
         # Version 9 (report 1.13): STEER and STEERPT after the fourteen world lines, one STEER record per steering model of FLIGHT
         # in its order, its path points in STEERPT; each record round trips and enters the portable digest, the savers' comparison
@@ -1211,6 +1232,10 @@ class Package(unittest.TestCase):
             state[at] = value
             return record[:11+slot]+(bytes(state),)+record[12+slot:]
         no_points = steer[:7]+(0,)+steer[8:]
+        blank = steer[:12]+(bytes(join.STEER_STATE),)
+        flagged = blank[:1]+(2 | join.STEER_JOB | join.STEER_UNCARRIED1,)+blank[2:6]+(0x2c4dff0,)+blank[7:]
+        spiral = blank[:6]+(0x2c4d048,)+blank[7:]
+        self.assertEqual(join.steer_bytes(join.STEER_CLASSES[0x2c4d048]), 48)
         cases = (([], [point], 'steer_shape'),                                                     # the steering model's record missing
                  ([steer, steer], [point], 'world_order'),                                         # twice
                  ([steer[:9]+(1,)+steer[10:]], [point], 'steer_shape'),                            # reserved
@@ -1218,15 +1243,18 @@ class Package(unittest.TestCase):
                  ([steer[:4]+(0x2003,)+steer[5:]], [point], 'steer_shape'),                        # ref 1 beside its unmapped bit
                  ([steer[:10]+(bytes(569)+b'\1'+bytes(22),)+steer[11:]], [point], 'steer_shape'),   # past the model's carried bytes
                  ([with_state(steer, 1, 3, 1)], [point], 'steer_shape'),                           # past the generic class's bytes
-                 ([steer[:6]+(0x2c4ee80,)+steer[7:]], [point], 'steer_shape'),                     # an unknown class, not flagged
-                 ([steer[:1]+(2 | join.STEER_JOB | join.STEER_UNCARRIED1,)+steer[2:]], [point], 'steer_shape'),   # flagged, its class known
+                 ([steer[:6]+(0x2c4d850,)+steer[7:]], [point], 'steer_shape'),                     # an unknown class, not flagged
+                 ([with_state(flagged, 1, 0, 1)], [point], 'steer_shape'),                         # flagged, and a state
+                 ([flagged], [point], None),                                                       # an older host's: a class it did not know
+                 ([with_state(spiral, 1, 49, 1)], [point], None),                                  # an older host's: two bytes more of this one
+                 ([with_state(spiral, 1, 50, 1)], [point], 'steer_shape'),
                  ([steer], [], 'steer_shape'),                                                     # its point missing
                  ([steer], [point[:2]+(1,)+point[3:]], 'steer_shape'),                             # a point of another list
                  ([steer], [point[:3]+(1,)+point[4:]], 'steer_shape'),                             # its index
                  ([no_points], [point], 'steer_shape'),                                            # a point the record does not name
                  ([steer[:1]+(2 | join.STEER_JOB | join.STEER_POINTS,)+steer[2:]], [point], 'steer_shape'),   # flagged: no points
                  ([steer[:1]+(2 | join.STEER_JOB | join.STEER_POINTS,)+steer[2:]], [], None),
-                 ([steer[:1]+(2 | join.STEER_JOB | join.STEER_UNCARRIED1,)+steer[2:6]+(0x2c4ee80,)+steer[7:12]+(bytes(join.STEER_STATE),)],
+                 ([steer[:1]+(2 | join.STEER_JOB | join.STEER_UNCARRIED1,)+steer[2:6]+(0x2c4d850,)+steer[7:12]+(bytes(join.STEER_STATE),)],
                   [point], None),                                                                  # an unknown default class, flagged, state 0
                  ([no_points], [], None),
                  ([steer], [point], None))
@@ -1678,6 +1706,59 @@ class Relay(unittest.TestCase):
         self.assertTrue(j.failure.startswith('pause_too_long:no_progress_gap_'), j.failure)
         self.assertIsNone(net.relay.failed)
 
+    def test_a_joiner_that_says_nothing_any_more_is_given_up_before_the_handover(self):
+        # 24 Dec, a live game: the joiner's X4 crashed 271 steps after its join. The relay kept its last rate, held the
+        # session at half speed for two minutes and then handed the slot over to nobody.
+        def replaying():
+            net = Network(ticks=9000, catchup_limit=300.0, max_pause=60.0, handover_gap=5)
+            for _ in range(40):
+                net.round()
+            net.request()
+            while net.relay.join.state == 'queued':
+                net.round()
+            for _ in range(200):
+                net.round()
+            net.boot_joiner()
+            for _ in range(20):
+                net.round()
+            self.assertEqual(net.relay.join.state, 'catching_up')
+            return net, net.relay.join
+        net, j = replaying()
+        gone, net.joiner = net.joiner, None                 # its X4 is gone: not a word from here on
+        for _ in range(round((join.JOINER_SILENT_S-1)*HZ)):
+            net.round()
+        self.assertEqual(j.state, 'catching_up', j.failure)
+        for _ in range(2*HZ):
+            net.round()
+        self.assertEqual((j.state, j.failure, j.handover), ('failed', 'joiner_lost:silent', None))
+        before = net.relay.released
+        for _ in range(3*HZ):
+            net.round()
+        self.assertGreater(net.relay.released, before+2*HZ)  # the session goes on at its own speed
+        self.assertIsNone(net.relay.failed)
+        # one inside a long step says so (NGBUSY) and is waited for, up to JOINER_BUSY_S without a report
+        net, j = replaying()
+        gone, net.joiner = net.joiner, None
+        busy = f'NGBUSY|1|{TOKEN}|3|{gone.tick+1}|3000'.encode()
+        for second in range(round(join.JOINER_BUSY_S)-1):
+            net.deliver(net.relay.receive(busy, gone.address, net.now))
+            for _ in range(HZ):
+                net.round()
+            self.assertEqual(j.state, 'catching_up', (second, j.failure))
+        for _ in range(3):
+            net.deliver(net.relay.receive(busy, gone.address, net.now))
+            for _ in range(HZ):
+                net.round()
+        self.assertEqual((j.state, j.failure), ('failed', 'joiner_lost:silent'))
+        # another address's word for the slot holds nothing
+        net, j = replaying()
+        gone, net.joiner = net.joiner, None
+        for _ in range(round(join.JOINER_SILENT_S)+1):
+            net.deliver(net.relay.receive(busy, ('127.0.0.1', 4), net.now))
+            for _ in range(HZ):
+                net.round()
+        self.assertEqual((j.state, j.failure), ('failed', 'joiner_lost:silent'))
+
     def test_a_joiner_no_faster_than_the_session_is_handed_over_after_the_catchup_limit(self):
         # The limit counts from the catch-up's first report: 5 s is longer than the coordinator's 64-report progress window
         # (about 2 s at 30 Hz), which it was once measured from, so such a joiner was never handed over (rj2, rj3).
@@ -1853,6 +1934,41 @@ class Relay(unittest.TestCase):
             net.round()
         self.assertEqual((net.relay.join.state, net.relay.join.failure), ('failed', 'saver_disagree'))
 
+    def test_savers_with_their_own_worlds_do_not_refuse_the_join(self):
+        # 24 Dec: with Dynamic Sector Loading on and two players apart their packages never agree, so a third player's join was
+        # refused whenever the other player's PC was done with its save before the host's. Such a saver tells OWN_WORLD.
+        self.assertEqual(join.OWN_WORLD, '00'*16)
+        for own, delay in (((1, 2), {1: 3*HZ}), ((1, 2), {2: 3*HZ}), ((2,), {1: 3*HZ}), ((1,), {1: 3*HZ}), ((1,), {2: 3*HZ})):
+            for savers in ([1], [1, 2]):              # the host's own slot alone, or both play on the host's PC
+                with self.subTest(own=own, delay=delay, savers=savers):
+                    net = Network(savers=savers)
+                    for _ in range(40):
+                        net.round()
+                    save_tick = int(net.request()[6])
+                    net.live[2].portable_salt = b'another neighbourhood worked out finely'
+                    for slot in own:
+                        net.live[slot].own_world = True
+                    for slot, ticks in delay.items():
+                        net.live[slot].saved_delay = ticks
+                    while net.relay.join.state == 'queued' and net.relay.released < save_tick+30*HZ:
+                        net.round()
+                    j = net.relay.join
+                    self.assertEqual((j.state, j.saver, j.failure), ('saved', 1, None), net.notices[-3:])
+                    self.assertEqual(j.saved[1]['package'], net.live[1].saved['package'].hex())
+                    told = [n for n in net.notices if ' key_not_compared slot=' in n]
+                    self.assertEqual(len(told), sum(1 for s in own if s in j.saved))
+        # those that do tell a key are compared as before
+        net = Network(clients=4, absent=(4,), savers=[1])
+        for _ in range(40):
+            net.round()
+        net.request(slot=4)
+        net.live[1].saved_delay = 3*HZ
+        net.live[2].own_world = True
+        net.live[3].portable_salt = b'a saver whose side table differs'
+        while net.relay.join.state == 'queued':
+            net.round()
+        self.assertEqual((net.relay.join.state, net.relay.join.failure), ('failed', 'saver_disagree'))
+
     def test_failed_save_record_refuses_the_join(self):
         net = Network()
         for _ in range(40):
@@ -1941,6 +2057,42 @@ class Relay(unittest.TestCase):
             for (_, t0), (at1, _) in zip(client.save_ats, client.save_ats[1:]):
                 self.assertGreater(at1, t0)
         self.assertEqual({r['tick'] for r in j.saved.values()}, {j.save_tick})
+
+    def test_one_saver_that_cannot_save_now_is_asked_again(self):
+        # X4 saves no game while its own player is in a talk: the only player's join waits for its end
+        net = Network(clients=2, absent=(2,))
+        for _ in range(40):
+            net.round()
+        first = int(net.request(slot=2)[6])
+        host = net.live[1]
+        host.fail_save = join.REASON_CODES['not_possible']
+        while net.relay.join.state == 'queued' and net.relay.released < first+400:
+            net.round()
+        j = net.relay.join
+        self.assertEqual((j.state, j.talk_retries, j.busy_retries), ('saved', 1, 0), (j.failure, net.notices[-5:]))
+        self.assertGreaterEqual(j.save_tick, first+join.TALK_EVERY_S*HZ)
+        self.assertTrue(any(f'not_possible slot=1 save_tick={first} retry=1' in t for t in net.notices), net.notices[-5:])
+
+    def test_a_talk_that_does_not_end_fails_the_join_after_its_time(self):
+        net = Network(clients=2, absent=(2,), ticks=3000)
+        for _ in range(40):
+            net.round()
+        first = int(net.request(slot=2)[6])
+        host, asked = net.live[1], []
+        host.fail_save = join.REASON_CODES['not_possible']
+        with mock.patch.object(join, 'TALK_WAIT_S', 20), mock.patch.object(join, 'BUSY_RETRIES', 2):
+            while net.relay.join.state == 'queued' and net.relay.released < first+40*HZ:
+                if host.failed and host.failed.get('announced'):
+                    host.failed = None                        # still talking at the next save tick
+                if net.relay.join.save_tick not in asked:
+                    asked.append(net.relay.join.save_tick)
+                net.round()
+        j = net.relay.join
+        self.assertEqual((j.state, j.failure, j.busy_retries), ('failed', 'not_possible:slot_1', 0))
+        self.assertTrue(all(b-a >= join.TALK_EVERY_S*HZ for a, b in zip(asked, asked[1:])), asked)
+        self.assertEqual((asked[0], j.talk_retries), (first, len(asked)-1))
+        self.assertGreaterEqual(asked[-1], first+20*HZ)       # more than BUSY_RETRIES, and to the end of the time
+        self.assertGreater(len(asked), 5)
 
     def test_saver_busy_every_time_fails_after_the_retries(self):
         net = Network()

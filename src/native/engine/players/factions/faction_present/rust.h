@@ -234,6 +234,10 @@ int x4fpres_fpres_holds(const uint8_t *faction);
 static inline int fpres_holds(const uint8_t *faction) {
     return x4fpres_fpres_holds(faction);
 }
+void *x4fpres_fpres_company(const char *id);
+static inline void *fpres_company(const char *id) {
+    return x4fpres_fpres_company(id);
+}
 void x4fpres_fpres_exchange(uint8_t *anchor, uint8_t *a, uint8_t *b);
 static inline void fpres_exchange(uint8_t *anchor, uint8_t *a, uint8_t *b) {
     x4fpres_fpres_exchange(anchor, a, b);

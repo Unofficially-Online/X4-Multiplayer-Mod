@@ -209,8 +209,8 @@ static void join_admit_trdn(const join_tables *s, const join_tables *mine) {
  * animation state and stamps its idle timing. The session activated the slot pilots at its own load, but the
  * joiner's load evaluates them at too low an attention: they stayed inactive and NPC Move skipped their
  * behaviour block. The capture takes every NPC whose flag or animation state is set. With
- * native_gate_join_npca (off) the admission makes a missing animation state with X4's own call, which draws
- * nothing, then writes the flag and the stamps. Counted in the JOIN status row (npca=). */
+ * native_gate_join_npca (a join default) the admission makes a missing animation state with X4's own call,
+ * which draws nothing, then writes the flag and the stamps. Counted in the JOIN status row (npca=). */
 #define JOIN_NPCA_ACTIVE 0x370u
 #define JOIN_NPCA_STAMPS 0x5b0u
 #define JOIN_NPCA_INDEX 0x1f0u

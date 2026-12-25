@@ -3,9 +3,10 @@
 use core::ffi::{c_char, c_int};
 
 use super::c_api::{clients, own_slot, report_blob, report_holds};
-use super::schedule_resolve::{entry, lag_of};
+use super::reports_write::newest_k;
+use super::schedule_resolve::{is_quiet, lag_of};
 use super::state::STATE;
-use super::types::{FWD_RING, RING};
+use super::types::{FWD_RING, RING, Run};
 
 /// Where one slot's input for a tick run on copies comes from.
 #[derive(Clone, Copy)]
@@ -40,13 +41,45 @@ pub fn window() -> u64 {
     if STATE.forward.get() == 0 || epoch == 0 || (epoch != 1 && STATE.follows.get() == 0) {
         return 0;
     }
-    // the rings hold k+1+m reports: the longer lag of a change
-    let mut k = entry(epoch - 1).lag.wrapping_sub(1);
-    if epoch > 1 && entry(epoch - 2).lag.wrapping_sub(1) > k {
-        k = entry(epoch - 2).lag.wrapping_sub(1);
+    u64::from(STATE.forward_top.get()).saturating_sub(newest_k()) // the rings hold k+1+m reports
+}
+
+/// The proposal tick whose report brings the permit of a tick run on copies (a gap's: the one before its cursor; C's
+/// adapt_brought_by).
+pub fn brought_by(ran: &Run) -> u64 {
+    if ran.gap != 0 { ran.source.wrapping_sub(1) } else { ran.source }
+}
+
+/// Forwarding: the oldest report still needed (C's adapt_oldest_needed). It brings the permit of F+1 (again, when that
+/// one was lost), and this client checks it against that report. The quiet ticks before it free no permit, so none
+/// tells that the relay has their reports, and it takes no later one without them. An F+1 that has not run: any delay
+/// reaches back kmax at most (the newest two entries say less: a third may be known while steps of the first delay
+/// still wait).
+pub fn oldest_needed() -> u64 {
+    let last = STATE.final_tick.get();
+    let next = last.wrapping_add(1);
+    let ran = STATE.runs.with_mut(|runs| {
+        let ran = &runs[(next % RING as u64) as usize];
+        (ran.used != 0 && ran.tick == next).then(|| brought_by(ran))
+    });
+    let Some(mut tick) = ran else {
+        return last.saturating_sub(u64::from(STATE.kmax.get()));
+    };
+    while tick != 0 && is_quiet(tick - 1) {
+        tick -= 1;
     }
-    let top = STATE.forward_top.get();
-    if k < top { u64::from(top - k) } else { 0 }
+    tick
+}
+
+/// Whether `tick`, once run, leaves that report in the ring (C's adapt_in_ring): a tick further on waits, its own
+/// permit held or not.
+pub fn in_ring(tick: u64) -> bool {
+    if STATE.forward.get() == 0 || STATE.epoch.get() == 0 || tick < oldest_needed().wrapping_add(RING as u64)
+    {
+        return true;
+    }
+    STATE.ring_waits.bump();
+    false
 }
 
 /// Whether tick `want` can run on copies now (C's adapt_fwd_ready): 1, 2 for a gap of the schedule (no inputs), or

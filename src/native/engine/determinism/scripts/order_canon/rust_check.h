@@ -9,12 +9,16 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(oc_restored), int), "c_ap
 _Static_assert(_Generic(&(oc_restored), volatile int *: 1, default: 0) == 0, "c_api.rs state oc_restored: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(oc_done), unsigned), "c_api.rs state oc_done: not the C type");
 _Static_assert(_Generic(&(oc_done), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state oc_done: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(oc_orgsub_done), unsigned), "c_api.rs state oc_orgsub_done: not the C type");
+_Static_assert(_Generic(&(oc_orgsub_done), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state oc_orgsub_done: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(oc_ring), oc_row_t *), "c_api.rs state oc_ring: not the C type");
 _Static_assert(_Generic(&(oc_ring), oc_row_t *volatile *: 1, default: 0) == 0, "c_api.rs state oc_ring: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(oc_rows), volatile int64_t), "c_api.rs state oc_rows: not the C type");
 _Static_assert(_Generic(&(oc_rows), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state oc_rows: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(oc_failures), volatile int64_t), "c_api.rs state oc_failures: not the C type");
 _Static_assert(_Generic(&(oc_failures), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state oc_failures: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(oc_orgsub_calls), volatile int64_t), "c_api.rs state oc_orgsub_calls: not the C type");
+_Static_assert(_Generic(&(oc_orgsub_calls), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state oc_orgsub_calls: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(oc_from), uint64_t), "c_api.rs state oc_from: not the C type");
 _Static_assert(_Generic(&(oc_from), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state oc_from: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(oc_to), uint64_t), "c_api.rs state oc_to: not the C type");

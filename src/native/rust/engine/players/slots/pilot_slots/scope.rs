@@ -13,6 +13,7 @@ use super::c_api::{self, PslotSlot};
 use super::pilot_post;
 use super::scope_store;
 use super::types::PLAYER_SLOTS;
+use crate::perf::{pipe_hud, pipe_path};
 
 /// The named whys kept for the session (C's PSLOT_LEAVE_NAMES).
 const LEAVE_NAMES: u32 = 24;
@@ -158,6 +159,9 @@ pub fn enter(k: u32) -> bool {
     let Some(s) = slot_of(k) else {
         return false;
     };
+    if c_api::presentation_open() == 0 {
+        pipe_hud::join_now(); // a UI move on the helper holds the presentation scope over the same bytes
+    }
     let player = c_api::record_player(s);
     let refused = player.is_null()
         || c_api::record_length(s) == 0
@@ -170,6 +174,7 @@ pub fn enter(k: u32) -> bool {
         c_api::record_refused_add(s);
         return false;
     };
+    pipe_path::before_scope(); // a pass beside the scripts reads what is swapped next
     let canonical = live_canonical_controller();
     let global = !canonical.is_null() && scope_store::global_part(canonical.as_c().cast::<c_void>());
     c_api::g1_set(u8::from(global));
@@ -195,12 +200,38 @@ pub fn enter(k: u32) -> bool {
     true
 }
 
+/// What the exit finds of P_k: whether slot k has a seat, P_k's parent and its controlled-object vector.
+#[derive(Clone, Copy)]
+struct Found {
+    /// The record holds a seat (a ship, a suit, a room walked in).
+    seated: bool,
+    /// P_k's parent.
+    parent: Address,
+    /// P_k's controlled-object vector: begin, end, capacity.
+    vector: [Address; VECTOR_WORDS],
+}
+
+/// P_k has no seat, no parent and its own vector: what `construct::unseat_player` leaves (dead, or between two
+/// seats). The record still names the old seat's room then, so the seat's checks say nothing about it.
+fn seatless(found: Found, seat: Address) -> bool {
+    !found.seated && found.parent.is_null() && found.vector[0] != seat
+}
+
+/// The first check P_k fails against its seat: under `at`, with the vector from `seat` to `held`.
+fn seat_check(found: Found, at: Address, seat: Address, held: Address) -> Option<CText> {
+    if found.parent != at {
+        return Some(PARENT);
+    }
+    (found.vector[0] != seat || found.vector[1] != held).then_some(VECTOR)
+}
+
 /// Out of slot k's scope (C's pslot_leave): the answers taken, everything entered left, the canonical player,
 /// block and walking bank back; false when a check of the exit failed (the first one named).
 pub fn leave(k: u32) -> bool {
-    // The checks: the universe's player was P_k, P_k's parent and vector are its seat's, X4 is not inside a
-    // call, the store matched, the bank and the canonical bytes came back unchanged. A failed parent check
-    // notes both runtime IDs and asks pilot_teleport whether X4 took P_k.
+    // The checks: the universe's player was P_k, P_k's parent and vector are its seat's (a P_k without a seat
+    // has neither, and that is as it should be: counted, no failure), X4 is not inside a call, the store
+    // matched, the bank and the canonical bytes came back unchanged. A failed parent check notes both runtime
+    // IDs and asks pilot_teleport whether X4 took P_k.
     if !(2..=PLAYER_SLOTS).contains(&k) || c_api::scope_slot() != k || !scope_store::frame_thread() {
         c_api::leave_last_set(SCOPE);
         c_api::leave_fails_add();
@@ -222,16 +253,19 @@ pub fn leave(k: u32) -> bool {
     let vector: [Address; VECTOR_WORDS] =
         core::array::from_fn(|i| objects.offset(i * size_of::<Address>()).load_plain::<Address>());
     let at = c_api::record_at(s);
-    if parent != at {
-        fail_with(PARENT);
-        let parent_id = if parent.is_null() { 0 } else { runtime_id_of(parent) };
-        let at_id = if at.is_null() { 0 } else { runtime_id_of(at) };
-        c_api::leave_ids_set(parent_id, at_id);
-    }
+    let seat = c_api::record_vector(s, 0);
     let held_index = if c_api::record_ship(s).is_null() { 0 } else { c_api::record_post(s) + 1 };
     let held = c_api::record_vector(s, held_index);
-    if vector[0] != c_api::record_vector(s, 0) || vector[1] != held {
-        fail_with(VECTOR);
+    let found = Found { seated: c_api::record_seated(s) != 0, parent, vector };
+    if seatless(found, seat) {
+        c_api::leave_seatless_add();
+    } else if let Some(check) = seat_check(found, at, seat, held) {
+        fail_with(check);
+        if parent != at {
+            let parent_id = if parent.is_null() { 0 } else { runtime_id_of(parent) };
+            let at_id = if at.is_null() { 0 } else { runtime_id_of(at) };
+            c_api::leave_ids_set(parent_id, at_id);
+        }
     }
     if c_api::reentry_clear() == 0 {
         fail_with(REENTRY);
@@ -270,7 +304,7 @@ pub fn leave(k: u32) -> bool {
     };
     c_api::leave_fails_add();
     c_api::leave_slot_set(k);
-    if bad == PARENT && c_api::moved_note_set() != 0 {
+    if bad.is(c"parent") && c_api::moved_note_set() != 0 {
         c_api::moved_note(k); // X4 connected P_k? named there (stop 222)
     }
     false
@@ -290,4 +324,57 @@ pub fn can_enter(k: u32) -> bool {
         && !c_api::native_base().is_null()
         && c_api::reentry_clear() != 0
         && universe_object().is_some_and(canonical_now)
+}
+
+/// What a leave expects of a player with a seat and of one without.
+#[cfg(test)]
+mod tests {
+    use super::{Found, seat_check, seatless};
+    use core::ffi::CStr;
+    use x4::Address;
+
+    /// The room of the seat, or of the seat that was.
+    const ROOM: Address = Address::new(0x1000);
+    /// The record's vector: its begin, and its end while the slot holds a ship.
+    const SEAT: Address = Address::new(0x2000);
+    /// The end of the record's vector with one held object.
+    const HELD: Address = Address::new(0x2008);
+    /// P_k's own vector.
+    const OWN: Address = Address::new(0x3000);
+
+    /// The check a found player fails is this one.
+    fn fails(found: Found, at: Address, held: Address, check: &CStr) -> bool {
+        seat_check(found, at, SEAT, held).is_some_and(|failed| failed.is(check))
+    }
+
+    /// A dead player hangs on nothing and has their own vector back: no seat's check applies (report of 23 Dec:
+    /// a dead player's click failed the parent check and stopped every client).
+    #[test]
+    fn a_player_without_a_seat_is_as_it_should_be() {
+        let dead = Found { seated: false, parent: Address::NULL, vector: [OWN, OWN, OWN] };
+        assert!(seatless(dead, SEAT));
+        // The seat's checks fail both ways round: the record's room is the old one, or none.
+        assert!(fails(dead, ROOM, SEAT, c"parent"));
+        assert!(fails(dead, Address::NULL, SEAT, c"vector"));
+    }
+
+    /// A seated player keeps every check: moved off the room, or another vector, is still a failure.
+    #[test]
+    fn a_seated_player_keeps_the_checks() {
+        let seated = Found { seated: true, parent: ROOM, vector: [SEAT, HELD, HELD] };
+        assert!(!seatless(seated, SEAT) && seat_check(seated, ROOM, SEAT, HELD).is_none());
+        let moved = Found { parent: Address::NULL, ..seated };
+        assert!(!seatless(moved, SEAT) && fails(moved, ROOM, HELD, c"parent"));
+        let other = Found { vector: [OWN, OWN, OWN], ..seated };
+        assert!(!seatless(other, SEAT) && fails(other, ROOM, HELD, c"vector"));
+    }
+
+    /// Without a seat but under something, or with the record's vector still in it: the checks stay.
+    #[test]
+    fn half_a_seat_is_no_excuse() {
+        let under = Found { seated: false, parent: ROOM, vector: [OWN, OWN, OWN] };
+        assert!(!seatless(under, SEAT));
+        let kept = Found { seated: false, parent: Address::NULL, vector: [SEAT, SEAT, SEAT] };
+        assert!(!seatless(kept, SEAT));
+    }
 }

@@ -9,6 +9,7 @@ use super::c_api;
 use super::types::{
     BOOT_LIMIT_MS, PATH_THREAD_MAIN, PATH_THREAD_MOVEWORKER, PATH_THREAD_OTHER, PATH_THREAD_PASS,
 };
+use crate::perf::fight_move::batch::participating;
 
 /// The pathing pass's thread classes by name, in C's order (path_thread_name).
 const PATH_THREAD_NAMES: [&CStr; 5] = [c"none", c"moveworker", c"main", c"pass", c"other"];
@@ -33,7 +34,8 @@ pub fn path_thread_class() -> u32 {
     if thread == c_api::main_thread.get() {
         return PATH_THREAD_MAIN;
     }
-    if c_api::pass_open() { PATH_THREAD_PASS } else { PATH_THREAD_OTHER }
+    // The pass may run beside the ships' threads (X4MP_PIPE_PATH with X4MP_FIGHT_MOVE): those are never the pass.
+    if c_api::pass_open() && !participating() { PATH_THREAD_PASS } else { PATH_THREAD_OTHER }
 }
 
 /// C's path_thread_name: a thread class's name ("?" past the last).

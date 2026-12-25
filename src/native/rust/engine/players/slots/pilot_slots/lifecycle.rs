@@ -331,6 +331,7 @@ pub fn pass(tick: u64) -> bool {
         c_api::player_attention_pass();
         c_api::waypoint_pass(tick); // every player's mission waypoint from its active mission
         c_api::offer_pass(tick); // every player's mission offers discovered alike on every client
+        crate::players::player_timer::fleet_pass(tick); // every company's fleets that wait for ships
         c_api::engine_event_pass(tick, take); // ships whose engine-parameter refresh was lost get it back
         c_api::stage_set(CText::of(c"live"));
         return true;
@@ -430,6 +431,7 @@ fn arm_clear(mask: u32) {
     c_api::canonical_gone_clear();
     c_api::leave_last_set(CText::NULL);
     c_api::leave_fails_clear();
+    c_api::leave_seatless_clear();
     c_api::leave_slot_set(0);
     c_api::leave_ids_set(0, 0);
     c_api::unseat_kept_clear();

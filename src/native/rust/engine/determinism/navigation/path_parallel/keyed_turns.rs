@@ -120,10 +120,10 @@ mod tests {
 
     use super::keyed_cheap_fast;
 
-    /// Fast constant-period specialization matches `% period` bit-for-bit across all periods `1..=16`.
+    /// Fast constant-period specialization matches `% period` bit-for-bit across all periods `1..=48`.
     #[test]
     fn keyed_cheap_fast_matches_generic_modulo() {
-        for period in 1u64..=16 {
+        for period in 1u64..=48 {
             for tick in 0u64..32 {
                 let tick_turn = tick % period;
                 for id in [0u64, 1, 7, 42, 0x1234_5678_9abc_def0, u64::MAX] {

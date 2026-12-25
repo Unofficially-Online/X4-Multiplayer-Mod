@@ -158,11 +158,12 @@ pub fn admit_bclk(s: Tables) {
             start: f64::from_bits(r.start),
             whole: f64::from_bits(r.whole),
             observed: u32::from(observed),
-            pad: 0,
+            carried: 1,
             seen: if observed { f64::INFINITY } else { 0.0 },
         };
         add(&c_api::bclk_written);
     }
+    c_api::bclk_carried_left.set(i32::from(!s.bclk().is_empty()));
 }
 
 /// DEFR's vtable `k`: 0 the drone's arrival, 1 its return, 2 the trade; a test's when set (C's join_defr_vt).

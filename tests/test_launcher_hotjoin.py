@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -134,6 +135,47 @@ class FileServiceTests(unittest.TestCase):
             joinfiles.fetch('127.0.0.1', self.service.port, TOKEN, 3, 'j702.x4join', self.dir / 'never', retries=0, offer_wait_s=1)
         self.assertLess(time.monotonic() - start, 10)
 
+    def test_a_join_that_failed_its_check_is_told_at_once(self):
+        """24 Dec: the server refused the saver's package (attk_shape) and wrote it into its log; the joiner's X4 stood in
+        its start menu for five minutes, waiting for an offer that never came."""
+        port, long_wait = self.service.port, {'offer_wait_s': 60}
+        for tick, wait in ((601, lambda dest: joinfiles.fetch_package('127.0.0.1', port, TOKEN, 3, 'j601.x4join', dest, self.sha, **long_wait)),
+                           (602, lambda dest: joinfiles.fetch('127.0.0.1', port, TOKEN, 3, 'j602.xml.gz', dest, **long_wait))):
+            timer = threading.Timer(0.7, self.service.refuse_join, (tick, 'attk_shape'))
+            timer.start()
+            start = time.monotonic()
+            with self.assertRaisesRegex(joinfiles.JoinRefused, r'did not pass the check \(attk_shape\)'):
+                wait(self.dir / 'waits' / ('j601.x4join' if tick == 601 else 'j602.xml.gz'))
+            self.assertLess(time.monotonic() - start, 10)
+        # the bytes on the line: a joiner of 0.29.0.3 takes every NO but offset, name and busy for the end
+        self.assertEqual(self.ask(joinfiles.request_line(TOKEN, 3, 'j601.x4join.gz')), b'NO|refused|attk_shape\n')
+        self.assertTrue(joinfiles.offered('127.0.0.1', port, TOKEN, 3, 'j600.x4join'))   # another join's files stay offered
+
+    def test_a_download_under_way_ends_when_the_join_is_refused(self):
+        """The compressed package is offered before the check is done: the joiner may be loading it when it fails."""
+        big = self.dir / 'j603.x4join.gz'
+        with open(big, 'wb') as f:
+            f.truncate(64 << 20)
+        self.service.offer(big.name, big)
+        start = time.monotonic()
+        with self.assertRaises(joinfiles.JoinRefused) as told:
+            joinfiles.fetch('127.0.0.1', self.service.port, TOKEN, 3, big.name, self.dir / 'big' / big.name,
+                            progress=lambda *_: self.service.refuse_join(603, 'bullet_shape'))
+        self.assertEqual(told.exception.why, 'bullet_shape')
+        self.assertLess(time.monotonic() - start, 10)
+        self.assertFalse((self.dir / 'big' / big.name).exists())
+        self.service.offer(big.name, big)   # offered after all: served again
+        self.assertTrue(joinfiles.offered('127.0.0.1', self.service.port, TOKEN, 3, big.name))
+
+    def test_the_word_a_refused_joiner_is_told(self):
+        for error, word in ((join.JoinError('attk_shape'), 'attk_shape'), (join.JoinError('D:/some/player 1'), 'not_read'),
+                            (ValueError('the package is 1234.., the relay announced 5678..'), 'other_file'),
+                            (FileNotFoundError(2, 'no', 'C:/some/player'), 'no_file'), (PermissionError(13, 'no'), 'not_read'),
+                            (struct.error('unpack requires 8 bytes'), 'not_read')):
+            self.assertEqual(joinfiles.refusal_word(error), word)
+        self.service.refuse_join(604, 'a|b\nc')   # never breaks the line
+        self.assertEqual(self.ask(joinfiles.request_line(TOKEN, 3, 'j604.xml.gz')), b'NO|refused|not_read\n')
+
     def test_the_session_record_gives_a_joiner_the_hosts_window(self):
         # friendsaves, 5 Dec 2026: a hot join without the host's --window failed at the admission (session_shape). The host
         # offers its session record; a joiner without --window takes the window from it, a different one is refused before
@@ -248,6 +290,60 @@ class EarlyJoinTests(unittest.TestCase):
             import build_native_gate_overlay
             self.assertEqual(build_native_gate_overlay.JOIN_READY, hotjoin.READY)
 
+    def test_the_ready_file_says_used_once_the_joined_game_plays(self):
+        """A dropped-in player who leaves by X4's own exit has the left game's interface at the start menu: with the file as it
+        was the probe took it for a new join and loaded that game again (24 Dec, read after ssg2's case of a normal round)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            native = Path(tmp) / 'native'
+            native.mkdir()
+            e, heard = self.early(tmp), []
+            hook = e.played(lambda client, line: heard.append((client, line)))
+            second = "[Savegame] Loading saved game 'x', second pass"
+            step = '[X4LAN] NATIVE_GATE DIGEST_PARTS tick=601 sample=00'
+            hook(2, second), hook(2, step)   # nothing staged yet: another game's rows
+            self.assertEqual(list(native.iterdir()), [])
+            e.write_ready(native, 'a' * 64, 'b' * 64)
+            e.staged = native, 'a' * 64, 'b' * 64
+            plain = (native / hotjoin.READY).read_text()
+            for line in (step, "[Savegame] Loading saved game 'x', first pass", second,
+                         '[X4LAN] NATIVE_GATE BOOT tick=0 phase=2'):
+                hook(2, line)
+                self.assertEqual((native / hotjoin.READY).read_text(), plain, line)
+            hook(2, step)
+            self.assertEqual((native / hotjoin.READY).read_text(),
+                             f"return {{save = '{'a' * 64}', package = '{'b' * 64}', used = true}}\n")
+            self.assertEqual([p.name for p in native.iterdir()], [hotjoin.READY])
+            (native / hotjoin.READY).write_text(plain)      # once: a later join's file is not its business
+            hook(2, step)
+            self.assertEqual((native / hotjoin.READY).read_text(), plain)
+            self.assertEqual((len(heard), heard[0]), (8, (2, second)))   # the caller's own hook hears every line
+            e.played()(2, step)                              # no hook of the caller's
+
+    def test_a_second_join_of_the_same_x4_does_not_find_the_first_joins_file(self):
+        """The probe looks for the ready file from its first frame, long before this join's files are there: the last join's
+        file made it load the old save with the new session's token."""
+        with tempfile.TemporaryDirectory() as tmp:
+            view = Path(tmp) / 'view'
+            ready = view / 'extensions/x4_lan_lab/native' / hotjoin.READY
+            ready.parent.mkdir(parents=True)
+            seen, lines = [], []
+
+            def join(options, log):
+                seen.append((ready.exists(), options.early.log_name, options.running))
+                options.client_hook(1, 'a line')
+                return {'outcome': 'played'}
+            recipe = {'players': 2, 'session': {'seed': '7'}}
+            for running in (types.SimpleNamespace(view=view, lane=1), None):
+                ready.write_text('the last join')
+                o = hotjoin.HotJoinOptions(relay='127.0.0.1:47000', token=TOKEN, slot=2, overlay=Path(tmp) / 'ov',
+                                           runs=Path(tmp) / 'runs', running=running,
+                                           client_hook=lambda client, line: lines.append((client, line)))
+                with mock.patch.object(hotjoin, 'build_joiner_overlay', lambda *args: (Path(tmp) / 'ov', recipe)), \
+                        mock.patch.object(session, 'join', join):
+                    hotjoin.early_join(o, 2, recipe, lambda _line: None)
+            self.assertEqual([(there, name) for there, name, _ in seen], [(False, 'x4ls-c1.log'), (True, 'x4ls-c2.log')])
+            self.assertEqual(lines, [(1, 'a line')] * 2)
+
 
 class PortTests(unittest.TestCase):
     def ports(self, refused, sample=None):
@@ -338,6 +434,12 @@ class HostJoinsTests(unittest.TestCase):
                 for thread in hosting.threads:
                     thread.join(10)
                 self.assertIn('the saver announced eeeeeeeeeeeeeeee', hosting.failed[(3, 600, 1)])
+                with self.assertRaisesRegex(joinfiles.JoinRefused, 'other_file'):   # and its joiner is told
+                    hotjoin.fetch_files('127.0.0.1', service.port, TOKEN, 3, {'tick': 600, 'package_sha': 'e' * 64},
+                                        Path(tmp) / 'refused', log=lines.append)
+                hosting.offer(3, 2, 700, sha)   # a saver on another PC: its files never come from here
+                with self.assertRaisesRegex(joinfiles.JoinRefused, 'saver_not_local'):
+                    joinfiles.offered('127.0.0.1', service.port, TOKEN, 3, 'j700.x4join')
             finally:
                 service.close()
             hotjoin.remove_join_files({1: save_dir})

@@ -2,12 +2,13 @@
 
 /* ---- Sitting down ---- */
 
-static int pfslot_sit_down_at(unsigned k, int position);
+static int pfslot_sit_down_at(unsigned k, int position, int told);
 __attribute__((unused)) static int pfslot_sit_down(unsigned k) {
-    return pfslot_sit_down_at(k, 0);
+    return pfslot_sit_down_at(k, 0, 0);
 } /* the pilot's seat (tests, teleport) */
-/* position: the clicked seat's control position (0: the pilot's seat, as before). */
-static int pfslot_sit_down_at(unsigned k, int position) {
+/* position: the clicked seat's control position (0: the pilot's seat, as before). told: that seat as the PC of
+ * the player who clicked had it (sector loading on; players/slots/pilot_helm.h phelm_sit), 0 not told. */
+static int pfslot_sit_down_at(unsigned k, int position, int told) {
     pslot_slot *s = &pslots[k];
     pfslot_slot *f = &pfslots[k];
     {
@@ -53,7 +54,7 @@ static int pfslot_sit_down_at(unsigned k, int position) {
             return pfslot_sit_post(k, position);
         }
     }
-    if (!phelm_sit(k)) {
+    if (!phelm_sit(k, told)) {
         if (phelm_failed) {
             return 0;
         }

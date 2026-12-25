@@ -31,6 +31,16 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_fwd_dupes), uint64_
 _Static_assert(_Generic(&(adapt_fwd_dupes), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state adapt_fwd_dupes: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_fwd_stale), uint64_t), "c_api.rs state adapt_fwd_stale: not the C type");
 _Static_assert(_Generic(&(adapt_fwd_stale), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state adapt_fwd_stale: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(adapt_parts_hellos), uint64_t), "c_api.rs state adapt_parts_hellos: not the C type");
+_Static_assert(_Generic(&(adapt_parts_hellos), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state adapt_parts_hellos: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(adapt_parts_received), uint64_t), "c_api.rs state adapt_parts_received: not the C type");
+_Static_assert(_Generic(&(adapt_parts_received), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state adapt_parts_received: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(adapt_parts_joined), uint64_t), "c_api.rs state adapt_parts_joined: not the C type");
+_Static_assert(_Generic(&(adapt_parts_joined), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state adapt_parts_joined: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(adapt_lost_asked), uint64_t), "c_api.rs state adapt_lost_asked: not the C type");
+_Static_assert(_Generic(&(adapt_lost_asked), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state adapt_lost_asked: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(adapt_ring_waits), uint64_t), "c_api.rs state adapt_ring_waits: not the C type");
+_Static_assert(_Generic(&(adapt_ring_waits), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state adapt_ring_waits: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_pings), uint64_t), "c_api.rs state adapt_pings: not the C type");
 _Static_assert(_Generic(&(adapt_pings), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state adapt_pings: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(adapt_gaps), uint64_t), "c_api.rs state adapt_gaps: not the C type");

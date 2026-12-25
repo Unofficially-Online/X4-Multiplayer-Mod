@@ -9,6 +9,8 @@ use super::actor_find::actor_find;
 use super::c_api;
 use super::state::STATE;
 use super::types::{CadenceSample, DOMAIN, NavFn, SampleCells};
+use crate::perf::fight_move::later::{Kind, later};
+use crate::perf::v3_register::slots;
 
 /// X4's own navigation upkeep.
 fn x4_update() -> NavFn {
@@ -27,7 +29,17 @@ fn failure_count() {
 
 /// The hook: X4's upkeep of the controller `object` at game time `time` (C's nav_move).
 pub fn move_apply(object: Opaque, time: f64) {
+    if later(Kind::Flight, object.value(), time.to_bits()) {
+        return;
+    }
     let controller = Address::new(object.value());
+    let before = slots::before_move(controller);
+    upkeep(object, controller, time);
+    slots::after_move(controller, before);
+}
+
+/// X4's upkeep of `controller` (`object`), keyed for a fixture ship and by actor_all for the others.
+fn upkeep(object: Opaque, controller: Address, time: f64) {
     let original = x4_update();
     let actor = if in_frame() { actor_find(controller) } else { 0 };
     let mut cadence = CadenceSample::default();

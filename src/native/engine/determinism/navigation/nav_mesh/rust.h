@@ -120,6 +120,8 @@ uint64_t x4nmesh_nmesh_publish(void *cache, uint64_t id, void *record);
 #define nmesh_publish x4nmesh_nmesh_publish
 uint64_t x4nmesh_nmesh_post(void *object, void *event, double time);
 #define nmesh_post x4nmesh_nmesh_post
+uint64_t x4nmesh_nmesh_slots_post(void *object, void *event, double time, uint8_t at_once);
+#define nmesh_slots_post x4nmesh_nmesh_slots_post
 uint64_t x4nmesh_nmesh_snap_hash(const uint8_t *list, const uint8_t *bounds, const uint8_t *obstacles);
 static inline uint64_t nmesh_snap_hash(const uint8_t *list, const uint8_t *bounds, const uint8_t *obstacles) {
     return x4nmesh_nmesh_snap_hash(list, bounds, obstacles);

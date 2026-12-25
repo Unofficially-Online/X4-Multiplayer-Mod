@@ -1,15 +1,81 @@
 //! Pair a worker pop and build across the join, keeping the active request in this thread's C context.
 use x4::c::flag;
-use x4::os;
+use x4::{AtomicU32, Cell, Ordering, net, os, thread};
 
 use super::types::{Context, DEADLINE, NOOP, REQUESTED, SHOWN_ROWS, SYNC, Shown};
-use super::{c_api as c, records_apply, requests_read};
+use super::{apart_track, c_api as c, records_apply, requests_read};
+
+/// The requested key the builder thread is building, zero once its object is invalidated (under the octree lock).
+static BUILDING: Cell<u64> = Cell::new(0);
+
+/// Tests: how many milliseconds the builder thread sleeps before each request it takes, so that it takes them in another
+/// order than another PC's thread does. No octree may differ for it.
+const TEST_DELAY: &core::ffi::CStr = c"X4MP_OCTREE_TEST_DELAY";
+/// Tests: 1 works every octree out as before `models_track` and the simulation's places, on every PC of the test alike:
+/// the game that shows what they are for.
+const TEST_OLD: &core::ffi::CStr = c"X4MP_OCTREE_TEST_OLD";
+/// A test switch that is not read yet.
+const UNREAD: u32 = u32::MAX;
+/// `TEST_DELAY` as read.
+static DELAY: AtomicU32 = AtomicU32::new(UNREAD);
+/// `TEST_OLD` as read.
+static OLD: AtomicU32 = AtomicU32::new(UNREAD);
+
+/// A test switch's number, 0 without it. The environment is read once.
+fn test_number(name: &core::ffi::CStr, known: &AtomicU32) -> u32 {
+    let number = known.load(Ordering::Acquire);
+    if number != UNREAD {
+        return number;
+    }
+    let mut text = [0u8; 16];
+    let length = net::environment_variable(name, &mut text) as usize;
+    let text = text.get(..length).and_then(|text| core::str::from_utf8(text).ok());
+    let number = text.and_then(|text| text.trim().parse().ok()).unwrap_or(0).min(UNREAD - 1);
+    known.store(number, Ordering::Release);
+    number
+}
+
+/// Sleep as `TEST_DELAY` says.
+fn test_delay() {
+    let delay = test_number(TEST_DELAY, &DELAY);
+    if delay != 0 {
+        thread::sleep(delay);
+    }
+}
+
+/// The builder thread's sleep in this test game, 0 without one; None before the thread took its first request.
+pub fn delay_used() -> Option<u32> {
+    Some(DELAY.load(Ordering::Acquire)).filter(|&delay| delay != UNREAD)
+}
+
+/// This test game works its octrees out the old way.
+pub fn old_way() -> bool {
+    test_number(TEST_OLD, &OLD) != 0
+}
+
+/// The key of the build in progress whose result its record will take.
+pub fn building() -> u64 {
+    BUILDING.get()
+}
+
+/// The next request of an invalidated object needs a build of its own.
+pub fn invalidate(id: u64) {
+    if BUILDING.get() >> 1 == id {
+        BUILDING.set(0);
+    }
+}
+
+/// No build is in progress (arming, or the end of a build).
+pub fn building_clear() {
+    BUILDING.set(0);
+}
 
 /// Take a request under the same lock as the join. A miss never reads the flag.
 pub fn pop(original: impl FnOnce() -> u64, popped_flag: impl FnOnce() -> u8) -> u64 {
     if c::lock_ready() == 0 {
         return original();
     }
+    test_delay();
     c::locked(|| {
         let id = original();
         if id == 0 {
@@ -43,6 +109,7 @@ fn start(key: u64) -> i32 {
     let joined = c::joining();
     if c::mode() >= DEADLINE {
         let record = records_apply::find(key);
+        BUILDING.set(if record.is_some_and(|r| r.get().state == REQUESTED) { key } else { 0 });
         let pop_serial = c::context.get().pop_serial;
         c::context.set(Context {
             key,
@@ -106,6 +173,7 @@ fn complete(key: u64, id: u64, flag: u32, joined: i32, micros: u64) {
     }
     if c::mode() >= DEADLINE {
         finish_record(key, micros);
+        apart_track::ready(key);
     } else {
         report(id, flag, joined, micros);
     }
@@ -124,6 +192,7 @@ pub fn build(id: u64, flag: u32, original: impl FnOnce() -> u8) -> u8 {
     let micros = requests_read::micros(from, to, os::performance_frequency());
     c::locked(|| {
         c::set_busy(0);
+        building_clear();
         if result != 0 {
             complete(key, id, flag, joined, micros);
         } else {

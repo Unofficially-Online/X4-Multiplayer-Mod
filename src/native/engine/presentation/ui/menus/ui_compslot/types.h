@@ -24,7 +24,7 @@
 #define UICS_CONTROL_EXECUTE 0x35b8a0u
 #define UICS_CONTROL_EXECUTE_SIZE 0x534u
 #define UICS_CONTROL_EXECUTE_SHA "21cf3cb1237650c26747101f4d94f94b8a13205850af9ec3d0bcae9da596d357"
-#define UICS_SHADOW_SLOTS 16u /* the class has 14; what follows is copied and never called */
+#define UICS_SHADOW_SLOTS 19u /* every slot of the class: one missing is read from behind the copy */
 /* A peeked ControlPositionAction's control position. */
 #define UICS_ACTION_POSITION 0x1cu
 /* GetMessageDetails3's answer. */

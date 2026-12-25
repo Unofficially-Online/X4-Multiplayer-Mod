@@ -12,6 +12,7 @@ from lupa.luajit21 import LuaRuntime                                          # 
 import check_gate_options                                                     # noqa: E402
 from lockstep.launcher import lobby, netlobby, session                        # noqa: E402
 LINE = "X4LAN_CONFIG.native_gate_log_rows = 'hosted'\n"
+PHASES = 'X4LAN_CONFIG.native_gate_phase_summary = true\n'
 
 
 class Sessions(unittest.TestCase):
@@ -29,11 +30,21 @@ class Sessions(unittest.TestCase):
         with mock.patch.dict(session.os.environ, {'X4LS_LOG_ROWS': 'full'}):
             self.assertEqual(session.log_rows_line(self.overlay()), '')
 
+    def test_the_step_time_rows_have_the_same_rules(self):
+        with mock.patch.dict(session.os.environ, {'X4LS_PHASE_ROWS': ''}):
+            self.assertEqual(session.phase_rows_line(self.overlay()), PHASES)
+            self.assertEqual(session.phase_rows_line(self.overlay('X4LAN_CONFIG.native_gate_phase_summary = 600\n')), '')
+            self.assertEqual(session.phase_rows_line(Path('no-such-overlay')), '')
+        with mock.patch.dict(session.os.environ, {'X4LS_PHASE_ROWS': '0'}):
+            self.assertEqual(session.phase_rows_line(self.overlay()), '')
+
     def test_only_a_releases_hosted_game_has_it(self):
         overlay = self.overlay()
         with mock.patch.dict(session.os.environ, {'X4LS_LOG_ROWS': ''}):
             make = lambda **kw: lobby.session_config(overlay, [], 1, 5000, 'a' * 32, 2, 45850, 1, '127.0.0.1', adaptive=False, **kw)
             self.assertNotIn('native_gate_log_rows', make())
+            self.assertNotIn('native_gate_phase_summary', make())
+            self.assertTrue(make(hosted_rows=True).endswith(PHASES+LINE))
             self.assertTrue(make(hosted_rows=True).endswith(LINE))
         self.assertNotIn('native_gate_log_rows', session.client_tail(1))      # x4ls play, join: hand tests, action tests
         self.assertFalse(netlobby.LobbyGame.hosted_rows)

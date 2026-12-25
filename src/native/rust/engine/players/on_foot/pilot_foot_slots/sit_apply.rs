@@ -64,8 +64,9 @@ fn sit_elsewhere(k: u32, position: i32) -> Option<bool> {
 }
 
 /// Slot k sits down at the clicked seat's control position (0: the pilot's seat), as X4's own sit-down
-/// (pfslot_sit_down_at). False only on a failure.
-pub fn sit_down_at(k: u32, position: i32) -> bool {
+/// (pfslot_sit_down_at). `told`: that seat as the clicking player's PC had it (pilot_helm's sit), 0 not told.
+/// False only on a failure.
+pub fn sit_down_at(k: u32, position: i32, told: i32) -> bool {
     if let Some(answer) = sit_elsewhere(k, position) {
         return answer;
     }
@@ -83,7 +84,7 @@ pub fn sit_down_at(k: u32, position: i32) -> bool {
         }
     }
     let walk = slot(k);
-    if c_api::helm_sit(k) == 0 {
+    if c_api::helm_sit(k, told) == 0 {
         if c_api::helm_failed() != 0 {
             return false;
         }

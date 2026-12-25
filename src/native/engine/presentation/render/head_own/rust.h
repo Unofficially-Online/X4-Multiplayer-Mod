@@ -45,6 +45,10 @@ volatile int64_t *x4hown_state_hown_foreign(void);
 #define hown_foreign (*x4hown_state_hown_foreign())
 volatile int64_t *x4hown_state_hown_swept(void);
 #define hown_swept (*x4hown_state_hown_swept())
+volatile int64_t *x4hown_state_hown_dice(void);
+#define hown_dice (*x4hown_state_hown_dice())
+uint64_t *(*(*x4hown_state_hown_word_test(void)))(void);
+#define hown_word_test (*x4hown_state_hown_word_test())
 void (*(*x4hown_state_hown_make_original(void)))(void *);
 #define hown_make_original (*x4hown_state_hown_make_original())
 void *(*(*x4hown_state_hown_unlink(void)))(void *, void *);

@@ -208,6 +208,25 @@ def _sidecar_path(path):
     return path.with_name(re.sub(r'\.xml(?:\.gz)?$', '.json', path.name))
 
 
+def write_record(path, data):
+    """A save's sidecar, whole or not at all: written beside it, on the disk, then put in its place. Written over in place, a
+    crash in that moment left half a record, and the save was gone from the list."""
+    path, text = Path(path), json.dumps(data, indent=1, sort_keys=True) + '\n'
+    part = path.with_name(path.name + '.part')
+    with open(part, 'w', encoding='utf-8') as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    for _ in range(20):
+        try:
+            os.replace(part, path)
+            return
+        except PermissionError:
+            time.sleep(0.05)   # Windows: the page's list reads the record at this moment
+    path.write_text(text, encoding='utf-8')
+    part.unlink(missing_ok=True)
+
+
 def safe_filename_prefix(game_name, limit=32):
     """Filesystem-safe filename prefix from the hosted game's name ('' when unnamed or default 'X4 game')."""
     text = ''.join(ch for ch in str(game_name or '') if ch.isprintable()).strip()
@@ -288,6 +307,17 @@ def _move_replace(source, target):
         source.unlink()
 
 
+def _move_when_free(source, target):
+    """_move_replace for the saves folder's change: a file somebody has open right now (the page's own list reads the
+    sidecars) is tried again for a second; one left behind took its game out of the list."""
+    for _ in range(20):
+        try:
+            return _move_replace(source, target)
+        except PermissionError:
+            time.sleep(0.05)
+    return _move_replace(source, target)
+
+
 def _copy_tree_move(src_dir, dst_dir):
     """Move every file under `src_dir` into `dst_dir` (cross-drive safe) without overwriting existing targets."""
     src_dir, dst_dir = Path(src_dir), Path(dst_dir)
@@ -301,7 +331,7 @@ def _copy_tree_move(src_dir, dst_dir):
             dst_file = out_dir / name
             if dst_file.exists():
                 continue
-            _move_replace(src_file, dst_file)
+            _move_when_free(src_file, dst_file)
             moved_files += 1
     for root, _dirs, _files in os.walk(src_dir, topdown=False):
         try:
@@ -311,9 +341,10 @@ def _copy_tree_move(src_dir, dst_dir):
     return moved_files
 
 
-def relocate_saves(old_dir, new_dir, log=print):
+def relocate_saves(old_dir, new_dir, log=print, left=None):
     """Move existing multiplayer save folders and loose save/sidecar pairs from `old_dir` to `new_dir`.
-    Cross-drive safe (frees space on a full boot drive immediately). Returns the count of save groups/files moved."""
+    Cross-drive safe (frees space on a full boot drive immediately). Returns the count of save groups/files moved;
+    the names of those that stayed behind go into the list `left`."""
     old_dir = Path(old_dir).expanduser().resolve()
     new_dir = Path(new_dir).expanduser().resolve()
     new_dir.mkdir(parents=True, exist_ok=True)
@@ -325,6 +356,7 @@ def relocate_saves(old_dir, new_dir, log=print):
     except ValueError:
         pass
     moved = 0
+    left = [] if left is None else left
     for child in sorted(old_dir.iterdir()):
         if child.is_dir() and (child / 'saves').is_dir():
             target = new_dir / child.name
@@ -334,9 +366,10 @@ def relocate_saves(old_dir, new_dir, log=print):
                 for meta in ('desync-status.json', 'summary.json'):
                     src_meta = child / meta
                     if src_meta.is_file() and not (target / meta).exists():
-                        _move_replace(src_meta, target / meta)
+                        _move_when_free(src_meta, target / meta)
             except OSError as error:
                 log(f'saves: could not move {child.name} to {new_dir}: {error}')
+                left.append(child.name)
     for sub in ('saves', 'player', 'milestones'):
         src_sub = old_dir / sub
         if src_sub.is_dir():
@@ -345,6 +378,7 @@ def relocate_saves(old_dir, new_dir, log=print):
                     moved += 1
             except OSError as error:
                 log(f'saves: could not move {sub} to {new_dir}: {error}')
+                left.append(sub)
     for sidecar in sorted(old_dir.glob('*.json')):
         try:
             data = json.loads(sidecar.read_text(encoding='utf-8'))
@@ -355,12 +389,13 @@ def relocate_saves(old_dir, new_dir, log=print):
         save_name = Path(str(data.get('file') or '')).name
         if save_name and (old_dir / save_name).is_file() and not (new_dir / save_name).exists():
             try:
-                _move_replace(old_dir / save_name, new_dir / save_name)
+                _move_when_free(old_dir / save_name, new_dir / save_name)
                 if not (new_dir / sidecar.name).exists():
-                    _move_replace(sidecar, new_dir / sidecar.name)
+                    _move_when_free(sidecar, new_dir / sidecar.name)
                 moved += 1
             except OSError as error:
                 log(f'saves: could not move {save_name} to {new_dir}: {error}')
+                left.append(save_name)
     return moved
 
 
@@ -955,7 +990,7 @@ class Collector:
             data.update(story=story, milestone=int(n), slot=int(slot), title=milestone_title(name), reached=self.reached.get(name))
         folder = self.folder / (PLAYER if kind == 'player' else MILESTONES)
         stem = record.get('stem') or name
-        (folder / f'{stem}.json').write_text(json.dumps(data, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+        write_record(folder / f'{stem}.json', data)
 
     def line(self, client, line, save_folder):
         """A client's log line: queues a save it announces; True when the line was a periodic or milestone save row."""
@@ -1035,7 +1070,7 @@ class Collector:
                                 description=desc)
             if retagged:
                 data.update(xml_sha256=item['sha256'], xml_bytes=item['bytes'])
-            _sidecar_path(target).write_text(json.dumps(data, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+            write_record(_sidecar_path(target), data)
             self.log(f"save of tick {item['tick']} (minute {record['minute']:g}), client {item['client']}: {target.name}, "
                      f"{record['bytes'] / 1e6:.1f} MB, written in {item['ms'] / 1000:.1f} s" + ('' if ok else ', SHA-256 DIFFERS from the gate\'s'))
             perflog.record('save', 'periodic_save', float(item['ms']), bytes=file_bytes, tick=item['tick'],
@@ -1065,7 +1100,7 @@ class Collector:
                     data = json.loads(sidecar.read_text(encoding='utf-8'))
                     data.update(file=gz.name, xml_sha256=data.get('xml_sha256') or data.get('sha256'),
                                 xml_bytes=data.get('xml_bytes') or data.get('bytes'), sha256=sha, bytes=size)
-                    sidecar.write_text(json.dumps(data, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+                    write_record(sidecar, data)
                 except (OSError, ValueError) as failure:
                     self.log(f'{sidecar.name}: not updated for {gz.name} ({failure})')
                 continue
@@ -1083,7 +1118,7 @@ class Collector:
                     data = json.loads(sidecar.read_text(encoding='utf-8'))
                     data.update(file=gz.name, xml_sha256=data.get('xml_sha256') or data.get('sha256'),
                                 xml_bytes=data.get('xml_bytes') or data.get('bytes'), sha256=sha, bytes=size)
-                    sidecar.write_text(json.dumps(data, indent=1, sort_keys=True) + '\n', encoding='utf-8')
+                    write_record(sidecar, data)
                 except (OSError, ValueError) as failure:
                     self.log(f'{sidecar.name}: not updated for {gz.name} ({failure})')
                 with (self.folder / 'saves.jsonl').open('a', encoding='utf-8') as index:

@@ -42,7 +42,7 @@ import time
 
 _ORIG_SUBPROCESS_RUN = subprocess.run
 
-from . import game, joinfiles, perflog, profile
+from . import game, hostswitches, joinfiles, perflog, profile
 
 ROOT = Path(__file__).resolve().parents[3]
 DEV = ROOT / 'tools/dev'
@@ -199,6 +199,7 @@ class HostJoins:
         key = (slot, tick, saver)
         if folder is None:
             self.failed[key] = 'saver_not_local'
+            self.service.refuse_join(tick, 'saver_not_local')
             self.log(f'join slot {slot}: saver {saver} does not play on this PC; its files cannot be served from here')
             return
         package, save = Path(folder) / 'mpjoin' / f'j{tick}.x4join', Path(folder) / 'mpjoin' / f'j{tick}.xml.gz'
@@ -228,9 +229,10 @@ class HostJoins:
                 self.log(f'join slot {slot}: the package is served unpacked ({error})')
             self.service.offer(package.name, package, package_sha)
             size, _ = self.service.offer(save.name, save, loaded['header']['save_sha'])
-        except (OSError, ValueError, join.JoinError) as error:
+        except Exception as error:   # noqa: BLE001 - whatever is wrong with them, the joiner waits for them and is told
             self.failed[key] = str(error)
-            self.log(f'join slot {slot}: the saver\'s files are not served ({error})')
+            self.service.refuse_join(tick, joinfiles.refusal_word(error))
+            self.log(f'join slot {slot}: the saver\'s files are not served, the joiner is told ({error})')
             return
         self.offered[key] = (package, save)
         self.log(f'join slot {slot}: serving j{tick} from saver {saver} ({(package.stat().st_size + size) >> 20} MB) '
@@ -523,10 +525,12 @@ class EarlyJoin:
     """session.JoinOptions.early: once the joiner's X4 runs, wait for its probe in the start menu, then ask the relay for the
     join, fetch and check the files and stage them for the waiting probe. Raises SystemExit (session.join ends X4).
     log_name: the X4's log (x4ls-c<slot>.log; an X4 that ran before, netlobby's: x4ls-c<lane>.log)."""
-    def __init__(self, o, slot, recipe, overlay, folder, log_name=None):
+    def __init__(self, o, slot, recipe, overlay, folder, log_name=None, log=print):
         self.o, self.slot, self.recipe, self.overlay, self.folder = o, slot, recipe, Path(overlay), Path(folder)
         self.log_name = log_name or f'x4ls-c{slot}.log'
         self.times = {}
+        self.staged = None   # (native folder, save SHA, package SHA) once the files are there
+        self.log = log
 
     def wait_menu(self, profile_id, proc):
         path = profile.profile_dir(profile_id) / self.log_name
@@ -560,9 +564,48 @@ class EarlyJoin:
         part = native / 'join.x4join.part'
         shutil.copyfile(package, part)
         part.replace(native / 'join.x4join')
+        self.write_ready(native, save_sha, package_sha)
+        self.staged = native, save_sha, package_sha
+
+    @staticmethod
+    def write_ready(native, save_sha, package_sha, used=False):
         ready = native / (READY + '.part')
-        ready.write_text(f"return {{save = '{save_sha}', package = '{package_sha}'}}\n")
+        ready.write_text(f"return {{save = '{save_sha}', package = '{package_sha}'{', used = true' if used else ''}}}\n")
         ready.replace(native / READY)
+
+    def forget(self, view):
+        """Before X4 gets this join's config: the ready file of an earlier join of the same X4 goes. The probe would find it
+        at once and load that join's save with this session's token."""
+        try:
+            (Path(view) / 'extensions' / 'x4_lan_lab' / 'native' / READY).unlink(missing_ok=True)
+        except OSError as error:
+            raise SystemExit(f"the last join's ready file could not be removed: {error}") from None
+
+    def played(self, first=None):
+        """The line hook of this X4's log (session.JoinOptions.client_hook; `first` hears every line too). Once the joined
+        game plays (its first step row after the save's second pass) the ready file says it is used. X4 back in its start
+        menu by its own exit has the left game's interface: it took the file for a new join and loaded that game again. The
+        loaded game's own interface still needs the file, at every reload."""
+        from . import loadview
+        seen = []
+
+        def hook(client, line):
+            if first is not None:
+                first(client, line)
+            if len(seen) == 2 or self.staged is None:
+                return
+            if not seen:
+                if loadview.LOAD_SECOND.search(line):
+                    seen.append('loaded')
+                return
+            found = loadview.GATE_TICK.search(line) if 'tick=' in line else None
+            if found and int(found.group(1)) >= 1:
+                seen.append('plays')
+                try:
+                    self.write_ready(*self.staged, used=True)
+                except OSError as error:
+                    self.log(f'join: the ready file is not marked as used: {error}')
+        return hook
 
     def __call__(self, view, profile_id, proc, log):
         o, slot = self.o, self.slot
@@ -639,15 +682,18 @@ def early_join(o, slot, recipe, log=print):
     o.slot = slot
     running = o.running
     log_name = f'x4ls-c{running.lane}.log' if running is not None else None
+    early = EarlyJoin(o, slot, recipe, overlay, folder, log_name, log)
+    if running is not None:   # an X4 that joined before
+        early.forget(running.view)
     return session.join(session.JoinOptions(relay=o.relay, token=o.token, slot=slot, clients=recipe['players'], arm_at=None,
                                             overlay=overlay, snapshot=None, seed=int(recipe['session']['seed']),
-                                            early=EarlyJoin(o, slot, recipe, overlay, folder, log_name), running=running,
+                                            early=early, running=running,
                                             width=o.width, height=o.height,
                                             game=o.game, lanes=o.lanes, runs=o.runs, state=o.state, startup=o.startup,
                                             steam_fix=o.steam_fix, timeout=o.timeout, close_when_over=o.close_when_over,
                                             player_closes=o.player_closes, tick_hz=None, run_dir=folder, same_pc=o.same_pc, display=o.display, focus=o.focus,
                                             never_focus=o.never_focus, tile_skip=o.tile_skip, adaptive=o.adaptive, window=o.window,
-                                            client_hook=o.client_hook, own_settings=o.own_settings, profile_id=o.profile_id,
+                                            client_hook=early.played(o.client_hook), own_settings=o.own_settings, profile_id=o.profile_id,
                                             config_extra=o.config_extra), log)
 
 
@@ -685,6 +731,16 @@ def session_adaptive(host, port, token, slot, runs):
     return bool(record and record.get('adaptive'))
 
 
+def session_switches(host, port, token, slot, runs, log=print):
+    """This PC takes the host's simulation switches from its session record, before its X4 starts (hostswitches.take)."""
+    import tempfile
+    from . import joinfiles
+    Path(runs).mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=runs) as folder:
+        record = joinfiles.fetch_session(host, port, token, slot, folder)
+    hostswitches.take((record or {}).get('switches'), log)
+
+
 def hot_join(o, log=print):
     """x4ls join without --arm-at: request slot o.slot of the session at o.relay, fetch and verify its join files, build the
     joiner's overlay and play the slot on this PC (session.join with the join save as the snapshot and no arm time)."""
@@ -717,6 +773,8 @@ def hot_join(o, log=print):
     if session.x4_running() and not o.same_pc and o.running is None:
         raise SystemExit('X4 is running; close it first')
     port = int(port)
+    if not hostswitches.listed():   # a game of the lobby: its recipe had the host's list already (netjoin)
+        session_switches(*files_address(o, host, port), o.token, candidates[0], o.runs, log)
     if not o.adaptive and o.window is None:
         if session_adaptive(*files_address(o, host, port), o.token, candidates[0], o.runs):
             o.adaptive = True

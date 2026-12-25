@@ -957,6 +957,109 @@ class UploadWaitThroughTheRealMaster(MasterCase):
         self.assertEqual(sorted(players), [1, 2])   # each unanswered try left again: one place taken, the joiner's
 
 
+class LongUploadThroughTheRealMaster(MasterCase):
+    """24 Dec, a relay game on the lobby server: the host's upload after a Resync took 68 s, the joiner asked every second,
+    and after 64 s the master said 'too many joins from your address; wait a minute'. The launcher took that as the end of
+    the join: X4 closed and started again. Here the master's own limits run on the test's clock."""
+    hook = False
+
+    def setUp(self):
+        super().setUp()
+        self.clock = Clock()
+        for limiter in (self.master.joins, self.master.lookups, self.master.requests):
+            limiter.clock = self.clock
+            limiter.everyone.stamp = self.clock()
+            limiter.buckets.clear()
+        patcher = mock.patch.object(netjoin, 'time', mock.Mock(monotonic=self.clock))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def resynced(self):
+        """The host's continued game behind a Resync, without its files; (its client, the game, its files)."""
+        from lockstep.launcher import masterclient, netkit
+        client = masterclient.MasterClient(f'http://127.0.0.1:{self.port}', timeout=10)
+        old = client.create_game('Friday', False, RELEASE, 2, 'c' * 64, open_slots=(), want='auto')
+        client.resync(old['game_id'], old['secret'], '2:-:-:-')
+        client.delete(old['game_id'], old['secret'])
+        new = client.create_game('Friday', False, RELEASE, 2, 'd' * 64, open_slots=(), want='auto',
+                                 continues={'game_id': old['game_id'], 'secret': old['secret']})
+        folder = Path(self.tmp.name) / 'upload'
+        folder.mkdir()
+        files = []
+        for name in netkit.SESSION_FILES:
+            files.append((name, folder / name))
+            files[-1][1].write_bytes(b'{}' if name.endswith('.json') else b'continued save')
+        rejoined = {'role': 'join', 'game_id': old['game_id'], 'slot': 2, 'save_sha256': 'e' * 64, 'began': self.clock()}
+        return client, old['code'], new, files, rejoined
+
+    def joiner(self, rejoined, upload_s, upload, others=0):
+        """A joiner whose waits move the clock; the upload ends after upload_s; `others`: more joins a second from the same
+        address (players behind it), taken out of the master's limit as they would be."""
+        began, sleeps, logs, done = self.clock(), [], [], []
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            for _ in range(int(seconds * others)):
+                self.master.joins.allow('127.0.0.1')
+            self.clock.now += seconds
+            if not done and self.clock() - began >= upload_s:
+                done.append(self.clock())
+                upload()
+        job = joiner_job(netplay.FlowConfig(kit=None, release=RELEASE, rejoin=rejoined), sleep)
+        job.flow.log = logs.append
+        return job, sleeps, logs, done
+
+    def test_an_upload_of_five_minutes_never_meets_the_limit(self):
+        client, code, new, files, rejoined = self.resynced()
+        job, sleeps, logs, done = self.joiner(rejoined, 300, lambda: [
+            client.upload(new['game_id'], new['secret'], name, path) for name, path in files])
+        joined = job.master_join(client, new['game_id'], code)
+        self.assertEqual(joined['slot'], 2)
+        self.assertEqual(self.clock(), done[0])   # joined at the first ask behind the upload
+        self.assertFalse([line for line in logs if 'was not taken' in line], logs)
+        self.assertEqual(sleeps[:netjoin.JOIN_FAST_S], [netjoin.RESYNC_EVERY_S] * netjoin.JOIN_FAST_S)
+        self.assertEqual(set(sleeps[netjoin.JOIN_FAST_S:]), {netjoin.JOIN_EVERY_S, netjoin.UPLOAD_EVERY_S})
+
+    def test_a_refusal_for_too_many_joins_is_waited_past(self):
+        client, code, new, files, rejoined = self.resynced()
+        job, sleeps, logs, done = self.joiner(rejoined, 120, lambda: [
+            client.upload(new['game_id'], new['secret'], name, path) for name, path in files], others=2)
+        joined = job.master_join(client, new['game_id'], code)
+        self.assertEqual(joined['slot'], 2)
+        refused = [line for line in logs if 'was not taken' in line]
+        self.assertEqual(len(refused), 1, logs)   # said once, however often it was refused
+        self.assertIn('too many joins', refused[0])
+        self.assertTrue(any("Waiting for the host's save" in line for line in job.shown[-1]), job.shown[-1])
+        players = [row['slot'] for row in client.lobby(new['game_id'], new['host_ticket'])['players']]
+        self.assertEqual(sorted(players), [1, 2])
+
+
+class JoinPaceTests(unittest.TestCase):
+    """The master's limit of joins (master/limits.py) against the pace of the joiners behind one address."""
+
+    def refused(self, joiners, every):
+        """How many joins of so many joiners behind one address the master refuses in UPLOAD_WAIT_S."""
+        from lockstep.master import limits
+        clock = Clock()
+        limiter = limits.per_minute(limits.MasterLimits().joins_per_minute, clock=clock)
+        began, no = clock(), 0
+        due = [began + 0.3 * k for k in range(joiners)]
+        with mock.patch.object(netjoin, 'time', mock.Mock(monotonic=clock)):
+            while min(due) - began < netjoin.UPLOAD_WAIT_S:
+                k = due.index(min(due))
+                clock.now = due[k]
+                no += not limiter.allow('192.0.2.1')
+                due[k] += every(began)
+        return no
+
+    def test_two_joiners_behind_one_address_stay_inside_the_limit(self):
+        config = netplay.FlowConfig(kit=None, release='r', rejoin={'role': 'join', 'game_id': 'old', 'slot': 2, 'began': 1e9})
+        job = joiner_job(config)
+        for joiners in (1, 2):
+            self.assertEqual(self.refused(joiners, job.join_every), 0, joiners)
+            self.assertGreater(self.refused(joiners, lambda began: job.poll_every(began, netjoin.UPLOAD_EVERY_S)), 0)   # as it was
+
+
 class UploadWaitTests(unittest.TestCase):
     """The join's wait for the host's upload and the guarantee that the round after a restart never takes the round
     before's session (a fake master: the files it names per join)."""
@@ -1017,6 +1120,61 @@ class UploadWaitTests(unittest.TestCase):
         seen.clear()
         joiner_job(netplay.FlowConfig(kit=None, release='r')).master_join(Master([self.files('a' * 64)]), 'g', 'ABCD-EFGH')
         self.assertEqual(seen, [None])
+
+    def test_which_refusals_end_the_join_behind_a_resync(self):
+        """What the master (or a proxy, or no answer) says to a join while the host uploads: asked again when it says nothing
+        about the game, else the end, in its own words. An ordinary join ends at each of them."""
+        from lockstep.launcher.masterclient import MasterError
+        waits = [MasterError('rate_limited', 'too many joins from your address; wait a minute', 429),
+                 MasterError('rate_limited', 'too many requests from your address; slow down', 429),
+                 MasterError('server_full', 'the server holds as many games as it can; try again later', 503),
+                 MasterError('http_502', 'Bad Gateway', 502), MasterError('unreachable', 'timed out', 0),
+                 ConnectionResetError('reset')]
+        ends = [(MasterError('not_found', 'no such game (it may have ended)', 404), 'cannot be joined'),
+                (MasterError('forbidden', 'a private game is joined with its code', 403), 'cannot be joined'),
+                (MasterError('incompatible', 'the game runs release a, you have b', 409), 'cannot be joined'),
+                (MasterError('bad_start', 'start x is not available in this game', 400), 'cannot be joined'),
+                (MasterError('bad_answer', 'the answer is not JSON', 200), 'cannot be joined'),
+                (MasterError('bad_code', 'That is not a join code', 0), 'cannot be joined'),
+                (MasterError('full', 'every slot of the game is taken', 409), 'Every place in this game is taken'),
+                (MasterError('started', 'the game has started and takes no more players', 409),
+                 netjoin.started_lines()[0])]
+
+        class Refusing(self.Master):
+            def __init__(self, error, times, answers):
+                super().__init__(answers)
+                self.error, self.times = error, times
+
+            def join(self, *args, **extra):
+                if self.times:
+                    self.times -= 1
+                    self.joins += 1
+                    raise self.error
+                return super().join(*args, **extra)
+        behind = lambda: netplay.FlowConfig(kit=None, release='r', rejoin={   # noqa: E731
+            'role': 'join', 'game_id': 'old', 'slot': 2, 'save_sha256': 'a' * 64})
+        for error in waits:
+            with self.subTest(error=str(error)):
+                sleeps = []
+                master = Refusing(error, 3, [{}, self.files('b' * 64)])
+                job = joiner_job(behind(), sleeps.append)
+                self.assertEqual(job.master_join(master, 'new', 'ABCD-EFGH')['slot'], 2)
+                self.assertEqual((master.joins, master.leaves), (5, 1))   # a refused join has nothing to leave
+                self.assertEqual(sleeps, [netjoin.UPLOAD_EVERY_S] * 3 + [netjoin.RESYNC_EVERY_S])
+                with self.assertRaises(netplay.JobFailed) as failed:   # an ordinary join: its first refusal, as before
+                    joiner_job(netplay.FlowConfig(kit=None, release='r')).master_join(
+                        Refusing(error, 1, [self.files('b' * 64)]), 'g', 'ABCD-EFGH')
+                self.assertEqual(failed.exception.lines[0], 'The game cannot be joined:')
+                with mock.patch.object(netjoin, 'UPLOAD_WAIT_S', 0), self.assertRaises(netplay.JobFailed) as failed:
+                    joiner_job(behind()).master_join(Refusing(error, 9, [{}]), 'new', 'ABCD-EFGH')   # refused to the end
+                self.assertIn(getattr(error, 'why', str(error)), failed.exception.lines[1])
+        for error, words in ends:
+            with self.subTest(error=str(error)):
+                master = Refusing(error, 9, [{}])
+                with self.assertRaises(netplay.JobFailed) as failed:
+                    joiner_job(behind()).master_join(master, 'new', 'ABCD-EFGH')
+                self.assertIn(words, failed.exception.lines[0])
+                self.assertEqual(master.joins, 1)
 
     def test_after_the_wait_the_page_says_so_with_try_again(self):
         from lockstep.launcher import netjoin

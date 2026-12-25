@@ -246,6 +246,7 @@ x4::c_api! {
         uifac_pin_table: [Pin; 12] = STATE.pin_table;
         uifac_pins_checked: c_int = STATE.pins_checked;
         uifac_rx_slot: [Rx; 8] = STATE.rx;
+        uifac_token_seq: c_uint = STATE.token_seq;
         uifac_view_open: c_int = STATE.view_open;
         uifac_view_saved: *mut c_void = STATE.view_saved;
         uifac_view_settings: c_int = STATE.view_settings;

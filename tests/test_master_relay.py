@@ -3,11 +3,13 @@ relay mode that really start tools/dev/native_gate_relay.py on 127.0.0.1 (protoc
 game's join files go from the saver through the master to the joiner, a relay that ends or idles ends its game).
 The join package reader is a stand-in (as in test_launcher_dropin.py); no X4 runs."""
 import hashlib
+import socket
 import struct
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from master_support import (HOST_IP, OTHER_IP, PLAYER_IP, MasterCase, MasterLimits, recipe, sha256, udp_socket)
 from lockstep.launcher import hotjoin, joinfiles, serve, session
@@ -15,14 +17,15 @@ from lockstep.master import relays
 
 
 class FakeJoin:
-    """Stands in for tools/dev/native_gate_join.py: a package is its own text, 'save=<sha of the save>=<tick>', and may
-    end in zero bytes (as a real one is mostly zeros: the compressed copy's case)."""
+    """Stands in for tools/dev/native_gate_join.py: a package is its own text, 'save=<sha of the save>=<tick>', up to its
+    first zero byte (a real one is mostly zeros: the compressed copy's case). What comes after is the package's too: one
+    that cannot be read is a refused join, and the joiner is told so at once."""
     class JoinError(Exception):
         pass
 
     @staticmethod
     def read_package(data):
-        _, save_sha, tick = data.rstrip(b'\0').decode().split('=')
+        _, save_sha, tick = data.partition(b'\0')[0].decode().split('=')
         return {'sha': hashlib.sha256(data).hexdigest(), 'header': {'save_sha': save_sha},
                 'sections': {'gate': {'tick': int(tick)}}}
 
@@ -351,6 +354,44 @@ class RelayGameTests(MasterCase):
         self.call('DELETE', f'/api/v1/games/{game["game_id"]}', {'secret': game['secret']}, ip=HOST_IP)
         self.assertEqual(self.master.budget.used, 0)
 
+    def test_a_refused_join_leaves_nothing_behind_and_the_next_one_is_served(self):
+        import gzip
+        original = hotjoin.join_tools
+
+        class Refuses(FakeJoin):
+            @staticmethod
+            def read_package(data):
+                if b'=900' in data:
+                    raise FakeJoin.JoinError('attk_shape')
+                return FakeJoin.read_package(data)
+        Refuses.JoinError = FakeJoin.JoinError
+        hotjoin.join_tools = lambda: Refuses
+        self.addCleanup(setattr, hotjoin, 'join_tools', original)
+        game, tickets, start = self.start_game(players=2, open_slots=(2,), present_ips=())
+        relay, late = start['relay'], self.join(game, ip=OTHER_IP).json
+        own, auth, save = self.master.games[game['game_id']], game['host_ticket'], b'the join save'
+        room = (self.master.budget.used, own.bytes_stored)
+        for tick, taken in ((900, False), (950, True)):
+            package = f'save={sha256(save)}={tick}'.encode() + bytes(4096)
+            running = self.saved_join(game, tick, package, save)
+            self.assertEqual(self.upload(game, f'j{tick}.x4join.gz', gzip.compress(package), auth=auth).status, 200)
+            self.assertEqual(self.upload(game, f'j{tick}.xml.gz', save, auth=auth).status, 200)
+            if taken:
+                self.wait_served(game)
+                self.assertEqual(sorted(own.join_sizes), ['j950.x4join', 'j950.x4join.gz', 'j950.xml.gz'])
+                continue
+            with tempfile.TemporaryDirectory() as folder, self.assertRaises(joinfiles.JoinRefused) as told:
+                joinfiles.fetch('127.0.0.1', relay['port'], relay['token'], late['slot'], 'j900.xml.gz', Path(folder) / 'j900.xml.gz',
+                                offer_wait_s=20)
+            self.assertEqual(told.exception.why, 'attk_shape')
+            deadline = time.monotonic() + 10
+            while time.monotonic() < deadline and (own.join_sizes or list((running.run_dir / 'join').iterdir())):
+                time.sleep(0.05)
+            self.assertEqual((own.join_sizes, list((running.run_dir / 'join').iterdir())), ({}, []))
+            self.assertEqual((self.master.budget.used, own.bytes_stored), room)
+        self.call('DELETE', f'/api/v1/games/{game["game_id"]}', {'secret': game['secret']}, ip=HOST_IP)
+        self.assertEqual(self.master.budget.used, 0)
+
     def test_a_drop_in_slot_whose_join_never_ran_is_free_again(self):
         game, tickets, start = self.start_game(players=3, open_slots=(3,), present_ips=(PLAYER_IP,))
         first = self.join(game, ip=OTHER_IP).json
@@ -440,6 +481,30 @@ class RelayPoolTests(MasterCase):
         self.assertEqual(self.call('POST', f'/api/v1/games/{first["game_id"]}/start', {'secret': first['secret']}).status, 200)
         answer = self.call('POST', f'/api/v1/games/{second["game_id"]}/start', {'secret': second['secret']})
         self.assertError(answer, 503, 'relays_full')
+
+    def test_a_start_that_breaks_off_can_be_pressed_again(self):
+        # the launcher's parts say no with SystemExit, which is no Exception; the free slot has a listener and a folder of
+        # its own, and there is room for one relay only: nothing of the first press may be left
+        said_no = SystemExit('one line only')
+        for broken, error, status, code in (('recipe_settings', said_no, 500, 'internal'),
+                                            ('relay_command', said_no, 500, 'internal'),
+                                            ('RelayGame.wait_ready', relays.RelayError('no answer'), 503, 'relay_failed')):
+            with self.subTest(broken=broken):
+                game = self.host_game(ip=HOST_IP, players_max=3, open_slots=[3])
+                self.upload(game, 'play-recipe.json', recipe(players=3, open_slots=[3]))
+                joined = self.join(game).json
+                self.call('POST', f'/api/v1/games/{game["game_id"]}/ready', {'ticket': joined['ticket']}, ip=PLAYER_IP)
+
+                def start():
+                    return self.call('POST', f'/api/v1/games/{game["game_id"]}/start', {'secret': game['secret']})
+                with mock.patch('lockstep.master.relays.' + broken, side_effect=error):
+                    self.assertError(start(), status, code)
+                for port in range(self.relay_ports[0], self.relay_ports[1] + 1):
+                    with socket.socket() as free:   # OSError: the first press left its listener there
+                        free.bind(('127.0.0.1', port))
+                again = start()
+                self.assertEqual(again.status, 200, again.body)
+                self.call('DELETE', f'/api/v1/games/{game["game_id"]}', {'secret': game['secret']})
 
 
 class IdleRelayTests(MasterCase):

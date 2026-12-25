@@ -15,7 +15,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from lockstep.launcher import __main__ as x4ls, lobby, netcli, netkit, netlobby, netplay, session  # noqa: E402
+from lockstep.launcher import __main__ as x4ls, lobby, netcli, netkit, netlobby, netplay, rejoin, session  # noqa: E402
 import netplay_fakes as fakes  # noqa: E402
 from test_launcher_lobby import fake_overlay  # noqa: E402
 
@@ -124,6 +124,28 @@ class Pumping(unittest.TestCase):
         self.row('REQUEST CANCEL')
         self.assertTrue(fakes.wait_for(lambda: "phase = 'idle'" in self.state()), self.state())
         self.assertIn("phase = 'browsing'", self.state(old))             # the old view is not written any more
+
+    def test_the_page_of_a_refused_x4_does_not_leave_for_its_player(self):
+        """24 Dec, ib3: the ended page of an X4 that refused its runtime IDs asks LEAVE by itself. The launcher starts X4
+        again into the same round, but the server had heard 'left' and given the player's slot up."""
+        refusal = ('[=ERROR=] 30.9 [X4LAN] NATIVE_GATE ERROR ./extensions/x4_lan_lab/ui/native_gate_probe.lua:13750: runtime ids '
+                   'refused mode=off base=0 stage=again_foreign_used' + NL).encode()
+        kept_in_a_resync = {'role': 'join'}
+        for played, rejoin, refused, passed in ((2, kept_in_a_resync, True, ['BROWSE']), (2, kept_in_a_resync, False, ['LEAVE', 'BROWSE']),
+                                                (1, kept_in_a_resync, True, ['LEAVE', 'BROWSE']), (2, None, True, ['LEAVE', 'BROWSE'])):
+            with self.subTest(played=played, rejoin=rejoin, refused=refused):
+                heard = []
+                with mock.patch.object(self.flow, 'request', heard.append):
+                    self.game.start(netlobby.Form())
+                    self.game.played = played
+                    self.flow.session_info['rejoin'] = rejoin
+                    if refused:
+                        with self.game.log_path.open('ab') as log:
+                            log.write(refusal)
+                    self.row('REQUEST LEAVE')
+                    self.row('REQUEST BROWSE')
+                    self.assertTrue(fakes.wait_for(lambda: 'BROWSE' in heard), heard)
+                self.assertEqual(heard, passed)
 
 
 class PumpBeforeItsX4(unittest.TestCase):
@@ -446,6 +468,32 @@ class SessionStart(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'not the one this X4 runs'):
             netlobby.play_session(self.options, flow, game, other, None, self.run_dir, lambda text: None)
 
+    def test_a_restarted_game_says_back_in_sync_only_after_its_first_steps_ran_equal(self):
+        """24 Dec: a continued game whose start the gate refused (no step ever ran) had 'Back in sync' in its chat."""
+        game = FakeGame(self.folder.path / 'game')
+        game.form = netlobby.Form(self.overlay, self.snapshot, 2)
+        kit = netkit.Kit(fakes.release_kit(self.folder.path / 'kit'))
+        flow = netplay.Flow(netplay.FlowConfig(kit=kit, release=kit.release), fakes.FakeBackend(self.folder.path / 'work'),
+                            net=fakes.network(None), log=lambda text: None)
+        start = netplay.SessionStart(slot=2, clients=2, relay_host='192.168.10.7', port=47000, token='cd' * 16,
+                                     arm_at=1800000000, overlay=self.overlay, snapshot=self.snapshot, mode='lan')
+        self.options.rejoin = {'x': 1}
+        seen = []
+
+        def monitor(play, run_dir, relay, clients, log):
+            for tick in (None, 300, 610):
+                if tick:
+                    flow.client_line(2, f'[=ERROR=] 9.0 [X4LAN] NATIVE_GATE STATUS_ROWS slot=p2 tick={tick} rows=1')
+                seen.append(dict(flow.state.view()[3]['resync']))
+            return {'outcome': 'played'}
+        with mock.patch.object(netlobby.session, 'monitor_play', monitor):
+            netlobby.play_session(self.options, flow, game, start, None, self.run_dir, lambda text: None)
+        for resync in seen[:2]:
+            self.assertEqual((resync['phase'], resync['text']), ('back', rejoin.TEXT['started_again']))
+            self.assertNotIn('in sync', (resync['text'] + resync['news']).lower())
+        self.assertEqual((seen[2]['phase'], seen[2]['text']), ('back', 'Back in sync.'))
+        self.assertEqual(seen[2]['news'], seen[0]['news'])   # said in the chat already: no second line of it
+
     def test_a_master_start_arms_the_gate_by_this_pcs_clock(self):
         """armclock: a master game's start with arm_shift 1 (this PC behind the master): the gate's config names the
         master's second less one; the round itself keeps the master's second. Mocked, no X4."""
@@ -606,7 +654,35 @@ class SessionStart(unittest.TestCase):
         self.assertEqual(result['outcome'], 'failed')
         self.assertIn('slot_not_absent', result['ended'])
 
-    def test_a_kept_x4_plays_the_drop_in_join_with_its_next_dll_copy_only_with_its_switch(self):
+    def test_a_refused_join_is_said_in_the_progress_window(self):
+        # 24 Dec: the join's files failed the server's check; X4 closed and so did the window, without a word
+        from lockstep.launcher import joinfiles, progress
+        game = FakeGame(self.folder.path / 'game')
+        kit = netkit.Kit(fakes.release_kit(self.folder.path / 'kit'))
+        flow = netplay.Flow(netplay.FlowConfig(kit=kit, release=kit.release), fakes.FakeBackend(self.folder.path / 'work'),
+                            net=fakes.network(None), log=lambda text: None)
+        start = netplay.SessionStart(slot=2, clients=2, relay_host='203.0.113.50', port=47205, token='ef' * 16,
+                                     arm_at=1700000000, overlay=self.overlay, snapshot=self.snapshot, mode='relay', late=True)
+        for error, line in (
+                (joinfiles.JoinRefused('attk_shape'),
+                 'The copy of the running game that was made for you did not pass its check (attk_shape). Join again; if it '
+                 'says the same, the host can press Resync to bring you in.'),
+                (SystemExit('the relay refused the join: slot_not_absent'),
+                 'the drop-in join failed: the relay refused the join: slot_not_absent')):
+            with mock.patch('lockstep.launcher.hotjoin.hot_join', side_effect=error), \
+                    mock.patch.object(netlobby.session, 'x4_running', lambda: False):
+                result = netlobby.late_join(self.options, flow, game, start, lambda text: None)
+            self.assertEqual((result['outcome'], result['error']), ('failed', True))
+            feed = progress.Feed(self.folder.path / 'progress.json', log=lambda *_: None, launch=False)
+            try:
+                feed.begin('join')
+                feed.phase('session', ['You are player 2 of 2, joined while it runs.'], {'late': True})
+                feed.end(result)
+                self.assertEqual((feed.tracker.state, feed.tracker.failure['lines']), ('failed', [line]))
+            finally:
+                feed.stopped.set()
+
+    def test_a_kept_x4_plays_the_drop_in_join_with_its_next_dll_copy_unless_switched_off(self):
         # sync-4, J2/J3 13 Dec: the join resync's player comes back as a drop-in; its X4 kept from the last round closed
         # (J2), and played in place in the last session's DLL copy without the switch's prepare (J3: 'join pctl refused')
         game = FakeGame(self.folder.path / 'game')
@@ -618,7 +694,7 @@ class SessionStart(unittest.TestCase):
         for env, in_place, prepared in (
             ({'X4MP_INPLACE_JOIN': '0'}, False, 0),
             ({'X4MP_ZERO_RESTART': '0'}, False, 0),
-            ({'X4MP_INPLACE_JOIN': ''}, False, 0),
+            ({'X4MP_INPLACE_JOIN': ''}, True, 1),   # on when nobody says otherwise, since 0.28
             ({'X4MP_ZERO_RESTART': '1'}, True, 1),
             ({'X4MP_INPLACE_JOIN': '1'}, True, 1),
         ):

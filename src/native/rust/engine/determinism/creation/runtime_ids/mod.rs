@@ -2,7 +2,7 @@
 //! before LoadGame the free list of X4's ID map starts at an agreed slot and is cut after block 0; Remove's entry
 //! is patched so shared frees wait for agreement; two lists in the map's own blocks (31 ui, 30 view) take what only this client's
 //! view asks for, chosen by the allocation's stack. Each gate boundary folds the next shared ID into a digest.
-//! Turn on: native_gate_runtime_ids = true (slot 65536; 'observe' only reports), on in every session.
+//! Turn on: native_gate_runtime_ids = true (slot 524288; 'observe' only reports), on in every session.
 //! History: docs/native/history/runtime_ids.md
 mod assign_apply;
 mod boundary_verify;
@@ -27,9 +27,9 @@ mod session_arm;
 pub(crate) mod sites;
 pub(crate) mod state;
 mod status_write;
-mod types;
+pub(crate) mod types;
 mod ui_locks;
-mod usage;
+pub mod usage;
 mod x4_needs;
 
 pub use state::STATE;

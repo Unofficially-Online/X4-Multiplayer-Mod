@@ -33,6 +33,13 @@ pub fn capture_now() -> bool {
     STATE.replaying.load(Ordering::SeqCst) == 0 && STATE.stopped.get() == 0 && local_phase()
 }
 
+/// Whether this client's slot may send events in this step: its input is live (`push` refuses, and says so, else).
+pub(crate) fn is_live() -> bool {
+    let issued = c_api::stats_issued();
+    let start = c_api::capture_start();
+    c_api::armed() && c_api::capturing() && start != 0 && issued >= start && issued <= c_api::pilot_stop()
+}
+
 /// Queue one event of this client's slot, in call order (C's uirep_push); false = refused, nothing queued.
 pub fn push(code: u32, data: &[u8]) -> bool {
     c_api::build_before_push(code);

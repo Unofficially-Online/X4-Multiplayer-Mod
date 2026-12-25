@@ -449,11 +449,18 @@ static void test_lookahead_wait(void) {
     const char *mine = "NGGO|4|" LA_TOKEN "|2|4|2|01|0c|"; /* tick 1 sealed "" */
     la_send(mine, strlen(mine));
     assert(lookahead_wait(la_reply, sizeof(la_reply)) == 56);
-    /* Oversize datagram (8,192 bytes or more) and game time moving while gated. */
+    /* An oversize datagram (8,192 bytes or more) is passed over; the 64th failed receive in a row stops
+     * (RECV_TRANSIENT_LIMIT, x4/src/net.rs). Then game time moving while gated. */
     static char huge[9000];
     memset(huge, 'N', sizeof(huge));
+    timeout_ms = 1;
+    for (unsigned i = 1; i <= 63; i++) {
+        la_send(huge, sizeof(huge));
+        assert(lookahead_wait(la_reply, sizeof(la_reply)) == 7);
+    }
     la_send(huge, sizeof(huge));
     assert(lookahead_wait(la_reply, sizeof(la_reply)) == 8);
+    timeout_ms = 150;
     *(double *)(X4P(GAME_RVA)) = 20.5;
     assert(lookahead_wait(la_reply, sizeof(la_reply)) == 5);
     *(double *)(X4P(GAME_RVA)) = 20.0;

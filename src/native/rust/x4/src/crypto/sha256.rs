@@ -4,7 +4,9 @@
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::ptr::NonNull;
-use core::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+
+use super::sha256_ni;
 
 /// Initial SHA-256 chaining values (FIPS 180-4 5.3.3).
 const IV: [u32; 8] = [
@@ -23,6 +25,53 @@ const K: [u32; 64] = [
     0x19a4_c116, 0x1e37_6c08, 0x2748_774c, 0x34b0_bcb5, 0x391c_0cb3, 0x4ed8_aa4a, 0x5b9c_ca4f, 0x682e_6ff3,
     0x748f_82ee, 0x78a5_636f, 0x84c8_7814, 0x8cc7_0208, 0x90be_fffa, 0xa450_6ceb, 0xbef9_a3f7, 0xc671_78f2,
 ];
+
+/// Who compresses the blocks: 0 `Sha256Ctx::compress` one by one (the CPU's instructions where it has them), 1 the
+/// run of blocks (`sha256_ni`) compared with the scalar function, whose result is used, 2 the run of blocks. The
+/// result is the same in every mode.
+static BLOCK_MODE: AtomicU32 = AtomicU32::new(0);
+/// Blocks the CPU's instructions compressed (modes 1 and 2; a plain load and store: near enough for a counter).
+static NI_BLOCKS: AtomicU64 = AtomicU64::new(0);
+/// Mode 1: calls whose two results differed.
+static NI_DIFFER: AtomicU64 = AtomicU64::new(0);
+
+/// Choose the block function (`BLOCK_MODE`'s values); a CPU without the instructions stays at 0. The mode in force.
+pub fn sha256_block_mode(mode: u32) -> u32 {
+    let mode = if mode != 0 && sha256_ni::present() { mode.min(2) } else { 0 };
+    BLOCK_MODE.store(mode, Ordering::Release);
+    mode
+}
+
+/// Blocks compressed by the CPU's instructions and, in mode 1, the calls that differed from the plain function.
+pub fn sha256_block_counts() -> (u64, u64) {
+    (NI_BLOCKS.load(Ordering::Relaxed), NI_DIFFER.load(Ordering::Relaxed))
+}
+
+/// Every whole 64-byte block of `data` into the chaining value `h`.
+#[inline]
+fn compress_blocks(h: &mut [u32; 8], data: &[u8]) {
+    let mode = BLOCK_MODE.load(Ordering::Relaxed);
+    if mode == 0 {
+        for block in data.chunks_exact(64) {
+            Sha256Ctx::compress(h, block);
+        }
+        return;
+    }
+    let before = *h;
+    // SAFETY: a mode other than 0 is only set after sha256_ni::present().
+    unsafe { sha256_ni::compress(h, data, &K) };
+    NI_BLOCKS.store(NI_BLOCKS.load(Ordering::Relaxed) + (data.len() / 64) as u64, Ordering::Relaxed);
+    if mode == 1 {
+        let mut plain = before;
+        for block in data.chunks_exact(64) {
+            Sha256Ctx::compress_scalar(&mut plain, block);
+        }
+        if plain != *h {
+            NI_DIFFER.fetch_add(1, Ordering::Relaxed);
+            *h = plain;
+        }
+    }
+}
 
 /// Fixed-capacity `.bss` pool size for concurrent `Sha256Hash` streams (zero heap allocation).
 const POOL_CAP: usize = 64;
@@ -219,13 +268,14 @@ impl Sha256Ctx {
             self.buf_len += take;
             data = &data[take..];
             if self.buf_len == 64 {
-                Self::compress(&mut self.h, &self.buf);
+                compress_blocks(&mut self.h, &self.buf);
                 self.buf_len = 0;
             }
         }
-        while data.len() >= 64 {
-            Self::compress(&mut self.h, &data[..64]);
-            data = &data[64..];
+        let whole = data.len() & !63;
+        if whole != 0 {
+            compress_blocks(&mut self.h, &data[..whole]);
+            data = &data[whole..];
         }
         if !data.is_empty() {
             self.buf[..data.len()].copy_from_slice(data);
@@ -242,12 +292,12 @@ impl Sha256Ctx {
         idx += 1;
         if idx > 56 {
             self.buf[idx..64].fill(0);
-            Self::compress(&mut self.h, &self.buf);
+            compress_blocks(&mut self.h, &self.buf);
             idx = 0;
         }
         self.buf[idx..56].fill(0);
         self.buf[56..64].copy_from_slice(&total_bits.to_be_bytes());
-        Self::compress(&mut self.h, &self.buf);
+        compress_blocks(&mut self.h, &self.buf);
         for (slot, word) in out.chunks_exact_mut(4).zip(self.h) {
             slot.copy_from_slice(&word.to_be_bytes());
         }
@@ -499,6 +549,50 @@ mod tests {
             }
             assert_eq!(got_digest, expected, "scalar mismatch at len={len}");
         }
+        assert!(h.destroy());
+        assert!(alg.close());
+    }
+
+    /// The CPU's instructions and the plain function agree on every length around the block edges, whole and split.
+    #[test]
+    fn cpu_blocks_equal_the_plain_ones() {
+        if !sha256_ni::present() {
+            return;
+        }
+        let mut data = [0u8; 700];
+        let mut x = 0x9e37_79b9_7f4a_7c15u64;
+        for b in &mut data {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = x as u8;
+        }
+        for len in 0..data.len() {
+            let mut plain = IV;
+            let mut fast = IV;
+            let whole = &data[..len & !63];
+            for block in whole.chunks_exact(64) {
+                Sha256Ctx::compress_scalar(&mut plain, block);
+            }
+            // SAFETY: present() above.
+            unsafe { sha256_ni::compress(&mut fast, whole, &K) };
+            assert_eq!(plain, fast, "{len}");
+        }
+        let alg = Sha256Algorithm::open().expect("open");
+        let h = alg.create_hash().expect("create_hash");
+        let digest_of = |mode: u32, split: usize| {
+            BLOCK_MODE.store(mode, Ordering::Release);
+            let mut digest = [0u8; 32];
+            assert!(h.update(&data[..split]) && h.update(&data[split..]) && h.finish(&mut digest));
+            BLOCK_MODE.store(0, Ordering::Release);
+            digest
+        };
+        for split in [0, 1, 63, 64, 65, 200, 699, 700] {
+            let plain = digest_of(0, split);
+            assert_eq!(plain, digest_of(2, split), "{split}");
+            assert_eq!(plain, digest_of(1, split), "{split}");
+        }
+        assert_eq!(sha256_block_counts().1, 0);
         assert!(h.destroy());
         assert!(alg.close());
     }

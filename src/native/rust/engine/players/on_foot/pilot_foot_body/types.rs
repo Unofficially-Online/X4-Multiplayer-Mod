@@ -10,6 +10,9 @@ pub const SETTLE_TICKS: u64 = 24;
 /// Our stub's offset on pilot_slots' near page, after the foot update's at 0xa0 (PFBODY_KILL_STUB; ours).
 pub const KILL_STUB_OFFSET: u32 = 0xc0;
 
+/// Byte offset of `Player::ChangeParent` (`0x702f40`) in `U::Player`'s vtable (slot 624).
+pub const PARENT_SLOT_OFFSET: u32 = 0x1380;
+
 /// The size of pilot_slots' near page (pilot_stock_view's PVIEW_PAGE, compared with C at start).
 pub const PAGE_BYTES: usize = 0x1000;
 
@@ -40,6 +43,12 @@ pub type StepFn = extern "C" fn(*mut void, f64);
 /// X4's room handler of an entity (transport_to_room_at_offset, its entity vtable slot): (self, target, time, room, extra,
 /// a, b) (pfbody_room_fn).
 pub type RoomFn = extern "C" fn(*mut void, *mut void, f64, *mut void, *mut void, u8, u8);
+
+/// X4's `Player::ChangeParent` (`U::Player` vtable `+0x1380`, `0x702f40`): `(self, old_parent, old_conn, new_parent, new_conn, flag)`.
+pub type ParentChangeFn = extern "C" fn(*mut void, *mut void, *mut void, *mut void, *mut void, u8);
+
+/// X4's active camera setter (`0x97df60`): sets `Universe+0x3c8` and notifies the UI.
+pub type SetCameraFn = extern "C" fn(*mut void);
 
 /// The bit of slot `k` in a slot mask (bit k-1).
 pub const fn slot_bit(k: u32) -> u32 {

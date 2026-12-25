@@ -78,8 +78,8 @@ static void join_admit_unpaused(void) {
 
 /* ---- The nav mesh and nav octree adopted ---- */
 
-/* NMESH (determinism/navigation/nav_mesh.h): the saver's nav mesh receipt, its count and the terms it folded.
- * The joiner adopts them and leaves its catch-up builds of those helpers out of its fold up to T +
+/* NMESH (determinism/navigation/nav_mesh.h): the saver's nav mesh receipt, its count and the terms it folded of the
+ * helpers X4 holds. The joiner adopts them and leaves its catch-up builds of those helpers out of its fold up to T +
  * JOIN_NMESH_CATCHUP (status nmesh=adopted:skipped). */
 #define JOIN_NMESH_CATCHUP 10u
 static int join_nmesh_adopted;
@@ -96,11 +96,8 @@ static void join_capture_nmesh(join_tables *t) {
     }
     r[0].v = receipt;
     r[1].v = builds;
-    for (uint32_t i = 0; i < n; i++) {
-        r[2u + i].v = terms[i];
-    }
     t->nmesh = r;
-    t->nnmesh = n + 2u;
+    t->nnmesh = 2u + join_mesh_held_terms(terms, n, r + 2);
 }
 static void join_admit_nmesh(void) {
     const join_tables *s = &join_rx.t;
@@ -109,6 +106,9 @@ static void join_admit_nmesh(void) {
     }
     join_nmesh_adopted = nmesh_join_adopt(s->nmesh[0].v, s->nmesh[1].v, &s->nmesh[2].v, s->nnmesh - 2u,
                                           s->gate.tick + JOIN_NMESH_CATCHUP);
+    if (join_nmesh_adopted) {
+        join_mesh_requests_forget(s->gate.tick);
+    }
 }
 /* NOCT (determinism/navigation/nav_octree.h noct_join_export, noct_join_adopt). Status
  * noct=adopted:live:requested:hidden:unbuilt:unmapped noct_cap=. */
@@ -429,6 +429,7 @@ static int (*join_admit_before_skip)(void);
  * (passes). */
 static int (*join_admit_passes)(uint64_t tick);
 static int join_admit(void) {
+    join_crowd_restore(); /* a hold of the round before */
     if (!join_rx.loaded || join_rx.admitted) {
         return 1;
     }
@@ -492,11 +493,14 @@ static int join_admit(void) {
     if (!join_admit_rid() || !join_admit_world()) {
         return 0;
     }
+    join_contacts_forget(join_rx.t.gate.tick); /* the touching bodies, as the session after T */
+    join_crowd_out(join_rx.t.gate.tick);       /* the rooms' crowds, as the session after T */
     join_admit_cid();
     join_admit_unpaused();
     join_admit_nmesh();
     join_admit_flight_generations();
     join_bootev_repost(); /* the events of T the boot passes kept (native_gate_join_hold_boot_events) */
+    join_sensors_forget(join_rx.t.gate.tick); /* after them: an area's hits, as the session after T */
     if (!join_admit_pilot_absent()) {
         return join_fail_rx(JOIN_WHY_CAPTURE, "pilot_absent");
     }
@@ -505,12 +509,14 @@ static int join_admit(void) {
     if (wire_adaptive) {
         if (join_rx.t.nadapt != 1 ||
             !adapt_join_adopt(join_rx.t.gate.tick, join_rx.t.adapt[0].entry_start, join_rx.t.adapt[0].cursor,
-                              join_rx.t.adapt[0].epoch, join_rx.t.adapt[0].lag, join_rx.t.adapt[0].pilot_delay,
-                              join_rx.t.adapt[0].dropped_mask, join_rx.t.adapt[0].follows)) {
+                              join_rx.t.adapt[0].epoch, join_rx.t.adapt[0].lag,
+                              join_rx.t.adapt[0].pilot_delay, join_rx.t.adapt[0].dropped_mask,
+                              join_rx.t.adapt[0].follows)) {
             return join_fail_rx(JOIN_WHY_MISMATCH, "adaptive");
         }
     }
 #endif
+    seta_book = join_rx.t.flags >> JOIN_FLAG_SETA_SHIFT;
     stats.issued = stats.completed = stats.report_tick = join_rx.t.gate.tick;
     stats.game = want;
     stats.real = want_real;
@@ -518,6 +524,9 @@ static int join_admit(void) {
     if (join_admit_passes && !join_admit_passes(join_rx.t.gate.tick)) {
         return join_fail_rx(JOIN_WHY_CAPTURE, "passes");
     }
+    join_pilots_rows(join_rx.t.gate.tick); /* read only, for the log */
+    join_avoidance_forget(join_rx.t.gate.tick); /* the players' ships, as the session after T */
+    join_parts_order(join_rx.t.gate.tick);      /* the parts of every shape, as the session after T */
     {
         int64_t c = join_pord_walk(join_pord_on, join_pord_vt, join_pord_vtn);
         join_pord_count = c < 0 ? (uint64_t)-1 : (uint64_t)c;

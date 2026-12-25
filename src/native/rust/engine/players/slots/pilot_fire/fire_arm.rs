@@ -35,6 +35,9 @@ pub fn arm(wanted: i32) -> bool {
     for m in &STATE.missiles {
         m.clear();
     }
+    for counts in &STATE.second {
+        counts.clear();
+    }
     receipt_write::clear_seen();
     STATE.mode.set(wanted);
     c_api::set_armed(1);

@@ -53,7 +53,7 @@ pub fn install() -> bool {
         return refuse(c"page");
     }
     let w = &STATE.watch;
-    for count in [&w.failures, &w.in_frame_calls, &w.calls] {
+    for count in [&w.failures, &w.in_frame_calls, &w.calls, &STATE.obs.sorted, &STATE.obs.reordered] {
         count.store(0, Ordering::SeqCst);
     }
     STATE.restored.set(false);

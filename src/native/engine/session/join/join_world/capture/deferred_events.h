@@ -9,8 +9,9 @@
  * anew with an empty table, so those animations ended at other ticks. The keys and slots are the same in
  * every process, so the saver records every note with its slot. With native_gate_join_bclk (a join default)
  * the joiner's admission replaces its table with them. A note the clock took from X4's answers keeps
- * JOIN_BCLK_OBSERVED in its slot word, stays observed and is never refined. Counted in the JOIN status row
- * (bclk=, bclk_cap=). */
+ * JOIN_BCLK_OBSERVED in its slot word, stays observed and is never refined. A clip has another number on the
+ * joiner, so each note is marked as brought and the clock finds it by person and length (move_rng/answers.h,
+ * bclk_carry). Counted in the JOIN status row (bclk=, bclk_cap=). */
 #define JOIN_BCLK_OBSERVED 0x80000000u
 /* in Rust: session/join/join_world/state.rs */
 static int join_bclk_on;
@@ -59,8 +60,10 @@ static void join_admit_bclk(const join_tables *s) {
         memcpy(&e->whole, &r->whole, 8);
         e->observed = (r->slot & JOIN_BCLK_OBSERVED) != 0;
         e->seen = e->observed ? INFINITY : 0.0;
+        e->carried = 1;
         ++join_bclk_written;
     }
+    bclk_carried_left = s->nbclk != 0;
 }
 
 /* ---- DEFR: events posted deferred at T ---- */

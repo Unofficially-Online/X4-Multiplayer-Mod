@@ -40,6 +40,20 @@ impl Signal {
     }
 }
 
+x4::c_enum! {
+    /// A pilot's seat as one PC's world has it (PHELM_FREE, PHELM_TAKEN, PHELM_REFUSES).
+    pub Seat: c_int {
+        /// Not asked: nothing told, or not readable.
+        UNKNOWN = 0,
+        /// Nobody in it.
+        FREE = 1,
+        /// The ship's NPC in it.
+        TAKEN = 2,
+        /// The ship's NPC in it, and X4's click refuses.
+        REFUSES = 3,
+    }
+}
+
 /// A signal due at the flush (C: phelm_due_entry).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

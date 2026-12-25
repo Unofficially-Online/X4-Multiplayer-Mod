@@ -53,6 +53,16 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_kill_spared), vola
 _Static_assert(_Generic(&(pfbody_kill_spared), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_kill_spared: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_kill_late), volatile int64_t), "c_api.rs state pfbody_kill_late: not the C type");
 _Static_assert(_Generic(&(pfbody_kill_late), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_kill_late: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_parent_native), void (*)(void *, void *, void *, void *, void *, uint8_t)), "c_api.rs state pfbody_parent_native: not the C type");
+_Static_assert(_Generic(&(pfbody_parent_native), void (*volatile (*))(void *, void *, void *, void *, void *, uint8_t): 1, default: 0) == 0, "c_api.rs state pfbody_parent_native: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_set_camera), void (*)(void *)), "c_api.rs state pfbody_set_camera: not the C type");
+_Static_assert(_Generic(&(pfbody_set_camera), void (*volatile (*))(void *): 1, default: 0) == 0, "c_api.rs state pfbody_set_camera: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_parent_installed), int), "c_api.rs state pfbody_parent_installed: not the C type");
+_Static_assert(_Generic(&(pfbody_parent_installed), volatile int *: 1, default: 0) == 0, "c_api.rs state pfbody_parent_installed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_camera_guarded), volatile int64_t), "c_api.rs state pfbody_camera_guarded: not the C type");
+_Static_assert(_Generic(&(pfbody_camera_guarded), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_camera_guarded: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_camera_reverted), volatile int64_t), "c_api.rs state pfbody_camera_reverted: not the C type");
+_Static_assert(_Generic(&(pfbody_camera_reverted), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pfbody_camera_reverted: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_mark), void (*)(void *, uint8_t)), "c_api.rs state pfbody_mark: not the C type");
 _Static_assert(_Generic(&(pfbody_mark), void (*volatile (*))(void *, uint8_t): 1, default: 0) == 0, "c_api.rs state pfbody_mark: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_attention), void (*)(void *, int)), "c_api.rs state pfbody_attention: not the C type");
@@ -104,6 +114,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_move_leave), void 
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_move_parked), unsigned (void *object, void **out, unsigned capacity)), "c_api.rs function pfbody_move_parked: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_move_drive), void (void *object, double now)), "c_api.rs function pfbody_move_drive: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_room), void (void *object, void *target, double time, void *room, void *extra, uint8_t a, uint8_t b)), "c_api.rs function pfbody_room: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_parent_change), void (void *object, void *old_parent, void *old_conn, void *new_parent, void *new_conn, uint8_t flag)), "c_api.rs function pfbody_parent_change: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_parent_install), void (int on)), "c_api.rs function pfbody_parent_install: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_pins), int (void)), "c_api.rs function pfbody_pins: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_status), int (char *out, size_t capacity)), "c_api.rs function pfbody_status: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_foot_bodies), int(lua_State *)), "c_api.rs lua lua_pilot_foot_bodies: not a Lua method");

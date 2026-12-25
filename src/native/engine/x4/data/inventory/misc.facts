@@ -1192,7 +1192,8 @@ const connection_type_none  0xa  status=proposed  -- connection type 'none' from
 
 class control_position_action
 rva get_action_type_string  0x6a1a60  status=proposed  -- slot 4 of ControlPositionAction: returns the static string 0x2f53408, which GetCompSlotPlayerActions stores as the action's type (slot 3 gives its text); no .pdata entry
-const vtable_slots  0xe  status=proposed  -- the class's vtable has 14 slots (UICS_SHADOW_SLOTS copies 16)
+const vtable_slots  0x13  status=proposed  -- the class's vtable has 19 slots; slots 15 to 18 give texts, asked through its container (UICS_SHADOW_SLOTS)
+field position_type  0x18  status=proposed  -- the control position's type index (control_position.connection_type; 7 the pilot's): execute 0x35b8a0 looks up the seat's occupant by it and tests the refusal only for 7; the sit-down takes the position alone
 field position  0x1c  status=verified  -- the action's control position (UICS_ACTION_POSITION)
 slot vtable_execute  5671595  status=proposed  -- ControlPositionAction vtable slot must be 0x35b8a0
 global vtable  0x2b45548  status=verified  -- U::ControlPositionAction vtable (UICS_CLASS_CONTROL)
@@ -1939,6 +1940,7 @@ field end  0x10  status=proposed  -- listener entry +0x10: end of the listener p
 field next  0x20  status=proposed  -- listener entry +0x20: what the delivery 0x99c740 reads after the list
 
 class macro
+field base  0x1d8  type=address  status=proposed  -- the macro this one was made from, null for the first (0x86f900 follows it to the first: the key of a shared nav octree)
 pin get_name  0xefb10  len=0x5  status=proposed  -- pin of the getter, whole
 rva name_getter  0xefb10  status=proposed  -- the 5-byte body of slot 18 (returns +0x20)
 function component_macro_properties  0x490430  pin=0  status=proposed  -- a component macro's properties (+0x1c8: its ware); pinned 0xc1
@@ -2593,6 +2595,7 @@ site exact_reciprocal_window_c54d7_site  0xc54d7  status=proposed  -- rsqrtss->s
 site exact_reciprocal_window_c55da_site  0xc55da  status=proposed  -- rsqrtss + copy in XPhys::SplineFlowForceEffect::vfunc4 +0xea
 
 class spline_request
+field obstacles  0x10  status=proposed  -- pointer to MSVC std::vector<U::Component *> of route obstacles (0xeb55a0 -> 0xec0cb0)
 field runtime_id  0x28  status=proposed  -- the runtime ID of the request's component
 field index  0x70  status=proposed  -- the route request's index, uint32
 field done  0xa8  status=audited  -- 1 when the calculator thread has computed the route (0 before)

@@ -18,4 +18,5 @@ pub mod ship;
 pub mod spawn_rng;
 pub mod swarm_seed;
 pub mod turret_boot;
+pub(crate) mod wake_spot;
 pub mod warp_rng;

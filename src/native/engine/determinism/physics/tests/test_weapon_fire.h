@@ -99,12 +99,43 @@ static void test_weapon_fire(void) {
         wfire_held = 0;
         *(uint64_t *)(weapon + WFIRE_LASTSHOT) = 0;
     }
-    /* Arming refusals on the zero image. */
     stats.active = 1;
     boot_mode = 1;
     boot_phase = 0;
     stats.issued = 0;
     ui_thread = GetCurrentThreadId();
+#ifndef X4MP_RUST_WEAPON_FIRE /* the Rust half has the same rule in shot_apply.rs and exports none */
+    /* Every client's shots: the admitted frames and the frame that ends a load, nothing else and on no other thread. */
+    assert(!wfire_session());
+    boot_phase = 1;
+    assert(!wfire_session());
+    boot_phase = 2;
+    assert(wfire_session());
+    boot_mode = 0;
+    assert(!wfire_session());
+    boot_mode = 1;
+    stats.issued = 5;
+    assert(!wfire_session());
+    boot_phase = 3;
+    assert(wfire_session());
+    ui_thread = GetCurrentThreadId() + 1;
+    assert(!wfire_session());
+    ui_thread = GetCurrentThreadId();
+    stats.active = 0;
+    assert(!wfire_session());
+    stats.active = 1;
+    boot_phase = 0;
+    stats.issued = 0;
+#endif
+    /* Such a shot's word: tick 0, so it repeats none of the session's. */
+    memset(wfire_ordinals, 0, sizeof(wfire_ordinals));
+    *(uint64_t *)(weapon + 8) = 0x7171;
+    word = 0x7777;
+    wfire_run(test_wf_original, &word, weapon, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(test_wf_seen == lockstep_seed(WFIRE_DOMAIN, 0, 0x176c5f, 0, 1, WORLD_KEY_SAVED) && word == 0x7777);
+    wfire_run(test_wf_original, &word, weapon, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+    assert(test_wf_seen == lockstep_seed(WFIRE_DOMAIN, 0, 0x176c5f, 0, 2, WORLD_KEY_SAVED));
+    /* Arming refusals on the zero image. */
     wfire_installed = 0;
     world_identity_installed = 0;
     assert(!wfire_arm() && !strcmp(wfire_stage, "needs"));

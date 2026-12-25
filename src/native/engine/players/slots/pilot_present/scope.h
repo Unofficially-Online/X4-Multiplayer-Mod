@@ -30,6 +30,9 @@ static int pres_enter(void) {
     if (!pres_active) {
         return 0;
     }
+    if (!pres_open) {
+        hud_join(); /* the UI move on the helper holds the scope: it ends first (slot 10 may share it) */
+    }
     /* The seat's ship (or shipless room) went in this frame (pilot_death.h): the next pass ends it. */
     if (pdeath_armed && s->seated &&
         (s->ship ? (!pdeath_find || pdeath_find(pdeath_map, s->runtime, 4) != s->ship)
@@ -44,6 +47,7 @@ static int pres_enter(void) {
         InterlockedIncrement64(&pres_skipped);
         return 0;
     }
+    x4ppath_scope_begins(); /* a pathing pass beside the scripts reads what is swapped next */
     for (unsigned i = 0; i < VPL_REGION_COUNT; i++) {
         const vpl_region *r = &vpl_regions[i];
         if (r->base == VPL_BASE_PLAYER) {

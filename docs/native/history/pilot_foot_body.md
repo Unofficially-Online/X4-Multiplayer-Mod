@@ -210,3 +210,17 @@ A slot at a post aboard another ship (`pilot_foot_slots.h` pfslot_sit_post_aboar
 walked to, not under its seat's room, so it stays parked there as while it walked (its Move still runs) until it gets
 up. Until 6 Dec its body was put back after 24 ticks and the parent check stopped the session (185 body_parent: a
 hand test, player 2 at the gunner's post of the ship it had claimed).
+
+## 24 Dec: with sector loading on, the parked players' Moves no longer hang on player 1's
+
+While anybody walks, every body of slots 2..N is off the tree, and their Moves ran behind X4's own player's Move. With
+dynamic sector loading X4 reaches that one only on the PCs whose world player 1 is in. Measured in three kept games of
+two players in different sectors: in 13,920 steps with the bodies parked player 2's Move ran 13,919 times on player 1's
+PC and 2,254 times on its own; in 7,860 steps 7,859 and 538 times. What hangs on the Move (the dock it asked for, the
+autopilot's upkeep, its timers, the hazard warning, the end of SETA) stood still there, and ran on the PC that has only a
+rough picture of its ship.
+
+With sector loading on the Moves now run at the slots' updates (`pslot_update_slots`, once a step on every PC), and only
+for a slot whose view point this PC has: the same PCs that reach a body in the tree. The place in the step is later than
+player 1's Move: after the swap of the path pass, before the slots' controllers. With sector loading off nothing changes.
+Status `moves=<scoped>/<parked>/<plain>`: with the bodies parked `parked` rises by one a step on a player's own PC.

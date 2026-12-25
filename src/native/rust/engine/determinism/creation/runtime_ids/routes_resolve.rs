@@ -3,15 +3,69 @@
 //! list a slot belongs to.
 use x4::c::Opaque;
 use x4::data::{component, destructible, ui_element};
-use x4::{Address, Ordering};
+use x4::{Address, Ordering, gate};
 
 use super::c_api;
+use super::sites::{SITE_COUNT, SITES};
 use super::state::STATE;
 use super::types::{
     AssignFn, BLOCK_SHIFT, BODY_PENDING, JOIN_BLOCK, LOCAL_UI_BLOCK, LOCAL_VIEW_BLOCK, LocalList,
-    ROUTE_SHARED, ROUTE_UI, ROUTE_VIEW, SLOT_MASK, STACK,
+    ROUTE_SHARED, ROUTE_UI, ROUTE_VIEW, SLOT_MASK, STACK, SiteRow,
 };
+use crate::determinism::attention::view_points::c_api as view;
 use crate::presentation::ui::replay::ui_replay::ui_scope::{self, Fence};
+
+/// Compact site metadata parallel to `SORTED_LO` for cache-friendly binary search without copying
+/// `STATE.sites` (1,040 bytes) on every `AssignNewID` call.
+#[derive(Clone, Copy)]
+struct SiteMeta {
+    /// Inclusive end RVA of the site.
+    hi: u32,
+    /// Running maximum of `hi` across `0..=i` so backward scan terminates in O(1) even if intervals overlap.
+    prefix_max_hi: u32,
+    /// Route (`ROUTE_UI` or `ROUTE_VIEW`).
+    route: u8,
+    /// Non-zero for `ui_controller::MOVE`, excluded when `probe` is true.
+    ui_move: u8,
+}
+
+/// Compile-time sorted site table `(SORTED_LO, SORTED_META)` ordered by `(lo, hi)` ascending.
+const SORTED_INDEX: ([u32; SITE_COUNT], [SiteMeta; SITE_COUNT]) = {
+    let mut rows: [SiteRow; SITE_COUNT] = SITES;
+    let mut i = 1;
+    while i < SITE_COUNT {
+        let key = rows[i];
+        let mut j = i;
+        while j > 0 && (rows[j - 1].lo > key.lo || (rows[j - 1].lo == key.lo && rows[j - 1].hi > key.hi)) {
+            rows[j] = rows[j - 1];
+            j -= 1;
+        }
+        rows[j] = key;
+        i += 1;
+    }
+    let mut los = [0u32; SITE_COUNT];
+    let mut metas = [SiteMeta { hi: 0, prefix_max_hi: 0, route: 0, ui_move: 0 }; SITE_COUNT];
+    let mut max_hi = 0u32;
+    let mut k = 0;
+    while k < SITE_COUNT {
+        if rows[k].hi > max_hi {
+            max_hi = rows[k].hi;
+        }
+        los[k] = rows[k].lo;
+        metas[k] = SiteMeta { hi: rows[k].hi, prefix_max_hi: max_hi, route: rows[k].route, ui_move: rows[k].ui_move };
+        k += 1;
+    }
+    (los, metas)
+};
+
+/// Sorted inclusive start RVAs of all routed sites (260 bytes — 5 cache lines).
+const SORTED_LO: [u32; SITE_COUNT] = SORTED_INDEX.0;
+/// Parallel end/prefix-max/route metadata for each sorted site.
+const SORTED_META: [SiteMeta; SITE_COUNT] = SORTED_INDEX.1;
+/// Lowest start RVA across all sites.
+const SITE_MIN_LO: u32 = SORTED_LO[0];
+/// Highest end RVA across all sites.
+const SITE_MAX_HI: u32 = SORTED_META[SITE_COUNT - 1].prefix_max_hi;
 
 /// SetAttention's return from its handler call: the frame whose rsi is the component.
 const SETATT_HANDLER_RETURN: u32 = component::proposed::SET_ATTENTION_HANDLER_RETURN;
@@ -236,12 +290,19 @@ pub fn body_route(frames: &[u32]) -> u32 {
     0
 }
 
-/// The site table's route of a stack: UI over any other, else the last other found (C's rid_site_route).
+/// This thread is inside X4's UI move, as its entry counts it (C's rid_ui_move_here). The HUD part (`perf::pipe_hud`)
+/// runs the probe's step inside the entry but before X4's function: there no return address says so.
+fn in_ui_move() -> bool {
+    view::ui_move_depth() > 0 && gate::on_frame_thread()
+}
+
+/// The site table's route of a stack: UI over any other, else the last other found (C's rid_site_route). Inside the UI
+/// move and outside the probe's frame it is the UI's, whether X4's function is on the stack or not.
 pub fn site_route(frames: &[u32], probe: bool) -> u32 {
     // Only the Move body is replaced. UI constructors and all other sites still count inside the probe.
     ui_scope::decide(
         Fence::Ids,
-        || scan_sites(frames, probe),
+        || if !probe && in_ui_move() { ROUTE_UI } else { scan_sites(frames, probe) },
         |inside| {
             if inside && !probe {
                 ui_scope::local_ids();
@@ -253,18 +314,43 @@ pub fn site_route(frames: &[u32], probe: bool) -> u32 {
     )
 }
 
-/// Original site lookup. A probe excludes the UI Move body, never the other UI or view callers.
+/// Binary-search `SORTED_LO` for the first index whose `lo > frame`.
+#[inline(always)]
+fn upper_bound_lo(frame: u32) -> usize {
+    let mut lo = 0usize;
+    let mut hi = SITE_COUNT;
+    while lo < hi {
+        let mid = (lo + hi) >> 1;
+        if SORTED_LO[mid] <= frame {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
+}
+
+/// Original site lookup, accelerated via compile-time sorted interval index + `[SITE_MIN_LO, SITE_MAX_HI]`
+/// rejection. A probe excludes the UI Move body, never the other UI or view callers.
 fn scan_sites(frames: &[u32], probe: bool) -> u32 {
     let mut route = ROUTE_SHARED;
     for &frame in frames {
-        for site in &super::sites::SITES {
-            if frame < site.lo || frame > site.hi || (site.ui_move != 0 && probe) {
-                continue;
+        if !(SITE_MIN_LO..=SITE_MAX_HI).contains(&frame) {
+            continue;
+        }
+        let mut i = upper_bound_lo(frame);
+        while i > 0 {
+            i -= 1;
+            let meta = SORTED_META[i];
+            if meta.prefix_max_hi < frame {
+                break;
             }
-            if u32::from(site.route) == ROUTE_UI {
-                return ROUTE_UI;
+            if frame <= meta.hi && !(meta.ui_move != 0 && probe) {
+                if u32::from(meta.route) == ROUTE_UI {
+                    return ROUTE_UI;
+                }
+                route = u32::from(meta.route);
             }
-            route = u32::from(site.route);
         }
     }
     route
@@ -309,9 +395,23 @@ fn action_view(frames: &[u32]) -> bool {
 fn in_view_site(frames: &[u32]) -> bool {
     // The walk is the whole stack (STACK), and the load and its messages run under the UI's own calls (P4 on the
     // owner's save: the scan's UI answer kept the container shared).
-    frames
-        .iter()
-        .any(|&f| super::sites::SITES.iter().any(|s| u32::from(s.route) == ROUTE_VIEW && f >= s.lo && f <= s.hi))
+    for &frame in frames {
+        if !(SITE_MIN_LO..=SITE_MAX_HI).contains(&frame) {
+            continue;
+        }
+        let mut i = upper_bound_lo(frame);
+        while i > 0 {
+            i -= 1;
+            let meta = SORTED_META[i];
+            if meta.prefix_max_hi < frame {
+                break;
+            }
+            if u32::from(meta.route) == ROUTE_VIEW && frame <= meta.hi {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// In the load, what an object's attention change makes (the stack passes SetAttention's handler) takes that object's
@@ -402,6 +502,13 @@ pub fn assign_original() -> AssignFn {
     c_api::CREATED_SLOT.original::<AssignFn>().expect("the created hook's thunk slot")
 }
 
+/// `site_route`'s table lookup alone, for the unit tests: what it asks of the UI move's depth is C's, and a unit test has
+/// no C (tests/test_runtime_ids.h holds that rule).
+#[cfg(test)]
+pub(super) fn table_route(frames: &[u32]) -> u32 {
+    scan_sites(frames, false)
+}
+
 /// Load-time display and view routing.
 #[cfg(test)]
 mod tests {
@@ -472,5 +579,57 @@ mod tests {
         assert!(!view_call(15, 15, 15, 0, ROUTE_VIEW));
         assert!(!view_call(15, 15, 15, 1, ROUTE_UI));
         assert!(!view_call(14, 15, 15, 1, ROUTE_VIEW));
+    }
+
+    /// Prove binary-searched `scan_sites` and `in_view_site` match the original linear `SITES` scan
+    /// bit-for-bit across every site boundary (`lo-1`, `lo`, mid, `hi`, `hi+1`), `probe` flag, and combined stacks.
+    #[test]
+    fn sorted_site_lookup_matches_linear_scan_exhaustively() {
+        /// Original linear site scanner for equivalence verification.
+        fn linear_scan(frames: &[u32], probe: bool) -> u32 {
+            let mut route = ROUTE_SHARED;
+            for &frame in frames {
+                for site in &SITES {
+                    if frame < site.lo || frame > site.hi || (site.ui_move != 0 && probe) {
+                        continue;
+                    }
+                    if u32::from(site.route) == ROUTE_UI {
+                        return ROUTE_UI;
+                    }
+                    route = u32::from(site.route);
+                }
+            }
+            route
+        }
+
+        /// Original linear view-site check for equivalence verification.
+        fn linear_in_view(frames: &[u32]) -> bool {
+            frames
+                .iter()
+                .any(|&f| SITES.iter().any(|s| u32::from(s.route) == ROUTE_VIEW && f >= s.lo && f <= s.hi))
+        }
+
+        for site in &SITES {
+            let mid = site.lo + ((site.hi - site.lo) >> 1);
+            let candidates = [site.lo.saturating_sub(1), site.lo, mid, site.hi, site.hi.saturating_add(1)];
+            for &f in &candidates {
+                for probe in [false, true] {
+                    assert_eq!(scan_sites(&[f], probe), linear_scan(&[f], probe), "single frame {f:#x} probe={probe}");
+                    assert_eq!(
+                        scan_sites(&[0x100, f, 0xffff_ff00], probe),
+                        linear_scan(&[0x100, f, 0xffff_ff00], probe),
+                        "wrapped frame {f:#x} probe={probe}",
+                    );
+                }
+                assert_eq!(in_view_site(&[f]), linear_in_view(&[f]), "in_view_site {f:#x}");
+            }
+        }
+        // Mixed stacks combining a VIEW site and a UI site (including ui_move).
+        let ui_move_site = SITES.iter().find(|s| s.ui_move != 0).expect("ui_move site");
+        let view_site = SITES.iter().find(|s| u32::from(s.route) == ROUTE_VIEW).expect("view site");
+        for probe in [false, true] {
+            let stack = [view_site.lo, ui_move_site.lo];
+            assert_eq!(scan_sites(&stack, probe), linear_scan(&stack, probe));
+        }
     }
 }

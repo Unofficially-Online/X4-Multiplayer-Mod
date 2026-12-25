@@ -181,7 +181,7 @@ static void portable_transport_terminal(unsigned stop_kind) {
         int count = recv(connection, reply, sizeof(reply) - 1, 0);
         if (count == SOCKET_ERROR) {
             int error = WSAGetLastError();
-            if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK) {
+            if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSA_IO_PENDING) {
                 continue;
             }
             break;
@@ -257,7 +257,7 @@ static void portable_transport_tick(tick_fn original, void *frame, unsigned char
         int count = recv(connection, reply, sizeof(reply) - 1, 0);
         if (count == SOCKET_ERROR) {
             int error = WSAGetLastError();
-            if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK) {
+            if (error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSA_IO_PENDING) {
                 continue;
             }
             portable_transport_fail("receive_failed");

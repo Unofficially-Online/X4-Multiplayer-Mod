@@ -95,8 +95,9 @@ pub fn grav_list(t: Tables, r: &mut GravRecord, list: u32, at: Address) -> bool 
     for (i, &id) in ids.iter().enumerate() {
         let index = i as u32;
         let mut c = GravcRecord { portable: r.portable, list, index, contact: 0, flags: 0, reserved: 0 };
-        c.contact = if id != 0 { c_api::portable_key(id) } else { 0 };
-        if c.contact == 0 && id != 0 && c_api::object(id).is_null() {
+        let dead = id != 0 && c_api::object(id).is_null();
+        c.contact = if id != 0 && !dead { c_api::portable_key(id) } else { 0 };
+        if dead {
             c.contact = id;
             c.flags = GRAVC_DEAD;
             c_api::count_grav_dead();

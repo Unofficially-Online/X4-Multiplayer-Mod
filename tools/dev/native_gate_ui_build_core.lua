@@ -985,7 +985,7 @@ function K.session(p)
  -- The families' part of the probe's frame (the replay core's S.frame, after its own): the receipt joins the pilot receipt.
  function S.frame(tick)
   S.tick=tick
-  wrap_menus()
+  if not (R and R.wraps_idle) then wrap_menus() end
   fund(tick)
   -- an order or another replayed call landed (a builder sent to the station, a builder fired): the open station menu
   -- shows it a moment later, as it shows its own calls in the stock game

@@ -47,13 +47,15 @@ pub fn check(
         // Re-entering TakeControl on the same ship (e.g. double-clicking the pilot chair across
         // input delay while flight_control == 0) allocates a fresh PlayerController on ship_now.
         // Adopt it instead of aborting the session with reason=155 (stock_controller_changed).
-        if !controller_now.is_null() && !held.get().is_null() && controller_now != held.get() {
-            if read_pointer(controller_now.offset(controller::OBJECT)) == Some(ship_now) {
-                held.set(controller_now);
-                STATE.transition_tick.set(tick);
-                count(&STATE.adopted);
-                return Check::Seated;
-            }
+        if !controller_now.is_null()
+            && !held.get().is_null()
+            && controller_now != held.get()
+            && read_pointer(controller_now.offset(controller::OBJECT)) == Some(ship_now)
+        {
+            held.set(controller_now);
+            STATE.transition_tick.set(tick);
+            count(&STATE.adopted);
+            return Check::Seated;
         }
         // Its ship docks: X4 replaced the PlayerController the pass held with its docking controller.
         if !controller_now.is_null() || held.get().is_null() || !ship_docks(ship_now) {

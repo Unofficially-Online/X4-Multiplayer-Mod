@@ -56,6 +56,7 @@ static void rfoot_anims(unsigned char *npc, rfoot_person_row *r) {
     uint32_t count = 0;
     r->anims = 0;
     r->current = 0xff;
+    x4panim_door();
     ++rfoot_anim_reads;
     if (!sample_read(body + RFOOT_BODY_STATE, &state, 8) || !state || !rfoot_character(state, &character) ||
         ((character >> 32) & 0xffu) == 0xffu || !(instance = rfoot_asset(character)) ||

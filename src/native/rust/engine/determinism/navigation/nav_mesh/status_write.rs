@@ -50,6 +50,7 @@ fn joins(row: &mut Row<'_>) {
     row.key("receipt").append_u64(c::receipt_builds.get()).append_text("/").append_hex64(c::receipt.get());
     row.u64("unkeyed", c::unkeyed.get());
     row.u64("gone", c::gone.get());
+    row.u64("slots_quiet", c::slots_quiet.get());
     row.u64("released", c::released.get());
     row.i64("rows", c::rows());
     row.int("restored", c::restored.get());

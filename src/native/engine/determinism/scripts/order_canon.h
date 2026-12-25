@@ -40,11 +40,11 @@
 
 /* Install (UI thread at arm, main thread at the check and the stop). */
 static int oc_mode, oc_installed, oc_restored;
-static unsigned oc_done; /* bit i: pick site i; bit OC_PICKS: the comparator */
+static unsigned oc_done, oc_orgsub_done; /* bit i: pick site i; bit OC_PICKS: the comparator */
 #include "determinism/scripts/order_canon/c_shared.h"
 static oc_row_t *oc_ring;
 /* Counters: rows and failures Interlocked; the rest by the thread that picks or compares (rows only). */
-static volatile LONG64 oc_rows, oc_failures;
+static volatile LONG64 oc_rows, oc_failures, oc_orgsub_calls;
 static uint64_t oc_from, oc_to, oc_picks_seen, oc_moved, oc_less_ware, oc_less_macro, oc_inverted_ware,
         oc_inverted_macro;
 static const char *oc_stage = "idle";
@@ -255,6 +255,10 @@ static int oc_status(char *out, size_t cap) {
     status_int(&row, "restored", oc_restored);
     status_text(&row, "stage", oc_stage);
     status_i64(&row, "failures", oc_failures);
+    status_key(&row, "orgsub");
+    status_append_u64(&row, (uint64_t)(oc_orgsub_done != 0));
+    status_append_text(&row, "/");
+    status_append_u64(&row, (uint64_t)InterlockedCompareExchange64(&oc_orgsub_calls, 0, 0));
     return status_end(&row);
 }
 

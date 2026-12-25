@@ -1163,6 +1163,38 @@ static void lxt_ppar_wait_phase_change(lxt_ppar_token *t, int32_t cur) {
 
 static void lxt_ppar_helper(void *arg) {
     lxt_ppar_token *t = (lxt_ppar_token *)arg;
+#ifdef X4_RUST_BRIDGE
+    {
+        static void *lxt_pinned_tls[32];
+        static uint32_t lxt_pinned_gen;
+        const uint32_t cur_gen = __atomic_load_n(&lx_perf_session_gen, __ATOMIC_RELAXED);
+        if (__atomic_load_n(&lxt_pinned_gen, __ATOMIC_ACQUIRE) != cur_gen) {
+            for (unsigned i = 0; i < 32u; i++) {
+                __atomic_store_n(&lxt_pinned_tls[i], NULL, __ATOMIC_RELAXED);
+            }
+            __atomic_store_n(&lxt_pinned_gen, cur_gen, __ATOMIC_RELEASE);
+        }
+        void *self_tls = gate_tls_self();
+        if (self_tls && stats.active) {
+            for (unsigned i = 0; i < 32u; i++) {
+                void *slot = __atomic_load_n(&lxt_pinned_tls[i], __ATOMIC_RELAXED);
+                if (slot == self_tls) {
+                    break;
+                }
+                if (!slot) {
+                    if (__atomic_compare_exchange_n(&lxt_pinned_tls[i], &slot, self_tls, 0,
+                                                    __ATOMIC_ACQ_REL, __ATOMIC_RELAXED)) {
+                        (void)x4perf_affinity_pin_sim_worker_thread();
+                        break;
+                    }
+                    if (slot == self_tls) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+#endif
     if (__atomic_load_n(&t->phase, __ATOMIC_ACQUIRE) == LXT_PPAR_PHASE_KEYS) {
         lxt_ppar_keys_work(t);
     }

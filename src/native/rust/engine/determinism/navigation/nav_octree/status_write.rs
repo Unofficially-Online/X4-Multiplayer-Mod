@@ -113,6 +113,13 @@ pub fn write(row: &mut Row<'_>) {
     if row.fits() {
         let mark = row.mark();
         row.int("view_ask", c_api::view_ask_done());
+        row.u64("display_asks", c_api::view_asks());
+        row.keep_whole(mark, 0);
+    }
+    super::models_track::write(row);
+    if super::apart_track::on() && row.fits() {
+        let mark = row.mark();
+        row.int("apart", 1);
         row.keep_whole(mark, 0);
     }
     if c_api::adapt_replay() != 0 && row.fits() {

@@ -5,10 +5,11 @@ use x4::{Address, CText};
 
 use super::c_api;
 use super::controller_resolve::{Outcome, replaced};
-use super::lease_apply::{controller_of, is_mindless, trigger_write};
+use super::lease_apply::{controller_of, firing, is_mindless, trigger_write};
 use super::object_find::find;
 use super::state::STATE;
-use super::types::FireSlot;
+use super::trigger_compute::group_wants;
+use super::types::{AHEAD, FireSlot, SECONDARY};
 
 /// Fails the step at `stage`: false.
 fn fail(stage: &'static core::ffi::CStr) -> bool {
@@ -16,12 +17,13 @@ fn fail(stage: &'static core::ffi::CStr) -> bool {
     false
 }
 
-/// Keeps a leased slot's guns ours and their triggers at `want` before this tick's walk; a gun no longer found
-/// (destroyed) is dropped. False: the session stops (pfire_hold).
-pub fn hold(slot_record: Address, f: &FireSlot, slot: u32, want: u8) -> bool {
+/// Keeps a leased slot's guns ours and their triggers as this step's `triggers` want them, before this tick's walk;
+/// a gun no longer found (destroyed) is dropped. False: the session stops (pfire_hold).
+pub fn hold(slot_record: Address, f: &FireSlot, slot: u32, triggers: u8) -> bool {
     let mut g = 0;
     while g < f.count.get() as usize {
         let gun = &f.guns[g];
+        let want = group_wants(gun.groups.get(), triggers);
         if find(gun.runtime.get()) != gun.object.get() {
             f.remove_gun(g);
             STATE.counts.guns_lost.bump();
@@ -48,6 +50,13 @@ pub fn hold(slot_record: Address, f: &FireSlot, slot: u32, want: u8) -> bool {
             return fail(c"write");
         }
         gun.flag.set(want);
+        if want != 0 && gun.groups.get() & triggers & SECONDARY != 0 {
+            let counts = &STATE.second[slot as usize - 1];
+            counts.guns.bump();
+            if firing(gun.object.get()).is_some_and(|shot| shot != 0) {
+                counts.fired.bump();
+            }
+        }
         g += 1;
     }
     true
@@ -107,6 +116,22 @@ pub fn restore() {
             }
             if trigger_write(controller, 0) {
                 gun.flag.set(0);
+                STATE.counts.cleared.bump();
+            }
+        }
+        // A launcher straight ahead would launch on without a player.
+        let m = &STATE.missiles[i - 1];
+        let mut l = 0;
+        while l < m.count.get() as usize {
+            let launcher = &m.launchers[l];
+            l += 1;
+            if launcher.flag.get() != AHEAD || find(launcher.runtime.get()) != launcher.object.get() {
+                continue;
+            }
+            if let Some(controller) = controller_of(launcher.object.get())
+                && is_mindless(controller)
+                && trigger_write(controller, 0)
+            {
                 STATE.counts.cleared.bump();
             }
         }

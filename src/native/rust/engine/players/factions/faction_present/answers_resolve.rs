@@ -9,6 +9,7 @@ use super::c_api;
 use super::state::STATE;
 use super::tree_read::{bytes_equal, word};
 use super::types::{POOL_PREFIX, SHORT_TEXT};
+use crate::perf::v3_faction_picture::{Asked, asked};
 
 /// The inline list's bytes: two faction pointers, then its capacity and size.
 const LIST_BYTES: usize = list::proposed::SIZE + 8;
@@ -18,6 +19,7 @@ const POOL_ID_MIN: u64 = POOL_PREFIX.len() as u64;
 /// The "known to" entry: X4's own test; inside the scope the slot's own faction also knows what the simulation's
 /// player faction knows (with company vision on: of spaces only) (fpres_known_to).
 pub fn known_to(set: Opaque, faction_at: Opaque) -> u8 {
+    asked(Asked::Known);
     let original = c_api::known_original();
     let mut known = c_api::known_call(original, set, faction_at);
     if known == 0
@@ -71,6 +73,7 @@ pub fn pool_faction(faction_at: Address) -> bool {
 
 /// The "info unlocked" entry: a player's own faction's property is unlocked; the rest is X4's answer (fpres_info).
 pub fn info(manager: Opaque, kind: c_int, component: Address) -> u8 {
+    asked(Asked::Info);
     if !component.is_null() {
         let owner = c_api::owner_of(Opaque::of_value(component.value()));
         if !owner.is_null() && ((c_api::open() != 0 && owner == STATE.own.get()) || pool_faction(owner)) {
@@ -84,6 +87,7 @@ pub fn info(manager: Opaque, kind: c_int, component: Address) -> u8 {
 /// X4's tail call of the player object's owner (a cover's when covered), the UI's player faction: in client k's
 /// scope on the UI thread the true player faction answers as the slot's own (presentation only; fpres_ui_owner).
 pub fn ui_owner(player: Address) -> Address {
+    asked(Asked::Owner);
     let owner = c_api::owner_through_slot(player);
     if !owner.is_null()
         && c_api::open() != 0
@@ -99,6 +103,7 @@ pub fn ui_owner(player: Address) -> Address {
 /// X4's UI hostility test (relation colours): on the UI thread inside client k's scope (opened for the call);
 /// counted: calls on the player character while its owner is moved (fpres_hostile).
 pub fn hostile(faction_at: Address, object_at: Address, flag: u8) -> u8 {
+    asked(Asked::Hostile);
     let original = c_api::hostile_original();
     if object_at.is_null() || !STATE.armed.is_set() || x4::os::thread_id() != c_api::ui_thread() {
         return c_api::hostile_call(original, faction_at, object_at, flag);
@@ -119,6 +124,7 @@ pub fn hostile(faction_at: Address, object_at: Address, flag: u8) -> u8 {
 /// X4's relation answer of an object (the target monitor): on the UI thread inside client k's scope (opened
 /// for the call); counted: calls while the player character's owner is moved (fpres_target).
 pub fn target(out: Opaque, component: u64, connection: Opaque) -> Opaque {
+    asked(Asked::Target);
     let original = c_api::target_original();
     if !STATE.armed.is_set() || x4::os::thread_id() != c_api::ui_thread() {
         return c_api::target_call(original, out, component, connection);

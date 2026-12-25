@@ -130,8 +130,88 @@ static void test_spline_phase(void) {
     scw_phase_drains = scw_phase_jobs = scw_phase_held = scw_phase_timeouts = scw_phase_max_us = 0;
     scw_failures = 0;
     scw_stage = "idle";
+    /* Route obstacle canonicalization: saved IDs ascending, unmapped/NULL last in relative order, duplicates
+     * preserved (refcount invariant), already-sorted no-op, invalid inputs ignored, and heap fallback > stack. */
+    {
+        typedef struct {
+            uintptr_t vtable;
+            uint64_t runtime_id;
+        } tscw_comp;
+        typedef struct {
+            uintptr_t begin, end, cap;
+        } tscw_vec;
+        typedef struct {
+            uintptr_t head[2];
+            uintptr_t obstacles;
+        } tscw_req;
+        world_identity_entry *saved_ids = world_identities;
+        const LONG64 saved_count = world_identity_count;
+        const LONG saved_sealed = world_identity_sealed;
+        const LONG saved_portable = world_portable_created;
+        world_identities = VirtualAlloc(NULL, sizeof(*world_identities) * WORLD_IDENTITY_CAPACITY,
+                                        MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        assert(world_identities);
+        world_identity_count = 0;
+        world_identity_sealed = 0;
+        world_portable_created = 0;
+        assert(world_identity_record(0x9001, 0x500) && world_identity_record(0x9002, 0x100) &&
+               world_identity_record(0x9003, 0x300));
+        tscw_comp c_hi = {0, 0x9001}, c_lo = {0, 0x9002}, c_mid = {0, 0x9003};
+        tscw_comp c_unm1 = {0, 0x9090}, c_unm2 = {0, 0x9091};
+        uintptr_t items[7] = {(uintptr_t)&c_unm1, 0, (uintptr_t)&c_hi, (uintptr_t)&c_mid,
+                              (uintptr_t)&c_unm2, (uintptr_t)&c_lo, (uintptr_t)&c_lo};
+        tscw_vec vec = {(uintptr_t)items, (uintptr_t)(items + 7), (uintptr_t)(items + 7)};
+        tscw_req req = {{0, 0}, (uintptr_t)&vec};
+        scw_obs_sorted = scw_obs_reordered = 0;
+        assert(scw_sort_obstacles(&req) == 1 && scw_obs_sorted == 1 && scw_obs_reordered == 1);
+        assert(items[0] == (uintptr_t)&c_lo && items[1] == (uintptr_t)&c_lo &&
+               items[2] == (uintptr_t)&c_mid && items[3] == (uintptr_t)&c_hi &&
+               items[4] == (uintptr_t)&c_unm1 && items[5] == 0 && items[6] == (uintptr_t)&c_unm2);
+        /* Already sorted: inspected, not rewritten. */
+        assert(scw_sort_obstacles(&req) == 0 && scw_obs_sorted == 2 && scw_obs_reordered == 1);
+        {
+            char out[640];
+            assert(scw_status(out, sizeof(out)) > 0 && strstr(out, " obs=2:1"));
+        }
+        /* Edge cases: NULL request, NULL vec, 1-element vec, invalid cap < end. */
+        assert(scw_sort_obstacles(NULL) == 0);
+        tscw_req req_null = {{0, 0}, 0};
+        assert(scw_sort_obstacles(&req_null) == 0);
+        uintptr_t one[1] = {(uintptr_t)&c_hi};
+        tscw_vec vec_one = {(uintptr_t)one, (uintptr_t)(one + 1), (uintptr_t)(one + 1)};
+        tscw_req req_one = {{0, 0}, (uintptr_t)&vec_one};
+        assert(scw_sort_obstacles(&req_one) == 0);
+        tscw_vec vec_bad = {(uintptr_t)items, (uintptr_t)(items + 7), (uintptr_t)items};
+        tscw_req req_bad = {{0, 0}, (uintptr_t)&vec_bad};
+        assert(scw_sort_obstacles(&req_bad) == 0 && scw_obs_sorted == 2 && scw_obs_reordered == 1);
+        /* Heap fallback + qsort (> SCW_OBSTACLES_STACK). */
+        enum { TSCW_BIG = SCW_OBSTACLES_STACK + 44 };
+        tscw_comp big_comps[TSCW_BIG];
+        uintptr_t big_items[TSCW_BIG];
+        for (unsigned i = 0; i < TSCW_BIG; i++) {
+            const uint64_t rid = 0xa000u + i;
+            big_comps[i].vtable = 0;
+            big_comps[i].runtime_id = rid;
+            assert(world_identity_record(rid, (uint64_t)(TSCW_BIG - i) * 16u));
+            big_items[i] = (uintptr_t)&big_comps[i];
+        }
+        tscw_vec big_vec = {(uintptr_t)big_items, (uintptr_t)(big_items + TSCW_BIG),
+                            (uintptr_t)(big_items + TSCW_BIG)};
+        tscw_req big_req = {{0, 0}, (uintptr_t)&big_vec};
+        assert(scw_sort_obstacles(&big_req) == 1 && scw_obs_sorted == 3 && scw_obs_reordered == 2);
+        for (unsigned i = 0; i < TSCW_BIG; i++) {
+            assert(big_items[i] == (uintptr_t)&big_comps[TSCW_BIG - 1u - i]);
+        }
+        assert(scw_sort_obstacles(&big_req) == 0 && scw_obs_sorted == 4 && scw_obs_reordered == 2);
+        scw_obs_sorted = scw_obs_reordered = 0;
+        VirtualFree(world_identities, 0, MEM_RELEASE);
+        world_identities = saved_ids;
+        world_identity_count = saved_count;
+        world_identity_sealed = saved_sealed;
+        world_portable_created = saved_portable;
+    }
     printf("spline phase: the steering queue required, off, empty, both queues drained by the calculator and closed again, a steering job "
-           "alone, the drain bound for either, the hold (open, opened, bound) and the restore's release PASS\n");
+           "alone, the drain bound for either, the hold (open, opened, bound), obstacle canonicalization and the restore's release PASS\n");
 }
 static void test_spline_phase_native_image(const char *path) {
     unsigned char *prior = image, *saved = scw_page;

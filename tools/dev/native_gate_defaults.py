@@ -84,7 +84,8 @@ UI_FILES = ('ui/native_gate_defaults.lua', 'ui/native_gate_inputs_core.lua', 'ui
             'ui/native_gate_player_identity.lua', 'ui/native_gate_ui_replay_core.lua') + BOT_FILES + (
             'ui/native_gate_ui_build_core.lua', 'ui/native_gate_ui_inventory_core.lua',
             'ui/native_gate_fleet.lua', 'ui/native_gate_orders.lua', 'ui/native_gate_chat_core.lua', 'ui/native_gate_chat.lua',
-            'ui/native_gate_syncview.lua', 'ui/native_gate_timelines.lua', 'ui/native_gate_transfer_core.lua',
+            'ui/native_gate_syncview.lua', 'ui/native_gate_nametags_core.lua', 'ui/native_gate_nametags.lua',
+            'ui/native_gate_timelines.lua', 'ui/native_gate_transfer_core.lua',
             'ui/native_gate_transfer.lua')
 MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', 'md/native_gate_ui_replay.xml',
             'md/native_gate_pilot_respawn.xml', 'md/native_gate_transfer.xml') + BOT_MD_FILES

@@ -6,6 +6,22 @@ use super::c_api;
 use super::state::STATE;
 use super::types::{ENTRIES, Entry, GOLDEN, PROBES};
 
+/// A new play of the body: the notes a join brought for it are the session's past and go; their numbers mean other
+/// clips here (C's bclk_carry_end).
+pub fn carried_end(npc: u64) {
+    if STATE.clock.carried_left.get() == 0 {
+        return;
+    }
+    let entries = &STATE.clock.entries;
+    let alt = c_api::body_alt();
+    for at in 0..ENTRIES {
+        let e = entries.at(at);
+        if e.used != 0 && e.carried != 0 && (e.id == npc || (alt != 0 && e.id == alt)) {
+            entries.set_at(at, Entry { used: 0, ..e });
+        }
+    }
+}
+
 /// The motion's key: its 24-bit index and its type byte (C's bclk_motion_key; also the character's key).
 pub fn motion_key(motion: u64) -> u32 {
     (motion & 0xff_ffff) as u32 | (((motion >> 32) & 0xff) as u32) << 24
@@ -41,9 +57,7 @@ pub fn entry_find(id: u64, motion: u32, make: bool) -> Option<usize> {
         return None;
     }
     let at = oldest.expect("a probe slot");
-    // Every field C sets, C's padding kept.
-    let pad = entries.at(at).pad;
-    entries.set_at(at, Entry { id, motion, used: 1, start: 0.0, whole: -1.0, pad, ..Entry::ZERO });
+    entries.set_at(at, Entry { id, motion, used: 1, start: 0.0, whole: -1.0, ..Entry::ZERO });
     Some(at)
 }
 

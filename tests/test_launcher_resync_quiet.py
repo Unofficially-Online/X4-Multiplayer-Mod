@@ -111,7 +111,7 @@ def flow_self(**more):
     """The fields of netplay.Flow its report methods use (the unbound methods run on it)."""
     master = mock.Mock(return_value=(None, ''))
     fields = dict(report_folder=lambda: Path('reports'), playing=lambda: False, auto_sending=False,
-                  report_settings={'auto': True}, master=master, auto_refused=lambda: False, log=print,
+                  report_settings={'auto': True}, master=master, auto_refused=lambda: False, save_reports_on=lambda: True, log=print,
                   host_on=lambda: True, state=types.SimpleNamespace(phase='idle'), net={},
                   config=types.SimpleNamespace(master_url='http://127.0.0.1:9'))
     fields.update(more)

@@ -84,7 +84,7 @@ static int lstr_status(char *out, size_t capacity) {
             out, capacity,
             "mode=%s installed=%d intact=%d why=%s calls=%lld keyed=%lld unmapped=%lld drew=%lld "
             "rows=%u dropped=%lld "
-            "set=%016llx timed=%lld untimed=%lld passed=%lld failures=%lld",
+            "set=%016llx timed=%lld untimed=%lld passed=%lld models=%lld failures=%lld",
             lstr_mode == LSTR_ON        ? "on"
             : lstr_mode == LSTR_OBSERVE ? "observe"
                                         : "off",
@@ -92,6 +92,6 @@ static int lstr_status(char *out, size_t capacity) {
             (long long)lstr_counts.keyed, (long long)lstr_counts.unmapped, (long long)lstr_counts.drew,
             lstr_counts.nrows, (long long)lstr_counts.dropped, (unsigned long long)lstr_counts.set,
             (long long)lstr_counts.timed, (long long)lstr_counts.untimed, (long long)lstr_counts.passed,
-            (long long)lstr_counts.failures);
+            (long long)flight_wander_starts, (long long)lstr_counts.failures);
     return n > 0 && (size_t)n < capacity ? n : 0;
 }

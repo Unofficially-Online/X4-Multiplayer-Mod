@@ -45,7 +45,7 @@ pub fn try_helper_pose(
     overwrite: u8,
 ) -> bool {
     let helper = HELPER_TID.load(Ordering::Acquire);
-    if helper == 0 || helper != os::thread_id() {
+    if helper == 0 || helper != os::thread_id() && !crate::perf::pipe_walk::helping() {
         return false;
     }
     if time.is_nan() || time < 0.0 || this == 0 || this != HELPER_CTL.load(Ordering::Acquire) || out == 0 {

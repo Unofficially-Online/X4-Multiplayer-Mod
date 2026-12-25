@@ -145,6 +145,11 @@
         </create_order>
        </do_if>
       </do_elseif>
+      <!-- X4's player may walk aboard somebody else's ship (a story's carrier; GitHub issue 47): the ship around them
+           never becomes the players' by a setup. A continue names slot 1's own ship (launcher milestone.slot1_own_ship). -->
+      <do_elseif value="$ship == player.occupiedship and $f == faction.player and not @State.$isPool.{'$' + $ship.trueowner.id}">
+       <set_value name="$result" exact="'unchanged'"/>
+      </do_elseif>
       <do_else>
        <do_if value="$ship == player.occupiedship">
         <set_owner object="$ship" faction="$f"/>

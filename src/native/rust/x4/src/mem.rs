@@ -6,7 +6,7 @@
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 
-use crate::bridge;
+use crate::{bridge, guard_small};
 
 /// Types any byte pattern is a valid value of (integers, floats, raw pointers, arrays of them).
 ///
@@ -69,11 +69,31 @@ pub(crate) unsafe fn store_volatile<T: Plain>(p: *mut T, value: T) {
     unsafe { p.cast::<Unaligned<T>>().write_volatile(Unaligned(value)) }
 }
 
+/// `n` bytes at `source` into `dest`: a small read directly when that is on (guard_small), else the gate's read.
+///
+/// # Safety
+/// `dest` is writable for `n` bytes.
+#[inline(always)]
+unsafe fn read_raw(source: *const u8, dest: *mut u8, n: usize) -> bool {
+    let mode = guard_small::mode_for(source, n);
+    if mode == 2 {
+        // SAFETY: the caller's contract; mode_for allowed the read.
+        return unsafe { guard_small::copy(dest, source, n) };
+    }
+    // SAFETY: the C read is guarded (a fault fails the read) and writes at most n bytes into dest.
+    let ok = unsafe { bridge::x4c_read(source.cast(), dest.cast(), n) != 0 };
+    if mode == 1 {
+        // SAFETY: a read that answered yes wrote the n bytes at dest.
+        guard_small::compare(source, n, ok.then(|| unsafe { core::slice::from_raw_parts(dest, n) }));
+    }
+    ok
+}
+
 /// The bytes at `source` into `dest`; false when any of them is unreadable (then `dest` may be partly written).
 #[inline]
 pub fn read_bytes(source: *const u8, dest: &mut [u8]) -> bool {
-    // SAFETY: the C read is guarded (a fault fails the read) and writes exactly dest.len() bytes into dest.
-    unsafe { bridge::x4c_read(source.cast(), dest.as_mut_ptr().cast(), dest.len()) != 0 }
+    // SAFETY: dest is a live slice of dest.len() bytes.
+    unsafe { read_raw(source, dest.as_mut_ptr(), dest.len()) }
 }
 
 /// A value at `source`, None when unreadable.
@@ -81,8 +101,7 @@ pub fn read_bytes(source: *const u8, dest: &mut [u8]) -> bool {
 pub fn read<T: Plain>(source: *const u8) -> Option<T> {
     let mut value = MaybeUninit::<T>::uninit();
     // SAFETY: the guarded read writes size_of::<T>() bytes or fails; T accepts any bytes (Plain).
-    let ok =
-        unsafe { bridge::x4c_read(source.cast(), value.as_mut_ptr().cast::<c_void>(), size_of::<T>()) != 0 };
+    let ok = unsafe { read_raw(source, value.as_mut_ptr().cast::<u8>(), size_of::<T>()) };
     // SAFETY: on success every byte of value was written, and any bytes are a valid T.
     if ok { Some(unsafe { value.assume_init() }) } else { None }
 }
@@ -97,7 +116,7 @@ pub fn read_at<T: Plain>(base: *const u8, offset: usize) -> Option<T> {
 #[inline]
 pub fn read_into<T: Plain>(source: *const u8, value: &mut T) -> bool {
     // SAFETY: the guarded read writes at most size_of::<T>() bytes into value; T accepts any bytes (Plain).
-    unsafe { bridge::x4c_read(source.cast(), (value as *mut T).cast(), size_of::<T>()) != 0 }
+    unsafe { read_raw(source, (value as *mut T).cast(), size_of::<T>()) }
 }
 
 #[cfg(windows)]

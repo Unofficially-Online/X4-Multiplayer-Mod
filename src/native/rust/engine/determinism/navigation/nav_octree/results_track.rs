@@ -2,8 +2,8 @@
 use x4::Address;
 use x4::c::Word;
 
-use super::types::{BUILT, NEVER, NOOP, Record, VISIBLE};
-use super::{c_api as c, content_hash, records_apply, visibility_apply};
+use super::types::{BUILT, NEVER, NOOP, REQUESTED, Record, VISIBLE};
+use super::{c_api as c, content_hash, models_track, records_apply, visibility_apply};
 
 /// A later completed request can take ownership of a stale result from a previous generation.
 fn stale(key: u64, octree: Address, record: Option<Word<Record>>) {
@@ -29,6 +29,7 @@ fn attach(octree: Address, content: u64, cells: u64) {
     let ctx = c::context.get();
     let key = ctx.key;
     c::context.modify(|ctx| ctx.built = 1);
+    models_track::made(key, content, cells);
     let record = records_apply::find(key);
     if let Some(slot) = record {
         slot.set(Record { content, cells, snapshot: c::tls_snapshot() as u8, ..slot.get() });
@@ -55,6 +56,22 @@ fn attach(octree: Address, content: u64, cells: u64) {
     if record.is_none() {
         c::add_unrecorded();
     }
+}
+
+/// X4 looked for the octree of the model `root`: it works it out now, or the request shows the one there, whose content
+/// the row names as well.
+pub fn looked(root: u64, octree: Address) {
+    let key = c::context.get().key;
+    c::locked(|| {
+        if octree.is_null() {
+            models_track::begin(key, root);
+        } else if let Some((content, cells)) = models_track::known(key, root)
+            && let Some(slot) = records_apply::find(key)
+            && slot.get().state == REQUESTED
+        {
+            slot.set(Record { content, cells, ..slot.get() });
+        }
+    });
 }
 
 /// Hash the native result outside the lock. A missing result or an unrelated build needs no tracking.

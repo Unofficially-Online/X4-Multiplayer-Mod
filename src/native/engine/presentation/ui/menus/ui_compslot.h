@@ -35,6 +35,10 @@
  *   presentation/ui/menus/ui_compslot/classes.h   the verdict rows; the state
  *   presentation/ui/menus/ui_compslot/seats.h     verdicts, and the seats and airlocks a slot may use
  *   presentation/ui/menus/ui_compslot/peek.h      the peek: the perform hooks and the export
+ *   presentation/ui/menus/ui_compslot/c_kept_seat.h  the pilot's seat as the clicking player's PC had it
+ *   presentation/ui/menus/ui_compslot/c_kept_comm.h  the comm key: the talk with the target's pilot
+ *   presentation/ui/menus/ui_compslot/c_kept_repeat.h  the keys that put out the last item again
+ *   presentation/ui/menus/ui_compslot/c_kept_wing.h  the two wing keys
  *   presentation/ui/menus/ui_compslot/capture.h   the capture, and the clicks that stay on this client
  *   presentation/ui/menus/ui_compslot/decide.h    the five claimed entries' decisions
  *   presentation/ui/menus/ui_compslot/apply.h     a received event's check, and its apply per class
@@ -49,6 +53,10 @@
 #include "presentation/ui/menus/ui_compslot/parts.h"
 #include "presentation/ui/menus/ui_compslot/c_kept_menus.h"
 #include "presentation/ui/menus/ui_compslot/c_kept_crate.h"
+#include "presentation/ui/menus/ui_compslot/c_kept_seat.h"
+#include "presentation/ui/menus/ui_compslot/c_kept_comm.h"
+#include "presentation/ui/menus/ui_compslot/c_kept_repeat.h"
+#include "presentation/ui/menus/ui_compslot/c_kept_wing.h"
 #include "presentation/ui/menus/ui_compslot/capture.h"
 #include "presentation/ui/menus/ui_compslot/decide.h"
 #include "presentation/ui/menus/ui_compslot/apply.h"

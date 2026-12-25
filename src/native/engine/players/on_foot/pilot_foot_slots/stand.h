@@ -164,6 +164,11 @@ static int pfslot_stand(unsigned k, double now, int place, int *placed) {
 }
 static volatile LONG64 pfslot_walk_keys,
         pfslot_seat_clicks; /* the key while walking (nothing), seat clicks */
+#ifdef X4_RUST_BRIDGE
+extern uint32_t x4perf_satt_mode(void); /* sector loading: 2 on */
+#else
+static uint32_t x4perf_satt_mode(void);
+#endif
 /* Slot k's replayed GET_UP in its scope. While it walks the key does nothing, as for X4's own player; a seat
  * click (value) sits it down. Seated, X4's own checks, then the release and the stand-up. */
 static int pfslot_get_up(unsigned k, double now, uint32_t value) {
@@ -176,10 +181,20 @@ static int pfslot_get_up(unsigned k, double now, uint32_t value) {
         return pfslot_fail("slot_getup_value");
     }
     InterlockedIncrement64(&f->getups);
-    if (value) { /* a seat click; above the low byte the seat's control position plus one (0: the pilot's) */
+    if (value) { /* a seat click; above the low byte the seat's control position plus one (0: the pilot's), or
+                  * the pilot's seat as told */
         InterlockedIncrement64(&pfslot_seat_clicks);
         if (f->walking) {
-            return pfslot_sit_down_at(k, (value >> 8) ? (int)(value >> 8) - 1 : 0);
+            const uint32_t seat = value >> 8;
+            const int told = seat > PFOOT_SEAT_TOLD && seat - PFOOT_SEAT_TOLD <= 3u
+                                     ? (int)(seat - PFOOT_SEAT_TOLD)
+                                     : 0;
+            /* Sector loading on: this click means the slot's own ship (another one's goes as an event, ui_compslot),
+             * whatever room this PC has it in. */
+            if (x4perf_satt_mode() == 2u && pfslot_ship_here(k)) {
+                pfbody_walk_home(k, 1);
+            }
+            return pfslot_sit_down_at(k, seat && !told ? (int)seat - 1 : 0, told);
         }
         InterlockedIncrement64(&f->ignored);
         return 1;

@@ -362,11 +362,35 @@ fn thread_rng(lua: &mut Lua) {
     }
 }
 
-/// gate.poll: the counters and many modules' state as one table; nil off the UI thread.
+/// The breakup RNG counters needed on active step ticks (logged every 500 steps).
+const BREAKUP_STEP: [Number; 4] = [
+    (c"breakup_installed", c_api::breakup_installed_c),
+    (c"breakup_keyed", c_api::breakup_keyed_c),
+    (c"breakup_other", c_api::breakup_other_c),
+    (c"breakup_lost", c_api::breakup_lost_c),
+];
+
+/// gate.poll([mode]): the counters and many modules' state as one table; nil off the UI thread.
+/// Passing `'step'` while `s.active != 0` returns only the ~23 live-step fields needed per tick
+/// (skipping ~150 stop-only module counters and 6 KB of formatted snapshot/flight/shape strings);
+/// on stop (`s.active == 0`) or with no argument, returns the full table unchanged.
 pub fn poll(lua: &mut Lua) -> i32 {
     let mut s = GateStats::default();
     if c_api::poll_c(&mut s) == 0 {
         lua.push_nil();
+        return 1;
+    }
+    let fast_step =
+        s.active != 0 && !lua.state().is_null() && lua.text(1) == Some(b"step".as_slice());
+    if fast_step {
+        lua.new_table(0, 32);
+        c_api::push_inputs_c(lua.state());
+        stats_first(lua, &s);
+        stats_last(lua, &s);
+        number(lua, c"boot_phase", c_api::boot_phase_c());
+        number(lua, c"rng_schema", f64::from(LOCKSTEP_RNG_SCHEMA));
+        numbers(lua, &BREAKUP_STEP);
+        thread_rng(lua);
         return 1;
     }
     lua.new_table(0, 256);

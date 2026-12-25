@@ -14,6 +14,45 @@ pub const INTERACT: u8 = 3;
 pub const BRIEFING_START: u8 = 4;
 /// StopBriefing's wire number (UIMIS_BRIEFING_STOP).
 pub const BRIEFING_STOP: u8 = 5;
+/// A player's PC asks which PCs have a mission or an offer (asks_run): the question's number, the reference. No export.
+pub const ASK: u8 = 6;
+/// A name's second part (names_compute) for the question of a notification in place of a mission: the first is its
+/// number (md_media's questions_name).
+pub const QUESTION: u32 = u32::MAX;
+/// A PC's answer: the slot that asked, the question's number, NO, YES or BUSY. No export.
+pub const HAVE: u8 = 7;
+/// As ASK, and is this PC's conversation free for the slot that asks; a reference of zeros asks for that alone.
+/// No export.
+pub const ASK_TALK: u8 = 8;
+/// As ASK_TALK for a talk with a person: the reference is the person's, a component's. No export.
+pub const ASK_PERSON: u8 = 9;
+/// As ASK for the accept of an offer: it is signalled to the person behind the offer, so that person must be here too.
+/// No export.
+pub const ASK_OFFER: u8 = 10;
+/// As ASK for wares or a person handed over for a mission, with the references of the objects the signal names behind
+/// the mission's: each of them must be here too. No export.
+pub const ASK_HANDOVER: u8 = 11;
+/// Whether a reference carries its object's identity (its last four bytes). Without one only the sender's number is
+/// left, and with dynamic sector loading that number is another object's on another PC.
+pub fn has_identity(reference: &[u8]) -> bool {
+    reference.len() == REF && reference[REF - 4..] != [0; 4]
+}
+
+/// Objects of such a question, at most.
+pub const OBJECTS: usize = 3;
+/// Whether an event of the missions' op is a question or an answer to one.
+pub fn is_question(data: &[u8]) -> bool {
+    matches!(data.first(), Some(&(ASK | ASK_TALK | ASK_PERSON | ASK_OFFER | ASK_HANDOVER | HAVE)))
+}
+/// An answer: it is not here.
+pub const NO: u8 = 0;
+/// An answer: it is here, and the conversation is free when that was asked.
+pub const YES: u8 = 1;
+/// An answer: another player's conversation runs here, or was asked for just before.
+pub const BUSY: u8 = 2;
+/// An answer: the conversation is free here, but the person is not here. The talk may begin; what it may do is less
+/// (talks_verify).
+pub const ALONE: u8 = 3;
 /// The mission exports' table length, entry 0 unused (UIMIS_KINDS).
 pub const KINDS: usize = 6;
 
@@ -49,6 +88,8 @@ pub const C_HIRE_MONEY: u8 = 16;
 
 /// A cue reference: the ID's 8 bytes, then the check's 4 (UIMIS_REF).
 pub const REF: usize = 12;
+/// The longest section of a conversation's choice we read (X4's names are under 50; a longer one is not known to us).
+pub const SECTION_MAX: usize = 64;
 /// The longest briefing texture name StartBriefing carries (UIMIS_TEXTURE_MAX).
 pub const TEXTURE_MAX: usize = 128;
 /// The capture ring's rows (UIMIS_RING).

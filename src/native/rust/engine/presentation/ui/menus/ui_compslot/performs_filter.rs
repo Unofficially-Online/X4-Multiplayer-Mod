@@ -7,7 +7,7 @@ use x4::{Address, CText, Ordering, data, image, os};
 use super::c_api::{self, PerformFn, SlotArg};
 use super::classes_read::{CLASS_CONTROL, action, class};
 use super::state::{STATE, bump};
-use super::types::{MODE_PASS, MODE_PEEK};
+use super::types::{MODE_PASS, MODE_PEEK, WAY_CLICK, WAY_HIDDEN};
 
 /// Windows' access violation code: what C's call through a NULL function pointer raises.
 const ACCESS_VIOLATION: u32 = 0xc000_0005;
@@ -102,8 +102,8 @@ pub fn perform(which: u32, container: Address, index: u32) -> u8 {
     }
     let class = class(container, index, which as i32);
     STATE.call.seen.set(class);
-    let action = if class == CLASS_CONTROL { action(container, index, which != 0) } else { Address::NULL };
-    STATE.call.seen_position.set(position_of(action));
+    let seen = if class == CLASS_CONTROL { action(container, index, which != 0) } else { Address::NULL };
+    STATE.call.seen_position.set(position_of(seen));
     if mode == MODE_PEEK {
         return 0; // asked, not done
     }
@@ -111,10 +111,19 @@ pub fn perform(which: u32, container: Address, index: u32) -> u8 {
         return 0; // another action now: nothing on any client
     }
     STATE.call.ran.set(1);
-    if class == CLASS_CONTROL {
-        return perform_seat(original, container, index, which as i32);
+    if class != CLASS_CONTROL {
+        return call_or_fault(original, container, index);
     }
-    call_or_fault(original, container, index)
+    let mut done = 0;
+    let way = c_api::seat_way(); // WAY_CLICK: X4's click, always so with sector loading off
+    if way & WAY_CLICK != 0 {
+        done = perform_seat(original, container, index, which as i32);
+    }
+    if way & WAY_HIDDEN != 0 && c_api::seat_hide(action(container, index, which != 0)) != 0 {
+        done = perform_seat(original, container, index, which as i32);
+        c_api::seat_unhide();
+    }
+    done
 }
 
 /// The export through the guard's trampoline in one mode: true, or false with a fault counted (uics_call).
@@ -136,6 +145,7 @@ pub fn call(mode: i32, component: u64, connection: CText, index: u32, expected: 
     let fault = guard::catch(Filter::AccessViolation, || c_api::export(f, &slot, index)).is_err();
     STATE.call.mode.swap(MODE_PASS, Ordering::SeqCst);
     shadow_restore(); // a fault inside a seat's apply: the action still has its own vtable after
+    c_api::seat_unhide();
     if fault {
         bump(&STATE.counts.faults);
     }

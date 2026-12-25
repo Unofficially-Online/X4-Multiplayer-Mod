@@ -163,3 +163,47 @@ Under `RC_POLICY`, call 17 now sorts the collected `Component*` vector in-place 
 (`0x8b04f0`) sort collected `Waypoint` vectors in-place by `(Component->RuntimeID, WaypointDef*, idx)`, and calls 96..98
 (`0x966d90`) perform the exact RB-tree emplace using X4's node allocator (`0xd03d0`), constructor (`0x96aa80`), and
 rebalance leaf (`0xb32e0`) but ordered by `(Component->RuntimeID, WaypointDef*, idx)`.
+
+## 2026-12-24: the picture writes nothing into the traffic's objects (X4MP_PICTURE_STILL = 2)
+
+A player's log of 0.29.0.3 showed the traffic's random numbers one apart between two PCs long before the split, each time
+in rows where the picture and the simulation had also met in a traffic lock (`TRAFFIC_SIGNAL signalled`).
+
+READING of X4 9.00 and of our own code: in 'view' the picture may neither start a member's window nor write its time, so
+`tp_render` wrote 1e300 into every object's last update time (+0xe8), ran X4's update (0x8aba40) and put the old times
+back. Our own pass runs on the traffic's thread at the same time and takes no lock against that. In the same network it
+read 1e300, so no window had "just started" (0x8abdab), the group's end times stayed, and with them the choice of the next
+group and its draw; or its own new time was lost under the old one. Which of it, and when, hung on that PC's pictures.
+
+0x8aba40 uses the field in three places: the argument of the start hook (0x8abd66, already skipped for the picture), the
+start test (0x8abdab) and the write at the end (0x8acc97). The last two are now jumps of the region camera (group
+traffic_pass): while `only` is above 0, a thread that is not the pass starts no window and writes no time. So the picture
+touches nothing the pass reads; there is no lock and nobody waits.
+
+The status `traffic_pass=` has `still:mode/kept/met`: `kept` = times the picture did not write (it shows the cure runs),
+`met` = passes that began in a network the picture was in at that moment. Both are a PC's own and differ between PCs.
+`0` is the old way; `t` and a number behind the mode (`0t3`) keep the picture in each network that many milliseconds
+longer, for tests: they bring the moment about on purpose.
+
+PROOF: unit test `test_tp_meet` (two threads in one network, the two stubs' own machine code: with the old way the pass
+starts nothing and its time is lost, with the new one neither). No game has shown it yet.
+
+CORRECTION (the same evening): this is a race less, and NOT the cause of the split above. MEASURED: `met` stayed 0 in every
+game, also with the picture kept 3 ms longer in each network, and a game with this cure on parted in the draws all the
+same (14,544 and 14,543 at step 9,020). READING: the thread that throws the dice (0x8ab1e0, 0x8a7040) never reads +0xe8.
+That game had the path trees of stations and ships built the old way on purpose; its twin with the trees made from one
+agreed object had them and the draws equal in all 288 rows. X4 lays a station's traffic lanes through those trees
+(0x8ad220, 0x8ada60), so two PCs with other trees have other lanes. The note on that cure is in nav_octree.md; whether it
+was the cause in the player's game is not shown by this pair alone.
+
+## Whether a zone's traffic runs: ask the zone (24 Dec)
+
+Two late joins parted because one PC ran the small traffic of a zone and the other did not, though the zone's level was the
+same on both (MEASURED: lj-fight4, one zone, from the first step on). READING of X4: a component keeps its level and parents
+three times: its own (+0x1ec, +0x70) and two copies for the threads that must not wait, swapped with the pictures. The
+drawing's visit of a zone (call `0x82f207` of `0x83ef20`) and the traffic's task (call `0x8c0b0b`) ask with "from the
+copy"; Zone::Move itself asks with "from the zone". How often the copies are swapped differs between PCs, and after a load
+the joiner's second copy still had the level of the load. Both calls now ask the zone itself while the traffic is ours;
+the task runs while the ships' thread is parked and the step waits for it, so nothing changes the level under it. The
+status row's `near:asked/apart` counts the questions and those the copy would have answered otherwise: that second number
+may differ between two PCs, for it is about the copies.

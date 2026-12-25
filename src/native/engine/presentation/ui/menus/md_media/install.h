@@ -67,7 +67,7 @@ static int mdv_arm(void) {
     mdv_actions = mdv_started = mdv_replaced = mdv_failed = mdv_interactive = mdv_full = mdv_timeouts =
             mdv_gone = 0;
     mdv_ui_starts = mdv_ui_none = mdv_ui_stops = mdv_ui_releases = mdv_ui_hidden = mdv_ui_shown =
-            mdv_hidden_starts = mdv_refills = 0;
+            mdv_hidden_starts = mdv_refills = mdv_same_key = mdv_same_key_menu = 0;
     mdv_present_scope = mdv_present_world = mdv_present_cmd = mdv_present_ai = 0;
     mdv_armed = 1;
     mdv_why = "-";

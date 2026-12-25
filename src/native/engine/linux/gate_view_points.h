@@ -33,8 +33,11 @@
 #define LX_VIEW_CAMERA_POST_HI 0x193850eu
 
 #define LX_VIEW_COMP_IN_UNIVERSE 0xd1u
+#define LX_VIEW_COMP_POSE 0x108u /* verified in 611726 @ 0x18a2bc4: mov 0x108(%rax,%rbx,1),%rax */
 #define LX_VIEW_COMP_ATTENTION 0x1ecu
 #define LX_VIEW_COMP_COMPUTE_VT 0x1640u
+#define LX_VIEW_SECTOR_VTABLE_VA 0x3d1d850u
+#define LX_VIEW_SPLIT_SETTLE_TICK 45u /* matches Windows SPLIT_SETTLE_TICK */
 
 /* Near page layout (4096 bytes, RWX split via mprotect? No: slot/shadow need RW and stubs need RX ->
  * use 2 pages = 8192 bytes: page 0 = RX code stubs, page 1 = RW slot + stand-in universe!). */
@@ -683,6 +686,10 @@ static unsigned char *lx_view_alloc_pages(void) {
 
 static void lx_view_restore(void) {
     InterlockedExchange(&lx_view_active, 0);
+    for (unsigned i = 0; i < LX_VIEW_MAX; i++) {
+        __atomic_store_n(&lx_view_player_sector_rids[i], 0ULL, __ATOMIC_RELAXED);
+        __atomic_store_n(&lx_view_player_sector_keys[i], 0ULL, __ATOMIC_RELAXED);
+    }
     if (!lx_view_installed) {
         return;
     }
@@ -793,6 +800,11 @@ static int lx_view_arm(int mode) {
     lx_view_lock_init();
     lx_view_mode = mode;
     lx_view_count = lx_view_latched = lx_view_latched_source = lx_view_suits = 0;
+    for (unsigned i = 0; i < LX_VIEW_MAX; i++) {
+        __atomic_store_n(&lx_view_player_sector_rids[i], 0ULL, __ATOMIC_RELAXED);
+        __atomic_store_n(&lx_view_player_sector_keys[i], 0ULL, __ATOMIC_RELAXED);
+    }
+    __atomic_store_n(&lx_view_satt_would_split, 0ULL, __ATOMIC_RELAXED);
     lx_view_tick = UINT64_MAX;
     lx_view_calls = lx_view_evals = lx_view_differ = lx_view_first_differ = 0;
     lx_view_frame_calls = lx_view_frame_evals = lx_view_frame_differ = 0;
@@ -862,10 +874,137 @@ static int lx_view_check(void) {
     return 1;
 }
 
+/* ---- Split-Attention bubble planner bridge (Linux twin of viewpoints_latch.rs) ---- */
+
+static inline uint32_t lx_view_fold_sector_id(uint64_t key) {
+    if (!key) {
+        return 0u;
+    }
+    uint32_t folded = (uint32_t)key ^ (uint32_t)(key >> 32);
+    return folded ? folded : 1u;
+}
+
+static uint64_t lx_view_entity_sector_rid(const unsigned char *entity) {
+    const void *sector_vt = (const void *)LX(LX_VIEW_SECTOR_VTABLE_VA);
+    const unsigned char *cur = entity;
+    for (unsigned hop = 0; hop < LX_VIEW_CHAIN_DEPTH && cur; hop++) {
+        void *vt = NULL;
+        if (!gate_read_local(cur, &vt, 8)) {
+            break;
+        }
+        if (vt == sector_vt) {
+            uint64_t rid = 0;
+            return gate_read_local(cur + 8, &rid, 8) ? rid : 0ULL;
+        }
+        const unsigned char *parent = NULL;
+        if (!gate_read_local(cur + 0x70u, &parent, 8)) {
+            break;
+        }
+        cur = parent;
+    }
+    return 0ULL;
+}
+
+static void lx_view_point_pos(void *obj, float out[3]) {
+    out[0] = out[1] = out[2] = 0.0f;
+    if (!obj) {
+        return;
+    }
+    void *pose_ptr = NULL;
+    if (!gate_read_local((const unsigned char *)obj + LX_VIEW_COMP_POSE, &pose_ptr, 8) || !pose_ptr) {
+        return;
+    }
+    float pos[3] = {0.0f, 0.0f, 0.0f};
+    if (!gate_read_local(pose_ptr, pos, sizeof(pos))) {
+        return;
+    }
+    out[0] = isfinite(pos[0]) ? pos[0] : 0.0f;
+    out[1] = isfinite(pos[1]) ? pos[1] : 0.0f;
+    out[2] = isfinite(pos[2]) ? pos[2] : 0.0f;
+}
+
+static void lx_view_satt_apply(uint64_t tick, void **pts, void **zones, uint64_t *ids, unsigned char *slots,
+                               unsigned *count) {
+#ifdef X4_RUST_BRIDGE
+    const uint32_t satt_mode = x4perf_satt_mode();
+    const int oos_active = (x4perf_oos_stride_mode() != 0u) || (lx_aib_mode_now() != 0u);
+    if ((satt_mode == 0u && !oos_active) || !count || *count == 0u) {
+        return;
+    }
+    const uint32_t local_slot = stats.slot;
+    const unsigned total = *count < LX_VIEW_MAX ? *count : LX_VIEW_MAX;
+    for (unsigned i = 0; i < LX_VIEW_MAX; i++) {
+        if (i >= total) {
+            __atomic_store_n(&lx_view_player_sector_rids[i], 0ULL, __ATOMIC_RELAXED);
+            __atomic_store_n(&lx_view_player_sector_keys[i], 0ULL, __ATOMIC_RELAXED);
+            continue;
+        }
+        const uint32_t slot = (uint32_t)slots[i];
+        if (slot != 0u) {
+            const uint64_t sec_rid = lx_view_entity_sector_rid((const unsigned char *)pts[i]);
+            unsigned klass = WORLD_KEY_NONE;
+            uint64_t sec_key = sec_rid ? world_identity_key(sec_rid, &klass) : 0ULL;
+            if (klass == WORLD_KEY_NONE) {
+                sec_key = 0ULL;
+            }
+            __atomic_store_n(&lx_view_player_sector_rids[i], sec_rid, __ATOMIC_RELAXED);
+            __atomic_store_n(&lx_view_player_sector_keys[i], sec_key, __ATOMIC_RELAXED);
+            const uint32_t sector_id = lx_view_fold_sector_id(sec_key);
+            float pos[3] = {0.0f, 0.0f, 0.0f};
+            if (satt_mode != 0u) {
+                lx_view_point_pos(pts[i], pos);
+            }
+            x4perf_satt_update_player(slot, sector_id, pos[0], pos[1], pos[2], tick);
+        } else {
+            __atomic_store_n(&lx_view_player_sector_rids[i], 0ULL, __ATOMIC_RELAXED);
+            __atomic_store_n(&lx_view_player_sector_keys[i], 0ULL, __ATOMIC_RELAXED);
+        }
+    }
+    if (satt_mode == 0u || tick < LX_VIEW_SPLIT_SETTLE_TICK || local_slot == 0u) {
+        return;
+    }
+    unsigned write = 0u, would_split = 0u;
+    for (unsigned read = 0; read < total; read++) {
+        const uint32_t slot = (uint32_t)slots[read];
+        const int keep = (slot == local_slot) || (x4perf_satt_in_local_bubble(local_slot, slot) != 0u);
+        if (!keep) {
+            ++would_split;
+        }
+        if (satt_mode == 2u && keep) {
+            if (write != read) {
+                pts[write] = pts[read];
+                zones[write] = zones[read];
+                ids[write] = ids[read];
+                slots[write] = slots[read];
+            }
+            ++write;
+        }
+    }
+    if (satt_mode == 2u) {
+        for (unsigned i = write; i < total; i++) {
+            pts[i] = NULL;
+            zones[i] = NULL;
+            ids[i] = 0ULL;
+            slots[i] = 0u;
+        }
+        *count = write;
+    }
+    if (would_split) {
+        __atomic_fetch_add(&lx_view_satt_would_split, (uint64_t)would_split, __ATOMIC_RELAXED);
+    }
+#else
+    (void)tick;
+    (void)pts;
+    (void)zones;
+    (void)ids;
+    (void)slots;
+    (void)count;
+#endif
+}
+
 /* ---- Per-frame latch ---- */
 
 static int lx_view_frame(uint64_t tick) {
-    (void)tick;
     if (!lx_view_installed || !stats.active || GetCurrentThreadId() != ui_thread) {
         return 0;
     }
@@ -943,6 +1082,8 @@ static int lx_view_frame(uint64_t tick) {
             }
         }
     }
+
+    lx_view_satt_apply(tick, new_pts, new_zones, new_ids, new_slots, &new_n);
 
     void *old_pts[LX_VIEW_MAX];
     void *old_zones[LX_VIEW_MAX];
@@ -1059,6 +1200,15 @@ static int lx_view_status(char *out, size_t cap) {
             (unsigned long long)lx_view_masked, (unsigned long long)lx_view_point_floors, lx_view_connect_on,
             (long long)lx_view_connect_raises, (long long)lx_view_connect_calls, lx_view_suits,
             lx_view_present_mode, lx_view_nobody_mask, (unsigned long long)lx_view_nobody);
+#ifdef X4_RUST_BRIDGE
+    if (n > 0 && (size_t)n < cap && x4perf_satt_mode() != 0u) {
+        int extra = snprintf(out + n, cap - (size_t)n, " satt_would_split=%llu",
+                             (unsigned long long)__atomic_load_n(&lx_view_satt_would_split, __ATOMIC_RELAXED));
+        if (extra > 0 && (size_t)(n + extra) < cap) {
+            n += extra;
+        }
+    }
+#endif
     return n > 0 && (size_t)n < cap ? n : 0;
 }
 

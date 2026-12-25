@@ -153,6 +153,7 @@ x4::c_api! {
         created_load_threads: c_uint = STATE.load_threads;
         created_load_done: c_int = STATE.load_done;
         created_load_skipped: c_int = STATE.load_skipped;
+        created_load_unkeyed: u64 = STATE.load_unkeyed;
     }
     functions {
         fn created_read(source: *const void, dest: *mut void, bytes: usize) -> c_int =
@@ -243,6 +244,7 @@ x4::c_api! {
         fn world_identities_present() -> c_int = "world_identities != NULL";
         fn world_identity_lookup(runtime: u64) -> u64 = "world_identity_lookup(runtime)";
         fn world_identity_runtime_of(key: u64) -> u64 = "world_identity_runtime_of(key)";
+        fn session_unkeyed(runtime: u64) -> c_int = "join_import_active() && join_unmapped_has(runtime)";
         fn class_words_c(vtable: usize, words: *mut u32) -> c_int = "world_class_words(vtable, words)";
         fn class_has_c(words: *const u32, klass: c_uint) -> c_int = "world_class_has(words, klass)";
         fn excluded_count() -> c_uint =

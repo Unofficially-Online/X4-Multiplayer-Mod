@@ -161,6 +161,45 @@ class Server(unittest.TestCase):
             lobby.send_file(self.server, 'kit-1', stray, SALT, 1, name='../evil.xml.gz')
         sock.close()
 
+    def test_the_masters_joiner_is_told_when_the_savers_files_fail_the_check(self):
+        """24 Dec, the lobby server: it had offered the compressed package, then refused the package by its rows; the joiner
+        waited for the save to the end."""
+        from lockstep.master import relays
+        save, run_dir = os.urandom(300000), self.base / 'master-run'
+        run_dir.mkdir()
+        package = ('save=' + hashlib.sha256(save).hexdigest() + '=2144').encode()
+        sha = hashlib.sha256(package).hexdigest()
+        joins = relays.MasterDropIn(run_dir, self.token, '127.0.0.1', free_port(), [2], ('127.0.0.1',), self.logs.append)
+        self.addCleanup(joins.close)
+        (run_dir / 'join' / 'j2144.x4join').write_bytes(package)
+        joins.asked[2144] = (2, 1, sha)
+        joins.offer_packed(joinfiles.gzip_file(run_dir / 'join' / 'j2144.x4join', run_dir / 'join' / 'j2144.x4join.gz'))
+        told = []
+
+        def joiner():
+            try:
+                hotjoin.fetch_files('127.0.0.1', joins.service.port, self.token, 2, {'tick': 2144, 'package_sha': sha},
+                                    self.base / 'joiner', log=lambda *_: None, offer_wait_s=60)
+            except joinfiles.FetchError as error:
+                told.append((error, time.monotonic()))
+        thread = threading.Thread(target=joiner, daemon=True)
+        thread.start()
+        self.wait(lambda: joins.service.served and (self.base / 'joiner' / 'j2144.x4join').is_file())
+
+        class Refuses(FakeJoin):
+            @staticmethod
+            def read_package(data):
+                raise FakeJoin.JoinError('attk_shape')
+        time.sleep(0.5)                      # the joiner read its copy: it waits for the save now
+        hotjoin.join_tools = lambda: Refuses
+        (run_dir / 'join' / 'j2144.xml.gz').write_bytes(save)
+        refused_at = time.monotonic()
+        joins.stored(run_dir / 'join' / 'j2144.xml.gz')
+        thread.join(15)
+        self.assertEqual([error.why for error, _ in told], ['attk_shape'])
+        self.assertLess(told[0][1] - refused_at, 10)
+        self.assertTrue(any('the joiner is told (attk_shape)' in line for line in self.logs), self.logs)
+
     def test_the_relay_takes_addresses_added_while_it_runs(self):
         relay = (ROOT / 'tools/dev/native_gate_relay.py').read_text(encoding='utf-8')
         self.assertIn("p.add_argument('--allow-file'", relay)

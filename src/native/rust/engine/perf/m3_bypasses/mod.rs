@@ -16,6 +16,9 @@ use core::sync::atomic::{
 
 use x4::{Row, gate, net};
 
+use crate::perf::ab::{self, Change};
+use crate::perf::v3_cuts;
+
 use sites::{
     IDX_HAS_LICENCE, IDX_TURRET_UPDATE_MODE, IDX_VALUE_LESS, IDX_ZONE_CONTAINS, SCRIPT_MASK, SEARCH_MASK,
 };
@@ -63,6 +66,11 @@ pub(crate) fn search_mode() -> u32 {
 
 /// Read `X4MP_SCRIPT_BYPASS` once from the environment (`2` default).
 pub(crate) fn script_mode() -> u32 {
+    // X4MP_V3_CUTS part 1: never put in.
+    if v3_cuts::hooks_out() {
+        SCRIPT_MODE.store(0, Release);
+        return 0;
+    }
     read_switch(&SCRIPT_MODE, SCRIPT_SWITCH_KEY)
 }
 
@@ -70,6 +78,7 @@ pub(crate) fn script_mode() -> u32 {
 pub(super) fn search_mode_now() -> u32 {
     match SEARCH_MODE.load(Acquire) {
         UNREAD => 0,
+        _ if !ab::on(Change::Search) => 0,
         v => v,
     }
 }
@@ -78,6 +87,7 @@ pub(super) fn search_mode_now() -> u32 {
 pub(super) fn script_mode_now() -> u32 {
     match SCRIPT_MODE.load(Acquire) {
         UNREAD => 0,
+        _ if !ab::on(Change::Script) => 0,
         v => v,
     }
 }

@@ -19,8 +19,9 @@ typedef struct {
 } spawn_rng_scope;
 static unsigned begins, ends, originals;
 static int throw_original;
+static uintptr_t expected_state = 7;
 static int spawn_rng_begin(uintptr_t state, spawn_rng_scope *s) {
-    assert(state == 7 && ++begins == 1);
+    assert(state == expected_state && ++begins == 1);
     s->active = 0;
     SetLastError(1);
     return 0;
@@ -55,6 +56,39 @@ static ORIGINAL uintptr_t original_generate(uintptr_t a, uintptr_t b, uintptr_t 
     }
     return 0xabcdef1234567890ULL;
 }
+static ORIGINAL uintptr_t original_station_generate(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d,
+                                                    uintptr_t e, uintptr_t f, uintptr_t g, uintptr_t h,
+                                                    uintptr_t i, unsigned j) {
+    assert(GetLastError() == 0x12345678 && ++originals == 1);
+    assert(a == 1 && b == 2 && c == 3 && d == 4 && e == 5 && f == 6 && g == 8 && h == 7 && i == 9 && j == 10);
+    SetLastError(0x55667788);
+    if (throw_original) {
+        native_throw();
+    }
+    return 0x123456789abcdef0ULL;
+}
+static ORIGINAL uintptr_t original_station_loadout(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d,
+                                                   uintptr_t e) {
+    assert(GetLastError() == 0x12345678 && ++originals == 1);
+    assert(a == 1 && b == 2 && c == 3 && d == 4 && e == 7);
+    SetLastError(0x55667788);
+    if (throw_original) {
+        native_throw();
+    }
+    return 0xfedcba9876543210ULL;
+}
+static unsigned char test_god_entry[0x180];
+static uintptr_t test_god_expected_a;
+static ORIGINAL uintptr_t original_god_spawn(uintptr_t a, uintptr_t b, uintptr_t c, uintptr_t d,
+                                             uintptr_t e) {
+    assert(GetLastError() == 0x12345678 && ++originals == 1);
+    assert(a == test_god_expected_a && b == 2 && c == 3 && d == 4 && e == 5);
+    SetLastError(0x55667788);
+    if (throw_original) {
+        native_throw();
+    }
+    return 0x554433221100ffeeULL;
+}
 static void jump(unsigned char *out, void *target) {
     const unsigned char op[] = {0xff, 0x25, 0, 0, 0, 0};
     memcpy(out, op, 6);
@@ -80,6 +114,10 @@ int main(void) {
     image = VirtualAlloc(NULL, 0xa00000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     assert(thunk && image);
     jump(thunk + 3072, (void *)original_generate);
+    jump(thunk + 3136, (void *)original_station_generate);
+    jump(thunk + 3200, (void *)original_station_loadout);
+    jump(thunk + 3264, (void *)original_god_spawn);
+    jump(thunk + 3392, (void *)original_god_spawn);
     DWORD old;
     assert(VirtualProtect(thunk, 4096, PAGE_EXECUTE_READ, &old) &&
            VirtualProtect(image, 0xa00000, PAGE_EXECUTE_READ, &old));
@@ -101,6 +139,67 @@ int main(void) {
     SetLastError(0x12345678);
     __try {
         creation_generate(1, 2, 3, 4, 5, 6, 7, 8, 9, 10);
+    } __except (exception_matches(GetExceptionInformation())) {
+        caught = 1;
+    }
+    assert(caught && begins == 1 && originals == 1 && ends == 1);
+    begins = originals = ends = throw_original = 0;
+    SetLastError(0x12345678);
+    assert(creation_station_generate(1, 2, 3, 4, 5, 6, 8, 7, 9, 10) == 0x123456789abcdef0ULL);
+    assert(GetLastError() == 0x55667788 && begins == 1 && originals == 1 && ends == 1);
+    begins = originals = ends = 0;
+    throw_original = 1;
+    caught = 0;
+    SetLastError(0x12345678);
+    __try {
+        creation_station_generate(1, 2, 3, 4, 5, 6, 8, 7, 9, 10);
+    } __except (exception_matches(GetExceptionInformation())) {
+        caught = 1;
+    }
+    assert(caught && begins == 1 && originals == 1 && ends == 1);
+    begins = originals = ends = throw_original = 0;
+    SetLastError(0x12345678);
+    assert(creation_station_loadout(1, 2, 3, 4, 7) == 0xfedcba9876543210ULL);
+    assert(GetLastError() == 0x55667788 && begins == 1 && originals == 1 && ends == 1);
+    begins = originals = ends = 0;
+    throw_original = 1;
+    caught = 0;
+    SetLastError(0x12345678);
+    __try {
+        creation_station_loadout(1, 2, 3, 4, 7);
+    } __except (exception_matches(GetExceptionInformation())) {
+        caught = 1;
+    }
+    assert(caught && begins == 1 && originals == 1 && ends == 1);
+    /* GodProductionEntry::Spawn & GodStationEntry::Spawn: state = *(this + 0x170) + 8. */
+    memset(test_god_entry, 0, sizeof(test_god_entry));
+    *(uintptr_t *)(test_god_entry + 0x170) = 0x10000u;
+    test_god_expected_a = (uintptr_t)test_god_entry;
+    expected_state = 0x10008u;
+    begins = originals = ends = throw_original = 0;
+    SetLastError(0x12345678);
+    assert(creation_god_prod_spawn(test_god_expected_a, 2, 3, 4, 5) == 0x554433221100ffeeULL);
+    assert(GetLastError() == 0x55667788 && begins == 1 && originals == 1 && ends == 1);
+    begins = originals = ends = 0;
+    throw_original = 1;
+    caught = 0;
+    SetLastError(0x12345678);
+    __try {
+        creation_god_prod_spawn(test_god_expected_a, 2, 3, 4, 5);
+    } __except (exception_matches(GetExceptionInformation())) {
+        caught = 1;
+    }
+    assert(caught && begins == 1 && originals == 1 && ends == 1);
+    begins = originals = ends = throw_original = 0;
+    SetLastError(0x12345678);
+    assert(creation_god_station_spawn(test_god_expected_a, 2, 3, 4, 5) == 0x554433221100ffeeULL);
+    assert(GetLastError() == 0x55667788 && begins == 1 && originals == 1 && ends == 1);
+    begins = originals = ends = 0;
+    throw_original = 1;
+    caught = 0;
+    SetLastError(0x12345678);
+    __try {
+        creation_god_station_spawn(test_god_expected_a, 2, 3, 4, 5);
     } __except (exception_matches(GetExceptionInformation())) {
         caught = 1;
     }

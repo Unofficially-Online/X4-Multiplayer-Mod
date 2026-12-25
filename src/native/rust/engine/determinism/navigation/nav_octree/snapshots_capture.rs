@@ -1,11 +1,12 @@
 //! At the join the main thread collects each pending object's parts in the builder thread's view.
 use x4::crt::CBlock;
 use x4::data::{component, object_nav_octree_builder as builder, thread_state, x_lib_object};
-use x4::{Address, os, tls};
+use x4::{Address, AtomicU32, Ordering, os, tls};
 
 use super::state::STATE;
 use super::types::{CAPTURED, GONE, PENDING, Part, SCRATCH_PARTS};
-use super::{c_api as c, requests_read, snapshots_track};
+use super::{c_api as c, models_track, requests_read, snapshots_track};
+use crate::perf::octree_store;
 
 /// The tests provide their own per-thread block. The game uses X4's first static TLS slot.
 pub fn thread_block() -> Address {
@@ -32,6 +33,20 @@ fn prepare(scratch: Address, object: Address, flag: u8, begin: Address) {
     scratch.offset(builder::PARTS_CAPACITY).store_plain(begin.offset(SCRATCH_PARTS * size_of::<Part>()));
 }
 
+/// The thread inside our collection, 0 between two: only its questions get the live answers.
+static COLLECTOR: AtomicU32 = AtomicU32::new(0);
+
+/// This thread is inside our collection.
+pub fn collecting() -> bool {
+    COLLECTOR.load(Ordering::Acquire) == os::thread_id()
+}
+
+/// The step's game time as this thread has it (0 on a thread without X4's block).
+pub fn step_time() -> f64 {
+    let block = thread_block();
+    if block.is_null() { 0.0 } else { block.offset(thread_state::GAME_TIME).load_plain() }
+}
+
 /// Call the original collector with the builder's view and restore the main view after timing it.
 fn collect(block: Address, scratch: Address) -> u64 {
     let view = c::builder_view();
@@ -43,7 +58,9 @@ fn collect(block: Address, scratch: Address) -> u64 {
         previous
     });
     let start = os::performance_counter();
+    COLLECTOR.store(os::thread_id(), Ordering::Release);
     c::collect(scratch);
+    COLLECTOR.store(0, Ordering::Release);
     let end = os::performance_counter();
     let micros = requests_read::micros(start, end, os::performance_frequency());
     if let Some(previous) = saved {
@@ -78,6 +95,7 @@ fn publish(key: u64, tick: u64, scratch: Address, count: u32, parts: Address, mi
     item.tick = tick;
     item.state = CAPTURED;
     slot.set(item);
+    octree_store::offer(item.parts.value(), count, (&raw const item.bounds) as usize, (key & 1) as u32);
     c::add_captured();
     c::add_capture_us(micros);
     if micros > c::snap_max_us() {
@@ -99,8 +117,11 @@ fn gone(key: u64) {
     c::add_gone();
 }
 
-/// Collect one pending key, releasing the lookup reference before validating the resulting vector.
-fn capture_key(key: u64, tick: u64, block: Address) -> Result<(), &'static core::ffi::CStr> {
+/// Collect the pending key at place `at` of the queue, releasing the lookup reference before validating the resulting
+/// vector.
+fn capture_key(at: usize, tick: u64, block: Address) -> Result<(), &'static core::ffi::CStr> {
+    let key = STATE.snapshot_keys.at(at);
+    models_track::skip(at);
     let pending = c::locked(|| snapshots_track::find(key).is_some_and(|s| s.get().state == PENDING));
     if !pending {
         return Ok(());
@@ -116,6 +137,7 @@ fn capture_key(key: u64, tick: u64, block: Address) -> Result<(), &'static core:
     let micros = collect(block, scratch);
     let got = scratch.offset(builder::PARTS).load_plain::<Address>();
     let end = scratch.offset(builder::PARTS_END).load_plain::<Address>();
+    models_track::note(at, object);
     release(object);
     let length = end.value().checked_sub(begin.value()).ok_or(c"snapshot_parts")?;
     if got != begin || !length.is_multiple_of(size_of::<Part>()) {
@@ -156,10 +178,14 @@ pub fn capture(tick: u64) {
     }
     let block = thread_block();
     for i in 0..count {
-        if let Err(why) = capture_key(STATE.snapshot_keys.at(i), tick, block) {
+        if let Err(why) = capture_key(i, tick, block) {
             c::fail(why);
             return;
         }
+    }
+    c::locked(|| models_track::settle(count, tick, |i| STATE.snapshot_keys.at(i)));
+    if c::read_failures() != 0 {
+        return;
     }
     if let Some(event) = c::snapshot_event() {
         event.set();

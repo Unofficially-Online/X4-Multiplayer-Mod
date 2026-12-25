@@ -821,6 +821,18 @@ static void test_nav_mesh(void) {
     nmesh_stage = "idle";
     printf("nav mesh observe/sync join/TLS time/order-free receipt/busy deferral/timeout/open/boot drain/forced gate/build_busy/shutdown/arming tests PASS\n");
 }
+/* NPCSlotsValidatedEvent: posted (its time and flag), or freed through its own table. */
+static unsigned test_nma_slots_posts, test_nma_slots_freed;
+static uint64_t test_nma_slots_post(void *object, void *event, double time, unsigned char at_once) {
+    assert(object && event && time == 350.5 && at_once == 1);
+    ++test_nma_slots_posts;
+    return 7;
+}
+static void *test_nma_slots_free(void *event, unsigned flags) {
+    assert(flags == 1);
+    ++test_nma_slots_freed;
+    return event;
+}
 /* 'async': the same harness with X4's build shape (test_nma_*). The model makes K the build's part count (one tick of 60 Hz
  * a part); join t's game time is t/2. */
 static void test_nma_join(uint64_t tick) {
@@ -1410,6 +1422,65 @@ static void test_nav_mesh_async(void) {
     test_nmesh_request(0x981, 0);
     test_nma_join(701);
     assert(test_nma_npub == 1 && test_nma_pub[0].join_tick == 701 && nmesh_receipt_builds == 8);
+    /* The plan's event to the scripts: none for a plan the session had (0x982) and the catch-up built again; one for a
+     * plan it did not have (0x983), for one without a key (0x984, all of those share a term), and for 0x982 when its
+     * term is only used up or the catch-up is over. */
+    {
+        void *(*const table[1])(void *, unsigned) = {test_nma_slots_free};
+        struct {
+            const void *table;
+            uint64_t two[2], owner, flag;
+        } event = {table, {0, 0}, 0x982, 0};
+        world_identity_entry *const identities = world_identities;
+        const LONG64 count = world_identity_count;
+        const LONG sealed = world_identity_sealed;
+        const uint64_t none = nmesh_fnv(nmesh_fnv(nmesh_fnv(0xcbf29ce484222325ull, 0), WORLD_KEY_NONE),
+                                        NMESH_K_GENERATE);
+        uint64_t had[2] = {nmesh_fnv(nmesh_fnv(nmesh_fnv(0xcbf29ce484222325ull, 0x70982), WORLD_KEY_SAVED),
+                                     NMESH_K_GENERATE),
+                           none};
+        if (had[0] > had[1]) {
+            had[1] = had[0];
+            had[0] = none;
+        }
+        world_identities = calloc(WORLD_IDENTITY_CAPACITY, sizeof(*world_identities));
+        assert(world_identities && offsetof(__typeof__(event), owner) == NMESH_SLOTS_OWNER);
+        world_identity_count = 0;
+        world_identity_sealed = 0;
+        assert(world_identity_record(0x982, 0x70982) && world_identity_record(0x983, 0x70983));
+        nmesh_slots_post_call = test_nma_slots_post;
+        assert(nmesh_join_adopt(nmesh_receipt, nmesh_receipt_builds, had, 2, 711));
+        assert(nmesh_slots_post(&event, &event, 350.5, 1) == 7 && test_nma_slots_posts == 1); /* not built yet */
+        for (uint64_t id = 0x982; id <= 0x984; id++) {
+            test_nma_geoms[id] = 1;
+            test_nmesh_request(id, 0);
+        }
+        test_nma_join(702);
+        assert(nmesh_skipped == 2 && nmesh_receipt_builds == 9); /* 0x983's build is new */
+        assert(!nmesh_slots_post(&event, &event, 350.5, 1) && !nmesh_slots_post(&event, &event, 350.5, 1) &&
+               test_nma_slots_posts == 1 && test_nma_slots_freed == 2 && nmesh_slots_quiet == 2);
+        for (event.owner = 0x983; event.owner <= 0x984; event.owner++) {
+            assert(nmesh_slots_post(&event, &event, 350.5, 1) == 7);
+        }
+        assert(test_nma_slots_posts == 3);
+        event.owner = 0x982;
+        const uint32_t at = had[0] == none;
+        assert(nmesh_skip_used[at] == NMESH_SKIP_BUILT);
+        nmesh_skip_used[at] = 1;
+        assert(nmesh_slots_post(&event, &event, 350.5, 1) == 7 && test_nma_slots_posts == 4);
+        nmesh_skip_used[at] = NMESH_SKIP_BUILT;
+        event.flag = 1; /* a rebuilt plan: the session hears of it too */
+        assert(offsetof(__typeof__(event), flag) == NMESH_SLOTS_AGAIN &&
+               nmesh_slots_post(&event, &event, 350.5, 1) == 7 && test_nma_slots_posts == 5);
+        event.flag = 0;
+        test_nma_join(712);
+        assert(nmesh_slots_post(&event, &event, 350.5, 1) == 7 && test_nma_slots_posts == 6 &&
+               test_nma_slots_freed == 2);
+        free(world_identities);
+        world_identities = identities;
+        world_identity_count = count;
+        world_identity_sealed = sealed;
+    }
     /* 'sim' poses: the gather of a build taken inside a join runs on the join's thread (this one), handed
      * over by the cache's thread; the build goes on as before (K from its snapshot, published at T + K). The
      * pose bit joins the model's hash. */
@@ -1664,7 +1735,8 @@ static void test_nav_mesh_split(void) {
     }
     assert(split ==
            ((1u << 0) |
-            (1u << 9))); /* 9.00: the generate's call (0x108793c) and the gather's link (0x1088c5d) */
+            (1u << 9) | /* 9.00: the generate's call (0x108793c), the gather's link (0x1088c5d) */
+            (1u << 12))); /* and an event of a ship's rooms (0x6b869c) */
     const unsigned site = nmesh_sites[0].rva, a = 0x108bb90u, b = 0x2090040u;
     const int32_t ra = (int32_t)(a - (site + 5)), rb = (int32_t)(b - (site + 5));
     const unsigned torn[2] = {site + 5u + (((uint32_t)ra & 0xffffffu) | ((uint32_t)rb & 0xff000000u)),
@@ -1837,6 +1909,16 @@ static void test_nav_mesh_native_image(const char *path) {
     assert(!memcmp(X4P(0x9754c0),
                    "\x48\x8b\x02\x48\x8b\xca\x0f\x28\xd3\x49\x8b\xd0\x48\xff\xa0\x30\x0e\x00\x00", 19));
     assert(TNM_RIP(0x6b85c0, 7) == 0x2ba6bf0u);
+    /* The two posts of a ship's or room's plan (sites 11 and 12), its own update behind them, and those of a station's
+     * walkable module (13 and 14): the ID at +0x18, the rebuilt flag at +0x20, at once. */
+    assert(TNM_RIP(0x6b304a, 5) == NMESH_SLOTS_POST && TNM_RIP(0x6b30c9, 5) == NMESH_SLOTS_POST);
+    for (unsigned i = 0; i < 2; i++) {
+        const unsigned char *call = X4P(i ? 0x6b30c9 : 0x6b304a);
+        assert(!memcmp(call - 25, "\x49\x8b\x47\x08\x48\x89\x42\x18\x40\x88\x72\x20", 12) &&
+               !memcmp(call - 9, "\x41\xb1\x01\x0f\x28\xd6", 6));
+    }
+    assert(TNM_RIP(0x6b8606, 5) == NMESH_SLOTS_POST && TNM_RIP(0x6b869c, 5) == NMESH_SLOTS_POST &&
+           TNM_RIP(0x6b86a4, 5) == 0x6b8850u);
     /* The singleton's thread is the cache's secondary vtable slot 1. */
     assert(*(uint64_t *)(X4P(0x2c68ff8) + 8) == 0x140000000ull + x4_rva(0x1087810u));
 /* 'async'. The six build sites are calls to the gather, the publish, the tile and PostEventDeferred (site states 0 above).

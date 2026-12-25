@@ -100,7 +100,8 @@ HARNESS = r'''
     local p={gate=gate,C=C,env=env,log=log,mask=(extra and extra.mask) or 7,slot_ships=function() return SLOT_SHIPS end,script=extra and extra.script,
       fleet=extra and extra.fleet,fleet_tick=extra and extra.fleet_tick,saved_lua=extra and extra.saved_lua,queue_of=extra and extra.queue_of,
       local_mark=extra and extra.local_mark,present=extra and extra.present,min_hull=extra and extra.min_hull,slots=extra and extra.slots,
-      slot_lua=extra and extra.slot_lua,own_slot=extra and extra.own_slot,notify=extra and extra.notify}
+      slot_lua=extra and extra.slot_lua,own_slot=extra and extra.own_slot,notify=extra and extra.notify,
+      ship_apart=extra and extra.ship_apart}
     return X4LAN_UI_REPLAY_CORE.session(p)
   end
 '''
@@ -179,6 +180,30 @@ class CodecTests(unittest.TestCase):
 
 
 class SessionTests(unittest.TestCase):
+    def test_a_told_place_is_a_row_when_it_matters_and_one_line_when_the_ship_is_elsewhere(self):
+        lua, g = client()
+        lua.execute('''
+          lines={};S=new_session({ship_apart=function(k) lines[#lines+1]=k end})
+          function told(from,to,slot,did)
+            local n=0
+            for tick=from,to,15 do if S.place_row(tick,slot,'known Place('..tick..',9a)='..did) then n=n+1 end end
+            return n
+          end
+        ''')
+        # what changed nothing: one row in 300 steps for each player, not one for each of the 41 messages
+        for slot, did in ((1, 'told'), (2, 'right'), (3, 'wrong 1200')):
+            self.assertEqual(lua.eval(f"told(0,600,{slot},'{did}')"), 3)
+        self.assertEqual(lua.eval("told(0,150,2,'right')"), 1)   # the steps of a new world begin at 0 again
+        # a ship that was set or is not here is always a row, and so is every other event
+        for did in ('moved 3', 'crossed 0', 'docked 40', 'lost 0', 'gone'):
+            self.assertEqual(lua.eval(f"told(1000,1150,2,'{did}')"), 11)
+        self.assertEqual(lua.eval("S.place_row(5,2,'known Health(5,bfba5)=right') and S.place_row(5,2,'order=Attack')"), True)
+        self.assertEqual(values(g.lines), [])
+        # twenty seconds elsewhere (pilot_places/drift.rs): the row, and the chat line of this PC
+        for did in ('wrong 10200 apart', 'gone apart', 'docked 0 apart'):
+            self.assertEqual(lua.eval(f"told(2000,2000,2,'{did}')"), 1)
+        self.assertEqual(values(g.lines), [2, 2, 2])
+
     def test_nothing_runs_at_capture_and_every_client_makes_the_same_stock_call(self):
         calls = []
         for slot_client in (1, 2):
@@ -491,6 +516,25 @@ class SessionTests(unittest.TestCase):
         # another reason is no length: the order line as before
         lua.execute("told={};REFUSALS='400:SetOrderParam:slot_ship';S.tick=400;S.frame(400)")
         self.assertEqual(values(g.told), ['Multiplayer: a ship that a player flies takes no orders - nothing happened.'])
+
+    def test_a_click_not_every_pc_can_do_is_heard(self):
+        # dynamic sector loading: the question before the click came back with a no (players/missions/ui_missions asks_run)
+        lua, g = client()
+        lua.execute('''
+          told,sounds={},{}
+          env.PlaySound=function(name) sounds[#sounds+1]=name end
+          S=X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=7,own_slot=1,conv_slots=true,slot_ships=function() return {} end,
+            notify=function(text) told[#told+1]=text end})
+          REFUSALS='5:AbortMission:not_on_every_pc,5:mission_offer:no_answer';S.tick=5;S.frame(5)
+          heard=#sounds;said=#told
+          REFUSALS='900:StartConversationFromMenu:conversation_busy';S.tick=900;S.frame(900)
+          REFUSALS='901:AbortMission:unmapped';S.tick=901;S.frame(901)
+          gate.conversation_owner_status=function() return 'x owner=1 manager=5.7 ' end   -- its own talk: only the sound
+          REFUSALS='1800:StartConversationFromMenu:conversation_busy';S.tick=1800;S.frame(1800);REFUSALS=nil''')
+        self.assertEqual((g.heard, g.said), (2, 0))
+        self.assertEqual(values(g.sounds), ['ui_target_set_fail'] * 4)
+        self.assertEqual(values(g.told), ['Multiplayer: another player is in a conversation - nothing happened.'])
+        self.assertTrue(any('UI_ASKED_IN_VAIN tick=5 what=mission_offer why=no_answer sound=true' in l for l in values(g.logs)))
 
     def test_a_ui_event_refused_for_length_shows_no_line_but_an_order_does(self):
         # 19 Dec, the owner's 'can't assign crew': 'Work somewhere else' opens the map; its open EVENT refused

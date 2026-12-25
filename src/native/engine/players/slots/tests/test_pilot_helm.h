@@ -55,8 +55,12 @@ static unsigned test_phelm_slot_of(void *ship) {
     assert(0);
     return 0;
 }
+static int test_phelm_asking; /* phelm_ask: a click is recorded outside every scope, and nothing but read */
+static int test_phelm_scope_ok(void *ship) {
+    return test_phelm_asking ? !pstk_scope_slot : pstk_scope_slot == test_phelm_slot_of(ship);
+}
 static void **test_phelm_occupant(void *ship, void **out, int type) {
-    assert(type == PHELM_PILOT_TYPE && pstk_scope_slot == test_phelm_slot_of(ship));
+    assert(type == PHELM_PILOT_TYPE && test_phelm_scope_ok(ship));
     *out = test_phelm_seated;
     return out;
 }
@@ -73,16 +77,16 @@ static void **test_phelm_room_occupant(void *room, void **out, int type) {
     return out;
 }
 static void **test_phelm_aipilot_of(void *ship, void **out) {
-    assert(pstk_scope_slot == test_phelm_slot_of(ship));
+    assert(test_phelm_scope_ok(ship));
     *out = test_phelm_aipilot;
     return out;
 }
 static unsigned char test_phelm_at_work(void *ship) {
-    assert(pstk_scope_slot == test_phelm_slot_of(ship));
+    assert(test_phelm_scope_ok(ship));
     return test_phelm_working;
 }
 static unsigned char test_phelm_other_post(void *ship) {
-    assert(pstk_scope_slot == test_phelm_slot_of(ship));
+    assert(test_phelm_scope_ok(ship));
     return test_phelm_other;
 }
 /* 622980: the category in its own buffer (15 characters), the name a text elsewhere (capacity 0x1f), as X4 builds both. */
@@ -164,12 +168,200 @@ static int test_phelm_scoped(unsigned k, int what) {
     if (what == 0) {
         phelm_seat(k);
     } else if (what == 1) {
-        answer = phelm_sit(k);
+        answer = phelm_sit(k, 0);
     } else {
         phelm_stand(k);
     }
     pstk_scope_slot = 0;
     return answer;
+}
+/* ---- Two PCs, two worlds (sector loading on) ---- */
+
+static void test_phelm_world(int world) {
+    test_phelm_seated = world == PHELM_FREE ? NULL : test_phelm_npcs[0];
+    test_phelm_other = world == PHELM_REFUSES;
+    test_phelm_aipilot = NULL;
+    test_phelm_working = 0;
+}
+static int test_phelm_asked(unsigned char *ship) {
+    test_phelm_asking = 1;
+    const int seat = phelm_ask(ship, ship);
+    test_phelm_asking = 0;
+    return seat;
+}
+/* X4's click as far as the seat goes: its check through the action's vtable, the occupant by the action's type. */
+static struct {
+    int world, seated, left;
+    unsigned char *container;
+} test_phelm_click;
+static unsigned char test_phelm_click_perform(void *container, unsigned index) {
+    unsigned char **actions = NULL, *action = NULL;
+    void **vtable = NULL;
+    int type = 0;
+    assert(index == 3);
+    memcpy(&actions, (unsigned char *)container + 0x10, 8);
+    action = actions[index];
+    memcpy(&vtable, action, 8);
+    if (!((unsigned char (*)(void *, void *))vtable[1])(action, NULL)) {
+        return 0;
+    }
+    memcpy(&type, action + X4_OFF_CONTROL_POSITION_ACTION_POSITION_TYPE, 4);
+    if (type == PHELM_PILOT_TYPE && test_phelm_click.world != PHELM_FREE) {
+        test_phelm_click.left += test_phelm_click.world == PHELM_TAKEN;
+        return test_phelm_click.world == PHELM_TAKEN;
+    }
+    ++test_phelm_click.seated;
+    return 1;
+}
+static unsigned char test_phelm_click_export(const uics_slot_arg *slot, uint32_t index) {
+    (void)slot;
+    return uics_perform_multi(test_phelm_click.container, index);
+}
+/* The ship's NPC pilot is in its seat on one PC and on its way on the other: every PC carries out what the PC of the
+ * player who clicked had, for slots 2..N (GET_UP's value) and for player 1 (the click's event). */
+static void test_phelm_two_worlds(void) {
+    unsigned char *const ship = test_phelm_ships[4];
+    const LONG64 told_was = phelm_told, apart_was = phelm_apart;
+    const unsigned slot_was = pstk_capture_slot;
+    const int talk_was = cvo_talk_local_test, pilot_was = uics_pilot_position_test,
+              seen_was = uics_seen_position;
+    char text[1024];
+    int pilot = 0;
+    memcpy(&pilot, test_phelm_base + PSLOT_PILOT_POSITION, 4);
+    assert(phelm_status(text, sizeof(text)) > 0 && !strstr(text, " helm_told=") && !told_was && !apart_was);
+    /* What a PC finds. */
+    for (int world = PHELM_FREE; world <= PHELM_REFUSES; world++) {
+        test_phelm_world(world);
+        assert(test_phelm_asked(ship) == world);
+    }
+    assert(!phelm_ask(NULL, NULL));
+    phelm_armed = 0;
+    assert(!phelm_ask(ship, ship));
+    phelm_armed = 1;
+    /* Told: the player sits, or stays on foot, whatever this PC's world is. The NPC here is told to leave. */
+    for (int world = PHELM_FREE; world <= PHELM_REFUSES; world++) {
+        for (int told = PHELM_FREE; told <= PHELM_REFUSES; told++) {
+            const LONG64 apart = phelm_apart, waited = phelms[4].waited, refused = phelms[4].refused;
+            test_phelm_world(world);
+            test_phelm_count = 0;
+            pstk_scope_slot = 4;
+            assert(phelm_sit(4, told) == (told == PHELM_FREE));
+            pstk_scope_slot = 0;
+            assert(phelm_flush(4) &&
+                   test_phelm_count == (unsigned)(world != PHELM_FREE && told != PHELM_REFUSES));
+            assert(phelm_apart == apart + (told != world) &&
+                   phelms[4].waited == waited + (told == PHELM_TAKEN) &&
+                   phelms[4].refused == refused + (told == PHELM_REFUSES));
+        }
+    }
+    assert(phelm_told == 9 && phelm_apart == 6 && phelm_status(text, sizeof(text)) > 0 &&
+           strstr(text, " helm_told=9/6"));
+    /* The value of slot 4's click: sector loading off, or another seat, the position as ever. */
+    pstk_capture_slot = 4;
+    uics_pilot_position_test = 0;
+    test_phelm_asking = 1;
+    test_phelm_world(PHELM_TAKEN);
+    cvo_talk_local_test = 0;
+    assert(!uics_seat_word(0) && uics_seat_word(pilot) == (uint32_t)pilot + 1u);
+    cvo_talk_local_test = 1;
+    assert(uics_seat_word(0) == PFOOT_SEAT_TOLD + PHELM_TAKEN &&
+           uics_seat_word(pilot) == PFOOT_SEAT_TOLD + PHELM_TAKEN &&
+           uics_seat_word(pilot + 7) == (uint32_t)pilot + 8u);
+    test_phelm_world(PHELM_FREE);
+    assert(uics_seat_word(pilot) == PFOOT_SEAT_TOLD + PHELM_FREE);
+    test_phelm_asking = 0;
+    /* ...and out of the value again: on foot as told, although the seat is free here. */
+    {
+        const pfslot_slot was = pfslots[4];
+        const LONG64 waited = phelms[4].waited, refused = phelms[4].refused, posts = pfslot_post_sits,
+                     clicks = pfslot_seat_clicks;
+        pfslots[4].walking = 1;
+        pstk_scope_slot = 4;
+        assert(pfslot_get_up(4, 1.0, PFOOT_SEAT_CLICK | (PFOOT_SEAT_TOLD + PHELM_TAKEN) << 8) &&
+               phelms[4].waited == waited + 1 && pfslots[4].walking);
+        assert(pfslot_get_up(4, 1.0, PFOOT_SEAT_CLICK | (PFOOT_SEAT_TOLD + PHELM_REFUSES) << 8) &&
+               phelms[4].refused == refused + 1 && pfslots[4].walking);
+        pstk_scope_slot = 0;
+        assert(phelm_flush(4) && pfslot_post_sits == posts);
+        pfslots[4] = was;
+        pfslot_seat_clicks = clicks;
+    }
+    /* Player 1: the event's action byte, then X4's click in each world. */
+    {
+        static _Alignas(16) unsigned char container[0x40], action[0x20];
+        unsigned char *actions[4] = {NULL, NULL, NULL, action};
+        void *at = actions, *end = actions + 4;
+        void **const vtable = (void **)(void *)(test_phelm_base + UICS_CLASS_CONTROL);
+        const uics_export_fn export_was = uics_export_test;
+        const uics_perform_fn perform_was = uics_perform_test[1];
+        const int pinned = uics_seat_pinned;
+        const LONG64 forced = uics_seat_forced, plain = uics_seat_plain;
+        int type = PHELM_PILOT_TYPE;
+        uics_seen_position = pilot;
+        test_phelm_asking = 1;
+        test_phelm_world(PHELM_TAKEN);
+        assert(uics_seat_tell(UICS_CLASS_CONTROL, 3, ship) == (3u | (unsigned)PHELM_TAKEN << 6) &&
+               uics_seat_tell(UICS_CLASS_CONTROL, UICS_SEAT_ACTIONS, ship) == 256u &&
+               uics_seat_tell(UICS_CLASS_AIRLOCK, 200, ship) == 200u);
+        uics_seen_position = pilot + 7;
+        assert(uics_seat_tell(UICS_CLASS_CONTROL, 3, ship) == 3u); /* another seat */
+        cvo_talk_local_test = 0;
+        assert(uics_seat_tell(UICS_CLASS_CONTROL, 200, ship) == 200u &&
+               uics_seat_heard(UICS_CLASS_CONTROL, 200, ship) == 200u && uics_seat_way() == UICS_SEAT_CLICK);
+        cvo_talk_local_test = 1;
+        memcpy(action, &vtable, 8);
+        memcpy(action + X4_OFF_CONTROL_POSITION_ACTION_POSITION_TYPE, &type, 4);
+        memcpy(action + X4_OFF_CONTROL_POSITION_ACTION_POSITION, &pilot, 4);
+        memcpy(container + 0x10, &at, 8);
+        memcpy(container + 0x18, &end, 8);
+        vtable[1] = test_phelm_base + UICS_CONTROL_POSSIBLE;
+        vtable[2] = test_phelm_base + UICS_CONTROL_EXECUTE;
+        uics_seat_pinned = 1;
+        uics_export_test = test_phelm_click_export;
+        uics_perform_test[1] = test_phelm_click_perform;
+        test_phelm_click.container = container;
+        for (int world = PHELM_FREE; world <= PHELM_REFUSES; world++) {
+            for (int told = 0; told <= PHELM_REFUSES; told++) {
+                void *now = NULL;
+                int position = 0;
+                test_phelm_world(world);
+                test_phelm_click.world = world;
+                test_phelm_click.seated = test_phelm_click.left = 0;
+                const unsigned index = uics_seat_heard(UICS_CLASS_CONTROL, 3u | (unsigned)told << 6, ship);
+                assert(index == 3 && uics_call(UICS_APPLY, 1, "con", index, UICS_CLASS_CONTROL) && uics_ran);
+                assert(test_phelm_click.seated == (told ? told == PHELM_FREE : world == PHELM_FREE));
+                assert(test_phelm_click.left ==
+                       (world == PHELM_TAKEN && (!told || told == PHELM_TAKEN || told == PHELM_FREE)));
+                memcpy(&now, action, 8);
+                memcpy(&type, action + X4_OFF_CONTROL_POSITION_ACTION_POSITION_TYPE, 4);
+                memcpy(&position, action + X4_OFF_CONTROL_POSITION_ACTION_POSITION, 4);
+                assert(now == (void *)vtable && type == PHELM_PILOT_TYPE && position == pilot);
+                assert(uics_seat_way() == UICS_SEAT_CLICK); /* what was told is for one click */
+            }
+        }
+        /* A fault inside the call: the type comes back, once. */
+        assert(uics_seat_hide(action));
+        memcpy(&type, action + X4_OFF_CONTROL_POSITION_ACTION_POSITION_TYPE, 4);
+        assert(type != PHELM_PILOT_TYPE);
+        uics_seat_unhide();
+        memcpy(&type, action + X4_OFF_CONTROL_POSITION_ACTION_POSITION_TYPE, 4);
+        assert(type == PHELM_PILOT_TYPE && !uics_seat_hide(NULL));
+        uics_seat_unhide();
+        test_phelm_asking = 0;
+        uics_seat_pinned = pinned;
+        uics_export_test = export_was;
+        uics_perform_test[1] = perform_was;
+        InterlockedExchange64(&uics_seat_forced, forced);
+        InterlockedExchange64(&uics_seat_plain, plain);
+    }
+    test_phelm_world(PHELM_FREE);
+    test_phelm_count = 0;
+    pstk_capture_slot = slot_was;
+    cvo_talk_local_test = talk_was;
+    uics_pilot_position_test = pilot_was;
+    uics_seen_position = seen_was;
+    InterlockedExchange64(&phelm_told, 0);
+    InterlockedExchange64(&phelm_apart, 0);
 }
 static void test_pilot_helm(void) {
     unsigned char *saved_base = pnat_base;
@@ -400,6 +592,7 @@ static void test_pilot_helm(void) {
         uint64_t id = 0x9001;
         memcpy(test_phelm_npcs[1] + 8, &id, 8);
     }
+    test_phelm_two_worlds();
     /* The digest: the same steps give the same digest (no address in it); another tick another one. */
     {
         uint64_t first = 0, second = 0;
@@ -431,7 +624,7 @@ static void test_pilot_helm(void) {
     assert(phelm_failed && !strcmp(phelm_why, "helm_scope") && pnat_failed &&
            pilot_stop_reason() == PHELM_STOP_REASON);
     test_phelm_reset_failure();
-    assert(!phelm_sit(2) && !strcmp(phelm_why, "helm_scope"));
+    assert(!phelm_sit(2, 0) && !strcmp(phelm_why, "helm_scope"));
     test_phelm_reset_failure();
     test_phelm_scoped(2, 0);
     pstk_scope_slot = 2;

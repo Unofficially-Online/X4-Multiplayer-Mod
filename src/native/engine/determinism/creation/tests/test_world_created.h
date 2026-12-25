@@ -761,6 +761,20 @@ static void test_created_capture_image(void) {
             assert(created_capture_rows(test_created_find, test_created_map, world_hash_created, &count,
                                         WORLD_HASH_CREATED_MAX) &&
                    count == 2);
+            /* A zone X4 has detached before any capture saw it gets no row (a joiner could not know of it); the same
+             * zone with a parent does. */
+            static test_created_object cut;
+            test_created_object_init(&cut, WORLD_DEAD_ZONE_TYPE, 104, "tempzone", NULL);
+            AcquireSRWLockExclusive(&created_lock);
+            assert(created_live_add(104, (1ull << 63) | 0x7654321ull, 1));
+            ReleaseSRWLockExclusive(&created_lock);
+            assert(created_capture_rows(test_created_find, test_created_map, world_hash_created, &count,
+                                        WORLD_HASH_CREATED_MAX) &&
+                   count == 2);
+            *(const void **)(cut.object + 0x70) = saved.object;
+            assert(created_capture_rows(test_created_find, test_created_map, world_hash_created, &count,
+                                        WORLD_HASH_CREATED_MAX) &&
+                   count == 3);
         }
         join_rx.loaded = 0;
         join_rx.t.version = 0;
@@ -949,7 +963,13 @@ static void test_world_dead_zone(void) {
     assert(world_dead_zone(WORLD_DEAD_ZONE_TYPE, NULL, made) &&
            !world_dead_zone(WORLD_DEAD_ZONE_TYPE, (void *)8, made) &&
            !world_dead_zone(0x2b1ea48u, NULL, made) &&
-           !world_dead_zone(WORLD_DEAD_ZONE_TYPE, NULL, 0x2001)); /* a saved zone: not dead */
+           !world_dead_zone(WORLD_DEAD_ZONE_TYPE, NULL, 0x2001)); /* a test world's top level: not dead */
+    const LONG armed = created_armed;
+    created_armed = 1; /* a game: a zone of the save is detached like any other */
+    assert(world_dead_zone(WORLD_DEAD_ZONE_TYPE, NULL, 0x2001) &&
+           !world_dead_zone(WORLD_DEAD_ZONE_TYPE, (void *)8, 0x2001) &&
+           !world_dead_zone(0x2b1ea48u, NULL, 0x2001));
+    created_armed = armed;
     unsigned char *prior = image;
     static unsigned char fake_image[16];
     image = fake_image;

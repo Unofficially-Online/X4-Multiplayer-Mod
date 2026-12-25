@@ -2,12 +2,18 @@
 use x4::Address;
 use x4::c::{Opaque, c_int, c_uint};
 
-use super::types::{CHAIN_FRAMES, THUNK_FIRST};
+use super::types::{
+    CHAIN_FRAMES, THUNK_FIRST, THUNK_GOD_PROD, THUNK_GOD_STATION, THUNK_STATION, THUNK_STATION_LOADOUT,
+};
 use super::{forward_run, scoped_run};
 
 // ---- The entries X4 calls (x4/thunk_emit.h takes their addresses under the C names: c_kept_hook.h) ----
 
 x4::return_address_hook!(x4ctf_creation_generate, forward_run::generate, 10);
+x4::return_address_hook!(x4ctf_creation_station_generate, forward_run::station_generate, 10);
+x4::return_address_hook!(x4ctf_creation_station_loadout, forward_run::station_loadout, 5);
+x4::return_address_hook!(x4ctf_creation_god_prod_spawn, forward_run::god_prod_spawn, 5);
+x4::return_address_hook!(x4ctf_creation_god_station_spawn, forward_run::god_station_spawn, 5);
 
 // ---- The C neighbours ----
 
@@ -71,6 +77,23 @@ x4::c_api! {
             i: u8, j: u8) -> usize =
             scoped_run::generate(original.expect("creation_generate_execute: original"), caller, a, b, c, d,
                 e, f, g, h, i, j);
+        fn creation_station_generate_execute(
+            original: Option<
+                extern "C" fn(usize, usize, usize, usize, usize, usize, usize, usize, usize, c_uint) -> usize>,
+            caller: usize, a: usize, b: usize, c: usize, d: usize, e: usize, f: usize, g: usize, h: usize,
+            i: usize, j: c_uint) -> usize =
+            scoped_run::station_generate(original.expect("creation_station_generate_execute: original"),
+                caller, a, b, c, d, e, f, g, h, i, j);
+        fn creation_station_loadout_execute(
+            original: Option<extern "C" fn(usize, usize, usize, usize, usize) -> usize>,
+            caller: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize =
+            scoped_run::station_loadout(original.expect("creation_station_loadout_execute: original"),
+                caller, a, b, c, d, e);
+        fn creation_god_spawn_execute(
+            original: Option<extern "C" fn(usize, usize, usize, usize, usize) -> usize>,
+            caller: usize, a: usize, b: usize, c: usize, d: usize, e: usize) -> usize =
+            scoped_run::god_spawn(original.expect("creation_god_spawn_execute: original"),
+                caller, a, b, c, d, e);
     }
     imports {
         fn spawn_begin_c(state: usize, scope: *mut SpawnScope) = "spawn_rng_begin(state, scope)";
@@ -86,6 +109,10 @@ x4::c_api! {
     }
     constants {
         CREATION_THUNK_FIRST = THUNK_FIRST;
+        CREATION_THUNK_STATION = THUNK_STATION;
+        CREATION_THUNK_STATION_LOADOUT = THUNK_STATION_LOADOUT;
+        CREATION_THUNK_GOD_PROD = THUNK_GOD_PROD;
+        CREATION_THUNK_GOD_STATION = THUNK_GOD_STATION;
     }
     c_includes {
         "determinism/random/creation_trace_forward/c_shared.h";

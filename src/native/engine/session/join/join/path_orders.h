@@ -101,8 +101,19 @@ static void join_pord_text(char *out, size_t cap, const uint32_t *v, const uint3
  * nothing of the step between. The save then holds their effects, the busy test finds none, and at T+1 no
  * client has orders left. A list that still holds orders after JOIN_PORD_PASSES calls (an applied order may
  * queue more) keeps the busy test's answer. Row JOIN_PORD_DRAIN on every client that applied any. C in both
- * builds (it calls join_pord_walk and join_pord_text, Rust in the Rust build). */
-#define JOIN_PORD_APPLY 0xeace40u /* PathingManager::ApplyQueuedOrders */
+ * builds (it calls join_pord_walk and join_pord_text, Rust in the Rust build).
+ *
+ * The call goes the way X4's own three calls go (perf/v3_register/wake.rs): with X4MP_V3_REGISTER on, a ship
+ * that was left out of step T and has an order now gets T's stamp, as on the joiner; else X4's refresh in
+ * T+1 would pass it over on the session's PCs alone. The switch off: X4's function and nothing else. */
+#ifdef X4_RUST_BRIDGE
+extern void x4v3r_apply_orders(uintptr_t manager); /* PathingManager::ApplyQueuedOrders, 0xeace40 */
+#else                                              /* a C build has no register: X4's function itself */
+#define JOIN_PORD_APPLY 0xeace40u
+static void x4v3r_apply_orders(uintptr_t manager) {
+    ((void (*)(void *))(void *)(X4P(JOIN_PORD_APPLY)))((void *)manager);
+}
+#endif
 #define JOIN_PORD_PASSES 8u
 #define JOIN_PORD_ON_COLLISION 0x2c51478u /* U::Path::OnCollisionOrder */
 static uint32_t
@@ -136,7 +147,7 @@ static void join_pord_drain(uint64_t completed) {
         if (join_pord_apply_test) {
             join_pord_apply_test(m);
         } else {
-            ((void (*)(void *))(void *)(X4P(JOIN_PORD_APPLY)))(m);
+            x4v3r_apply_orders((uintptr_t)m);
         }
         ++passes;
         left = join_pord_walk(0, v, n);

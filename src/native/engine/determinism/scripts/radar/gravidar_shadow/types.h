@@ -6,6 +6,9 @@
 #define GSHADOW_LOOKUP X4_RVA_GRAVIDAR_FIND_UNIT
 /* mov dword [rsp+0x20],0x10 opening the create path: rsi node, r13 worker, r14 object */
 #define GSHADOW_CREATE_SITE 0x10b2b93u
+/* The bytes of the two functions of game code that change an ID's unit (gshadow_registry). */
+#define GSHADOW_REGISTER_SIZE 625u
+#define GSHADOW_UNREGISTER_SIZE 88u
 #define GSHADOW_ACTIVE_VT X4_RVA_ACTIVE_GRAVIDAR_UNIT_VTABLE
 #define GSHADOW_ALWAYS_TRUE X4_RVA_STUB_RETURN_TRUE /* the active unit's slot 2 */
 #define GSHADOW_PAGE 0x1000u

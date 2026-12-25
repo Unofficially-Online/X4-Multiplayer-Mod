@@ -12,7 +12,7 @@ use super::flight_read::{self, AGENT_WAYPOINT};
 use super::records::*;
 use super::route_capture::{self, Entry, ROUTE_SUBSIZE};
 use super::shapes_flight::STEER_VTABLE;
-use super::steers_carry::{STEER_LIST, steer_class_of, steer_ranges};
+use super::steers_carry::{STEER_LIST, place, steer_class_of, steer_ranges};
 use super::x4_needs::{DOCKP_BYTES, DOCKP_VTABLE};
 
 /// The model's Agent (C's JOIN_FLIGHT_OWNER).
@@ -41,6 +41,20 @@ pub const STEER_JOB: u32 = 32;
 pub const UNDK_VTABLE: u32 = x4::data::undock_path_behaviour::global::VTABLE.rva;
 /// Where an UNDK record's bytes start in the behaviour (C's JOIN_UNDK_FROM).
 pub const UNDK_FROM: usize = 0x10;
+/// HalfLoopBehaviour's vtable (C's JOIN_STEER_HALF_LOOP).
+const HALF_LOOP: u32 = x4::data::half_loop_behaviour::global::VTABLE.rva;
+/// FullLoopBehaviour's vtable (C's JOIN_STEER_FULL_LOOP).
+const FULL_LOOP: u32 = x4::data::full_loop_behaviour::global::VTABLE.rva;
+/// ObserveBehaviour's vtable (C's JOIN_STEER_OBSERVE).
+const OBSERVE: u32 = x4::data::observe_behaviour::global::VTABLE.rva;
+/// What its constructor writes at +0x30 (C's JOIN_STEER_OBSERVE_FRESH).
+const OBSERVE_FRESH: u32 = 0x5015_02f9;
+/// PlayerAutoPilotBehaviour2's vtable (C's JOIN_STEER_AUTOPILOT).
+pub const AUTOPILOT: u32 = x4::data::player_auto_pilot_behaviour2::global::VTABLE.rva;
+/// The runtime ID its box and place belong to (C's JOIN_STEER_AUTOPILOT_TARGET).
+pub const AUTOPILOT_TARGET: u32 = 0x90;
+/// A behaviour's model.
+const BEHAVIOUR_MODEL: usize = 8;
 /// UNDK: embedded slot k rides raw (C's JOIN_UNDK_RAW << k).
 pub const UNDK_RAW: u32 = 2;
 /// UNDK: embedded slot k is a heap pointer the joiner keeps (C's JOIN_UNDK_HEAP << k).
@@ -103,6 +117,39 @@ pub fn steer_read(at: Address, ranges: &[SteerRange], out: &mut [u8]) -> bool {
     true
 }
 
+/// A behaviour's carried bytes, the same on every PC (C's join_steer_state). A loop's two angles and an observer's
+/// first vector hold the memory's old bytes until the first step sets them: zeros till then. The autopilot's runtime
+/// ID is this process's: 1 when it is its model's target, else 0 (X4 then looks the target up again in the next step).
+fn steer_state(at: Address, class: &SteerClass, out: &mut [u8]) -> bool {
+    let ranges = &class.r[..class.n as usize];
+    if !steer_read(at, ranges, out) {
+        return false;
+    }
+    let found = |offset| usize::try_from(place(ranges, offset)).expect("a carried field");
+    let fresh = |out: &[u8], offset, value: u32| out[found(offset)..][..4] == value.to_ne_bytes();
+    match class.vtable {
+        HALF_LOOP | FULL_LOOP if fresh(out, 0x18, 0) => out[found(0x1c)..][..8].fill(0),
+        OBSERVE if fresh(out, 0x30, OBSERVE_FRESH) => out[found(0x20)..][..12].fill(0),
+        AUTOPILOT => {
+            let own = found(AUTOPILOT_TARGET);
+            let id = word(out, own);
+            let reader = c_api::reader();
+            let model = || reader.read::<Address>(at.offset(BEHAVIOUR_MODEL)).filter(|m| !m.is_null());
+            let target = if id == 0 {
+                Some(0)
+            } else {
+                model().and_then(|m| reader.read::<u64>(m.offset(STEER_IDS_AT0)))
+            };
+            let Some(target) = target else {
+                return false;
+            };
+            out[own..own + 8].copy_from_slice(&u64::from(id != 0 && id == target).to_ne_bytes());
+        }
+        _ => {}
+    }
+    true
+}
+
 /// The carried bytes `input` back into `at` (the joiner's) by join_poke (C's join_steer_write): nonzero when one
 /// differed (the pokes' answers or-ed, as C's).
 pub fn steer_write(at: Address, ranges: &[SteerRange], input: &[u8]) -> c_int {
@@ -117,20 +164,7 @@ pub fn steer_write(at: Address, ranges: &[SteerRange], input: &[u8]) -> c_int {
 
 /// A model byte's place among the carried bytes; -1 not carried (C's join_steer_packed_at).
 pub fn steer_packed_at(at: u32) -> i32 {
-    let mut o = 0u32;
-    for r in steer_ranges() {
-        let (from, len) = (u32::from(r.at), u32::from(r.len));
-        if at >= from && at < from + len {
-            let k = at - from;
-            return match (r.vectors != 0, k % 16 < 12) {
-                (false, _) => (o + k) as i32,
-                (true, true) => (o + k / 16 * 12 + k % 16) as i32,
-                (true, false) => -1,
-            };
-        }
-        o += if r.vectors != 0 { len / 16 * 12 } else { len };
-    }
-    -1
+    place(steer_ranges(), at)
 }
 
 /// STEER records' order: by portable key (C's join_steer_cmp).
@@ -303,7 +337,7 @@ pub fn capture_steer(
             r.flags |= STEER_UNCARRIED0 << b;
             continue;
         };
-        if !steer_read(behaviour, &class.r[..class.n as usize], &mut r.state[b]) {
+        if !steer_state(behaviour, &class, &mut r.state[b]) {
             return c_api::note_steer_slot(portable, c"behaviour_state", b as u32);
         }
     }

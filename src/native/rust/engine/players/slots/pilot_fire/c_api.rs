@@ -17,7 +17,10 @@ use super::controller_resolve::replaced;
 use super::object_find::{find, is_class, under};
 use super::state::STATE;
 use super::triggers_write::{end, restore};
-use super::types::{DOMAIN, FireSlot, GUNS, Gun, MissileSlot, WhyEntry, mode};
+use super::types::{
+    AHEAD, AT_TARGET, DOMAIN, FireSlot, GUNS, Gun, MissileSlot, PRIMARY, SCANNING, SECONDARY, SecondCounts,
+    WhyEntry, mode,
+};
 use super::{fire_arm, frame_apply, guns_read, missiles_apply, receipt_write, status_write, trigger_compute};
 
 /// pilot_inputs' PILOT_SLOTS: player slots 1..N.
@@ -169,6 +172,11 @@ pub fn scan_long_on(slot: c_uint) -> bool {
     is(scan_long_on_c(slot))
 }
 
+/// The launcher's missile is not guided (X4's own answer, c_shared.h).
+pub fn unguided(launcher: Address) -> bool {
+    is(unguided_c(launcher))
+}
+
 /// The UI replay's missile family is on.
 pub fn replay_missiles() -> bool {
     is(replay_missiles_c())
@@ -210,6 +218,8 @@ x4::c_api! {
         pfire_slots: [FireSlot; PILOT_SLOTS] = STATE.slots;
         pfire_missiles: [MissileSlot; PILOT_SLOTS] = STATE.missiles;
         pfire_why: [WhyEntry; PILOT_SLOTS] = STATE.why;
+        pfire_second: [SecondCounts; PILOT_SLOTS] = STATE.second;
+        pfire_both_on: c_int = STATE.both_on;
         pfire_mode: c_int = STATE.mode;
         pfire_pins_checked: c_int = STATE.pins_checked;
         pfire_released: c_int = STATE.released;
@@ -304,6 +314,7 @@ x4::c_api! {
         fn stock_fire_on_c(i: c_uint) -> c_int = "pstk_fire_on[i] != 0";
         fn stock_fire2_on_c(i: c_uint) -> c_int = "pstk_fire2_on[i] != 0";
         fn scan_long_on_c(slot: c_uint) -> c_int = "scl_mode_on(slot)";
+        fn unguided_c(launcher: Address) -> c_int = "pfire_unguided(launcher)";
         fn replay_missiles_c() -> c_int = "(uirep_families & UIREP_FAMILY_MISSILES) != 0";
         fn replay_weapons_c() -> c_int = "(uirep_families & UIREP_FAMILY_WEAPONS) != 0";
         fn replay_slot_player(slot: c_uint) -> Address = "(unsigned char *)uirep_slot_player(slot)";
@@ -313,6 +324,11 @@ x4::c_api! {
         PILOT_SLOTS = PILOT_SLOTS;
         PFIRE_GUNS = GUNS;
         PFIRE_DOMAIN = DOMAIN;
+        PFIRE_PRIMARY = PRIMARY;
+        PFIRE_SECONDARY = SECONDARY;
+        PFIRE_SCANNING = SCANNING;
+        PFIRE_AT_TARGET = AT_TARGET;
+        PFIRE_AHEAD = AHEAD;
         PFIRE_OFF = mode::OFF;
         PFIRE_RECORD = mode::RECORD;
         PFIRE_SCRIPT = mode::SCRIPT;
@@ -337,10 +353,13 @@ x4::c_api! {
         PFIRE_SHOOT_AT = weapon::proposed::function::SHOOT_AT.rva;
     }
     layouts {
-        type pfire_gun = Gun { object: object, controller: controller, runtime: runtime, flag: flag, foreign: foreign };
+        type pfire_gun = Gun { object: object, controller: controller, runtime: runtime, flag: flag, foreign: foreign,
+                               groups: groups };
         type pfire_slot = FireSlot { count: count, leased: leased, empty: empty, group: group, guns: guns };
         type pfire_missile_slot = MissileSlot { count: count, shooting: shooting, group: group, target: target,
                                                 launchers: launchers };
+        type pfire_second_counts = SecondCounts { held: held, none: none, guns: guns, fired: fired, started: started,
+                                                  launching: launching, no_target: no_target };
         type pfire_why_entry = WhyEntry { groups: groups, active: active, ids: ids, vtable: vtable, found: found,
                                           under: under };
     }

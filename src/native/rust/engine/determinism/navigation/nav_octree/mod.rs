@@ -5,6 +5,7 @@
 
 pub mod c_api;
 
+mod apart_track;
 mod builds_drain;
 mod builds_track;
 mod content_hash;
@@ -17,6 +18,7 @@ mod join_wait;
 mod joins_run;
 mod lookups_count;
 mod lua_export;
+mod models_track;
 mod order_compute;
 mod records_apply;
 mod report_encode;

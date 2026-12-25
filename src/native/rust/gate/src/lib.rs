@@ -104,10 +104,40 @@ mod perf_bridges {
         u32::from(perf_engine::affinity_pin_sim_thread())
     }
 
+    /// Bridge `x4::perf_hooks::pin_sim_worker_thread` to `perf_engine::affinity_pin_sim_worker_thread`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_sim_worker_thread() -> u32 {
+        u32::from(perf_engine::affinity_pin_sim_worker_thread())
+    }
+
     /// Bridge `x4::perf_hooks::pin_pres_thread` to `perf_engine::affinity_pin_pres_thread`.
     #[unsafe(no_mangle)]
     pub extern "C" fn x4perf_affinity_pin_pres_thread() -> u32 {
         u32::from(perf_engine::affinity_pin_pres_thread())
+    }
+
+    /// Bridge `x4::perf_hooks::pin_bg_thread` to `perf_engine::affinity_pin_bg_thread`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_pin_bg_thread() -> u32 {
+        u32::from(perf_engine::affinity_pin_bg_thread())
+    }
+
+    /// Bridge `x4::perf_hooks::sim_worker_core_count` to `perf_engine::affinity_sim_worker_core_count`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_affinity_sim_worker_core_count() -> u32 {
+        perf_engine::affinity_sim_worker_core_count()
+    }
+
+    /// Bridge `x4::perf_hooks::owake_mode` to `perf_engine::owake_mode`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_owake_mode() -> u32 {
+        perf_engine::owake_mode()
+    }
+
+    /// Bridge `x4::perf_hooks::owake_observe_live` to `perf_engine::owake_observe_live`.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_owake_observe_live(entity_key: u64, wake_tick: u64, kind: u32) -> u32 {
+        u32::from(perf_engine::owake_observe_live(entity_key, wake_tick, kind as u16))
     }
 
     /// Bridge `x4::perf_hooks::m2_own_path_mode` to `perf_engine::m2_own_path_mode`.
@@ -176,6 +206,14 @@ mod perf_bridges {
         perf_engine::satt_mode()
     }
 
+    /// For the C tests: sector loading as a test needs it (0 off, 2 on), and what it was before.
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_satt_mode_test(mode: u32) -> u32 {
+        let before = perf_engine::satt_mode();
+        perf_engine::split_attention::set_mode(u8::try_from(mode).unwrap_or(0));
+        before
+    }
+
     /// Bridge `x4::perf_hooks::satt_update_player` to `perf_engine::satt_update_player`.
     #[unsafe(no_mangle)]
     pub extern "C" fn x4perf_satt_update_player(
@@ -239,6 +277,86 @@ mod perf_bridges {
     #[unsafe(no_mangle)]
     pub extern "C" fn x4perf_oos_should_tick_sector(tick: u64, sector_rid: u64, attention: i32) -> u32 {
         u32::from(perf_engine::oos_should_tick_sector(tick, sector_rid, attention))
+    }
+
+    /// `camera_guard` in, its pins read and out again on the image test's copy of X4 (0: all held).
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_camera_guard_image_test() -> u32 {
+        engine::perf::camera_guard::image_test()
+    }
+
+    /// `run(what)` with the MoveWorker's thread identity, which waits (session/join/move_worker.h).
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_as_move_worker(run: Option<extern "C" fn(*mut c_void)>, what: *mut c_void) {
+        engine::perf::dead_listeners::as_move_worker(run, what);
+    }
+
+    /// The admission changed the attention of `object`: destroyed listeners left in its lists are counted.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_dead_listeners(object: *const c_void) {
+        engine::perf::dead_listeners::look(x4::Address::new(object as usize));
+    }
+
+    /// True when any prepared `camera_guard` entry jump overlaps `[source, source + bytes)`.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_camera_guard_overlaps(source: *const c_void, bytes: usize) -> c_int {
+        c_int::from(engine::perf::camera_guard::overlaps(x4::Address::new(source as usize), bytes))
+    }
+
+    /// One of `pipe_events`' entry jumps stands inside `[source, source + bytes)`.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pipe_events_overlaps(source: *const c_void, bytes: usize) -> c_int {
+        c_int::from(engine::perf::pipe_events::overlaps(x4::Address::new(source as usize), bytes))
+    }
+
+    /// Undo `pipe_events`' entry jumps inside `copy[..bytes]` read from `source`.
+    ///
+    /// # Safety
+    /// `copy` must be null or point to `bytes` writable bytes.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4perf_pipe_events_unpatch_copy(
+        source: *const c_void,
+        copy: *mut u8,
+        bytes: usize,
+    ) {
+        if copy.is_null() || bytes == 0 {
+            return;
+        }
+        // SAFETY: Caller (`core/gate/view.h` `fp_patch_view`) passes a writable `bytes`-byte buffer.
+        let slice = unsafe { core::slice::from_raw_parts_mut(copy, bytes) };
+        engine::perf::pipe_events::unpatch_copy(x4::Address::new(source as usize), slice);
+    }
+
+    /// `pipe_events`' jumps in (`on`) or out again on the image test's copy of X4 (0: all held).
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pipe_events_image_test(on: c_int) -> u32 {
+        engine::perf::pipe_events::image_test(on != 0)
+    }
+
+    /// Undo any live `camera_guard` entry jump inside `copy[..bytes]` read from `source`.
+    ///
+    /// # Safety
+    /// `copy` must be null or point to `bytes` writable bytes.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4perf_camera_guard_unpatch_copy(
+        source: *const c_void,
+        copy: *mut u8,
+        bytes: usize,
+    ) {
+        if copy.is_null() || bytes == 0 {
+            return;
+        }
+        // SAFETY: Caller (`core/gate/view.h` `fp_patch_view`) passes a writable `bytes`-byte buffer.
+        let slice = unsafe { core::slice::from_raw_parts_mut(copy, bytes) };
+        engine::perf::camera_guard::unpatch_copy(x4::Address::new(source as usize), slice);
     }
 }
 

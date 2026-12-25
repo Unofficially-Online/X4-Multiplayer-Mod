@@ -3,6 +3,8 @@
 
 /* ---- The UI's move (VBI slot 6) ---- */
 
+static int pres_lent; /* the scope is open on the HUD helper (pres_ui_lend) */
+
 static int ophud_enter(void);
 static void ophud_leave(void);
 static int ophud_in_ui; /* presentation/ui/own_predict_hud.h: the HUD on the displayed camera */
@@ -43,7 +45,7 @@ static void pres_ui_move_scoped(void *self) {
     ptran_scope_pass();
     __try {
         pres_fn.ui_move(self);
-        pres_leave();
+        pres_leave(); /* nothing when the move went to the helper with the scope (pres_ui_lend) */
         pres_paused = 0;
     } __except (pres_fault_filter(GetExceptionInformation(), "ui")) {
         pres_fault_stop();
@@ -55,7 +57,84 @@ static void pres_ui_move_scoped(void *self) {
     }
     ophud_leave();
     ophud_in_ui = 0;
+    if (!pres_lent) {
+        pstk_settings_after_ui();
+    }
+    pcen_arm(1); /* census.h: a test switch, off unless set */
+}
+/* X4MP_PIPE_HUD (perf/pipe_hud): X4's UI move goes to the HUD helper while this thread runs slots 7..9. The presentation
+ * scope stays open for it, on the helper's side alone (pres_open is per thread): X4's code of those slots sees slot k's
+ * values in X4's player, ours the simulation's rules. The display scope (own_predict_hud.h) closes: those slots read the
+ * simulated poses. 1: lent (or nothing to lend); 0: the move stays here. On the MoveWorker, inside pres_ui_move. */
+static __attribute__((unused)) int pres_ui_lend(void) {
+    if (!pres_active) {
+        return 1; /* client 1: X4's player is its own */
+    }
+    if (!pres_open) {
+        return 0;
+    }
+    pres_leave();
+    ophud_leave();
+    if (!pres_enter()) {
+        return 0;
+    }
+    pres_opens[1] = 1;
+    fpres_opens[1] = fpres_opens[0];
+    pres_lent = 1;
+    return 1;
+}
+/* The hand-over's result: `sent` 0 takes the scope back to this thread, still open. */
+static __attribute__((unused)) void pres_ui_lent(int sent) {
+    if (!pres_lent) {
+        return;
+    }
+    const unsigned closed = sent ? 0u : 1u;
+    pres_opens[closed] = 0;
+    fpres_opens[closed] = 0;
+    pres_lent = sent;
+}
+/* The helper is done (the MoveWorker waited): the scope is this thread's again, still open. */
+static __attribute__((unused)) void pres_ui_mine(void) {
+    if (!pres_lent) {
+        return;
+    }
+    pres_opens[0] = 1;
+    fpres_opens[0] = fpres_opens[1];
+    pres_opens[1] = 0;
+    fpres_opens[1] = 0;
+}
+/* ... and closes, once the helper's queued events are applied. */
+static __attribute__((unused)) void pres_ui_back(void) {
+    if (!pres_lent) {
+        return;
+    }
+    pres_lent = 0;
+    pres_leave();
+    pres_paused = 0;
     pstk_settings_after_ui();
+}
+
+/* X4MP_PIPE_HUD=3 (perf/pipe_hud/cameras.rs): the UI move runs on the helper while this thread draws the player's camera,
+ * all inside slot 10's scope (pres_render_call): it stays open and both threads are in it. 0: this step has no scope. */
+static int pres_settings_due; /* the UI ran in slot 10: its settings pass follows the scope */
+static __attribute__((unused)) int pres_ui_share(void) {
+    if (!pres_active) {
+        return 1;
+    }
+    if (!pres_open) {
+        return 0;
+    }
+    pres_opens[1] = 1;
+    fpres_opens[1] = fpres_opens[0];
+    return 1;
+}
+/* `shared` 0: nothing. The UI move ended (or never went): the scope is this thread's alone again, still open. */
+static __attribute__((unused)) void pres_ui_unshare(int shared) {
+    if (shared && pres_active) {
+        pres_opens[1] = 0;
+        fpres_opens[1] = 0;
+        pres_settings_due = 1;
+    }
 }
 
 /* ---- The render (VBI slot 10) and a module's own call ---- */
@@ -64,8 +143,11 @@ static void hbox_frame(void); /* presentation/ui/hud_boxes.h: the HUD's boxes to
 /* render_smooth.h: what this call draws against the previous one (a diagnostic, reads only) */
 static void rsm_frame(void);
 static void pres_render_call(render_rng_fn original, void *self) {
+    pcen_disarm(); /* the slots since the UI move (census.h, mid) */
     if (!pres_enter()) {
-        hbox_frame();
+        if (!pres_failed) {
+            hbox_frame();
+        }
         rsm_frame();
         fpres_view_mark(stats.slot); /* this client's company view in a frame without the scope */
         __try {
@@ -77,15 +159,24 @@ static void pres_render_call(render_rng_fn original, void *self) {
     }
     InterlockedIncrement64(&pres_render);
     __try {
+        if (pcen_early()) {
+            pcen_arm(0); /* census.h, mode 5 */
+        }
         hbox_frame();
         rsm_frame();
-        pcen_arm(); /* census.h: a test switch, off unless set */
+        if (!pcen_early()) {
+            pcen_arm(0); /* census.h: a test switch, off unless set */
+        }
         original(self);
         pcen_disarm();
         pres_leave();
     } __except (pres_fault_filter(GetExceptionInformation(), "render")) {
         pcen_disarm();
         pres_fault_stop();
+    }
+    if (pres_settings_due) {
+        pres_settings_due = 0;
+        pstk_settings_after_ui();
     }
 }
 static int pres_local_enter(void) {

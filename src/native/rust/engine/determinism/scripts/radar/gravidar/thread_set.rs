@@ -7,6 +7,7 @@ use x4::{Address, Ordering, gate, image};
 use super::c_api;
 use super::state::STATE;
 use super::types::FRAME_DOMAIN;
+use crate::determinism::scripts::radar::radar_walk;
 
 /// One more clock failure (C's InterlockedIncrement64(&gravidar_time_failures)).
 fn time_failure_count() {
@@ -16,6 +17,7 @@ fn time_failure_count() {
 /// The idle radar thread's word keyed and its clock synced for the pass; false when its TLS block is not
 /// found or X4's clock went back (C's gravidar_thread_prepare).
 pub fn thread_prepare() -> bool {
+    radar_walk::pass_begins();
     let thread = &STATE.thread;
     if (thread.key_all.load(Ordering::Relaxed) != 0 || thread.time_sync.load(Ordering::Relaxed) != 0)
         && thread.slot.get().is_null()

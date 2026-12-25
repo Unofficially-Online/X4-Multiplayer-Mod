@@ -1,5 +1,4 @@
-//! The module's state: the refresh counters, the canonical switch and count, and the reading time of a canonical
-//! census read.
+//! The module's state: the refresh counters, the canonical switch, count and capture time.
 use x4::{Cell, Flag};
 
 /// Everything the module keeps.
@@ -17,10 +16,6 @@ pub struct State {
     pub canonical_count: Cell<u64>,
     /// The world hash's capture time for the canonical form (written and read by session/world_hash only).
     pub canonical_now: Cell<f64>,
-    /// A canonical read is under way (shield_state_at around its shield_state call; census thread).
-    pub canonical_reading: Flag,
-    /// The time the canonical read reproduces X4's getter at (census thread).
-    pub reading_now: Cell<f64>,
 }
 
 /// The module's state.
@@ -31,6 +26,4 @@ pub static STATE: State = State {
     canonical: Flag::new(false),
     canonical_count: Cell::new(0),
     canonical_now: Cell::new(0.0),
-    canonical_reading: Flag::new(false),
-    reading_now: Cell::new(0.0),
 };

@@ -30,7 +30,7 @@ pub const CREATED_MARK: u64 = 0x8000_0000_0000_0000;
 /// Runtime IDs in set mode (runtime_ids' RID_SET).
 pub const RUNTIME_IDS_SET: i32 = 2;
 /// The controller words carried per slot (PJOIN_PCTL_WORDS, types.h's table of offsets).
-pub const PCTL_WORDS: usize = 102;
+pub const PCTL_WORDS: usize = 114;
 /// The bytes of each controller snapshot around the resume (PJOIN_SNAP; words.h, not C-visible in a Rust build).
 pub const SNAP_BYTES: usize = 0x800;
 /// The bytes of one gate.pilot_dump answer (lua_pilot_dump's `bytes[256]`).

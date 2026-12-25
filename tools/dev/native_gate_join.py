@@ -10,7 +10,8 @@ Three parts, each testable without X4 (tests/test_native_gate_join.py):
                                                  saves the world after step T and writes the join package
      2 SAVED     + bytes u64, package sha256,    a saving client, in its own blob after its save: the package it
                    portable digest 16 bytes      wrote (it names the save's SHA-256) and the digest of its
-                                                 client-independent content (equal on every saver, else a desync)
+                                                 client-independent content (equal on every saver, else a desync;
+                                                 OWN_WORLD: this client's world is its own, compared with none)
      3 FAILED    + reason u8                     a saving client whose save or capture failed (REASONS)
      4 HANDOVER  (tick = H)                      relay, in slot k's stand-in blob: from tick H on slot k is a full
                                                  client; every client applies slot k's identity steps at H
@@ -328,10 +329,47 @@ STEER_CLASSES = {0x2c4edc0: ((0x10, 2, 0), (0x18, 1, 0)),                       
                  0x2c4db70: ((0x10, 2, 0), (0x20, 0x40, 1), (0x60, 0x18, 0), (0x80, 4, 0), (0x88, 8, 0)),   # DogfightBehaviour2
                  0x2c4dcf0: ((0x10, 2, 0), (0x18, 4, 0), (0x20, 0x18, 0), (0x38, 1, 0)),           # CrazyIvanBehaviour
                  0x2c4d1c8: ((0x10, 2, 0), (0x20, 0x40, 1), (0x60, 10, 0)),                        # EvasiveRandomSteeringBehaviour
-                 0x2c4d048: ((0x10, 2, 0), (0x18, 0x20, 0), (0x38, 0xc, 0), (0x44, 4, 0)),          # EvasiveSpiralSteeringBehaviour
+                 0x2c4d048: ((0x10, 2, 0), (0x18, 0x20, 0), (0x38, 0xc, 0), (0x44, 2, 0)),          # EvasiveSpiralSteeringBehaviour
                  0x2c4f0c0: ((0x10, 2, 0), (0x20, 0x10, 1), (0x30, 4, 0)),                         # ParallelPathSteeringBehaviour
                  0x2c4ed00: ((0x10, 2, 0), (0x18, 4, 0), (0x20, 0x10, 0), (0x30, 0x10, 1), (0x40, 1, 0)),   # FrontalCapitalCombat...
-                 0x2c4e6c0: ((0x10, 2, 0), (0x18, 8, 0), (0x20, 0x40, 1))}                         # MiningBehaviour
+                 0x2c4e6c0: ((0x10, 2, 0), (0x18, 8, 0), (0x20, 0x40, 1)),                         # MiningBehaviour
+                 0x2c4f3c0: ((0x10, 2, 0), (0x18, 5, 0)),                                          # KeepInRangeCapitalCombatSteeringBehaviour
+                 0x2c4ec38: ((0x10, 2, 0), (0x18, 5, 0)),                                          # BroadsideCapitalCombatSteeringBehaviour
+                 0x2c4eb70: ((0x10, 2, 0), (0x18, 5, 0)),                                          # its left one
+                 0x2c4eaa8: ((0x10, 2, 0), (0x18, 5, 0)),                                          # its right one
+                 0x2c4ee80: ((0x10, 2, 0), (0x20, 0x40, 1), (0x60, 0x18, 0), (0x80, 5, 0)),        # BigFightBehaviour
+                 0x2c4d348: ((0x10, 2, 0), (0x18, 0x10, 0)),                                       # EvasiveLoopBehaviour
+                 0x2c4d108: ((0x10, 2, 0), (0x18, 0x20, 0), (0x38, 0xc, 0), (0x44, 2, 0)),         # EvasiveRollSteeringBehaviour
+                 0x2c51b58: ((0x10, 2, 0), (0xa0, 1, 0)),                                          # AttackRunSteeringBehaviour
+                 0x2c4f180: ((0x10, 2, 0),),                                                       # CloseToObjectSteeringBehaviour
+                 0x2c4f240: ((0x10, 2, 0),),                                                       # DevelopmentSteeringBehaviour
+                 0x2c4dff0: ((0x10, 2, 0), (0x18, 2, 0), (0x1c, 4, 0), (0x20, 0x50, 1)),           # DockBehaviour
+                 0x2c4d790: ((0x10, 2, 0),),                                                       # HighspeedDockBehaviour
+                 0x2c4e480: ((0x10, 2, 0), (0x18, 1, 0), (0x20, 1, 0)),                            # DroneAttachBehaviour
+                 0x2c4e540: ((0x10, 2, 0),),                                                       # DroneLaunchBehaviour
+                 0x2c4e240: ((0x10, 2, 0),),                                                       # FollowBehaviour
+                 0x2c4f000: ((0x10, 2, 0), (0x18, 0xd, 0)),                                        # GuidedMissileSteeringBehaviour
+                 0x2c4e300: ((0x10, 2, 0), (0x18, 0x11, 0)),                                       # HalfLoopBehaviour
+                 0x2c4ddb0: ((0x10, 2, 0), (0x18, 4, 0)),                                          # HardBrakingBehaviour
+                 0x2c4d610: ((0x10, 2, 0), (0x18, 4, 0)),                                          # KhaakBehaviour
+                 0x2c4d550: ((0x10, 2, 0),),                                                       # LaserTowerBehaviour
+                 0x2c4e180: ((0x10, 2, 0), (0x18, 0x11, 0)),                                       # FullLoopBehaviour
+                 0x2c4d408: ((0x10, 2, 0),),                                                       # MineSteeringBehaviour
+                 0x2c4e780: ((0x10, 2, 0), (0x18, 1, 0), (0x20, 0x30, 1), (0x50, 4, 0)),           # ObserveBehaviour
+                 0x2c4ef40: ((0x10, 2, 0), (0x18, 1, 0), (0x20, 0x40, 1), (0x60, 9, 0)),           # PickupBehaviour
+                 0x2c51a98: ((0x10, 2, 0),),                                                       # PlayerAutoPilotBehaviour
+                 0x2c4d6d0: ((0x10, 2, 0), (0x18, 1, 0), (0x20, 0x20, 1), (0x40, 4, 0), (0x50, 0x40, 1), (0x90, 0xe, 0)),# PlayerAutoPilotBehaviour2
+                 0x2c4f300: ((0x10, 2, 0),),                                                       # RacingSteeringBehaviour
+                 0x2c519d0: ((0x10, 2, 0), (0x18, 5, 0)),                                          # RollClockwiseBehaviour
+                 0x2c51908: ((0x10, 2, 0), (0x18, 5, 0)),                                          # RollCounterClockwiseBehaviour
+                 0x2c4cf88: ((0x10, 2, 0),),                                                       # BoardingPodBehaviour
+                 0x2c4e600: ((0x10, 2, 0), (0x18, 1, 0)),                                          # RunAwayBehaviour
+                 0x2c4de70: ((0x10, 2, 0), (0x18, 1, 0), (0x20, 0x10, 1), (0x30, 1, 0)),           # SteerClearBehaviour
+                 0x2c4d9f0: ((0x10, 2, 0),),                                                       # SwarmDroneBehaviour
+                 0x2c4df30: ((0x10, 2, 0),)}                                                       # UndockBehaviour
+
+
+STEER_OLDER_TAIL = {0x2c4d048: 2}              # 0.29.0.3 and older carried two bytes more of this kind
 
 
 def steer_bytes(ranges):
@@ -358,7 +396,8 @@ SOLVER_HEAP = 0x8000000000000007              # version 12: a qword that was an 
 PCSV_VT = 0x2c39488                           # PCSV's kind: U::PlayerController (players/slots/pilot_slots.h PSLOT_VTABLE)
 SOLVER = struct.Struct('<QIIII%ds%ds' % (4*SOLVER_POINTERS, SOLVER_BYTES))
 BULLET_BYTES, BULLET_MOTION, BULLET_MACRO = 0x330, 0xb0, 64
-BULLET_NO_SHOOTER, BULLET_NO_MACRO, BULLET_NO_MOTION = 1, 2, 4
+BULLET_NO_SHOOTER, BULLET_NO_MACRO, BULLET_NO_MOTION, BULLET_BEAM = 1, 2, 4, 8
+BULLET_SCALE = 0x2c3f258                      # a beam's motion_kind; with BULLET_BEAM its motion holds the beam's own controller's words
 BULLET = struct.Struct('<QQIIII%ds%ds%ds' % (BULLET_MACRO, BULLET_BYTES, BULLET_MOTION))
 assert SOLVER.size == 103288 and BULLET.size == 1088
 # Version 11 (session/join/join.h join_grav_rec, join_gravc_rec, join_gravs_rec; report 1.15): the radar. GRAV: owner, kind (vtable RVA),
@@ -397,7 +436,7 @@ JOBE = struct.Struct('<QII%ds' % JOBE_CURSOR)
 EVQT = struct.Struct('<QIIIIQ')   # EVQT: source portable, class RVA, type ID, place, flags, time bits
 EVQT_UNMAPPED = 1
 EVQT_RUNTIME = 2   # a source without a portable ID by its runtime ID
-EVQT_PAYLOAD = 4   # an NPCCreatedEvent's NPC instead of its source (session/join/join.h JOIN_EVQT_PAYLOAD), never UNMAPPED
+EVQT_PAYLOAD = 4   # an NPCCreatedEvent's NPC or a TurretDeactivatedEvent's turret instead of its source (session/join/join.h JOIN_EVQT_PAYLOAD), never UNMAPPED
 GRAVD = struct.Struct('<QQII')   # GRAVD: ship, cached parent (portable IDs), view (relative), flags NONE/UNMAPPED
 GRAVD_NONE, GRAVD_UNMAPPED = 1, 2
 VIEWK = struct.Struct('<QIIII')   # VIEWK: component, view (relative), flags UNMAPPED/UNREAD, the view flags, the children count
@@ -412,7 +451,7 @@ VIEWP = struct.Struct('<Q64s')   # VIEWP: a zone-held component, its settled pub
 # SHOOT: a weapon, its last shot time, its controller's +0x28 +0x40 +0x48 +0x50 +0x58 (double bits), aim, controller vtable RVA,
 # the weapon's +0x30c..+0x30e, the controller's +0x84 +0x85, has a controller, padding
 SHOOT = struct.Struct('<QQ5Q32sI3s2sB2sI')   # ... has controller, padding, the controller's aim cone (+0x80, float bits)
-ATTK = struct.Struct('<QQ3QII')   # ATTK: a destructible, its attacker (portable), attack times (bits), method, padding
+ATTK = struct.Struct('<QQ3QII')   # ATTK: a destructible, its attacker (portable), attack times (bits), method, kind (1: a ship's evasion, 2: a gun's chosen target, 3: a gun's aim point, 4: a shooter in a player's list)
 LIVEF = struct.Struct('<QII')   # LIVEF: a component, the live flag bits to set and to clear (0x20 only)
 SPEC = struct.Struct('<QIIIIQQ')   # SPEC: a component, a view cache specification entry: kind, flags, class, truncated, interval, last
 NAVC = struct.Struct('<Q96s')   # NAVC: a ship, its navigation controller's cached transform and velocity (+0x60..+0xbf)
@@ -628,7 +667,8 @@ def dock_shape(docks):
 def steer_shape(flights, steers, points):
     """session/join/join_world.h join_steer_shape: one STEER record per FLIGHT record of a steering model, in its order; unused model
     bytes 0, a behaviour's state only as its class carries it (an unknown class flagged uncarried, state 0), an ID beside its
-    unmapped bit refused; STEERPT exactly the points each record names (none when flagged STEER_POINTS), each a ROUTE point of list
+    unmapped bit refused; a host of 0.29.0.3 or older knows fewer classes and flags the others (its packages have this version,
+    and a newer server serves its joins too; the joiner's gate asks by its own table); STEERPT exactly the points each record names (none when flagged STEER_POINTS), each a ROUTE point of list
     STEER_LIST. False otherwise."""
     model = steer_bytes(STEER_RANGES)
     k = j = 0
@@ -645,9 +685,9 @@ def steer_shape(flights, steers, points):
         for slot, (behaviour, state) in enumerate(((b0, s0), (b1, s1))):
             uncarried = bool(flags & STEER_UNCARRIED0 << slot)
             ranges = STEER_CLASSES.get(behaviour) if behaviour else None
-            if (not behaviour and uncarried) or (behaviour and (ranges is None) != uncarried):
+            if (not behaviour and uncarried) or (behaviour and ranges is None and not uncarried):
                 return False
-            if any(state[steer_bytes(ranges) if ranges else 0:]):
+            if any(state[steer_bytes(ranges)+STEER_OLDER_TAIL.get(behaviour, 0) if ranges and not uncarried else 0:]):
                 return False
         if flags & STEER_POINTS:
             continue
@@ -710,8 +750,9 @@ def bullet_shape(records):
     previous = None
     for zone, shooter, position, index, flags, motion_kind, macro, _, _ in records:
         same = previous is not None and previous[0] == zone
-        if not zone or (previous is not None and (zone, position) <= previous[:2]) or index != (previous[2]+1 if same else 0) or flags & ~7 or \
-                (flags & BULLET_NO_SHOOTER and shooter) or (flags & BULLET_NO_MOTION and motion_kind):
+        if not zone or (previous is not None and (zone, position) <= previous[:2]) or index != (previous[2]+1 if same else 0) or flags & ~15 or \
+                (flags & BULLET_NO_SHOOTER and shooter) or (flags & BULLET_NO_MOTION and motion_kind) or \
+                (flags & BULLET_BEAM and motion_kind != BULLET_SCALE):
             return False
         name = macro.split(b'\0', 1)[0]
         if len(name) == BULLET_MACRO or any(not 33 <= c <= 126 for c in name) or any(macro[len(name):]) or bool(flags & BULLET_NO_MACRO) == bool(name):
@@ -1086,8 +1127,10 @@ def read_package(data):
     if version >= 13 and any(not r[0] or (i and sections['shoot'][i-1][0] >= r[0]) or r[11] > 1 or (not r[8]) != (not r[11])
                              or max(r[9]) > 1 or max(r[10]) > 1 or any(r[12]) or (not r[11] and r[13]) for i, r in enumerate(sections['shoot'])):
         raise JoinError('shoot_shape')
-    if version >= 13 and any(not r[0] or (i and sections['attk'][i-1][0] >= r[0]) or r[6] or not (r[2] | r[3] | r[4])
-                             for i, r in enumerate(sections['attk'])):
+    if version >= 13 and any(not r[0] or (i and (sections['attk'][i-1][0], sections['attk'][i-1][6], sections['attk'][i-1][1] if r[6] == 4 else 0) >= (r[0], r[6], r[1] if r[6] == 4 else 0)) or r[6] > 4
+                             or (not r[2] or r[3] > 0xffffffff or r[4] or r[1] or r[5] if r[6] == 1 else r[2] | r[3] | r[4] | r[5] if r[6] == 2
+                                 else r[4] | r[1] | r[5] if r[6] == 3 else not r[1] or not r[2] or r[3] | r[4] | r[5] if r[6] == 4 else not (r[2] | r[3] | r[4]))
+                             for i, r in enumerate(sections['attk'])):   # r[6] 1: a ship's evasion (time, float); 2: the target a gun chose last (r[1]); 3: a gun's aim point (four floats); 4: a shooter, the player it shot at (r[1]) and until when; else attack times
         raise JoinError('attk_shape')
     if version >= 13 and any(not r[0] or (i and sections['livef'][i-1][0] >= r[0]) or r[1] & r[2] or (r[1] | r[2]) & ~0x20 or not (r[1] | r[2])
                              for i, r in enumerate(sections['livef'])):
@@ -1580,6 +1623,13 @@ def catch_up_seconds(gap_ticks, live_hz, joiner_steps_per_second):
 SAVED_WAIT_S = 120          # a saver's SAVED record: at most this long after T plus the lead (the save's gzip and the
                            # package's write on the saver's writer thread: 1-7 s on an idle PC; 95 s on a PC busy with
                            # seven X4, 4 Dec runs d3/d4, when 30 s failed the join: the raw file's delete took 62 s of it)
+OWN_WORLD = '00'*16         # a SAVED record's portable key from a client whose world is its own: with Dynamic Sector Loading on and
+                           # the players apart every PC works out its own neighbourhood finely, so the keys of two savers differ
+                           # and say nothing (native_gate_join_core.lua K.OWN_WORLD). The joiner loads the first file saver's world
+JOINER_SILENT_S = 30.0      # a joiner that replays and says nothing for this long (no report, no NGBUSY) is lost: its X4 is gone.
+                           # Its launcher does not always live to say so. Measured on 24 Dec: a joiner's crash held the session at
+                           # half speed for two minutes and then paused it for a handover to nobody.
+JOINER_BUSY_S = 120.0       # one that keeps saying it is inside a long step (NGBUSY) is given this long without a report
 RATE_WINDOW_S = 10.0       # the joiner's rate: its reports of the last 10 s
 RATE_SETTLE_S = 10.0       # a rate is trusted after 10 s of catch-up (the first steps after a load are slow)
 CONVERGE_MARGIN = 0.05     # gaining: at least 5 % faster than the session
@@ -1588,6 +1638,9 @@ CATCHUP_PACE = 0.5         # a joiner that does not gain: the session is slowed 
                            # until the joiner is near (--join-catchup-pace; 0: none, the whole gap is paused for at H)
 BUSY_RETRIES = 20          # a saver's FAILED busy (X4's own save pending, Path orders queued at T: session/join/join.h): the save
                            # is asked again at a later tick, up to this many times, before the join fails
+TALK_WAIT_S = 120          # a lone saver's FAILED not_possible (its player talks, sees a call video or sits down): asked again for
+                           # this long after the first one, before the join fails
+TALK_EVERY_S = 3           # and no more often than this: around each asked step every client holds its mass traffic and maps
 
 
 def handover_pause(gap_ticks, lead_ticks, live_hz, joiner_steps_per_second):
@@ -1645,7 +1698,7 @@ class JoinCoordinator:
         # joiner of before that did not save, parted at 9158: X4's save changes the world of the client that saves). The given
         # savers are the ones whose files the joiner can fetch (x4ls play: the host's own slots, whose profiles its file service
         # reads): the joiner loads the first of them, and the join is ready once they have all sent SAVED; the others save too
-        # and their SAVED records are compared as they come (a different portable key: saver_disagree, as before).
+        # and their SAVED records are compared as they come (a different portable key: saver_disagree, as before; OWN_WORLD: not).
         self.file_savers = sorted(savers) if savers else present
         if not self.file_savers or any(s not in present for s in self.file_savers):
             raise ValueError('savers must be present slots')
@@ -1657,11 +1710,14 @@ class JoinCoordinator:
         self.catchup_started = None   # the first report's time (progress keeps the reports of the last RATE_WINDOW_S)
         self.decision = None          # why the handover was placed: gap (caught up), not_gaining or limit
         self.busy_retries = 0         # SAVE_ATs asked again after a saver's FAILED busy
+        self.talk_retries = 0         # the same after a lone saver's not_possible, counted for the notice: its limit is a time
+        self.talk_since = None        # the save tick of the first of those
         self.retry_after = None       # a busy's save tick: the next SAVE_AT waits until it has passed (retry_due)
         self.retry_answered = set()   # the savers whose record of that tick came in
         self.start_pick = ''          # optional per-joiner gamestart id (Step 5)
         self.fresh = False            # optional rejoiner 'start fresh' flag (Step 5)
         self.address, self.last_seen, self.notices = None, None, []
+        self.busy_seen = None         # its last NGBUSY while it replays (busy_note)
 
     def notice(self, text):
         self.notices.append(f'NATIVE_GATE JOIN slot={self.slot} {text}')
@@ -1690,7 +1746,8 @@ class JoinCoordinator:
         """Place SAVE_AT in slot k's next stand-in blob; the save tick leaves room for the record to reach every
         client (permit P+1+k) and for its probe to arm the gate before step T ends."""
         placed = self.b.next_standin_tick()
-        self.save_tick = max(placed+1+self._lookahead()+self.lead, self.save_at or 0)
+        spaced = self.save_tick+TALK_EVERY_S*self.b.tick_hz if self.talk_retries else 0
+        self.save_tick = max(placed+1+self._lookahead()+self.lead, self.save_at or 0, spaced)
         # The dynamic step rate (native_gate_tick_rate.py): the package holds the rate of step T, and the joiner's admission
         # takes step T+1's time from it, so T+1 is never the first step of a pending rate entry.
         rate = getattr(self.b, 'rate', None)
@@ -1739,10 +1796,21 @@ class JoinCoordinator:
         if record['op'] == 'failed':
             # busy: the saver could not save at T but can a few ticks later (its gate declines before X4's save, so nothing
             # was written); every saver sees the same world, so the first one's answer stands for all
-            if record['reason'] == 'busy' and self.busy_retries < BUSY_RETRIES:
-                self.busy_retries += 1
+            # not_possible: X4 saves no game while its own player talks, sees a call video or sits down. With one saver that
+            # is the same: asked again, the join waits for the end of the talk. With more, the others saved at T and this one
+            # did not; X4's save itself changes the world, so asking again would not mend it: the join fails, as before.
+            talk = record['reason'] == 'not_possible' and len(self.savers) == 1
+            if talk and self.talk_since is None:
+                self.talk_since = self.save_tick
+            if (self.save_tick-self.talk_since < TALK_WAIT_S*self.b.tick_hz if talk else
+                    record['reason'] == 'busy' and self.busy_retries < BUSY_RETRIES):
+                if talk:
+                    self.talk_retries += 1
+                else:
+                    self.busy_retries += 1
                 self.saved.clear()
-                self.notice(f'busy slot={slot} save_tick={self.save_tick} retry={self.busy_retries} at={tick}')
+                self.notice(f'{record["reason"]} slot={slot} save_tick={self.save_tick} '
+                            f'retry={self.talk_retries if talk else self.busy_retries} at={tick}')
                 self.retry_after, self.retry_answered = self.save_tick, {slot}
                 self.retry_due(now)
                 return
@@ -1753,7 +1821,9 @@ class JoinCoordinator:
         self.saved[slot] = record
         self.notice(f'saved slot={slot} tick={self.save_tick} bytes={record["bytes"]} package={record["package"]} '
                     f'portable={record["portable"]} at={tick}')
-        if len({r['portable'] for r in self.saved.values()}) != 1:
+        if record['portable'] == OWN_WORLD:
+            self.notice(f'key_not_compared slot={slot} why=own_world (sector loading, the players were apart)')
+        if len({r['portable'] for r in self.saved.values()}-{OWN_WORLD}) > 1:
             self.fail('saver_disagree', now)
             return
         if self.state == 'queued' and all(s in self.saved for s in self.file_savers):
@@ -1772,8 +1842,22 @@ class JoinCoordinator:
             self.fail('joiner_lost', now)
         if self.state == 'saved' and self.last_seen is None and now-self.started > self.joiner_timeout:
             self.fail('joiner_lost:never_reported', now)
+        if self.state == 'catching_up' and self.silent(now):
+            self.fail('joiner_lost:silent', now)
         if self.state == 'catching_up':
             self.consider_handover(now)
+
+    def busy_note(self, slot, address, now):
+        """NGBUSY of the joiner while it replays: it is no client of the barrier yet, so only its join knows its address."""
+        if slot == self.slot and address == self.address and self.state == 'catching_up':
+            self.busy_seen = now
+
+    def silent(self, now):
+        """True when the replaying joiner has said nothing for JOINER_SILENT_S, or only that it is busy for JOINER_BUSY_S."""
+        if self.last_seen is None:
+            return False
+        word = max(self.last_seen, self.busy_seen or self.last_seen)
+        return now-word > JOINER_SILENT_S or now-self.last_seen > JOINER_BUSY_S
 
     def answer(self):
         """NGJOINSTATE fields for the launcher."""
@@ -1785,7 +1869,8 @@ class JoinCoordinator:
     # ---- the joiner's catch-up ----
     def joiner_report(self, slot, tick, game, real, digest, blob, version, address, now):
         """A report of the joining slot before its handover tick: checked against the session's rows, answered with
-        the permits the session itself received (built from the same rows)."""
+        the permits the session itself received (built from the same rows). One that came before is answered again: the
+        joiner asks because a datagram with permits was lost, and nothing else brings them."""
         if self.state not in ('saved', 'catching_up', 'handover'):
             return []
         if self.address is not None and address != self.address:
@@ -1796,8 +1881,13 @@ class JoinCoordinator:
             return [(address, f'NGSTOP|{version}|{self.b.token}|{slot}|{tick}'.encode('ascii'))]
         if self.joiner_tick is None and tick != self.save_tick:
             return []                                       # its first report is the loaded world at T
-        if self.joiner_tick is not None and (tick < self.joiner_tick or tick > self.joiner_tick+1):
+        if self.joiner_tick is not None and tick > self.joiner_tick+1:
             return []
+        if self.joiner_tick is not None and tick < self.joiner_tick:
+            if tick < self.save_tick:
+                return []
+            self.last_seen = now                                # compared when it came first
+            return self.permits_of(slot, tick, address)
         ref = self.b.reference_row(tick)
         if ref is None:
             return []                                       # not released yet: the joiner retransmits
@@ -1833,6 +1923,12 @@ class JoinCoordinator:
             while len(self.progress) > 2 and self.progress[1][0] < now-RATE_WINDOW_S:
                 del self.progress[0]
         self.last_seen = now
+        return self.permits_of(slot, tick, address)
+
+    def permits_of(self, slot, tick, address):
+        """What a report of the joiner before H brings: of the save tick every permit released up to it, of a later one its own.
+        The same datagrams however often the report comes."""
+        first = tick == self.save_tick
         if hasattr(self.b, 'replay_permits_for'):
             return [(address, pkt) for pkt in self.b.replay_permits_for(slot, tick, first, self.handover)]
         permits = range(tick+1, tick+2+self.b.lookahead) if first else (tick+1+self.b.lookahead,)
@@ -2080,7 +2176,7 @@ class JoinBarrier(_barrier_base()):
                     return [(address, self.drop_packet(slot))] if self.version == 4 else []
                 if h is None or tick < h:
                     # Before H: the catch-up replay (also a joined slot's resent older reports, never a session row).
-                    return self.join.joiner_report(*fields, address, now) if joining else []
+                    return self.join.joiner_report(*fields, address, now) if joining else self.asked_again(slot, tick, address)
                 if slot in self.absent:
                     if not (joining and self.join.state == 'handover'):
                         return []
@@ -2114,6 +2210,13 @@ class JoinBarrier(_barrier_base()):
             self.released_at[tick] = now
             out += [(self.peers[s], self.packet('NGGO', s, permit)) for permit in self.unlocked(tick) for s in live]
         return out
+
+    def asked_again(self, slot, tick, address):
+        """A joined slot sends a report from before its H again: a datagram with permits was lost at the end of its catch-up."""
+        if slot in self.absent or slot not in self.handovers or self.peers.get(slot) != address:
+            return []
+        packet = self.replay_permit(slot, tick+1+self.lookahead)
+        return [(address, packet)] if packet is not None else []
 
     def replay_permit(self, slot, permit):
         """The session's own permit of this tick for slot (its rows; None while not released)."""
@@ -2506,6 +2609,12 @@ class AdaptiveJoinBarrier(_adaptive_barrier_base()):
             out.append(self.packet('NGGO', slot, permit))
         return out
 
+    def asked_again(self, slot, tick, address):
+        """A joined slot sends a report from before its H again: a datagram with permits was lost at the end of its catch-up."""
+        if slot in self.absent or slot not in self.handovers or self.peers.get(slot) != address:
+            return []
+        return [(address, packet) for packet in self.replay_permits_for(slot, tick, False, self.handovers[slot])]
+
     def policy(self, now):
         if self.join and self.join.state in ('queued', 'handover'):
             return
@@ -2617,7 +2726,7 @@ class AdaptiveJoinBarrier(_adaptive_barrier_base()):
                     said = [(address, self.sync_text(slot)+_relay().SYNC_KICKED)] if slot in self.kicked else []
                     return said + [(address, f'NGDROP|5|{self.token}|{slot}|{self.rejoin_dropped[slot]}'.encode('ascii'))]
                 if h is None or tick < h:
-                    return self.join.joiner_report(*fields, address, now) if joining else []
+                    return self.join.joiner_report(*fields, address, now) if joining else self.asked_again(slot, tick, address)
                 if slot in self.absent:
                     if not (joining and self.join.state == 'handover'):
                         return []

@@ -191,6 +191,14 @@ class SaveLines(unittest.TestCase):
                                          'room': '00000000000000e1', 'place': 'room', 'shipless': True})
         self.assertEqual(scenarios.snapshot_header(self.header_save(aboard_npc, name='s2.xml.gz'))['player']['ship'],
                          '00000000000000e0')   # without the flag: the NPC ship, as before
+        # ...and whose it is, with what a continue needs to give slot 1 its own ship (GitHub issue 47); both readers alike
+        got = self.same_header(self.header_save([line.replace('id="[0xe2]"', 'id="[0xe2]" lastcontrolled="[0x91]"') for line in aboard_npc],
+                                                name='s4.xml.gz'))
+        self.assertEqual(got['player'], {'ship': '00000000000000e0', 'macro': 'ship_npc_macro', 'sector': 'cluster_1_sector001_macro',
+                                         'owner': 'boron', 'last': '0000000000000091', 'room': '00000000000000e1', 'place': 'room',
+                                         'place_macro': 'r'})
+        own = self.same_header(self.header_save([line.replace('owner="boron"', 'owner="player"') for line in aboard_npc], name='s5.xml.gz'))
+        self.assertNotIn('owner', own['player'])
         loose = ['   <component class="player" id="[0xe3]"/>']
         got = scenarios.snapshot_header(self.header_save(loose, name='s3.xml.gz'), shipless=True)
         self.assertEqual((got['player']['room'], got['player']['place'], got['player']['sector']),

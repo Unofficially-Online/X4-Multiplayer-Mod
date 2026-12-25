@@ -240,7 +240,12 @@ static void *rc_stub_target(unsigned i) {
                                      (void *)rc_mt_wp_filter4,
                                      (void *)rc_mt_wp_emplace0,
                                      (void *)rc_mt_wp_emplace1,
-                                     (void *)rc_mt_wp_emplace2};
+                                     (void *)rc_mt_wp_emplace2,
+                                     (void *)rc_xs_player_place,
+                                     (void *)rc_xs_player_ship,
+                                     (void *)tp_near_view,
+                                     (void *)tp_near_task,
+                                     (void *)rc_repair_box};
     return i < RC_CALLS ? targets[i] : NULL;
 }
 /* Bytes before the stub's jump: the call's move, if any. */
@@ -299,7 +304,8 @@ static int rc_unwind(void) {
     }
     for (unsigned i = 0; i < RC_JUMPS; i++) {
         const unsigned rva = rc_jumps[i].rva;
-        if (rva == TP_HOOK_SITE || rc_jumps[i].group == RC_VIEW_SCENES) {
+        if (rva == TP_HOOK_SITE || rva == TP_START_SITE || rva == TP_END_SITE ||
+            rc_jumps[i].group == RC_VIEW_SCENES) {
             continue; /* only jumps: no call returns into them */
         }
         const int highway = rva == 0xeb0a2cu || rva == 0xeb0f19u || rva == 0xeb1092u;

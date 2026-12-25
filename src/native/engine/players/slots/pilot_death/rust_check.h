@@ -606,6 +606,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_death_home), in
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_death_range), int(lua_State *)), "c_api.rs lua lua_pilot_death_range: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_death_out), int(lua_State *)), "c_api.rs lua lua_pilot_death_out: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_death_in_suit), int(lua_State *)), "c_api.rs lua lua_pilot_death_in_suit: not a Lua method");
+_Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_slot_dead), int(lua_State *)), "c_api.rs lua lua_pilot_slot_dead: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_death_suit_die), int(lua_State *)), "c_api.rs lua lua_pilot_death_suit_die: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_death_respawn), int(lua_State *)), "c_api.rs lua lua_pilot_death_respawn: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_suit_wares), int(lua_State *)), "c_api.rs lua lua_pilot_suit_wares: not a Lua method");

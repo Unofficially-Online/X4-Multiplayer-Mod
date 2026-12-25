@@ -50,6 +50,13 @@ static int bpose_departing(uint64_t id, uint64_t tick, int undock) {
     d->ids[d->count++] = id;
     return 1;
 }
+/* The ships that left a dock in that step, for a joiner (players/slots/pilot_join_modules.h). */
+static unsigned bpose_departed_at(uint64_t tick, uint64_t *ids, unsigned capacity) {
+    const bpose_departures *d = &bpose_departed[tick & 1u];
+    const unsigned n = d->tick != tick ? 0 : d->count < capacity ? d->count : capacity;
+    memcpy(ids, d->ids, n * sizeof(ids[0]));
+    return n;
+}
 #endif
 
 static int bpose_is_ship(const unsigned char *ship) {
@@ -60,6 +67,55 @@ static int bpose_is_ship(const unsigned char *ship) {
             return 1;
         }
     }
+    return 0;
+}
+
+/* Who asks? X4's refresh of a ship's flight limits is the one that writes them into the simulation, and X4 runs it when
+ * it builds a ship's flight controller, while the ship still has its undock controller. This PC's own view asks too, and
+ * not only in the phases nlh_scope knows (the player's camera, the glow and the jets of engines), as often as this PC
+ * happens to. So the refresh is looked for on the stack; the few questions about a ship leaving a dock can afford it. */
+#define BPOSE_DOCK_REFRESH X4_RVA_NAVIGATION_CONTROLLER_UPDATE_ENGINE_PARAMETERS
+#define BPOSE_DOCK_REFRESH_SIZE 0xb9fu
+#define BPOSE_DOCK_FRAMES 16u /* the refresh is the fourth or fifth of X4's functions above ours */
+#define BPOSE_DOCK_ASKERS 8u  /* others named in the log, each once */
+static USHORT (*bpose_dock_capture_test)(void **frames, unsigned capacity); /* tests: the stack of a question */
+static uint64_t bpose_dock_askers[BPOSE_DOCK_ASKERS]; /* the frame thread's alone, as the count */
+static unsigned bpose_dock_asker_count;
+/* Crash note DOCK_ASKED: X4's functions above a question that was not the refresh's, as offsets of 9.00. */
+static void bpose_dock_note(void **frames, unsigned n) {
+    char row[320];
+    uint64_t key = 0;
+    int at = snprintf(row, sizeof(row), "[X4LAN] NATIVE_GATE DOCK_ASKED step=%llu frames=",
+                      (unsigned long long)stats.issued);
+    for (unsigned k = 0, x4 = 0; k < n && x4 < 10; k++) {
+        if (X4R((uintptr_t)frames[k]) < 0x6fa9000u) {
+            const unsigned long long rva = (unsigned long long)X4R(frames[k]);
+            key = key * 31u + rva;
+            at += snprintf(row + at, sizeof(row) - (size_t)at, "%s%llx", x4++ ? "," : "", rva);
+        }
+    }
+    for (unsigned i = 0; i < bpose_dock_asker_count; i++) {
+        if (bpose_dock_askers[i] == key) {
+            return;
+        }
+    }
+    if (bpose_dock_asker_count < BPOSE_DOCK_ASKERS) {
+        bpose_dock_askers[bpose_dock_asker_count++] = key;
+        at += snprintf(row + at, sizeof(row) - (size_t)at, "\r\n");
+        crash_note_write(row, at);
+    }
+}
+static int bpose_dock_refreshes(void) {
+    void *frames[BPOSE_DOCK_FRAMES];
+    const unsigned n = bpose_dock_capture_test ? bpose_dock_capture_test(frames, BPOSE_DOCK_FRAMES)
+                                               : unwind_capture(0, BPOSE_DOCK_FRAMES, frames, NULL);
+    for (unsigned k = 0; k < n; k++) {
+        const uintptr_t in = (uintptr_t)frames[k] - (uintptr_t)X4P(BPOSE_DOCK_REFRESH);
+        if (in && in <= BPOSE_DOCK_REFRESH_SIZE) {
+            return 1;
+        }
+    }
+    bpose_dock_note(frames, n);
     return 0;
 }
 
@@ -84,15 +140,38 @@ static int bpose_dock_contact(const unsigned char *ship) {
             return contact;
         }
     }
-    if (!bpose_departing(*(const uint64_t *)(ship + 8), stats.issued, undock) &&
-        (undock || !pdock_undocking(ship, ctrl))) {
+    const uint64_t id = *(const uint64_t *)(ship + 8);
+    if (undock ? !id : !bpose_departing(id, stats.issued, 0) && !pdock_undocking(ship, ctrl)) {
         return contact;
+    }
+    /* Everybody gets the same answer, but only the refresh's question may count and enter the list, which decides the
+     * next step's limit on every PC. */
+    if (nlh_scope() || !bpose_dock_refreshes()) {
+        return 1;
+    }
+    if (undock && !bpose_departing(id, stats.issued, 1)) {
+        return contact; /* the list is full: a failure, counted */
     }
     InterlockedIncrement64(&bpose_undocks);
     if (!contact) {
         InterlockedIncrement64(&bpose_undock_changes);
     }
     return 1;
+}
+
+/* Would the simulation's question above keep the dock limit for this ship, whatever its contact list says? Reads only.
+ * Ships' movement spread over cores (X4MP_FIGHT_MOVE) has no frame thread, so there the question gets X4's own answer:
+ * such a ship moves in X4's walk instead, on the frame thread. */
+static __attribute__((unused)) int bpose_dock_leaving(const unsigned char *ship) {
+    const unsigned char *ctrl = NULL, *vt = NULL;
+    uint64_t id = 0;
+    if (!bpose_on() || bpose_mode != BPOSE_SIM || !stats.active || boot_phase != 3 || !bpose_is_ship(ship) ||
+        !read_local(ship + 0x200, &ctrl, 8) || !ctrl || !read_local(ctrl, &vt, 8) ||
+        !read_local(ship + 8, &id, 8)) {
+        return 0;
+    }
+    return vt == X4P(UNDOCK_CONTROLLER_VTABLE) ||
+           (vt == X4P(0x2c51158u) && (bpose_departing(id, stats.issued, 0) || pdock_undocking(ship, ctrl)));
 }
 
 /* The prologue has already saved rbx. Copy rcx to rbx before the call, then test al for
@@ -122,6 +201,7 @@ static void bpose_dock_reset(void) {
     memset(bpose_departed, 0, sizeof(bpose_departed));
 #endif
     bpose_undocks = bpose_undock_changes = 0;
+    bpose_dock_asker_count = 0;
 }
 static int bpose_dock_install(void) {
     bpose_dock_done = 1;

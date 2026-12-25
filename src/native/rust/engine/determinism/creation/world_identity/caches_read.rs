@@ -68,7 +68,7 @@ pub fn cache_here() -> Option<(&'static CacheSlab, CacheTable)> {
     if epoch == 0 {
         return None;
     }
-    let slab = &STATE.slabs[s as usize];
+    let slab = &STATE.slabs[s as usize].slab;
     let count = COUNT.load(Ordering::Acquire);
     let table = table_address();
     if slab.epoch.get() == epoch && slab.table.get() == table && slab.count.get() == count {
@@ -77,13 +77,41 @@ pub fn cache_here() -> Option<(&'static CacheSlab, CacheTable)> {
     refresh_slab(s as usize, slab, epoch, table, count)
 }
 
+/// Return `(slot, slab, entries)` for the calling thread when the saved table is sealed, validating once.
+#[inline]
+pub(super) fn sealed_slab_here() -> Option<(usize, &'static CacheSlab, CacheTable)> {
+    let mut s = SLAB_HERE.get();
+    if s < 0 {
+        if s != SLAB_UNTAKEN {
+            return None;
+        }
+        s = claim_slab();
+        if s < 0 {
+            return None;
+        }
+    }
+    let epoch = EPOCH.load(Ordering::Acquire);
+    if epoch == 0 {
+        return None;
+    }
+    let slot = s as usize;
+    let slab = &STATE.slabs[slot].slab;
+    let count = COUNT.load(Ordering::Acquire);
+    let table = table_address();
+    if slab.epoch.get() == epoch && slab.table.get() == table && slab.count.get() == count {
+        return slab.entries.get().map(|entries| (slot, slab, entries));
+    }
+    refresh_slab(slot, slab, epoch, table, count).map(|(slab, entries)| (slot, slab, entries))
+}
+
 /// Cache hits, misses and slabs in use over every slab, for status rows; each slab's counters are read
 /// without a lock (C's world_id_cache_counts).
 pub fn cache_counts() -> (u64, u64, u32) {
     let mut hits = 0u64;
     let mut misses = 0u64;
     let mut slabs = 0u32;
-    for slab in &STATE.slabs {
+    for aligned in &STATE.slabs {
+        let slab = &aligned.slab;
         if slab.entries.get().is_some() {
             hits = hits.wrapping_add(slab.hits.get());
             misses = misses.wrapping_add(slab.misses.get());

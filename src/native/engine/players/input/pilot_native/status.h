@@ -18,7 +18,7 @@ static int pnat_status(char *out, size_t capacity) {
             (long long)pnat_ui_passes, (long long)pnat_passes, (long long)pnat_async_failures,
             pnat_stop_in_menu, pnat_restored);
     if (n > 0 && (size_t)n < capacity && pnat_mode == PNAT_MODE_STOCK) {
-        int more = pstk_status(out + n, capacity - (size_t)n);
+        int more = pkey_stock_status(out + n, capacity - (size_t)n);
         if (!more) {
             return 0;
         }

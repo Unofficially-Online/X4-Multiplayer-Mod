@@ -120,9 +120,11 @@ pub fn clock_arm(rows: bool, clock_on: bool) -> bool {
             &clock.refined,
             &clock.runtime_plays,
             &clock.rekeyed,
+            &clock.carried_taken,
         ] {
             counter.store(0, Ordering::Relaxed);
         }
+        clock.carried_left.set(0);
         clock.pending.fill(Pending::ZERO);
         clock.pending_taken.store(0, Ordering::Relaxed);
         clock.pending_expired.store(0, Ordering::Relaxed);

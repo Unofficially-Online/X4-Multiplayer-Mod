@@ -120,6 +120,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_find), unsigned cha
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_listed), int (const uint8_t *anchor, const uint8_t *faction)), "c_api.rs function fpres_listed: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_named), int (const uint8_t *faction, const char *id)), "c_api.rs function fpres_named: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_holds), int (const uint8_t *faction)), "c_api.rs function fpres_holds: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(fpres_company), void *(const char *id)), "c_api.rs function fpres_company: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_exchange), void (uint8_t *anchor, uint8_t *a, uint8_t *b)), "c_api.rs function fpres_exchange: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(fpres_pins), int (void)), "c_api.rs function fpres_pins: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_faction_discover), int(lua_State *)), "c_api.rs lua lua_faction_discover: not a Lua method");

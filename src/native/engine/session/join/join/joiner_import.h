@@ -91,6 +91,44 @@ static int join_unmapped_has(uint64_t runtime) {
     }
     return 0;
 }
+/* An object without a portable ID (a shot, an impact effect) is named in the package by the session's runtime
+ * ID, its ID in the join save. A shot keeps that ID where join_ids.h places it, an effect gets another. For
+ * each imported source the package names so in an event due at T, both IDs are kept; the repost asks with the
+ * session's (join_bootev_session_keep). */
+static int join_evqt_runtime_named(uint64_t saved, double now);
+static void join_named_note(uint64_t runtime, uint64_t saved) {
+    double now;
+    memcpy(&now, &join_rx.t.gate.game, 8);
+    if (!runtime || !join_evqt_runtime_named(saved, now)) {
+        return;
+    }
+    for (uint32_t s = join_unmapped_slot(runtime), n = 0; n < JOIN_UNMAPPED_SET / 2;
+         s = (s + 1u) & (JOIN_UNMAPPED_SET - 1u), n++) {
+        LONG64 prior = InterlockedCompareExchange64(&join_rx.named_ids[s], (LONG64)runtime, 0);
+        if (!prior || (uint64_t)prior == runtime) {
+            join_rx.named_saved[s] = saved;
+            if (!prior) {
+                InterlockedIncrement64(&join_rx.named_found);
+            }
+            return;
+        }
+    }
+    InterlockedIncrement64(&join_rx.unmapped_set_full);
+}
+/* The session's runtime ID of a noted source, 0 for any other. */
+static uint64_t join_named_saved(uint64_t runtime) {
+    for (uint32_t s = join_unmapped_slot(runtime), n = 0; runtime && n < JOIN_UNMAPPED_SET / 2;
+         s = (s + 1u) & (JOIN_UNMAPPED_SET - 1u), n++) {
+        uint64_t v = (uint64_t)join_rx.named_ids[s];
+        if (!v) {
+            return 0;
+        }
+        if (v == runtime) {
+            return join_rx.named_saved[s];
+        }
+    }
+    return 0;
+}
 static void join_jobe_hold(void);
 /* Every boot frame before the admission (main thread). Holding the job switch and the engine's running flag
  * off here would keep JobEngine::Init from running its job pass; that hold is off, jobs.h holds Init's spawns
@@ -115,6 +153,7 @@ static int join_import(uint64_t saved, uint64_t runtime, uint64_t *portable) {
     if (!r) {
         InterlockedIncrement64(&join_rx.unmapped);
         join_unmapped_note(runtime);
+        join_named_note(runtime, saved);
         return 2;
     }
     if (r->klass == WORLD_KEY_SAVED) {

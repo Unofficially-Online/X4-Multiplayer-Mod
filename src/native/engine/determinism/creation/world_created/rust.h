@@ -111,6 +111,8 @@ int *x4wc_state_created_load_done(void);
 #define created_load_done (*x4wc_state_created_load_done())
 int *x4wc_state_created_load_skipped(void);
 #define created_load_skipped (*x4wc_state_created_load_skipped())
+uint64_t *x4wc_state_created_load_unkeyed(void);
+#define created_load_unkeyed (*x4wc_state_created_load_unkeyed())
 
 /* ---- Functions ---- */
 

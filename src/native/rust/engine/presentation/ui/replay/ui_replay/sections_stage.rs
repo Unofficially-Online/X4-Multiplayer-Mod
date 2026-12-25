@@ -31,8 +31,8 @@ pub fn stage(slot: u32, bytes: &[u8], now: u64, why: Why) -> bool {
     if c_api::pilot_early() && capture != 0 && apply == now {
         // players/input/pilot_early staged it at the step's start: the same bytes, or refused
         let done = STATE.ring.at2(row, (apply % RING as u64) as usize);
-        if done.tick == apply && same(&done) {
-            return true;
+        if (done.tick == apply && same(&done)) || c_api::split_dropped(now) {
+            return true; // a held stop dropped the step's pass: its section goes with it
         }
         return refuse(c"ui_early");
     }

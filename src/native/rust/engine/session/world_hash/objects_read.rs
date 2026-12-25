@@ -4,7 +4,7 @@ use x4::data::{component, positional, zone};
 use x4::{Address, image};
 
 use super::buffers_write::{add, read};
-use super::c_api::{reader, shield_state_at};
+use super::c_api::{created_enabled, reader, shield_state_at};
 use super::classes_read::{flags as class_flags, image_start};
 use super::motion_read::{motion, reference};
 use super::state::{STATE, stage};
@@ -14,10 +14,11 @@ use super::types::{
     FLAG_HEALTH, FLAG_MOTION, FLAG_MOTION_UNKNOWN, FLAG_PRESENT, FLAG_REFERENCE_UNKNOWN, Item,
 };
 
-/// A runtime-made temp zone (created key, bit 63) without a parent: X4 has detached it and deletes it later, so
-/// it counts as gone; a saved zone without a parent is the census fixtures' top level (C: world_dead_zone).
+/// A temp zone without a parent: X4 has detached it and deletes it later, so it counts as gone. In a game (created
+/// identities on) a zone of the save too; without them only a zone made at runtime (created key, bit 63), because
+/// a saved zone without a parent is the census fixtures' top level (C: world_dead_zone).
 pub fn dead_zone(kind: u32, parent_is_null: bool, saved: u64) -> bool {
-    kind == zone::global::VTABLE.rva && parent_is_null && (saved >> 63) != 0
+    kind == zone::global::VTABLE.rva && parent_is_null && ((saved >> 63) != 0 || created_enabled())
 }
 
 // Such an object is a story call's speaker, made for the call and never placed: X4 poses it for the
@@ -138,8 +139,7 @@ pub fn record(item: &mut Item, data: &mut [Data; DOMAINS], object: Address) -> b
         }
         let kind = image::rva900_of(Address::new(vtable)) as u32;
         let mut prefetched_parent = None;
-        if (item.saved >> 63) != 0
-            && kind == zone::global::VTABLE.rva
+        if kind == zone::global::VTABLE.rva
             && let Some(up) = reader.read::<usize>(object.offset(component::PARENT.offset))
         {
             if dead_zone(kind, up == 0, item.saved) {

@@ -137,8 +137,8 @@ static int rid_ui_elements_arm(void) {
     rid_ui_elements_on = 1;
     return 1;
 }
-/* The site table's route of a stack (UI over any other; the last other found). */
-static unsigned rid_site_route(const uint32_t *frames, unsigned count, int probe) {
+/* The site table alone: UI over any other; the last other found. */
+static unsigned rid_scan_sites(const uint32_t *frames, unsigned count, int probe) {
     unsigned route = RID_ROUTE_SHARED;
     for (unsigned i = 0; i < count; i++) {
         for (unsigned s = 0; s < RID_SITES; s++) {
@@ -154,6 +154,13 @@ static unsigned rid_site_route(const uint32_t *frames, unsigned count, int probe
     }
     return route;
 }
+/* players/input/pilot_inputs/shared.h: this thread is inside X4's UI move, as its entry counts it. */
+static int rid_ui_move_here(void);
+/* The site table's route of a stack. Inside the UI move and outside the probe's frame it is the UI's, whether X4's
+ * function is on the stack or not: the HUD part (X4MP_PIPE_HUD) runs the probe's step inside the entry but before it. */
+static unsigned rid_site_route(const uint32_t *frames, unsigned count, int probe) {
+    return !probe && rid_ui_move_here() ? RID_ROUTE_UI : rid_scan_sites(frames, count, probe);
+}
 /* native_gate_unwind_compare: the site table's route on RtlCaptureStackBackTrace's walk beside
  * unwind_capture's. */
 static void rid_compare_route(const uint32_t *frames, unsigned count) {
@@ -167,8 +174,8 @@ static void rid_compare_route(const uint32_t *frames, unsigned count) {
         }
     }
     const int probe = InterlockedCompareExchange(&rid_probe_frame, 0, 0) != 0;
-    unwind_compare_note(UNWIND_TEST_RID, count > m, rid_site_route(old, m, probe),
-                        rid_site_route(frames, count, probe), stats.issued);
+    unwind_compare_note(UNWIND_TEST_RID, count > m, rid_scan_sites(old, m, probe),
+                        rid_scan_sites(frames, count, probe), stats.issued);
 }
 /* Whether a frame lies in a view site; a UI site further out does not decide it (the load runs under the UI's
  * own calls). */
@@ -185,7 +192,7 @@ static int rid_in_view_site(const uint32_t *frames, unsigned count) {
 }
 /* Before the seal a lone return address identifies a view allocation only at an exact CALL site. */
 static int rid_load_view(const uint32_t *frames, unsigned count) {
-    if (rid_load_effect_depth && rid_site_route(frames, count, 0) == RID_ROUTE_VIEW) {
+    if (rid_load_effect_depth && rid_scan_sites(frames, count, 0) == RID_ROUTE_VIEW) {
         return 1;
     }
     /* An action container asked from a view body (a client's own message manager): its view, as in play. */

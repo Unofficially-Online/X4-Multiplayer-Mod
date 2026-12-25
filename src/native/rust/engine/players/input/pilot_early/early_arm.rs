@@ -21,6 +21,7 @@ pub fn configure(on: bool) -> bool {
     STATE.unchecked.set(0);
     STATE.same_step.set(0);
     STATE.helds.set(0);
+    STATE.gones.set(0);
     STATE.why.set(CText::of(c"-"));
     true
 }

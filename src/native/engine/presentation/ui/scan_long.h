@@ -3,7 +3,7 @@
  * Each slot's replay of the tick charges and sends it from the recorded secondary trigger, by X4's own rule,
  * and each client's screen shows its own player's charge at the drawn frame's time.
  * Turn on: native_gate_scan_long (on in every session; needs the stock slots and the replay's travel family).
- * Limits: no charge sound; a joiner starts a charging slot uncharged.
+ * Limits: no charge sound.
  * History: docs/native/history/scan_long.md */
 
 #ifndef X4MP_RUST_SCAN_LONG /* the C module; Rust: src/native/rust/engine */

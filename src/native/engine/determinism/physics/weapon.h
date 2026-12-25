@@ -109,6 +109,9 @@ static void weapon_execute(weapon_fn original, weapon_sample *s, unsigned actor,
 /* The hook in slot 674: a registered gun is keyed here; any other goes to the player fire fixture,
  * actor_all or X4. */
 static void weapon_move(void *self) {
+    if (fight_guns.weapon && fight_guns.weapon(self)) {
+        return; /* it runs after the walk (core/gate/fight_guns.h) */
+    }
     weapon_fn original = (weapon_fn)(X4P(WEAPON_MOVE));
     weapon_sample *s = NULL;
     unsigned actor = 0, slot = 0;

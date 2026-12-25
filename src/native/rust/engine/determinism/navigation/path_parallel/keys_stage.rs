@@ -5,20 +5,27 @@
 //! ppar_keys_range, ppar_keys_work, ppar_tail_work).
 use core::mem::offset_of;
 
-use x4::data::{formation, navigation_agent};
+use x4::data::{formation, linear_flight_control_model, navigation_agent};
 use x4::guard::{self, Filter};
 use x4::mem::prefetch;
-use x4::{Address, perf_hooks};
+use x4::{Address, image, perf_hooks};
 
+use super::super::path_pass;
 use super::c_api;
 use super::state::STATE;
 use super::tables_make::fail_at;
-use super::types::{IdentityFn, KEY_CHUNK, LOOK, List, Node, Task, Token};
+use super::types::{IdentityFn, KEY_CHUNK, LOOK, List, MAX_BATCHES, Node, Task, Token};
+use crate::perf::pipe_far::lists::{Linker, Ship};
+use crate::perf::pipe_far::quiet::Asker;
+use crate::perf::pipe_far::timer::Timer;
+use crate::perf::v3_register::{self, asks::Keeper};
 
 /// The pipeline's ring of per-task values (four stages of LOOK tasks).
 const RING: usize = 4 * LOOK as usize;
 /// The runtime ID in an object.
 const OBJECT_ID: usize = 8;
+/// Agent timestamp offset read by `QUEUE_WAYPOINT_EVENTS` (`+0x4b8`).
+const AGENT_SYNC_TIME_4B8: usize = 0x4b8;
 /// Balanced key/tail stage chunk width under `X4MP_OWN_PATH=2` (proven optimal vs 128/512 on live soak3).
 const FAST_KEY_CHUNK: u32 = 256;
 /// Minimum task count before switching from `KEY_CHUNK` to `FAST_KEY_CHUNK` under `X4MP_OWN_PATH=2`.
@@ -35,10 +42,16 @@ pub fn effective_key_chunk(configured: u32, ntasks: u32, fast_mode: bool) -> u32
 
 /// The values one task carries through the pipeline.
 struct Ring {
+    /// Its number (the visit's own, but in a quick pass of X4MP_V3_REGISTER).
+    task: [u32; RING],
+    /// Its agent address (cached from `stage_lines` to avoid 3x reloads from 400 KiB `ppar_tasks`).
+    agent: [usize; RING],
     /// Its object (0: none).
     object: [usize; RING],
     /// Its formation (0: none).
     formation: [usize; RING],
+    /// Its flight model (0: none or not queried).
+    model: [usize; RING],
     /// Its runtime ID (0: none).
     runtime: [u64; RING],
     /// Its formation's members' vector start (0: no members).
@@ -61,10 +74,20 @@ struct KeyCtx {
     identity: Option<IdentityFn>,
     /// Hoisted `pdock_mode`.
     dock_mode: i32,
+    /// Direct pointer to `pdock_flag` (`NULL` when unavailable).
+    dock_flag_base: Address,
+    /// Direct pointer to `pdock_steer` (`NULL` when unavailable).
+    dock_steer_base: Address,
     /// Whether `path_pass` owns this pass.
     own_pass: bool,
     /// True in `X4MP_OWN_PATH=2` live passes (outer `guard::catch` already guards plain loads).
     fast_reads: bool,
+    /// Address of `U::Path::LinearFlightControlModel` vtable when `fast_reads` is active (0: unchecked).
+    linear_vtable: usize,
+    /// Direct Rust `path_pass` sync context when `own_pass` and Rust `path_pass` share this pass.
+    sync_fast: Option<path_pass::agent_sync::SyncFast>,
+    /// Hoisted `Job.third` flag per batch (`0..pass_batches`) to avoid per-task C FFI lookups.
+    batch_third: [u8; MAX_BATCHES],
 }
 
 impl KeyCtx {
@@ -73,6 +96,34 @@ impl KeyCtx {
         let tables = &STATE.tables;
         let identity = STATE.tests.identity.get();
         let fast_reads = perf_hooks::m2_own_path_mode() == 2 && identity.is_none();
+        let pass_mgr = c_api::pass_manager();
+        let own_pass = !pass_mgr.is_null();
+        let linear_vtable = if fast_reads
+            && !image::base().is_null()
+            && image::mapped(linear_flight_control_model::global::VTABLE.rva)
+        {
+            image::address(linear_flight_control_model::global::VTABLE.rva).value()
+        } else {
+            0
+        };
+        let sync_fast = if own_pass && fast_reads && path_pass::c_api::manager() == pass_mgr {
+            Some(path_pass::agent_sync::SyncFast::capture())
+        } else {
+            None
+        };
+        let mut batch_third = [0u8; MAX_BATCHES];
+        if sync_fast.is_some() {
+            let n = (STATE.pass_batches.get() as usize).min(MAX_BATCHES);
+            for (b, slot) in batch_third.iter_mut().enumerate().take(n) {
+                *slot = STATE.jobs.at(b).third;
+            }
+        }
+        let dock_mode = c_api::dock_mode();
+        let (dock_flag_base, dock_steer_base) = if fast_reads {
+            (c_api::dock_flag_base(), c_api::dock_steer_base())
+        } else {
+            (Address::NULL, Address::NULL)
+        };
         Self {
             tasks: Address::new(tables.tasks.get() as usize),
             ids: Address::new(tables.ids.get() as usize),
@@ -80,9 +131,14 @@ impl KeyCtx {
             leaders: Address::new(tables.leaders.get() as usize),
             heads: Address::new(tables.task_heads.get() as usize),
             identity,
-            dock_mode: c_api::dock_mode(),
-            own_pass: !c_api::pass_manager().is_null(),
+            dock_mode,
+            dock_flag_base,
+            dock_steer_base,
+            own_pass,
             fast_reads,
+            linear_vtable,
+            sync_fast,
+            batch_third,
         }
     }
 
@@ -93,19 +149,30 @@ impl KeyCtx {
     }
 }
 
-/// Stage 1 of task `s`: its agent's object and formation lines asked for.
+/// Stage 1 of visit `s`, task `i`: its agent cached in `ring` and its object, formation, and sync lines prefetched.
 #[inline]
-fn stage_lines(ctx: &KeyCtx, s: u32) {
-    let agent = Address::new(ctx.task_at(s).load_plain::<usize>());
+fn stage_lines(ctx: &KeyCtx, ring: &mut Ring, s: u32, i: u32) {
+    let r = (s as usize) & (RING - 1);
+    ring.task[r] = i;
+    let raw_agent = ctx.task_at(i).load_plain::<usize>();
+    ring.agent[r] = raw_agent;
+    let agent = Address::new(raw_agent);
     prefetch(agent.offset(navigation_agent::COMPONENT));
     prefetch(agent.offset(navigation_agent::FORMATION));
+    if let Some(ref sf) = ctx.sync_fast
+        && sf.inline_sync
+    {
+        prefetch(agent.offset(sf.write_eta_off));
+        prefetch(agent.offset(AGENT_SYNC_TIME_4B8));
+        prefetch(agent.offset(sf.read_time_off));
+    }
 }
 
-/// Stage 2 of task `i`: its object, flight model prefetch, and formation; their lines asked for.
+/// Stage 2 of visit `s`: its object, flight model prefetch, and formation; their lines asked for.
 #[inline]
-fn stage_object(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
-    let r = (i as usize) & (RING - 1);
-    let agent = Address::new(ctx.task_at(i).load_plain::<usize>());
+fn stage_object(ctx: &KeyCtx, ring: &mut Ring, s: u32) {
+    let r = (s as usize) & (RING - 1);
+    let agent = Address::new(ring.agent[r]);
     let formation = agent.offset(navigation_agent::FORMATION).load_plain::<usize>();
     let object = if ctx.fast_reads {
         agent.offset(navigation_agent::COMPONENT).load_plain::<usize>()
@@ -120,18 +187,25 @@ fn stage_object(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
     if formation != 0 {
         prefetch(Address::new(formation).offset(formation::MEMBERS));
     }
+    let mut model = 0usize;
     if ctx.dock_mode != 0 || ctx.own_pass {
-        let model = agent.offset(navigation_agent::FLIGHT_MODEL).load_plain::<usize>();
+        model = agent.offset(navigation_agent::FLIGHT_MODEL).load_plain::<usize>();
         if model != 0 {
             prefetch(Address::new(model));
         }
     }
+    ring.model[r] = model;
 }
 
-/// Stage 3 of task `i`: its runtime ID (its identity entry asked for) and its formation's members' vector.
+/// Stage 3 of visit `s`: its runtime ID (its identity entry asked for) and its formation's members' vector.
 #[inline]
-fn stage_runtime(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
-    let r = (i as usize) & (RING - 1);
+fn stage_runtime(
+    ctx: &KeyCtx,
+    ring: &mut Ring,
+    key_reader: Option<&crate::determinism::creation::world_identity::PassKeyReader>,
+    s: u32,
+) {
+    let r = (s as usize) & (RING - 1);
     let object = ring.object[r];
     let runtime = if object == 0 {
         0
@@ -142,7 +216,11 @@ fn stage_runtime(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
     };
     ring.runtime[r] = runtime;
     if runtime != 0 && ctx.identity.is_none() {
-        c_api::identity_prefetch(runtime);
+        if let Some(reader) = key_reader {
+            reader.prefetch(runtime);
+        } else {
+            c_api::identity_prefetch(runtime);
+        }
     }
     let mut begin = 0;
     if ring.formation[r] != 0 {
@@ -157,17 +235,31 @@ fn stage_runtime(ctx: &KeyCtx, ring: &mut Ring, i: u32) {
     ring.begin[r] = begin;
 }
 
-/// Stage 4 of task `i`: its key, class, leader and empty command list; path_pass's sync of the agent when the
+/// Stage 4 of visit `s`: its key, class, leader and empty command list; path_pass's sync of the agent when the
 /// pass is that module's.
 #[inline]
-fn stage_key(ctx: &KeyCtx, ring: &Ring, i: u32) {
-    let r = (i as usize) & (RING - 1);
+fn stage_key(
+    ctx: &KeyCtx,
+    ring: &Ring,
+    key_reader: Option<&mut crate::determinism::creation::world_identity::PassKeyReader>,
+    s: u32,
+) {
+    let r = (s as usize) & (RING - 1);
+    let i = ring.task[r];
     let k = ctx.task_at(i);
-    let agent = k.load_plain::<usize>();
+    let agent = ring.agent[r];
     let mut klass = 0u32;
     let id = match ctx.identity {
         Some(identity) => identity(agent as *const u8),
-        None if ring.runtime[r] != 0 => c_api::identity_key(ring.runtime[r], &raw mut klass),
+        None if ring.runtime[r] != 0 => {
+            if let Some(reader) = key_reader {
+                let (key, cls) = reader.key_unlocked(ring.runtime[r]);
+                klass = cls;
+                key
+            } else {
+                c_api::identity_key(ring.runtime[r], &raw mut klass)
+            }
+        }
         None => 0,
     };
     k.offset(offset_of!(Task, mapped)).store_plain::<u8>(u8::from(id != 0));
@@ -185,31 +277,172 @@ fn stage_key(ctx: &KeyCtx, ring: &Ring, i: u32) {
     let list = k.offset(offset_of!(Task, list));
     list.offset(offset_of!(List, head)).store_plain::<usize>(head.value());
     list.offset(offset_of!(List, size)).store_plain::<u64>(0);
-    super::dock_group::key_with_mode(i, Address::new(agent), ctx.dock_mode);
+    let known_linear = ctx.linear_vtable != 0
+        && ring.model[r] != 0
+        && Address::new(ring.model[r]).load_plain::<usize>() == ctx.linear_vtable;
+    super::dock_group::key_with_mode_direct(
+        i,
+        Address::new(agent),
+        ctx.dock_mode,
+        known_linear,
+        ctx.dock_flag_base,
+        ctx.dock_steer_base,
+    );
     if ctx.own_pass {
-        c_api::pass_agent(k.as_c().cast());
+        if let Some(ref sf) = ctx.sync_fast {
+            let batch = usize::from(k.offset(offset_of!(Task, batch)).load_plain::<u16>());
+            let third = if batch < MAX_BATCHES { ctx.batch_third[batch] } else { 0 };
+            path_pass::agent_sync::agent_fast(i, k, Address::new(agent), third, known_linear, sf);
+        } else {
+            c_api::pass_agent(k.as_c().cast());
+        }
     }
 }
 
-/// Keys of tasks `lo..hi` (any thread of the pass); false: a fault (C's `__try`).
-pub fn keys_range(lo: u32, hi: u32) -> bool {
+/// One thread's questions about the far ships, made at its first chunk.
+pub(super) struct Asks {
+    /// X4MP_PIPE_FAR's (None: off).
+    far: Option<Asker>,
+    /// X4MP_V3_REGISTER's (None: off).
+    keep: Option<Keeper>,
+}
+
+impl Asks {
+    /// For a thread's chunks: the batches whose ships X4 may update cheaply are the far ones.
+    fn capture() -> Self {
+        let batches = (STATE.pass_batches.get() as usize).min(MAX_BATCHES);
+        let far = || {
+            (0..batches).map(|b| {
+                let batch = STATE.jobs.at(b).batch;
+                batch != 0 && Address::new(batch).load_plain::<u8>() != 0
+            })
+        };
+        let time = STATE.time.get();
+        Self { far: Asker::capture(time, far()), keep: Keeper::capture(time, far()) }
+    }
+}
+
+/// Task `i` is about to dock (after its key).
+#[inline]
+fn docks(ctx: &KeyCtx, i: u32) -> bool {
+    ctx.dock_mode != 0
+        && (if ctx.dock_flag_base.is_null() {
+            c_api::dock_flag(i)
+        } else {
+            ctx.dock_flag_base.offset(i as usize).load_plain::<u8>()
+        }) != 0
+}
+
+/// Task `i`'s batch.
+#[inline]
+fn batch_of(ctx: &KeyCtx, i: u32) -> u16 {
+    ctx.task_at(i).offset(offset_of!(Task, batch)).load_plain::<u16>()
+}
+
+/// Visit `s` asked whether its cheap update would change anything, after its sync and its dock flag.
+#[inline]
+fn far_ask(ctx: &KeyCtx, ring: &Ring, far: &mut Asker, s: u32) {
+    let r = (s as usize) & (RING - 1);
+    let i = ring.task[r];
+    far.ask(i, batch_of(ctx, i), ring.agent[r], docks(ctx, i));
+}
+
+/// Visit `s` after its key, sync and stamp (`plain`: only stored): awake or asleep.
+#[inline]
+fn keep_ask(ctx: &KeyCtx, ring: &Ring, keep: &mut Keeper, s: u32, plain: bool) {
+    let r = (s as usize) & (RING - 1);
+    let i = ring.task[r];
+    keep.ask(i, batch_of(ctx, i), ring.agent[r], docks(ctx, i), plain);
+}
+
+/// Visit `s`'s links and stamp, after its key and its sync; true: its controller's refresh only stored its stamp.
+#[inline]
+fn far_link(ctx: &KeyCtx, ring: &Ring, links: &mut Linker, s: u32) -> bool {
+    let r = (s as usize) & (RING - 1);
+    let i = ring.task[r];
+    let task = ctx.task_at(i);
+    links.link(&Ship {
+        i,
+        batch: task.offset(offset_of!(Task, batch)).load_plain::<u16>(),
+        node: task.offset(offset_of!(Task, node)).load_plain::<usize>(),
+        agent: ring.agent[r],
+        object: ring.object[r],
+        key: ctx.ids.offset(i as usize * size_of::<u64>()).load_plain::<u64>(),
+        klass: ctx.klass.offset(i as usize * size_of::<u32>()).load_plain::<u32>(),
+    })
+}
+
+/// Keys of visits `lo..hi` (any thread of the pass); false: a fault (C's `__try`). `asks`: the thread's questions,
+/// made at its first chunk.
+pub(super) fn keys_range(lo: u32, hi: u32, asks: &mut Option<Asks>) -> bool {
     guard::catch(Filter::Any, || {
         let ctx = KeyCtx::capture();
-        let mut ring = Ring { object: [0; RING], formation: [0; RING], runtime: [0; RING], begin: [0; RING] };
+        let mut key_reader =
+            ctx.fast_reads.then(crate::determinism::creation::world_identity::PassKeyReader::capture);
+        let Asks { far, keep } = asks.get_or_insert_with(Asks::capture);
+        let order = v3_register::order();
+        let mut timer = Timer::begin(lo, far.is_some());
+        let batches = (STATE.pass_batches.get() as usize).min(MAX_BATCHES);
+        let mut links = Linker::capture((0..batches).map(|b| STATE.jobs.at(b).first));
+        let mut ring = Ring {
+            task: [0; RING],
+            agent: [0; RING],
+            object: [0; RING],
+            formation: [0; RING],
+            model: [0; RING],
+            runtime: [0; RING],
+            begin: [0; RING],
+        };
         for s in lo..hi + 3 * LOOK {
             if s < hi {
-                stage_lines(&ctx, s);
+                stage_lines(&ctx, &mut ring, s, v3_register::task_of(order, s));
+                let agent = Address::new(ring.agent[(s as usize) & (RING - 1)]);
+                if let Some(far) = far.as_ref() {
+                    far.lines(agent);
+                }
+                if let Some(keep) = keep.as_ref() {
+                    keep.lines(agent);
+                }
             }
             if s >= lo + LOOK && s - LOOK < hi {
                 stage_object(&ctx, &mut ring, s - LOOK);
+                if let Some(links) = &links {
+                    links.lines(ring.object[((s - LOOK) as usize) & (RING - 1)]);
+                }
             }
             if s >= lo + 2 * LOOK && s - 2 * LOOK < hi {
-                stage_runtime(&ctx, &mut ring, s - 2 * LOOK);
+                stage_runtime(&ctx, &mut ring, key_reader.as_ref(), s - 2 * LOOK);
+                if let Some(far) = far.as_ref() {
+                    let r = ((s - 2 * LOOK) as usize) & (RING - 1);
+                    far.second_lines(Address::new(ring.agent[r]), ring.formation[r]);
+                }
+                if let Some(links) = &links {
+                    let r = ((s - 2 * LOOK) as usize) & (RING - 1);
+                    links.second_lines(ring.agent[r], ring.object[r]);
+                }
             }
             if s >= lo + 3 * LOOK {
-                stage_key(&ctx, &ring, s - 3 * LOOK);
+                timer.lap(0);
+                stage_key(&ctx, &ring, key_reader.as_mut(), s - 3 * LOOK);
+                timer.lap(1);
+                if let Some(far) = far.as_mut() {
+                    far_ask(&ctx, &ring, far, s - 3 * LOOK);
+                }
+                timer.lap(2);
+                let plain = match &mut links {
+                    Some(links) => far_link(&ctx, &ring, links, s - 3 * LOOK),
+                    None => false,
+                };
+                if let Some(keep) = keep.as_mut() {
+                    keep_ask(&ctx, &ring, keep, s - 3 * LOOK, plain);
+                }
+                timer.lap(3);
             }
         }
+        if let Some(links) = &links {
+            links.done();
+        }
+        timer.done(hi - lo);
     })
     .is_ok()
 }
@@ -230,7 +463,7 @@ fn claim(t: Address, next: usize, chunks: usize) -> Option<(u32, u32)> {
     if c >= read(field(t, chunks)) {
         return None;
     }
-    let n = STATE.ntasks.get();
+    let n = v3_register::visits(STATE.ntasks.get());
     let chunk = effective_key_chunk(STATE.key_chunk.get(), n, perf_hooks::m2_own_path_mode() == 2);
     let lo = (c as u32).wrapping_mul(chunk);
     Some((lo, if lo + chunk < n { lo + chunk } else { n }))
@@ -244,12 +477,21 @@ pub fn keys_work(t: Address) {
     if own && c_api::stage_enter(&raw mut saved) == 0 {
         return; // no TLS block: the other threads take the pieces
     }
+    let mut asks = None;
     while let Some((lo, hi)) = claim(t, offset_of!(Token, key_next), offset_of!(Token, key_chunks)) {
-        if !keys_range(lo, hi) {
+        if !keys_range(lo, hi, &mut asks) {
             // C's InterlockedExchange(&t->key_fault, 1): only ever set to 1 during the stage
             field(t, offset_of!(Token, key_fault)).compare_exchange_i32(0, 1);
         }
         field(t, offset_of!(Token, key_done)).increment_i32();
+    }
+    if let Some(Asks { far, keep }) = &asks {
+        if let Some(far) = far {
+            far.done();
+        }
+        if let Some(keep) = keep {
+            keep.done();
+        }
     }
     if own {
         c_api::stage_leave(saved);

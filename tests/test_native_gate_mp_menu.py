@@ -63,8 +63,10 @@ class MpMenu(unittest.TestCase):
 
     def test_streamline_lobby_still_keeps_x4_open(self):
         lua, _, menu, _, _ = self.run_block(cfg_extra='; cfg.lobby={}; cfg.native_gate_inplace_left=8')
-        start = PROBE.index('function ticklog.status(name,tick,getter,missing)')
-        lua.execute(PROBE[start:PROBE.index('\nend', start) + 4])
+        lua.execute('function log() end')
+        for name in ('status_value(name,tick,value,missing', 'status(name,tick,getter,missing'):
+            start = PROBE.index('function ticklog.' + name)
+            lua.execute(PROBE[start:PROBE.index('\nend', start) + 4])
         words = 'X4 closes and comes back by itself'
         lua.execute("ticklog.status('RENDER_MIDSTEP',1,function() return 'armed=1 sl=0000 tokens=0' end)")
         self.assertIn('stays open', menu.inplace_words(words))
@@ -791,6 +793,15 @@ class HostLeft(unittest.TestCase):
             lua, g, state, watch = self.run_block(extra)
             g.ticklog.session_ended('stop', reason)
             self.assertEqual(len(g.written), 0, (reason, extra))     # the end for everyone, too slow, or off: no save
+
+    def test_a_host_who_left_during_the_load_ends_the_wait_in_plain_words_without_a_save(self):
+        """23 Dec: the host left while player 2 loaded; its gate waited at step 0 for a relay that was gone. The gate now
+        ends that wait (relay_silent, reason 7). No save: this world is the host's save again, and its one file may
+        hold the save of an earlier broken game."""
+        lua, g, state, watch = self.run_block('; gate.poll = function() return {active=active, issued=0} end')
+        g.ticklog.session_ended('stop', 7)
+        self.assertEqual(len(g.written), 0)
+        self.assertEqual(state.ended.text, 'The host left the game, or the connection to it was lost, before the game began.')
 
 
 MP_CHECK = 30

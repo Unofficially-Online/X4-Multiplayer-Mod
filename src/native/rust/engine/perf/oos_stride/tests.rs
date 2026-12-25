@@ -2,9 +2,10 @@
 use x4::Row;
 
 use super::dispatch::{
-    SLOT_BCACHE, SLOT_BODY, SLOT_CL, SLOT_CONV, SLOT_ECO, SLOT_EV, SLOT_GATE, SLOT_MD_AI, SLOT_PHYS,
-    SLOT_PREB, SLOT_PUB, SLOT_REL, SLOT_SWAP, SpikeBreakdown, TIMED_SLOTS, WakeCandidate, deferred_wake_time,
-    evaluate_step, reset, sanitize_step_dt, sort_wake_candidates, spike_count, spike_last, spike_max_us,
+    MAX_OOS_CANDIDATES, SLOT_BCACHE, SLOT_BODY, SLOT_CL, SLOT_CONV, SLOT_ECO, SLOT_EV, SLOT_GATE, SLOT_MD_AI,
+    SLOT_PHYS, SLOT_PREB, SLOT_PUB, SLOT_REL, SLOT_SWAP, SpikeBreakdown, TIMED_SLOTS, WakeCandidate,
+    adaptive_defer_spread, deferred_wake_time, deferred_wake_time_spread, evaluate_step, parent_cache_slot,
+    reset, sanitize_step_dt, sort_wake_candidates, spike_count, spike_last, spike_max_us,
 };
 use super::sites::{
     AI_BUDGET_MASK, ALL_MASK, BACK, LTCG_STUB_LEN, LTCG_STUB_TARGET_OFF, OOS_MASK, SITES, SPECS, SPIKE_MASK,
@@ -77,7 +78,7 @@ fn switch_parsing_and_selective_masks() {
     assert_eq!(parse_spike_threshold_us(b"10001"), 0);
     assert_eq!(parse_spike_threshold_us(b"abc"), 0);
 
-    assert_eq!(parse_ai_budget(b""), (0, 0));
+    assert_eq!(parse_ai_budget(b""), (2, DEFAULT_AI_BUDGET));
     assert_eq!(parse_ai_budget(b"0"), (0, 0));
     assert_eq!(parse_ai_budget(b"1"), (1, DEFAULT_AI_BUDGET));
     assert_eq!(parse_ai_budget(b"2"), (2, DEFAULT_AI_BUDGET));
@@ -91,7 +92,7 @@ fn switch_parsing_and_selective_masks() {
     assert_eq!(desired_mask(0, 0, 0), 0);
     assert_eq!(desired_mask(1, 0, 0), OOS_MASK);
     assert_eq!(desired_mask(0, 25_000, 0), SPIKE_MASK);
-    assert_eq!(desired_mask(0, 0, parse_ai_budget(b"").0), 0);
+    assert_eq!(desired_mask(0, 0, parse_ai_budget(b"").0), AI_BUDGET_MASK);
     assert_eq!(desired_mask(0, 0, parse_ai_budget(b"2").0), AI_BUDGET_MASK);
     assert_eq!(desired_mask(0, 0, parse_ai_budget(b"0").0), 0);
     assert_eq!(desired_mask(2, 25_000, 2), ALL_MASK);
@@ -191,4 +192,45 @@ fn ai_budget_sort_is_permutation_invariant_and_spreads_excess_wakes() {
     let w8 = deferred_wake_time(90.0, dt, 8);
     assert!(w0 > 90.0 && w7 > w0);
     assert_eq!(w0.to_bits(), w8.to_bits());
+
+    // Capacity matches MAX_WAKE_WALK (2048), burst deferral widens spread from 8 -> 16 ticks, and cache hash fits 128 slots.
+    assert_eq!(MAX_OOS_CANDIDATES, 2048);
+    assert_eq!(adaptive_defer_spread(320, 160), 8);
+    assert_eq!(adaptive_defer_spread(321, 160), 16);
+    let wb0 = deferred_wake_time_spread(90.0, dt, 0, 16);
+    let wb15 = deferred_wake_time_spread(90.0, dt, 15, 16);
+    let wb16 = deferred_wake_time_spread(90.0, dt, 16, 16);
+    assert!(wb15 > wb0);
+    assert_eq!(wb0.to_bits(), wb16.to_bits());
+    assert!(parent_cache_slot(0x1234_5670) < 128);
+}
+
+/// Sorting a full `MAX_OOS_CANDIDATES` (2048) burst produces exact ascending `(wake_bits, entity_key)` order.
+#[test]
+fn ai_budget_2048_candidate_sort_is_exact_and_fast() {
+    let mut cands = [WakeCandidate::EMPTY; MAX_OOS_CANDIDATES];
+    for (i, slot) in cands.iter_mut().enumerate() {
+        let rev = (MAX_OOS_CANDIDATES - 1 - i) as u64;
+        let t = (100.0 + ((rev & 7) as f64) * (1.0 / 60.0)).to_bits();
+        *slot = WakeCandidate { wake_bits: t, entity_key: 10_000 + rev, ctx_ptr: 0x2000 + i, node_ptr: 0x4000 + i };
+    }
+    sort_wake_candidates(&mut cands);
+    for w in cands.windows(2) {
+        assert!((w[0].wake_bits, w[0].entity_key) <= (w[1].wake_bits, w[1].entity_key));
+    }
+}
+
+/// A refused hook is remembered to the session's stop, so that the session ends instead of pacing the far sectors in
+/// another way than the other PCs.
+#[test]
+fn a_refused_hook_counts_until_the_stop() {
+    use super::{ai_budget_config, prepared, refused, sites};
+
+    assert_ne!(ai_budget_config().0, 0, "unset: on");
+    assert!(!prepared(), "asked for and X4's code is not there: told at the arm, before the load");
+    assert!(!refused());
+    assert!(!sites::install_mask(super::sites::AI_BUDGET_MASK), "no X4 in a unit test: refused");
+    assert!(refused());
+    assert!(sites::remove());
+    assert!(!refused());
 }

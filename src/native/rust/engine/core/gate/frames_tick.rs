@@ -20,6 +20,7 @@ use super::steps_run::{self, TickFn};
 use super::types::TABLE_RVA;
 use super::{c_api, checks_split, pins_turn, stops_finish, terms_check};
 use crate::core::net::wire::{PERMIT_MAX, STATE_MAX};
+use crate::perf::pipe_events::as_move_worker;
 
 /// The relay's answers (NGGO / NGSTOP) are written into buffers of this size (C's).
 pub const ANSWER_BYTES: usize = 128;
@@ -47,7 +48,7 @@ const BOOT_ADMIT: &[Step] = &[
     // Gravidar idle after the boot drain: active units back to their constructor times.
     Step::StopBy(c_api::gdl_admit_refused_c, c_api::gdl_stop_reason_c),
     // Hot join: a joiner's world gets the session's side table and gate state; ticks count on.
-    Step::StopBy(c_api::join_admit_refused_c, c_api::join_stop_reason_c),
+    Step::StopBy(join_admit_refused, c_api::join_stop_reason_c),
 ];
 
 /// After the frame's creations: its passes joined, its runtime IDs, the camera's sites, the boundaries.
@@ -78,6 +79,13 @@ extern "C" fn snapshot_stop_due() -> i32 {
         c_api::snapshot_configured_c() != 0
             && (c_api::snapshot_failed_c() != 0 || c_api::snapshot_unenrolled_c() != 0),
     )
+}
+
+/// The joiner's admission, with the MoveWorker's thread identity (that thread waits). It takes objects down as X4's
+/// step does, and X4's destructors take a listener or a source out of the lists for that thread alone: on the main
+/// thread the dead one stayed, and the object's next event called it.
+extern "C" fn join_admit_refused() -> i32 {
+    as_move_worker(|| c_api::join_admit_refused_c())
 }
 
 /// The Gravidar boot drain refused (gravidar_time_sync only), counted as a time failure.

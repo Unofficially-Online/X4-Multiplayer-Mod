@@ -66,6 +66,15 @@ static int frame_timing_status(char *out, size_t capacity) {
                                   (long long)check_split.late);
         n = tail > 0 ? n + tail : -1;
     }
+    if (n > 0 && (size_t)n < capacity && owned_turns.mode) { /* the sites' turns (owned_turns.h), once set */
+        const int tail = snprintf(out + n, capacity - (size_t)n,
+                                  " sites_mode=%u sites_full=%lld sites_state=%lld sites_forced=%lld"
+                                  " sites_late=%lld sites_full_us=%lld",
+                                  owned_turns.mode, (long long)owned_turns.full, (long long)owned_turns.state,
+                                  (long long)owned_turns.forced, (long long)owned_turns.late,
+                                  (long long)ft_us_count(owned_turns.full_count));
+        n = tail > 0 ? n + tail : -1;
+    }
     return n > 0 && (size_t)n < capacity ? n : 0;
 }
 #ifdef X4MP_RUST_SHELL_CHECK

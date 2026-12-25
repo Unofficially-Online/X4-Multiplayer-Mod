@@ -31,7 +31,9 @@ static nmesh_exists_fn nmesh_exists;
  * joiner's catch-up: the session's terms, each left out of its fold once at its joins up to nmesh_skip_until,
  * since its load builds again the helpers the session built long before. */
 static uint64_t *nmesh_known, *nmesh_skip;
-static unsigned char *nmesh_skip_used;
+static unsigned char *nmesh_skip_used; /* 1 used up; NMESH_SKIP_BUILT: by a build of this joiner's catch-up */
+#define NMESH_SKIP_BUILT 2u
+static uint64_t nmesh_slots_quiet; /* NPCSlotsValidatedEvents not sent for such a build */
 static uint32_t nmesh_nknown, nmesh_known_cap, nmesh_nskip;
 static uint64_t nmesh_skip_until, nmesh_skipped;
 

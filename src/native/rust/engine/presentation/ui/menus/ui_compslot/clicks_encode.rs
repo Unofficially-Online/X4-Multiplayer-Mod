@@ -21,18 +21,15 @@ pub fn refuse(index: u32, ret: Word<u64>) -> i32 {
 }
 
 /// Slot k's click on its own seat into its stock record: GET_UP marked as the seat's, the seat's control position
-/// plus one above the low byte (0: the pilot's seat) (uics_seat_record).
+/// plus one above the low byte (0: the pilot's seat; with sector loading on that seat as this PC has it,
+/// c_kept_seat.h) (uics_seat_record).
 pub fn seat_record() -> bool {
     seat_record_at(STATE.call.seen_position.get(), false)
 }
 
 /// Only native input replaces a previously recorded seat. A plain get-up key is a different action.
-fn seat_intent(position: i32, fallback: bool, present: bool) -> Option<u32> {
-    if present && fallback {
-        return None;
-    }
-    let seat = if position != 0 { position.wrapping_add(1) as u32 } else { 0 };
-    Some(SEAT_CLICK | (seat << 8))
+fn seat_intent(seat: u32, fallback: bool, present: bool) -> Option<u32> {
+    if present && fallback { None } else { Some(SEAT_CLICK | (seat << 8)) }
 }
 
 /// Combine the native action and the crosshair fallback into one event in either arrival order.
@@ -40,8 +37,15 @@ pub fn seat_record_at(position: i32, fallback: bool) -> bool {
     if c_api::native_live() == 0 {
         return false;
     }
+    // in another ship: an event of its own
+    match c_api::seat_walked(position, i32::from(fallback)) {
+        0 => {}
+        walked => return walked > 0,
+    }
     let existing = (0..c_api::event_count()).find(|&i| c_api::is_seat(i) != 0);
-    let Some(value) = seat_intent(position, fallback, existing.is_some()) else { return false };
+    let Some(value) = seat_intent(c_api::seat_word(position), fallback, existing.is_some()) else {
+        return false;
+    };
     if let Some(i) = existing {
         c_api::replace_seat(i, value);
         true
@@ -99,6 +103,7 @@ pub fn capture(
     {
         return refuse(index, ret);
     }
+    let action = c_api::seat_tell(class, action, c_api::component_of(component_id));
     if length == 0 || length > NAME_MAX || action > 255 {
         return refuse(index, ret);
     }
@@ -219,7 +224,7 @@ mod seat_tests {
     fn native_position_survives_a_second_pick() {
         assert_eq!(seat_intent(0, true, false), Some(SEAT_CLICK));
         assert_eq!(seat_intent(7, true, true), None);
-        assert_eq!(seat_intent(7, false, true), Some(SEAT_CLICK | (8 << 8)));
+        assert_eq!(seat_intent(8, false, true), Some(SEAT_CLICK | (8 << 8)));
         assert_eq!(seat_intent(7, false, false), seat_intent(7, false, true));
     }
 }

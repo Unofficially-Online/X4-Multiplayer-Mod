@@ -4,7 +4,7 @@
 #define TMDV_NOTES 6u
 static unsigned char test_mdv_manager[0x100], test_mdv_notes[0x60], test_mdv_sentinel[0x18];
 static unsigned char test_mdv_note[TMDV_NOTES][0x90], test_mdv_desc[TMDV_NOTES][0xb0],
-        test_mdv_scene[TMDV_NOTES][0x210], test_mdv_node[TMDV_NOTES][0x18];
+        test_mdv_scene[TMDV_NOTES][0x500], test_mdv_node[TMDV_NOTES][0x18];
 static struct {
     int alive[TMDV_NOTES], next_scene, pin_answer;
     unsigned original_ran, starts, stops, removes, make_next;
@@ -13,6 +13,7 @@ static struct {
     unsigned char *ask;
     int ask_id, raised_id;
     double lua_number, lua_pushed;
+    unsigned refused; /* starts X4 refused: a cutscene of that key was playing */
     void *lua_pointer;
     unsigned lua_originals[MDV_UI];
 } tmdv;
@@ -61,6 +62,35 @@ static void test_mdv_link(unsigned char *node, unsigned char *scene) {
     memcpy(last, &node, 8);
     memcpy(test_mdv_sentinel + 8, &node, 8);
 }
+/* A std::string's characters and count, as X4 lays it out: up to 15 characters inside, else a pointer. */
+static const unsigned char *test_mdv_key_at(const unsigned char *string, uint64_t *size) {
+    const unsigned char *at = string;
+    uint64_t capacity = 0;
+    memcpy(size, string + 0x10, 8);
+    memcpy(&capacity, string + 0x18, 8);
+    if (capacity > 15) {
+        memcpy(&at, string, 8);
+    }
+    return at;
+}
+/* X4's own check at the start (0x10f1500): a listed cutscene with this key. A planted descriptor without a
+ * key matches none. */
+static int test_mdv_playing(const unsigned char *desc) {
+    unsigned char *node = NULL;
+    uint64_t size = 0;
+    const unsigned char *const wanted = test_mdv_key_at(desc, &size);
+    memcpy(&node, test_mdv_sentinel, 8);
+    for (; size && node != test_mdv_sentinel; memcpy(&node, node, 8)) {
+        unsigned char *scene = NULL;
+        uint64_t length = 0;
+        memcpy(&scene, node + 0x10, 8);
+        const unsigned char *const key = test_mdv_key_at(scene + 0x480, &length);
+        if (length == size && !memcmp(key, wanted, (size_t)size)) {
+            return 1;
+        }
+    }
+    return 0;
+}
 static void *test_mdv_start(void *manager, void *key, int type, int id, void *first, void *second,
                             uintptr_t a7, uintptr_t mode, uintptr_t target, uintptr_t a10, uintptr_t a11,
                             uintptr_t a12, uintptr_t a13) {
@@ -81,11 +111,16 @@ static void *test_mdv_start(void *manager, void *key, int type, int id, void *fi
     if (tmdv.next_scene < 0) {
         return NULL; /* a key the manager does not know */
     }
+    if (test_mdv_playing(key)) {
+        ++tmdv.refused;
+        return NULL; /* "Cutscene '%s' is already playing!" */
+    }
     assert(tmdv.next_scene < (int)TMDV_NOTES);
     unsigned char *scene = test_mdv_scene[tmdv.next_scene];
     const int cid = 0x700 + tmdv.next_scene;
     memset(scene, 0, sizeof(test_mdv_scene[0]));
     memcpy(scene + 8, &cid, 4);
+    memcpy(scene + 0x480, key, 0x20);
     test_mdv_link(test_mdv_node[tmdv.next_scene], scene);
     ++tmdv.next_scene;
     return scene;
@@ -229,7 +264,10 @@ TEST_MDV_LUA(0)
 TEST_MDV_LUA(1)
 TEST_MDV_LUA(2)
 TEST_MDV_LUA(3)
+uint32_t x4perf_satt_mode_test(uint32_t mode);
 static void test_md_media(void) {
+    /* A question goes by its number of starts here, as with sector loading off; with it on: Rust tests. */
+    const uint32_t loading_was = x4perf_satt_mode_test(0);
     const uint64_t issued_was = stats.issued;
     const DWORD ui_was = ui_thread;
     const uint32_t active_was = stats.active, slot_was = stats.slot;
@@ -566,7 +604,7 @@ static void test_md_media(void) {
     assert(!mdv_answer_as(4, 1u) && !mdv_question()); /* the notification is gone: so is its question */
     assert(mdv_frame() == 2 && mdv_gone == 2 && !mdv_ui_note(0x44, 0) &&
            mdv_ui_cutscene(test_mdv_desc[3]) == -1);
-    /* A key the manager does not know starts nothing and is not noted. */
+    /* A key the manager does not know starts nothing on any client: it is noted, so no monitor starts it later. */
     test_mdv_plant(3, 0x45, 0.0f, 0);
     tmdv.next_scene = -1;
     mdv_action(NULL, NULL, NULL);
@@ -574,7 +612,11 @@ static void test_md_media(void) {
     {
         unsigned char *running = test_mdv_manager;
         memcpy(&running, test_mdv_manager + 0xa8, 8);
-        assert(!running && mdv_failed == 1 && mdv_started == 4 && !mdv_ui_note(0x45, 0));
+        assert(!running && mdv_failed == 1 && mdv_started == 4 && mdv_ui_note(0x45, 0) == 1 &&
+               !mdv_ui_cutscene(test_mdv_desc[3]));
+        int id = 0x45;
+        test_mdv_remove(test_mdv_notes, &id);
+        assert(mdv_frame() == 2 && !mdv_ui_note(0x45, 0));
     }
     /* A timeout counts game time from the start: at its end the notification is removed (its cutscene stops). */
     tmdv.time = 200.0;
@@ -736,6 +778,7 @@ static void test_md_media(void) {
         }
     }
 #include "x4/md_media/test_display.h"
+#include "x4/md_media/test_same_key.h"
     /* The end: the table is empty and nothing is answered. */
     mdv_restore();
     assert(!mdv_armed && !mdv[0].used && !mdv_ui_note(0x41, 0) && !strcmp(mdv_why, "-"));
@@ -755,6 +798,7 @@ static void test_md_media(void) {
     ui_thread = ui_was;
     stats.active = active_was;
     stats.slot = slot_was;
+    x4perf_satt_mode_test(loading_was);
     printf("md media: a notification's cutscene started in the UI's place, owner, UI answers, timeout, upkeep, refusals, a conversation's picture PASS\n");
 }
 /* The real image: every pinned routine, the vtable slot, the constructor's call inside one 16-byte block. */

@@ -444,6 +444,36 @@ class GlueTests(unittest.TestCase):
         clients[0].lua.execute(f'alive["{clients[0].runtime[S2]}"]=false')
         self.assertTrue(clients[0].frame(32).endswith(f'2/{S2}/dead/player'))
 
+    def test_with_sector_loading_only_a_ship_lost_under_its_player_is_a_difference(self):
+        """A ship nobody plays in may be captured or lost on one PC alone: the row keeps its owner, on a late joiner too."""
+        plan = identity.build_plan(2, 'coop')
+        for mode, sits, present, kept in ((2, False, 3, True), (2, True, 3, False), (2, True, 1, True), (2, True, None, False),
+                                          (0, False, 3, False)):
+            with self.subTest(mode=mode, sits=sits, present=present):
+                voters = f'gate.seta_state=function() return 1,0,{present},0,0 end' if present else ''
+                clients = [Client(k, plan, clients=2) for k in (1, 2)]
+                for c in clients:
+                    c.lua.execute(f'at={c.runtime[S2] if sits else 5};gate.pilot_ship=function(k) return k==2 and at or nil end;'
+                                  f'gate.split_attention_state=function() return {mode},1,2 end;' + voters)
+                run(clients, 30)
+                here, there = clients
+                if kept:                                            # captured on one PC alone
+                    here.lua.execute(f'owners["{here.runtime[S2]}"]="xenon"')
+                    self.assertEqual(here.frame(31), there.frame(31))
+                here.lua.execute(f'alive["{here.runtime[S2]}"]=false;at=nil')
+                states = [here.frame(32), there.frame(32)]
+                self.assertEqual(states[0] == states[1], kept)
+                self.assertEqual(states[0].endswith(f'2/{S2}/dead/player'), not kept)
+                late = Client(2, plan, clients=2)
+                late.lua.execute('X4LAN_JOIN_CORE={provide=function(_,save,restore) saves,restores=save,restore end}')
+                here.lua.execute('X4LAN_JOIN_CORE={provide=function(_,save,restore) saves,restores=save,restore end}')
+                for c in (here, late):
+                    c.adapter.bind(c.lua.globals().gate, 2)
+                late.lua.execute(f'alive["{late.runtime[S2]}"]=false')
+                late.lua.execute(f'gate.split_attention_state=function() return {mode},1,2 end')
+                late.lua.globals().restores(here.lua.eval('saves()'))
+                self.assertEqual(late.frame(33), here.frame(33))
+
     def test_missing_late_refused_or_unmapped_results_fail_closed(self):
         plan = identity.build_plan(2, 'factions')
         cases = {'missing': dict(md_tick={1: 99}), 'refused': dict(refuse=3), 'late': dict(md_tick={1: 30})}
@@ -556,6 +586,10 @@ class MdScriptTests(unittest.TestCase):
         owners = list(root.iter('set_owner'))
         self.assertEqual([o.get('overridenpc') for o in owners], [None, 'true'])
         self.assertIn('$ship == player.occupiedship', text)
+        # Somebody else's ship around X4's player on foot keeps its owner (GitHub issue 47): 'unchanged', before any set_owner.
+        kept = text.index("$ship == player.occupiedship and $f == faction.player and not @State.$isPool.{'$' + $ship.trueowner.id}")
+        self.assertLess(kept, text.index('<set_owner object="$ship" faction="$f"/>'))
+        self.assertIn("exact=\"'unchanged'\"", text[kept:text.index('</do_elseif>', kept)])
         # A saved ship handed to a slot with its NPC pilot holds the Wait order (as the session's piloted hulls), not the
         # pilot's own default (the fixture's Recon undocked the ship under its player at the stand-up, rooms 28 Nov).
         handed = [c for c in root.iter('do_else') if any(o.get('overridenpc') == 'true' for o in c.findall('set_owner'))]

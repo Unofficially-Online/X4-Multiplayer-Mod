@@ -45,6 +45,16 @@ uint64_t *x4ad_state_adapt_fwd_dupes(void);
 #define adapt_fwd_dupes (*x4ad_state_adapt_fwd_dupes())
 uint64_t *x4ad_state_adapt_fwd_stale(void);
 #define adapt_fwd_stale (*x4ad_state_adapt_fwd_stale())
+uint64_t *x4ad_state_adapt_parts_hellos(void);
+#define adapt_parts_hellos (*x4ad_state_adapt_parts_hellos())
+uint64_t *x4ad_state_adapt_parts_received(void);
+#define adapt_parts_received (*x4ad_state_adapt_parts_received())
+uint64_t *x4ad_state_adapt_parts_joined(void);
+#define adapt_parts_joined (*x4ad_state_adapt_parts_joined())
+uint64_t *x4ad_state_adapt_lost_asked(void);
+#define adapt_lost_asked (*x4ad_state_adapt_lost_asked())
+uint64_t *x4ad_state_adapt_ring_waits(void);
+#define adapt_ring_waits (*x4ad_state_adapt_ring_waits())
 uint64_t *x4ad_state_adapt_pings(void);
 #define adapt_pings (*x4ad_state_adapt_pings())
 uint64_t *x4ad_state_adapt_gaps(void);

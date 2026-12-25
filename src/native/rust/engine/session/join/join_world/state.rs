@@ -241,8 +241,61 @@ x4::hub! {
     pub static JOIN_VIEWK_WANT: Cell<[usize; 65536]> = Cell::new([0; 65536]) => "join_viewk_want";
 }
 x4::hub! {
+    /// The shooters written into a player's list (a status field; tests read it by name).
+    pub static JOIN_NOTICED_WRITTEN: Cell<u64> = Cell::new(0) => "join_noticed_written";
+}
+x4::hub! {
+    /// The shooters without a player or a shooter here (a status field; tests read it by name).
+    pub static JOIN_NOTICED_MISSING: Cell<u64> = Cell::new(0) => "join_noticed_missing";
+}
+x4::hub! {
+    /// The shooters without a key, on the saver (a status field; tests read it by name).
+    pub static JOIN_NOTICED_UNKEYED: Cell<u64> = Cell::new(0) => "join_noticed_unkeyed";
+}
+x4::hub! {
+    /// The call behind `join_noticed_add`: X4's own (join_noticed_add_native) unless a test installed another.
+    pub static JOIN_NOTICED_ADD: Cell<Option<extern "C" fn(Address, u64, u64)>> =
+        Cell::new(Some(c_api::c_functions::join_noticed_add_native)) => "join_noticed_add";
+}
+x4::hub! {
+    /// GUN: the chosen targets written (a status field; tests read it by name).
+    pub static JOIN_GUN_TARGET: Cell<u64> = Cell::new(0) => "join_gun_target";
+}
+x4::hub! {
+    /// GUN: the chosen targets without a gun or a target here (a status field; tests read it by name).
+    pub static JOIN_GUN_TARGET_MISSING: Cell<u64> = Cell::new(0) => "join_gun_target_missing";
+}
+x4::hub! {
+    /// GUN: the aim points written (a status field; tests read it by name).
+    pub static JOIN_GUN_AIM: Cell<u64> = Cell::new(0) => "join_gun_aim";
+}
+x4::hub! {
+    /// GUN: the aim points without a gun here (a status field; tests read it by name).
+    pub static JOIN_GUN_AIM_MISSING: Cell<u64> = Cell::new(0) => "join_gun_aim_missing";
+}
+x4::hub! {
+    /// GUN: the chosen targets without a key, on the saver (a status field; tests read it by name).
+    pub static JOIN_GUN_UNKEYED: Cell<u64> = Cell::new(0) => "join_gun_unkeyed";
+}
+x4::hub! {
     /// BUL: the count `apart` (a status field; tests read it by name).
     pub static JOIN_BUL_APART: Cell<u64> = Cell::new(0) => "join_bul_apart";
+}
+x4::hub! {
+    /// BUL: the count `clock` (a status field; tests read it by name).
+    pub static JOIN_BUL_CLOCK: Cell<u64> = Cell::new(0) => "join_bul_clock";
+}
+x4::hub! {
+    /// BUL: the count `clock_missing` (a status field; tests read it by name).
+    pub static JOIN_BUL_CLOCK_MISSING: Cell<u64> = Cell::new(0) => "join_bul_clock_missing";
+}
+x4::hub! {
+    /// BUL: the count `flight` (a status field; tests read it by name).
+    pub static JOIN_BUL_FLIGHT: Cell<u64> = Cell::new(0) => "join_bul_flight";
+}
+x4::hub! {
+    /// BUL: the count `flight_missing` (a status field; tests read it by name).
+    pub static JOIN_BUL_FLIGHT_MISSING: Cell<u64> = Cell::new(0) => "join_bul_flight_missing";
 }
 x4::hub! {
     /// BUL: the count `extra` (a status field; tests read it by name).
@@ -1301,6 +1354,18 @@ x4::hub! {
 x4::hub! {
     /// RCNT: the count `held_refs` (a status field; tests read it by name).
     pub static JOIN_RCNT_HELD_REFS: Cell<u64> = Cell::new(0) => "join_rcnt_held_refs";
+}
+x4::hub! {
+    /// RCNT: the count `event_objects` (a status field; tests read it by name).
+    pub static JOIN_RCNT_EVENT_OBJECTS: Cell<u64> = Cell::new(0) => "join_rcnt_event_objects";
+}
+x4::hub! {
+    /// RCNT: the count `event_refs` (a status field; tests read it by name).
+    pub static JOIN_RCNT_EVENT_REFS: Cell<u64> = Cell::new(0) => "join_rcnt_event_refs";
+}
+x4::hub! {
+    /// RCNT: the count `event_alone` (a status field; tests read it by name).
+    pub static JOIN_RCNT_EVENT_ALONE: Cell<u64> = Cell::new(0) => "join_rcnt_event_alone";
 }
 
 // ---- capture/views_grav.h ----

@@ -1134,10 +1134,10 @@ static void test_mass_traffic_nowait(void) {
     assert(mt_status(text, sizeof(text)) > 0 && strstr(text, " stride=2 ") && !strstr(text, "nowait="));
     SetEnvironmentVariableA("X4MP_TRAFFIC_NOWAIT", "2");
     mt_nowait_prepare();
-    assert(mt_nowait == 2 && mt_stride_now() == 1);
+    assert(mt_nowait == 2 && mt_stride_now() == 2);
     SetEnvironmentVariableA("X4MP_TRAFFIC_NOWAIT", "1");
     mt_nowait_prepare();
-    assert(mt_nowait == 1 && mt_stride_now() == 1);
+    assert(mt_nowait == 1 && mt_stride_now() == 2);
     SetEnvironmentVariableA("X4MP_TRAFFIC_NOWAIT", NULL);
     /* Both tasks: traffic done at once (ready 1); region parked with work, its pass run by the join's start
      * (test_mt_own_pass). */
@@ -1164,7 +1164,7 @@ static void test_mass_traffic_nowait(void) {
     mt_worker_waits = 1;
     mt_worker_wakes = 0;
     mt_region_own = 1;
-    mt_stride = 2;
+    mt_stride = 1; /* a region pass every step: the switch leaves the session's stride alone */
     mt_nowait = 1;
     test_mt_own_runs = test_mt_own_unwoken = 0;
     test_mt_own_slot = rslot;
@@ -1187,8 +1187,7 @@ static void test_mass_traffic_nowait(void) {
            mt_region.joins == 1 && mt_region.held && !mt_failures);
     mt_late_finish(0);
     assert(mt_late_joins == 1 && mt_traffic.joins == 1); /* nothing pending: a no-op */
-    /* Every step, the session's stride of 2 notwithstanding: a region pass started at each join, nothing else
-     * held. */
+    /* Every step (stride 1): a region pass started at each join, nothing else held. */
     for (uint64_t t = 101; t < 107; t++) {
         assert(mt_join_frame(t, 1000, 0) && mt_late_pending() && mt_region_starts == t - 100 &&
                mt_region.joins == t - 99 && mt_traffic.joins == t - 100);

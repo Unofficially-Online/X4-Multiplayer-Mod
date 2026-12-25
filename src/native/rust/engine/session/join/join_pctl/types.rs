@@ -1,7 +1,7 @@
 //! The join pctl line's sizes.
 
 /// The controller words the line carries (C's PJOIN_PCTL_WORDS, pilot_join's table of offsets).
-pub const WORDS: usize = 102;
+pub const WORDS: usize = 114;
 /// Bytes of "v1|<16 hex>|" before the words.
 pub const HEAD_CHARS: usize = 3 + 16 + 1;
 /// Characters of a whole line (C's 3 + 16 + 1 + 16 * PJOIN_PCTL_WORDS).

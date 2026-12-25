@@ -80,7 +80,7 @@ static int lua_path_keyed(lua_State *L) {
 
 /* gate.path_parallel_status(): the PATH_PARALLEL row, or nil. */
 static int lua_path_parallel_status(lua_State *L) {
-    char out[2048];
+    char out[4096];
     out[0] = 0;
     int n = srow_done("path_parallel_status", out, sizeof(out),
                       accept_ui() ? ppar_status(out, sizeof(out)) : 0);

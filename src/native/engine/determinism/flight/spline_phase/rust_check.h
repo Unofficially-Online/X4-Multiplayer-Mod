@@ -49,6 +49,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(scw_in_frame_calls), vola
 _Static_assert(_Generic(&(scw_in_frame_calls), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state scw_in_frame_calls: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scw_failures), volatile int64_t), "c_api.rs state scw_failures: not the C type");
 _Static_assert(_Generic(&(scw_failures), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state scw_failures: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(scw_obs_sorted), volatile int64_t), "c_api.rs state scw_obs_sorted: not the C type");
+_Static_assert(_Generic(&(scw_obs_sorted), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state scw_obs_sorted: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(scw_obs_reordered), volatile int64_t), "c_api.rs state scw_obs_reordered: not the C type");
+_Static_assert(_Generic(&(scw_obs_reordered), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state scw_obs_reordered: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scw_stage), const char *), "c_api.rs state scw_stage: not the C type");
 _Static_assert(_Generic(&(scw_stage), const char *volatile *: 1, default: 0) == 0, "c_api.rs state scw_stage: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scw_route_us_sum), volatile int64_t), "c_api.rs state scw_route_us_sum: not the C type");
@@ -72,6 +76,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(scw_phase_drain), int (un
 _Static_assert(__builtin_types_compatible_p(__typeof__(scw_phase_hold), void (void)), "c_api.rs function scw_phase_hold: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scw_delay_arm), int (double ms)), "c_api.rs function scw_delay_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scw_delay_wait), void (void)), "c_api.rs function scw_delay_wait: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(scw_sort_obstacles), int (void *request)), "c_api.rs function scw_sort_obstacles: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scw_hook), uint64_t (void *request, void *a2, void *a3, void *a4)), "c_api.rs function scw_hook: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scw_steer_hook), void (void *job)), "c_api.rs function scw_steer_hook: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(scw_entry_state), int (unsigned i)), "c_api.rs function scw_entry_state: not the C prototype");

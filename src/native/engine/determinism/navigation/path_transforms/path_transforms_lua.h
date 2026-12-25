@@ -27,7 +27,7 @@ static int lua_path_transforms(lua_State *L) {
 }
 /* gate.path_transforms_status(): the module's status row, or nil. */
 static int lua_path_transforms_status(lua_State *L) {
-    char out[1536]; /* 1024 was cut at the widest with all counts */
+    char out[2048]; /* room for all 29 site counts */
     out[0] = 0;
     int n = srow_done("path_transforms_status", out, sizeof(out),
                       accept_ui() ? ptf_status(out, sizeof(out)) : 0);

@@ -11,7 +11,9 @@
  *   lua_conversation_owner_frame()     the probe, once per tick in its frame: the owner, 0 nobody; -1 when a
  *                                      dispatch slot is not ours any more
  *   lua_conversation_owner_take(k, a)  tools/dev/native_gate_ui_replay_core.lua, at the apply of slot k's
- *                                      replayed start (a = 1: an answer's grace); 1 taken, 0 busy
+ *                                      replayed start (a = 1: an answer's grace); 1 taken, 0 busy;
+ *                                      a = 2: its click named a person this PC does not have, nothing is
+ *                                      taken; 1 when every PC was told so
  *   lua_conversation_owner_may(k)      the replay core, at the apply
  *   lua_conversation_owner_status()    the probe, the replay core and the bots: CONVERSATION_OWNER
  *   lua_conversation_owner_state(), lua_conversation_owner_restore(text)
@@ -36,12 +38,14 @@ static int lua_conversation_owner_frame(lua_State *L) {
     return 1;
 }
 static int lua_conversation_owner_take(lua_State *L) {
-    const double slot = p_lua_tonumber(L, 1);
-    const unsigned grace = p_lua_tonumber(L, 2) == 1.0
-                                   ? CVO_ANSWER_GRACE
-                                   : CVO_GRACE; /* gate.conversation_owner_take(slot, 1): an answer's */
-    p_lua_pushnumber(L, accept_ui() && isfinite(slot) && slot >= 1 && slot <= PILOT_SLOTS &&
-                                floor(slot) == slot && cvo_take_for((unsigned)slot, stats.issued, grace));
+    const double slot = p_lua_tonumber(L, 1), kind = p_lua_tonumber(L, 2);
+    const int ok = accept_ui() && isfinite(slot) && slot >= 1 && slot <= PILOT_SLOTS && floor(slot) == slot;
+    if (kind == 2.0) { /* the person is not here */
+        p_lua_pushnumber(L, ok && cvo_click((unsigned)slot, stats.issued));
+        return 1;
+    }
+    const unsigned grace = kind == 1.0 ? CVO_ANSWER_GRACE : CVO_GRACE; /* 1: an answer's */
+    p_lua_pushnumber(L, ok && cvo_take_for((unsigned)slot, stats.issued, grace));
     return 1;
 }
 static int lua_conversation_owner_may(lua_State *L) {
@@ -57,6 +61,11 @@ static int lua_conversation_skipline(lua_State *L) {
 static int lua_conversation_owner_status(lua_State *L) {
     char out[1024];
     int n = cvo_status(out, sizeof(out));
+    if (n > 0 && cvo_talk_local()) { /* sector loading on: keys this PC's conversation kept, replayed ones it did not */
+        const int more = snprintf(out + n, sizeof(out) - (size_t)n, " keys_kept=%lld talks_passed=%lld",
+                                  (long long)cvo_keys_kept, (long long)cvo_talks_passed);
+        n = more > 0 && (size_t)(n + more) < sizeof(out) ? n + more : n;
+    }
     p_lua_pushlstring(L, out, (size_t)(n > 0 ? n : 0));
     return 1;
 }

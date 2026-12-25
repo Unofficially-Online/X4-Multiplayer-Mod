@@ -421,6 +421,32 @@ SPLIT_APART = '[=ERROR=] [X4LAN] SYNCVIEW_SPLIT kind=apart start=5000 last=5061 
 SPLIT_HEALED = '[=ERROR=] [X4LAN] SYNCVIEW_SPLIT kind=healed start=5000 last=5000 steps=1'
 
 
+class SettingsFile(unittest.TestCase):
+    def test_a_click_while_the_sender_saves_is_kept(self):
+        """The sender has its values and is about to write them when the player turns three switches off: the file keeps
+        the player's word (it said "on" again at the next start)."""
+        with tempfile.TemporaryDirectory() as folder:
+            settings = report.load_settings(folder)
+            writing, clicked, write_text = threading.Event(), threading.Event(), Path.write_text
+
+            def slow(path, *args, **kwargs):
+                if threading.current_thread() is sender:
+                    writing.set()
+                    clicked.wait(1)   # with the lock the click waits for this write instead
+                return write_text(path, *args, **kwargs)
+
+            sender = threading.Thread(target=report.save_settings, args=(folder, settings))
+            with mock.patch.object(Path, 'write_text', slow):
+                sender.start()
+                self.assertTrue(writing.wait(10))
+                settings.update(auto=False, report_name=False, save=False)
+                report.save_settings(folder, settings)
+                clicked.set()
+                sender.join(10)
+            kept = report.load_settings(folder)
+            self.assertEqual((kept['auto'], kept['report_name'], kept['save']), (False, False, False))
+
+
 class DesyncReports(FlowCase):
     """The automatic desync report (docs/NETPLAY.md "Problem reports"): every player's launcher sends one at once, in
     two parts while the game runs, and the game-end report after them without what they sent."""

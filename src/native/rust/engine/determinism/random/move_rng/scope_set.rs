@@ -9,6 +9,7 @@ use super::rows_log::move_row_log;
 use super::sites::MOVE_SITES;
 use super::state::{FALLBACK, STATE};
 use super::types::{DOMAIN, PLAYER, RUNTIME_MASK, RUNTIME_TAG, UNKNOWN_DRAWS};
+use crate::perf::fight_move::later::{Kind, later};
 
 /// The kind of an NPC's Move.
 const NPC: u32 = 0;
@@ -23,12 +24,18 @@ fn original_of(site: u32) -> MoveFn {
 
 /// X4's Move of an NPC, through the swapped vtable entry: the people of the foot lane first, then keyed.
 pub extern "C" fn npc_move(object: Opaque) {
+    if later(Kind::Npc, object.value(), 0) {
+        return;
+    }
     c_api::people_refresh();
     scope_run(NPC, original_of(NPC), c_api::rng_word(), object);
 }
 
 /// X4's Move of a SignalLeak, through the swapped vtable entry.
 pub extern "C" fn leak_move(object: Opaque) {
+    if later(Kind::Leak, object.value(), 0) {
+        return;
+    }
     scope_run(LEAK, original_of(LEAK), c_api::rng_word(), object);
 }
 

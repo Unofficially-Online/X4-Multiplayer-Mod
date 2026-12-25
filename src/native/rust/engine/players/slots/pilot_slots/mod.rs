@@ -3,7 +3,8 @@
 //! path runs for it inside a slot scope. Turn on: native_gate_pilot_stock_slots = 'all' (session default;
 //! needs native_gate_pilot_stock). Ported in parts: here the join ranges, the status row, the Lua methods,
 //! the pins with X4's functions, the ship's pilot post inside a scope, P_k's construction and seat pointers,
-//! the seated slots' updates where X4 runs its own player's, the HUD's flight control events, a slot's
+//! the seated slots' updates where X4 runs its own player's, the upkeep of a hand-flown ship X4 does not move on
+//! this PC (far_upkeep.rs), the HUD's flight control events, a slot's
 //! controller's end at a docking, the scope's store, its failure names, its enter and leave, the seat, the
 //! seats' end with the caller table, the checks, the pass, the replay and arming, X4's calls through C_k's
 //! vtable copy with the authority test, the near page, the call sites and the take-1 seat pass; X4's
@@ -18,6 +19,7 @@ pub mod c_api;
 mod cockpit_active;
 mod construct;
 mod controller_end;
+mod far_upkeep;
 mod hooks;
 mod hud_events;
 mod join_ranges;
@@ -33,3 +35,5 @@ mod types;
 mod update;
 mod wrapped_calls;
 mod x4_needs;
+
+pub(crate) use scope::{enter as scope_enter, leave as scope_leave};

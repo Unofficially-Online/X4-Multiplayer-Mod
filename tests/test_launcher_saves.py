@@ -95,6 +95,25 @@ class CollectorTests(unittest.TestCase):
         self.assertEqual(data['xml_sha256'], hashlib.sha256(body).hexdigest())
         self.assertFalse(self.keeper.zipping())
 
+    def test_a_record_is_whole_or_the_one_before(self):
+        path = Path(self.dir.name) / 'c1-t18000.json'
+        saves.write_record(path, {'sha256': 'old'})
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'sha256': 'old'})
+        with mock.patch.object(saves.os, 'fsync', side_effect=OSError('the power goes')), self.assertRaises(OSError):
+            saves.write_record(path, {'sha256': 'new'})
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {'sha256': 'old'})
+        real, tries = saves.os.replace, []
+
+        def busy(source, target):                             # a reader holds the record for three looks (Windows)
+            tries.append(target)
+            if len(tries) < 4:
+                raise PermissionError(5, 'in use')
+            return real(source, target)
+        with mock.patch.object(saves.os, 'replace', busy):
+            saves.write_record(path, {'sha256': 'new'})
+        self.assertEqual((json.loads(path.read_text(encoding='utf-8')), len(tries)), ({'sha256': 'new'}, 4))
+        self.assertEqual([p.name for p in path.parent.glob('*.part')], [])
+
     def test_a_raw_save_pruned_while_it_is_gzipped_goes_with_its_gz(self):
         held = threading.Event()
 

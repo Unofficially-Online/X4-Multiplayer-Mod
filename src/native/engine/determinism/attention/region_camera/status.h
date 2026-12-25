@@ -84,6 +84,21 @@ static void rc_status_shape_refresh(status_row *row) {
     status_append_u64(row, rc_stub_calls[RC_XS_TARGET_CALL]);
     status_append_text(row, "/");
     status_append_u64(row, rc_xs_targets);
+    status_key(row, "xs_player");
+    status_append_u64(row, rc_stub_calls[RC_XS_PLAYER_CALL]);
+    status_append_text(row, "/");
+    status_append_u64(row, rc_stub_calls[RC_XS_PLAYER_CALL + 1u]);
+    status_append_text(row, "/");
+    status_append_u64(row, rc_xs_players);
+    /* Parts to be mended: asked, X4's place elsewhere, the sums over X4's answers and over ours. */
+    status_key(row, "repair_box");
+    status_append_u64(row, rc_repair_boxes);
+    status_append_text(row, "/");
+    status_append_u64(row, rc_repair_apart);
+    status_append_text(row, ",x4:");
+    status_append_hex64(row, (uint64_t)rc_repair_x4);
+    status_append_text(row, ",ours:");
+    status_append_hex64(row, (uint64_t)rc_repair_ours);
     status_key(row, "probe");
     status_append_text(row, "walk:");
 }
@@ -151,7 +166,7 @@ static void rc_status_highway_rows(status_row *row) {
 
 static int rc_status(char *out, size_t capacity) {
     char groups[288] = "-", installed[288] = "-", site_picks[240] = "-", scenes[420] = "0", fill[160] = "off",
-         rows[120] = "off", pass[448];
+         rows[120] = "off", pass[512];
     tp_status(pass, sizeof(pass));
     int a = 0, b = 0, c = 0;
     uint32_t attempts = 0, culls = 0;
@@ -196,6 +211,23 @@ static int rc_status(char *out, size_t capacity) {
     status_text(&row, "mode", rc_mode == RC_VIEW ? "view" : "off");
     status_int(&row, "installed", rc_installed);
     rc_status_frame(&row);
+    {
+        const LONG fk = InterlockedCompareExchange(&rc_pin_fail_kind, 0, 0);
+        if (fk) {
+            status_key(&row, "pin_fail");
+            status_append_uint(&row, rc_pin_fail_idx);
+            status_append_text(&row, ":");
+            status_append_hex(&row, rc_pin_fail_rva);
+            status_append_text(&row, ":");
+            status_append_uint(&row, rc_pin_fail_group);
+            status_append_text(&row, ":");
+            status_append_uint(&row, rc_pin_fail_size);
+            status_append_text(&row, ":");
+            status_append_uint(&row, (unsigned)fk);
+            status_append_text(&row, ":");
+            status_append_hex64(&row, rc_pin_fail_head);
+        }
+    }
     status_text(&row, "groups", groups);
     status_text(&row, "patched", installed);
     rc_status_stub_calls(&row);

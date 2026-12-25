@@ -369,7 +369,7 @@ static unsigned wcg_establish(void) {
         if (count < 0) {
             int error = WSAGetLastError();
             int transient = error == WSAETIMEDOUT || error == WSAEWOULDBLOCK || error == WSAEINTR ||
-                            error == WSAEMSGSIZE || error == WSAENETDOWN || error == WSAENETUNREACH ||
+                            error == WSA_IO_PENDING || error == WSAEMSGSIZE || error == WSAENETDOWN || error == WSAENETUNREACH ||
                             error == WSAENETRESET || error == WSAECONNABORTED || error == WSAECONNRESET ||
                             error == WSAENOBUFS || error == WSAECONNREFUSED || error == WSAEHOSTUNREACH;
             if (!transient) {

@@ -11,6 +11,8 @@ static int hitn_status(char *out, size_t capacity) {
     status_u64(&row, "foreign", hitn_foreign);
     status_u64(&row, "keyed", hitn_keyed);
     status_u64(&row, "unkeyed", hitn_unkeyed);
+    status_u64(&row, "casts_early", hitn_casts_early);
+    status_u64(&row, "unkeyed_early", hitn_unkeyed_early);
     status_u64(&row, "full", hitn_full);
     status_u64(&row, "suppressed_in", hitn_suppressed_in);
     status_u64(&row, "native_out", hitn_native_out);
@@ -38,5 +40,18 @@ static int hitn_status(char *out, size_t capacity) {
     status_text(&row, "stage", hitn_stage);
     status_i64(&row, "failures", hitn_failures);
     status_u64(&row, "apply_stock", hitn_apply_stock);
+    status_uint(&row, "queued_max", hitn_queue_max);
+    if (hitn_log_on()) { /* hit_log.h: every keyed ray so far */
+        status_u64(&row, "rays", hitn_log_rays);
+        status_hex64(&row, "rays_digest", hitn_log_rays_digest);
+    }
+    if (hitn_through_mode) { /* through.h: rays looked on, what they met there, hits left out; verify's answers */
+        status_uint(&row, "through", hitn_through_mode);
+        status_u64(&row, "through_looked", hitn_through_looked);
+        status_u64(&row, "through_behind", hitn_through_behind);
+        status_u64(&row, "through_left_out", hitn_through_left_out);
+        status_u64(&row, "through_same", hitn_through_same);
+        status_u64(&row, "through_differ", hitn_through_differ);
+    }
     return status_end(&row);
 }

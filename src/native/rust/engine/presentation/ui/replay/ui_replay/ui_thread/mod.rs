@@ -18,11 +18,13 @@ use core::sync::atomic::{AtomicBool, AtomicU32};
 use x4::{Address, Global, gate, guard, os};
 
 use crate::core::gate::c_api::ui_thread;
-use crate::perf::switches;
+use crate::perf::pipe_events::{self, Lane};
+use crate::perf::{font_guard, pipe_copy, pipe_hud, pipe_sound, pose_guard, switches};
 use crate::presentation::ui::ui_frames::c_api::extra_read;
 
 use super::{c_api, calls_capture, passes_run};
 pub(crate) use timing::{box_lua, fields};
+pub(crate) use x4_needs::Context;
 use x4_needs::Picture;
 
 /// A prepared OFF state measures a control. An unconfigured DLL takes the ordinary route.
@@ -35,6 +37,8 @@ static OWNER: AtomicU32 = AtomicU32::new(0);
 static LAST: Global<Option<Picture>> = Global::new(None);
 /// Exactly one outstanding handoff. Only its issuing thread accesses the record.
 static PENDING: Global<Option<Pending>> = Global::new(None);
+/// `X4MP_PIPE_COPY=3`: X4's UI controller, kept at slot 6; its move starts after slot 10 and runs beside the next step.
+static NEXT: Global<Option<Address>> = Global::new(None);
 /// A stop from within onUpdate cannot wait for the thread running that same callback.
 static RETIRING: AtomicBool = AtomicBool::new(false);
 
@@ -68,6 +72,10 @@ struct Pending {
     early: bool,
     /// In camera-first mode, the UI handler expected at the later render handoff.
     delay_ui: Option<Address>,
+    /// Runs beside the next step, behind `perf::pipe_copy`'s wall; joined at that step's slot 6.
+    next: bool,
+    /// Inside slot 10: both threads are in the presentation scope.
+    shared: bool,
     /// Beginning of the handoff.
     start: u64,
     /// Time at which the MoveWorker can go on.
@@ -81,16 +89,25 @@ fn parse_mode(len: u32, first: u8) -> u32 {
 
 /// Read `X4MP_UI_THREAD` at ui_replay install; refuse if shadow handoff is configured.
 pub(crate) fn install() {
+    crate::perf::pipe_copy::install();
     let mut setting = [0; 8];
     let size = switches::setting(c"X4MP_UI_THREAD", &mut setting);
-    let mode = parse_mode(size, setting[0]);
+    // X4MP_PIPE_HUD: the same worker and rendezvous before slot 10, the event guard on.
+    let mode = if pipe_hud::requested() { 5 } else { parse_mode(size, setting[0]) };
     if mode == 0 {
         return;
+    }
+    if pipe_hud::requested() {
+        pipe_events::on_ui_delivery(pipe_hud::join_now); // a simulation event for a UI listener waits for the helper
     }
     if switches::setting(c"X4MP_UI_HANDOFF", &mut setting) == 6 && &setting[..6] == b"shadow" {
         return;
     }
     LAST.set(None);
+    if pipe_copy::walled() {
+        pipe_copy::fence::join_with(join_early);
+    }
+    NEXT.set(None);
     RETIRING.store(false, Release);
     ENABLED.store(true, Release);
     MODE.store(mode, Release);
@@ -132,7 +149,7 @@ pub(crate) fn pass(tick: u64) {
 
 /// Entry from C ui_replay's uirep_ui_move: delegates to Rust ui_move when X4MP_UI_THREAD is enabled.
 pub(crate) fn c_move(object: Address) -> bool {
-    if !enabled() {
+    if !enabled() && !crate::perf::pipe_copy::requested() {
         return false;
     }
     calls_capture::ui_move(object);
@@ -144,6 +161,14 @@ pub(crate) fn on_move_thread() -> bool {
     match OWNER.load(Acquire) {
         0 => gate::on_frame_thread(),
         owner => owner == os::thread_id(),
+    }
+}
+
+/// The MoveWorker's thread ID, also while `ui_thread` is lent to the helper.
+pub(crate) fn move_thread() -> u32 {
+    match OWNER.load(Acquire) {
+        0 => gate::frame_thread(),
+        owner => owner,
     }
 }
 
@@ -164,8 +189,26 @@ fn ordinary() -> bool {
     gate::active() && gate::boot_phase() == 3 && !gate::loading() && gate::tick() != 0 && extra_read() == 0
 }
 
+/// Which thread is the UI's: the helper's identity beside the MoveWorker's (`X4MP_PIPE_HUD`), or in its place.
+fn lend(helper: u32) {
+    if pipe_hud::requested() {
+        gate::lend_ui(helper);
+    } else {
+        ui_thread.set(helper);
+    }
+}
+
+/// The MoveWorker (the caller) has the UI again.
+fn take_back() {
+    if pipe_hud::requested() {
+        gate::lend_ui(0);
+    } else {
+        ui_thread.set(os::thread_id());
+    }
+}
+
 /// Either transfer one obligation, including its depth cleanup, or leave it with the caller.
-fn launch(object: Address, mode: u32, start: u64) -> Option<()> {
+fn launch(object: Address, mode: u32, start: u64, next: bool, shared: bool) -> Option<()> {
     // Client 2+ MUST stay serial on MoveWorker for slot 6 (`UIController::Move`):
     // 1. `pilot_present/entries.h::pres_ui_move_scoped` enters `pres_enter()` before calling us and
     //    immediately calls `pres_leave()` when we return, which would race the UI helper thread and
@@ -177,13 +220,16 @@ fn launch(object: Address, mode: u32, start: u64) -> Option<()> {
     //    `g_PlayerFaction`), `mpp_active_enter`, `rsch_view_enter`, `pres_settings_hook`,
     //    `pres_foot_inventory_at`, `pres_foot_enter`, `scl/scm_present_enter`, or 5/6 `VPL_SIM` globals.
     // 4. `ui_replay/calls_capture` `b'P'` checks `arg == p1_player()`, which would reject redirected `pk_ptr`.
-    if crate::presentation::render::render_rng::early::presenting_other() {
+    // X4MP_PIPE_HUD answers 1 to 4: the probe's step is not in this call, and the scope itself is lent
+    // (pilot_present's pres_ui_lend): open on the helper's side for slots 7..9, closed at the join.
+    let other = crate::presentation::render::render_rng::early::presenting_other();
+    if other && !pipe_hud::requested() {
         return None;
     }
     let guarded = mode >= 4;
     let mode = base(mode);
     let picture = LAST.get()?;
-    let context = x4_needs::capture(object, picture)?;
+    let context = x4_needs::capture(object, picture, next)?;
     let helper = worker::start()?;
     let owner = os::thread_id();
     if helper == 0 || helper == owner || !c_api::fn_ui_move_known() {
@@ -192,17 +238,52 @@ fn launch(object: Address, mode: u32, start: u64) -> Option<()> {
     if guarded && !events::ready() {
         return None;
     }
+    // The UI's visibility tests ask the player's pose, whose map X4 changes without a lock (step 1,972 of the first
+    // battle beside the camera's walk).
+    if pipe_hud::requested()
+        && !(pose_guard::ensure() && pipe_hud::view_blocks::ensure() && pipe_hud::view_switch::ensure())
+    {
+        return None;
+    }
+    // Its texts ask X4's font table, which the walk's texts ask too: a look-up puts an unknown font in, without a lock.
+    if pipe_hud::requested() && !font_guard::ensure() {
+        return None;
+    }
+    if pipe_hud::requested() && (if shared { c_api::pres_ui_share() } else { c_api::pres_ui_lend() }) == 0 {
+        return None;
+    }
+    // What X4's UI posts, adds and frees waits in the lane's queue; without the queues the UI stays here (X4's
+    // destructors leave freed listeners in the lists when they run on another thread).
+    let queued = pipe_hud::requested() && pipe_events::arm(Lane::Hud);
+    if pipe_hud::requested() && !queued {
+        pipe_hud::no_queue();
+        c_api::pres_ui_lent(0);
+        c_api::pres_ui_unshare(i32::from(shared));
+        return None;
+    }
     let tick = gate::tick();
     LAST.set(None);
     OWNER.store(owner, Release);
     // The probe's gate calls check this identity. Hold it stable until the helper has returned.
-    ui_thread.set(helper);
-    events::arm(guarded);
+    lend(helper);
+    events::arm(guarded && !queued);
     crate::perf::own_ui::ensure_armed();
     crate::perf::own_ui::publish();
-    if !worker::send(context, object, mode != 2) {
+    if pipe_copy::walled() && crate::perf::ab::on(crate::perf::ab::Change::PipeCopy) {
+        pipe_copy::publish(object);
+    }
+    pose_guard::open(pose_guard::User::UiMove, pipe_hud::requested());
+    let sent = worker::send(context, object, mode != 2);
+    if pipe_hud::requested() {
+        c_api::pres_ui_lent(i32::from(sent));
+        pipe_hud::lent(sent && other);
+    }
+    if !sent {
         events::arm(false);
-        ui_thread.set(owner);
+        pose_guard::open(pose_guard::User::UiMove, false);
+        pipe_events::apply(Lane::Hud);
+        take_back();
+        c_api::pres_ui_unshare(i32::from(shared));
         OWNER.store(0, Release);
         return None;
     }
@@ -211,10 +292,15 @@ fn launch(object: Address, mode: u32, start: u64) -> Option<()> {
         tick,
         early: mode == 2,
         delay_ui: (mode == 3).then_some(object),
+        next,
+        shared,
         start,
         sent: os::now_ns(),
     };
     PENDING.set(Some(pending));
+    if pipe_hud::requested() {
+        c_api::ui_depth_leave(); // the helper counts its own; slots 7..9 are outside the UI
+    }
     Some(())
 }
 
@@ -226,8 +312,14 @@ pub(super) fn run(object: Address) {
         return;
     }
     let mode = MODE.load(Acquire);
+    if pipe_hud::requested() {
+        return run_apart(object, mode);
+    }
     let start = os::now_ns();
-    if mode != 0 && launch(object, mode, start).is_some() {
+    if mode != 0
+        && crate::perf::ab::on(crate::perf::ab::Change::Ui)
+        && launch(object, mode, start, false, false).is_some()
+    {
         return;
     }
     crate::perf::background::window::before_serial_ui();
@@ -235,14 +327,99 @@ pub(super) fn run(object: Address) {
     timing::serial(start, mode != 0);
 }
 
+/// `X4MP_PIPE_HUD`: the probe's step first, here; then X4's UI move, on the helper or here.
+fn run_apart(object: Address, mode: u32) {
+    let apart = pipe_hud::probe_first(calls_capture::step_first);
+    // The step may have ended the session or begun a load: then the UI stays here.
+    if apart && mode != 0 && pipe_hud::lends() && ordinary() {
+        if beside_next() {
+            NEXT.set(Some(object));
+            c_api::ui_depth_leave(); // this slot has no UI move
+            return;
+        }
+        if pipe_hud::cameras::keep(object) {
+            c_api::ui_depth_leave(); // slot 10 has it
+            return;
+        }
+        let start = os::now_ns();
+        if pipe_hud::beside_slots() && launch(object, mode, start, false, false).is_some() {
+            return;
+        }
+        timing::serial(start, true);
+    }
+    crate::perf::background::window::before_serial_ui();
+    let start = os::now_ns();
+    calls_capture::move_body(object, true);
+    if apart {
+        pipe_hud::moved(false, os::now_ns().saturating_sub(start));
+    }
+}
+
+/// The UI move of this step starts after its picture and runs beside the next step: the wall is up, X4's player is this
+/// client's own.
+fn beside_next() -> bool {
+    pipe_copy::beside()
+        && crate::perf::ab::on(crate::perf::ab::Change::PipeCopy)
+        && !crate::presentation::render::render_rng::early::presenting_other()
+}
+
+/// After slot 10 on the MoveWorker: the UI move slot 6 kept, on the helper beside the next step, or here.
+fn after_picture() {
+    let Some(object) = NEXT.get() else { return };
+    NEXT.set(None);
+    if ordinary() {
+        kept(object, true, true);
+    }
+}
+
+/// A UI move slot 6 kept: on the helper when it `may` go there, or here; whether it went.
+fn kept(object: Address, next: bool, may: bool) -> bool {
+    c_api::ui_depth_enter();
+    let start = os::now_ns();
+    let sent = may && launch(object, MODE.load(Acquire), start, next, !next).is_some();
+    if !sent {
+        calls_capture::move_body(object, true);
+        pipe_hud::moved(false, os::now_ns().saturating_sub(start));
+        pipe_sound::run(); // behind the UI move, as X4 orders the two
+    }
+    sent
+}
+
+/// `pipe_hud::cameras`, slot 10 inside every scope: this step's UI move, on the helper beside the caller's camera walk
+/// (true: `drain_if_pending` ends it) or here.
+pub(crate) fn beside_camera(object: Address, may: bool) -> bool {
+    let sent = kept(object, false, may && ordinary());
+    if !sent {
+        c_api::pres_ui_unshare(1);
+    }
+    sent
+}
+
+/// The wall's early join: the simulation needs what the running UI move holds.
+extern "C" fn join_early() {
+    drain_if_pending();
+}
+
 /// Join exactly once and return UI ownership before any following admission.
 fn finish(job: Pending, missed: bool) {
+    pipe_hud::cameras::walk_stands();
     let join = os::now_ns();
-    let result = worker::wait();
+    let mut result = None;
+    pipe_copy::wall::lend(|| result = worker::wait());
     events::arm(false);
+    pose_guard::open(pose_guard::User::UiMove, false);
     PENDING.set(None);
-    ui_thread.set(os::thread_id());
+    take_back();
     OWNER.store(0, Release);
+    if pipe_hud::requested() {
+        // The queue is applied as the UI move would have made the calls: inside the UI, in the same scope.
+        c_api::pres_ui_mine();
+        c_api::ui_depth_enter();
+        pipe_hud::applied(pipe_events::apply(Lane::Hud));
+        c_api::ui_depth_leave();
+        c_api::pres_ui_back();
+        c_api::pres_ui_unshare(i32::from(job.shared));
+    }
     if let Some(span) = result {
         timing::joined(span, job.start, job.sent, join, job.early, missed);
     } else {
@@ -261,8 +438,14 @@ pub(super) fn before_move() {
         && owner == os::thread_id()
         && let Some(job) = PENDING.get()
     {
-        finish(job, true);
+        finish(job, !job.next);
     }
+}
+
+/// The caller is the MoveWorker and a job of its own is out.
+pub(crate) fn pending_here() -> bool {
+    let owner = OWNER.load(Acquire);
+    owner != 0 && owner == os::thread_id() && PENDING.get().is_some()
 }
 
 /// Drain any stale pending UI helper job on the MoveWorker before a bank swap (Mode 6 safety fence).
@@ -313,12 +496,13 @@ pub(crate) fn picture(object: usize, hook: Address, ready: bool, render: impl Fn
     }
     if ready && enabled() && ordinary() {
         LAST.set(Some(Picture { tick, object, hook }));
+        after_picture();
     }
 }
 
 /// The native batch exercises the production fence decision and clipped timing without a game.
 pub(crate) fn selftest() -> bool {
-    let job = Pending { object: 1, tick: 42, early: false, delay_ui: None, start: 0, sent: 0 };
+    let job = Pending { object: 1, tick: 42, early: false, delay_ui: None, next: false, shared: false, start: 0, sent: 0 };
     timing::selftest()
         && worker::selftest()
         && x4_needs::selftest()

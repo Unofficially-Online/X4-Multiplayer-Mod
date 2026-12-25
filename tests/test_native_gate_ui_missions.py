@@ -149,6 +149,63 @@ class CueReferenceTests(unittest.TestCase):
         self.assertEqual(calls[0], calls[1])
         self.assertEqual(calls[0], ['SignalObject:100/accept/id:9001'])
 
+    def test_every_players_pc_may_answer_the_question(self):
+        # Without missions per player slot 2 sends no mission call; its PC's answer to slot 1's question is none and runs.
+        lua, g = session(1)
+        lua.execute("ran={};gate.ui_missions_run=function(slot,hex) ran[#ran+1]=slot..':'..hex;return 1,'Have(1)=1' end")
+        lua.execute("DUE={[50]='2:72:07010101'};S.apply(50)")
+        self.assertEqual(uirep.values(g.ran), ['2:07010101'])
+        lua.execute("DUE={[51]='2:72:02'..string.rep('0',24)};S.apply(51)")
+        self.assertEqual(len(uirep.values(g.ran)), 1)
+
+    def test_a_call_that_names_an_offer_leaves_by_the_question(self):
+        # Dynamic sector loading (24 Dec, p1gate-3-01): an offer can be on one PC alone, so the native half asks the others
+        # before such a call goes out. It learns from the third argument which offer the call names; a call that names
+        # none goes the usual way.
+        lua, g = session(1)
+        lua.execute('''
+          named={};plain={}
+          gate.ui_missions_push=function(op,hex,ref) named[#named+1]=op..':'..tostring(ref);return 1 end
+          gate.ui_replay_push=function(op) plain[#plain+1]=op;return 1 end
+          LOCAL=1;env.SignalObject(make_id('100'),'accept',make_id('9001'))
+          env.SignalObject(make_id('100'),'x4lan_other')''')
+        self.assertEqual(uirep.values(g.named), ['71:' + '0000000000002329' + 'c0ffee01'])
+        self.assertEqual(uirep.values(g.plain), [0x47])
+        self.assertEqual(g.S.captured, 2)
+
+    def test_an_accept_signals_the_person_of_each_pcs_own_offer(self):
+        # Dynamic sector loading (24 Dec, p1fgate-ma-01): both PCs had the offer, but its person is made by the offer's cue
+        # on each PC under another ID: the clicking PC signalled it, the other found nobody ('gone'), and the mission was on
+        # one PC alone. The person stays out of the event; the offer that was asked about names it on every PC.
+        apart = 'gate.split_attention_state=function() return 2,7 end'
+        details = ("env.GetMissionOfferDetails=function(id) local d={n=22};d[22]=ids[id]=='9001' and make_id(PERSON) or nil;"
+                   "return unpack(d,1,22) end")
+        lua, g = session(1)
+        lua.execute(apart)
+        lua.execute("""
+          asked={};gate.ui_missions_push=function(op,hex,ref) asked[#asked+1]=ref;sent=hex;return 1 end
+          LOCAL=1;env.SignalObject(make_id('100'),'accept',make_id('9001'))""")
+        self.assertEqual(uirep.values(g.asked), ['0000000000002329c0ffee01'])
+        self.assertIn('0000000000002329c0ffee01', g.sent)                        # the offer that was asked about, and
+        self.assertNotIn(g.gate.ui_replay_ref('100'), g.sent)                    # not the person's ID on this PC
+        for client, person in ((1, '100'), (2, '200')):
+            lua2, g2 = session(client)
+            g2.PERSON = person
+            lua2.execute(apart + ';' + details)
+            lua2.execute(f"DUE={{[50]='1:71:{g.sent}'}};S.apply(50)")
+            self.assertEqual(uirep.values(g2.stock_calls), [f'SignalObject:{person}/accept/id:9001'])
+            self.assertIsNone(g2.FAILED)
+            # the question before it (kind 10): this PC says whether its offer has a person, too
+            lua2.execute("""persons={};gate.ui_missions_run=function(slot,hex,person) persons[#persons+1]=person;return 1,'Ask' end
+              DUE={[60]='1:72:0a010000000000002329c0ffee01',[61]='1:72:06020000000000002329c0ffee01'};S.apply(60);S.apply(61)""")
+            self.assertEqual(uirep.values(g2.persons), [1, 0])
+        # nobody behind this PC's offer: nothing runs, nothing stops, and its answer is no
+        lua2.execute(f"env.GetMissionOfferDetails=function() return nil end;DUE={{[51]='1:71:{g.sent}'}};S.apply(51)")
+        self.assertEqual(len(uirep.values(g2.stock_calls)), 1)
+        lua2.execute("DUE={[62]='1:72:0a030000000000002329c0ffee01'};S.apply(62)")
+        self.assertEqual(uirep.values(g2.persons), [1, 0, 0])
+        self.assertIsNone(g2.FAILED)
+
     def test_an_accept_of_another_players_offer_is_refused_on_every_client(self):
         # Personal missions: offer 9001 is slot 2's (its generation made it), 9002 nobody's. Slot 3's accept of 9001 (a
         # stale or scripted menu; live r1b 4 Dec, the test op took slot 2's offer) is refused before any scope or call on
@@ -319,6 +376,57 @@ class ConversationTests(unittest.TestCase):
         lua.execute("OWNER_MAY=1;env.SelectDialogOption(2);env.CancelConversation()")   # its own
         self.assertEqual([p[2][:2] for p in uirep.values(g.pushed)], ['01', '07', '05'])
         self.assertEqual(uirep.values(g.stock_calls), [])                              # nothing ran on the capturing client
+
+    def test_a_dead_player_begins_no_talk_and_takes_no_offer(self):
+        for dead in (0, 1):
+            lua, g = self.owner_session(2)
+            lua.execute(f'''
+              gate.pilot_slot_dead=function(k) return k==2 and {dead} or 0 end
+              LOCAL=1;S.tick=40;env.StartConversationFromMenu('X4LAN_Talk',make_id('100'));env.CancelConversation()
+              env.SignalObject(make_id('100'),'accept',make_id('200'));env.SignalObject(make_id('100'),'other')
+              LOCAL=0;local due={{}};for _,e in ipairs(pushed) do due[#due+1]='2:'..e[1]..':'..e[2] end
+              DUE={{[50]=table.concat(due,';')}};S.apply(50)''')
+            rows = [l.split(' result=')[1] for l in uirep.values(g.logs) if l.startswith('UI_REPLAY_APPLIED')]
+            self.assertEqual(len(rows), 4)
+            refused = [r for r in rows if r.endswith(':dead')]
+            want = ['refused what=StartConversationFromMenu:dead', 'refused what=SignalObject accept:dead'] if dead else []
+            self.assertEqual(refused, want)
+            self.assertIsNone(g.FAILED)
+            self.assertEqual('take:2' in uirep.values(g.owner_calls), not dead)
+
+    def test_a_dead_players_click_that_cannot_be_read_is_refused_and_the_replay_goes_on(self):
+        # its object is gone (nil, 'gone'), or reading it raises: as every player's, and never an error out of the replay
+        for reads, want in (("return nil,'gone'", 'refused what=gone'), ("error('gone here')", 'refused what=error')):
+            lua, g = self.owner_session(2)
+            lua.execute(f'''
+              gate.pilot_slot_dead=function() return 1 end
+              LOCAL=1;S.tick=40;env.SignalObject(make_id('100'),'accept',make_id('200'));LOCAL=0
+              gate.ui_replay_resolve=function() {reads} end
+              DUE={{[50]='2:'..pushed[1][1]..':'..pushed[1][2]..';2:73:0500'}};S.apply(50)''')
+            rows = [l.split(' result=')[1] for l in uirep.values(g.logs) if l.startswith('UI_REPLAY_APPLIED')]
+            self.assertEqual((rows[0], len(rows), g.FAILED), (want, 2, None))
+            self.assertEqual(uirep.values(g.results)[0], '50:0')        # in the receipt, as every refused click
+            self.assertEqual(len(uirep.values(g.results)), 2)
+
+    def test_a_talk_names_its_person_and_begins_elsewhere_alone(self):
+        # dynamic sector loading: a start is asked first, with the person it names (ui_missions asks_run); nothing else names one
+        lua, g = self.owner_session(2)
+        lua.execute("""
+          named={};gate.ui_missions_push=function(op,hex,ref) named[#named+1]=hex:sub(1,2)..':'..tostring(ref);return 1 end
+          LOCAL=1;S.tick=100;env.StartConversationFromMenu('default',make_id('100'),make_id('200'));env.SelectDialogOption(2)""")
+        self.assertEqual(uirep.values(g.named), ['01:' + g.gate.ui_replay_ref('100'), '07:nil'])
+        # a PC that does not have the person: every PC was told (take answers 1), so another object under the ID is no fault
+        for why, told, failed in (('gone', 0, None), ('mismatch', 1, None), ('mismatch', 0, 'ui_ref_mismatch')):
+            lua, g = self.owner_session(1)
+            lua.execute("""
+              LOCAL=1;S.tick=40;env.StartConversationFromMenu('default',make_id('100'))
+              gate.ui_replay_resolve=function() return nil,WHY end
+              gate.conversation_owner_take=function(k,a) owner_calls[#owner_calls+1]='take:'..k..':'..tostring(a);return TOLD end
+            """, )
+            g.WHY, g.TOLD = why, told
+            event = uirep.values(g.pushed)[0][2]
+            lua.execute(f"DUE={{[50]='2:73:{event}'}};S.apply(50)")
+            self.assertEqual((uirep.values(g.owner_calls), g.FAILED), (['take:2:2'], failed))
 
     # The calls X4's menu helper makes when a menu closes (helper.lua closeMenu: UnsuspendConversation before every result;
     # CancelConversation or ReturnFromMenu from a menu opened while anybody talked). 6 Dec, the user's game: player 2's
@@ -633,6 +741,47 @@ class ConversationTests(unittest.TestCase):
             self.assertEqual(uirep.values(g.stock_calls), ['scope:2', 'SignalObject:200/x4lan_avatar_hold/21', 'unscope:2'])
             self.assertIsNone(g.FAILED)
 
+    def test_a_wing_key_goes_out_with_the_pressers_own_target_as_that_slots_signal(self):
+        # players/input/pilot_stock, 24 Dec: X4's script for the two wing keys hears slot 1's player only (core S.wing_key,
+        # MD WingKey); the gate hands the key over with the comm key's person (gate.ui_compslot_talk's second value)
+        for client in (1, 2):
+            lua, g = uirep.client()
+            lua.execute(MOCK)
+            lua.execute(self.OWNER)
+            lua.execute("MARK=function(on) MARKS[#MARKS+1]=on;LOCAL=on==0 and 1 or 0 end")
+            lua.execute(f"missions_session({client},{MASK},{{mpp=true,conv_slots=true,local_mark=MARK,galaxy=function() return make_id('777') end}})")
+            lua.execute("""
+              local ffi=require('ffi')
+              MARKS={};SOUNDS={};WING=0;SUBS={'one','two'};TARGET=make_id('100')
+              gate.ui_compslot_talk=function() local w=WING;WING=0;return nil,w end
+              gate.ui_replay_local=function() return LOCAL end
+              ffi.C={GetPlayerControlledShipID=function() return SHIP or 300 end,GetPlayerGalaxyID=function() return 200 end}
+              env.ConvertStringToLuaID=function(s) return make_id(s) end
+              env.GetSubordinates=function() return SUBS end
+              env.GetPlayerTarget=function() return TARGET end
+              env.PlaySound=function(s) SOUNDS[#SOUNDS+1]=s end
+              pushed={}
+            """)
+            lua.execute("S.talk_click(10)")
+            self.assertEqual((uirep.values(g.pushed), uirep.values(g.MARKS)), ([], []))      # no key: nothing
+            lua.execute("WING=1;S.talk_click(20)")
+            pushed = uirep.values(g.pushed)
+            self.assertEqual((len(pushed), pushed[0][1], uirep.values(g.MARKS)), (1, 0x47, [0, 1]))
+            self.assertEqual(uirep.values(g.stock_calls), [])                 # nothing ran on the presser's client
+            lua.execute(f"DUE={{[50]='2:71:{pushed[0][2]}'}};S.apply(50)")
+            self.assertEqual(uirep.values(g.stock_calls), ['scope:2', 'generate:2', 'SignalObject:200/x4lan_wing_attack/id:100', 'generate:0', 'unscope:2'])
+            lua.execute("pushed={};stock_calls={};TARGET=nil;WING=2;S.talk_click(60)")   # resume needs no target
+            lua.execute(f"DUE={{[70]='2:71:{uirep.values(g.pushed)[0][2]}'}};S.apply(70)")
+            self.assertTrue(any(c.startswith('SignalObject:200/x4lan_wing_resume') for c in uirep.values(g.stock_calls)), uirep.values(g.stock_calls))
+            self.assertEqual(uirep.values(g.SOUNDS), [])
+            # no target to attack, no ship that follows, no ship: X4's sound on this client, nothing sent
+            lua.execute("pushed={};WING=1;S.talk_click(80);SUBS={};TARGET=make_id('100');WING=1;S.talk_click(90);SHIP=0;WING=2;S.talk_click(95)")
+            self.assertEqual(uirep.values(g.pushed), [])
+            self.assertEqual(uirep.values(g.SOUNDS), ['ui_interaction_not_possible'] * 3)
+            rows = [l.split(' result=')[1] for l in uirep.values(g.logs) if l.startswith('UI_WING_KEY')]
+            self.assertEqual(rows, ['asked_ships=2', 'asked_ships=2', 'no_target', 'no_wing', 'no_ship'])
+            self.assertIsNone(g.FAILED)
+
     def start_hex(self, lua, call):
         lua.execute(f"LOCAL=1;pushed={{}};env.StartConversationFromMenu({call});LOCAL=0")
         return uirep.values(lua.globals().pushed)[0][2][2:]
@@ -735,21 +884,22 @@ class ScriptTests(unittest.TestCase):
           env.ConvertStringTo64Bit=function(d) return tonumber(d)+0ULL end
           plan={{0,'mis_fixture',1},{1,'offer_accept'},{2,'offer_decline'},{3,'briefing','offer'},{4,'briefing_stop','mission'},
             {5,'briefing_button','mission'},{6,'mis_active'},{7,'mis_none'},{8,'mis_abort'},{9,'conv_start','fixture'},
-            {10,'conv_start','0000000000000abc','Other'},{11,'dialog',2},{12,'dialog_native',3},{13,'conv_cancel'}}
+            {10,'conv_start','0000000000000abc','Other'},{11,'dialog',2},{12,'dialog_native',3},{13,'conv_cancel'},{14,'mis_deliver',2}}
           marks={}
           S=missions_session(1,256+2048+16384,{script=X4LAN_UI_REPLAY_CORE.script(plan,40,tools),local_mark=function(on) marks[#marks+1]=on end})
-          for t=40,53 do S.frame(t) end
+          for t=40,54 do S.frame(t) end
         ''')
         calls = uirep.values(g.stock_calls)
         # The fixture: the probe's own call (AddUITriggeredEvent runs at once), no person's mark around it.
         self.assertEqual(calls[0], 'AddUITriggeredEvent:X4LAN_UiMissions/Fixture')
-        self.assertEqual(uirep.values(g.marks), [0, 1] * 13)
+        self.assertEqual(uirep.values(g.marks), [0, 1] * 14)
         # The mock's ui_replay_local is 0 (the frame): the wrapped calls pass to the stock function, as on a mocked client.
         self.assertEqual(calls[1:], ['SignalObject:500/accept/id:9001', 'SignalObject:500/decline/id:9001',
                                      'StartBriefing:9001ULL:' + BRIEFING_FIXTURE_TEXTURE + ':false', 'StopBriefing:9001ULL:false', 'Button:9001ULL',
                                      'SetActiveMission:9001ULL', 'SetActiveMission:0', 'AbortMission:9001ULL',
                                      'StartConversationFromMenu:X4LAN_Talk,id:500', 'StartConversationFromMenu:Other,id:0000000000000abc',
-                                     'SelectDialogOption:2', 'SelectDialogOption:3', 'CancelConversation:'])
+                                     'SelectDialogOption:2', 'SelectDialogOption:3', 'CancelConversation:',
+                                     'SignalObject:1002/ware_mission_delivery/id:9001'])   # wares handed over at slot 2's ship
         logs = uirep.values(g.logs)
         self.assertFalse([l for l in logs if 'UI_REPLAY_SCRIPT' in l and 'ok=false' in l], logs)
         self.assertTrue(any('UI_REPLAY_SCRIPT tick=41 op=offer_accept ok=true result=9001' in l for l in logs))

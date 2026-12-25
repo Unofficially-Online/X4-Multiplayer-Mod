@@ -693,6 +693,7 @@ static void test_rrc_wire(void) {
     rid_mode = RID_OFF;
     puts("runtime IDs recycling wire: payloads, refusals, resends PASS");
 }
+#include "determinism/creation/tests/test_recycle_apart.h"
 static void test_runtime_ids_recycle(void) {
     unsigned char *saved_map = test_rid_map();
     const uint32_t saved_base = rid_base;
@@ -738,6 +739,9 @@ static void test_runtime_ids_recycle(void) {
     test_rrc_session_join(3, 2, 1, 24000u, 40u, 6111u, 1500u);
     test_rrc_wait = 0;
     test_rrc_live = 0;
+    test_rrc_apart();
+    test_rrc_apart_in_a_joins_save();
+    test_rrc_apart_refused();
     InterlockedExchange(&rid_active, 0);
     rid_remove_native = NULL;
     rid_base = saved_base;

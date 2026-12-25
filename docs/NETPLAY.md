@@ -71,7 +71,7 @@ a save that lacks it. The joiner checks this after the session download and befo
 `content.xml`, with that file's `version`. The page names what differs:
 - a DLC the host's game uses and this PC lacks ("install them in Steam");
 - a DLC this PC has and the host's game does not use ("turn them off for X4 in Steam (Properties, DLC), or the host
-  installs them and hosts a new game");
+  starts a new game with them");
 - another version of a DLC.
 
 Nothing is checked when the save has no `<patches>` header or the backend cannot name its installation (the joiner's
@@ -123,6 +123,29 @@ joiner sends its own back (the LAN ready message, the check-in) and the host's l
 the load and the master passes on only the fields it knows: the joiner checks against the recipe only and says
 `the host's fingerprint did not reach this PC (relay mode): checked against the recipe only`. An older host sends no
 fingerprint: the join works as before, with the line `the host sent no fingerprint`.
+
+### The same switches (24 Dec, host-switches)
+
+The `X4MP_*` environment switches turn parts of the mod on and off on one PC. A part that decides something in the
+simulation has to be the same on every PC, so every PC of a game plays with the host's values, and a player's own
+different value loses.
+
+- `src/lockstep/launcher/hostswitches.py` is the one list of names. `SIMULATION`: every switch that can change a result
+  or its order, with the values it allows. `OWN`: what a PC decides for itself (display, sound, logs, folders, numbers of
+  helper threads, the launcher's own steps). A name in neither counts as simulation; `tests/test_host_switches.py` scans
+  the source and fails until it is sorted.
+- The host's list is the recipe's `switches`, made when the files for the joiners are made (a new game, a continued save,
+  a resync), and is also in the running game's session record (`x4ls join`) and the LAN lobby's answer (a joiner with the
+  same playtest kit downloads no recipe).
+- The joiner takes it before its X4 starts or loads. `config.lua` carries it too: an X4 that runs already kept the
+  environment it was started with, so the config sets the values in that process before the gate library loads (log row
+  `[X4LAN] SWITCHES applied`).
+- What the host sends is data: only names of `SIMULATION`, only allowed values. The rest is dropped with one log row. The
+  same rule holds on the host: a value or a name it could not send counts for nobody.
+- One log row on each PC: the values of the game, and which of the PC's own lost. Nothing on the screen.
+- An older launcher: a host without a list leaves the joiner's own values, and the joiner's log says so. A joiner whose
+  launcher does not know the list ignores it; the host cannot see that. Everybody needs the same version, as before.
+- `x4ls join --arm-at` (a line copied by hand) gets no list; the log says so.
 
 ## The central server (`x4ls master`)
 
@@ -377,20 +400,29 @@ X4, no network), and read from `lockstep_wire.h` and `docs/LOCKSTEP-NSLOT-WIRE.t
 | Datagram | What bounds it | Largest |
 |---|---|---|
 | `NGSTATE\|3/4` client to relay | one blob of at most 480 hex; the relay drops reports above 1024 (`STATE_MAX`) | 635 with a 6-digit tick (4 h at 60 Hz), 649 with a 20-digit one; `--wire-crypto` adds 97 (746) |
-| `NGGO\|3/4` relay to client (permit) | about 45 bytes of head plus, per player, 1 + its blob (at most 480 hex); the client reads up to `GATE_PERMIT_MAX` 8192 (stop 8 at that size) | at tick 2, full blobs: N=2 1007, N=3 1488, N=8 3893; +1 byte per further tick digit; `NGGO\|5` about 30 more; `--wire-crypto` adds 64*(N+1)+33 (N=2 1245, N=8 4521) |
+| `NGGO\|3/4` relay to client (permit) | about 45 bytes of head plus, per player, 1 + its blob (at most 480 hex); the client reads up to `GATE_PERMIT_MAX` 8192 (stop 8 at that size); `NGGO\|5` above 1200 bytes goes in parts (below) | at tick 2, full blobs: N=2 1007, N=3 1488, N=8 3893; +1 byte per further tick digit; `NGGO\|5` about 30 more; `--wire-crypto` adds 64*(N+1)+33 (N=2 1245, N=8 4521) |
 | NGNAT/1 rendezvous | requests padded to 256, refused above 512, replies never larger than the request | 512 |
 | `NGPADDR`, `NGJOINSTATE`, `NGPING`, `NGSTOP`, `NGDROP` | fixed fields (`NGPADDR` 22 bytes per player) | under 300 |
 
 Nothing but the blobs limits a permit: it carries every player's input blob of one tick. Reports always fit in
 1200 bytes. A permit exceeds 1200 bytes when one tick's blobs together pass about 1150 hex characters: three or more
 players whose blobs are near the 240-byte input budget (orders, hit claims and octree sections filling it), or two
-near-full blobs with `--wire-crypto`. Typical play (a 28-byte pilot record per player) stays under 600 bytes with eight
-players. Above the path MTU IPv4 fragments the permit (Windows sends UDP without DF; Linux fragments once an ICMP
-"fragmentation needed" told it the path MTU, so the first oversized permit on such a path is lost). The relay answers
-every resent report (every 100 ms) with the permit again, so a lost fragment costs a resend; a path that drops all
-fragments (some firewalls and carrier NATs) would stall the session until the relay timeout. Not measured on a real
-VLAN or VPN path, and no native capture with three or more players and full blobs exists yet. Without a wire change a
-smaller per-slot input budget for N >= 3 (the multiplexer's budget, not the wire) would keep every permit under 1200.
+near-full blobs with `--wire-crypto`. Above the path MTU IPv4 fragments it, and a path that drops fragments (some
+firewalls and carrier NATs) loses it every time the relay answers a resent report with it: the session then stands still
+until the clients' own timeout. Five players reached 1,933 bytes when a step held 8 freed runtime IDs of each beside the
+flight records (step 600 and after).
+
+So protocol 5 sends a permit above 1,200 bytes in parts (24 December 2026): `NGPART`, at most 1,100 bytes each, to every
+client that said it joins them (`NGPARTON`, with its first report and every resend). The client joins the text and reads
+it as the permit it is, so parts never change an input. A client of an older release gets it whole, as before (relay row
+`PERMIT_WHOLE`, once a client). Relay `--permit-part-bytes BYTES` (0: always whole, as `X4MP_PERMIT_PARTS=0`
+on the PC whose relay runs the session); rows `PERMIT_PARTS`; client: ` parts=<kept>/<joined>`
+in the adaptive status row. Test: `--drop-over 1472` loses every larger datagram, as such a path does.
+A relay of an older release ignores `NGPARTON`: such a session plays as it did before, the fault included, until its relay is new.
+
+Not a smaller input budget for each player instead: hit claims live 8 steps (`HIT_WINDOW`), and one that finds no room in
+time is thrown away. Replayed on the three heaviest recorded battles, such a budget lost 20 to 41 % of the hits on a
+player's ship with 5 players (0.2 to 2 % with 3).
 
 ### NAT notes (package 2: decisions where the contract left room)
 
@@ -1314,6 +1346,10 @@ health answers (`file_caps`); the launcher (`src/lockstep/launcher/savepack.py`)
 
 ## When the host leaves (7 Dec, 0.26.3)
 
+While the others still load (24 Dec): no step runs yet, so nobody can save or hear a word, and the first step's wait may
+last 15 minutes for a slow PC. The gate ends it when the relay has not pinged for 60 s (reason 7, `why=relay_silent`), and
+the ended page says that the host left or the connection to it was lost before the game began.
+
 The 7 Dec playtest (0.26.3-pre1, the host and a friend over the internet): each time the host quit, the relay dropped
 slot 1 (its X4's leave, `DROP slot=1 waited_ms=0`) and played on for player 2 for a few seconds, then the host's
 launcher ended ("every X4 window closed") and took its relay with it (direct mode). Player 2's game stood still with no
@@ -1749,8 +1785,8 @@ joiner "the game is over" until it gave up). The joiner's name key is kept as a 
   that player as for one whose launcher said it is on its way back (`nethost.start_after_due`: at most
   `rejoin.START_HOLD_MAX_S`, named in "the continued game waits for player(s) ..."). A direct master game's host tells
   the master the restart's word as well as its own relay, so the master keeps the code (below).
-- **After it:** the chat says "Back in sync: the game was restarted after the desync, everyone where they were." (the
-  state's `resync.news`); the session's summary has `restarts` (this launcher's rounds after a restart) and the round
+- **After it:** the chat says "The game was restarted, everyone where they were. Its first steps are compared now." (the
+  state's `resync.news`), and "Resync held: the game is in sync again." once 600 steps ran equal (`resync_hold`); the session's summary has `restarts` (this launcher's rounds after a restart) and the round
   before's `rejoin` (`parts_s`: seconds from the desync to the save, the word and the relay's end).
 - **Tests:** `tests/test_launcher_rejoin.py` (the word, the guard, both roles' watch, the next round's request),
   `tests/test_native_gate_adaptive.py` (the relay's word and end). Rigs: `X4LS_TEST_DESYNC` applies to a launcher's
@@ -2194,7 +2230,8 @@ public IP address but the master's (each becomes `ip-1`, `ip-2`, ... so that one
 fe80::/10 become `lan-1`, `lan6-1`, ...; loopback and the master stay). The pseudonyms of one game's reports are kept
 on this PC (the queue entry), so a relay row and a probe row of one report, and the parts of one desync report, still
 match. Players' names (16 Dec): the lobby's slot list, this PC's own name (the page's, the Steam display name) and the
-names the gate's rows give by slot (`CHAT_NAME_TOLD`, `CHAT_ARMED`) become `slot-K` (a name without a known slot:
+names the gate's rows give by slot (`CHAT_NAME_TOLD`, `CHAT_ARMED`) stay while "Include username in reports" is on (the
+default); off, they become `slot-K` (a name without a known slot:
 `name-1`) wherever they show; a company's name in `COMPANY_NAME` rows becomes `company-K`; the host's typed game name
 `<game name>`; `native_gate_chat_name` in a config block `'<player>'`. summary.json and report.json go through it too.
 The players' chat (`chat.log`, and the names and lines of the chat rows in the X4 logs) goes in only when the player
@@ -2213,6 +2250,7 @@ What a report sends, and whether it is scrubbed:
 | the other players' records a host forwards (hostreports) | stored as they are: scrubbed on their own PCs |
 | part 3: `save/desync-t<T>.xml.xz`, `base/session-save.xml.xz` | no: the player's game |
 | part 3: `journal/native-inputs.jsonl.xz` | no: the inputs as applied (with the chat section) |
+| after a game, with "Send save & inputs for replay tests" on (the default): the save it started from, play-recipe.json, session.json, native-inputs.jsonl | no: sent as they are (the inputs with names and chat); relay.log beside them: yes |
 
 **What a save holds** (sent as it is in a desync report's part 3): the player's world. Its header names the save, its
 date, the play time, the in-game character's name, the money, the DLCs and a game id X4 made for this game; the world
@@ -2307,7 +2345,7 @@ automatic reports on in a test launcher (a rig that tests reporting, against a t
 sends an automatic report to a master that a release kit's `master.json` names (the kit it plays with, or the kit
 around its code; compared by the kit's own value): it logs `test launcher: automatic report not sent` instead.
 No start-up line about it (the owner: no banners at a start): the setting's own tooltip says what is
-sent (that game's logs and report, no saves, personal data removed), to whom (the developers), that it is on by
+sent (that game's logs and report, with personal paths and addresses removed; the player names and the save with the inputs have switches of their own), to whom (the developers), that it is on by
 default and how to turn it off. The last
 automatic report's code stays on the page ("Last game's logs: R-...").
 

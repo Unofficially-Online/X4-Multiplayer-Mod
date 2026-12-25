@@ -7,6 +7,7 @@ static uint64_t noct_pop_with(noct_pop_fn original, void *cache, uint8_t *flag) 
     if (!noct_lock_ready) {
         return original(cache, flag);
     }
+    noct_test_sleep();
     EnterCriticalSection(&noct_lock);
     uint64_t id = original(cache, flag);
     if (id) {
@@ -44,6 +45,7 @@ static uint8_t noct_build_with(noct_build_fn original, void *cache, uint64_t id,
     joined = noct_joining;
     if (noct_mode >= NOCT_DEADLINE) {
         noct_record *r = noct_find(key);
+        noct_building = r && r->state == NOCT_R_REQUESTED ? key : 0;
         noct_ctx = (noct_context){.key = key,
                                   .gen = r ? r->gen : 0,
                                   .serial = noct_ctx.pop_serial,
@@ -62,6 +64,7 @@ static uint8_t noct_build_with(noct_build_fn original, void *cache, uint64_t id,
     uint64_t us = noct_us(t0, t1, frequency);
     EnterCriticalSection(&noct_lock);
     noct_busy = 0;
+    noct_building = 0;
     if (result) {
         noct_held = 0;
         noct_deferred = 0;
@@ -84,6 +87,7 @@ static uint8_t noct_build_with(noct_build_fn original, void *cache, uint64_t id,
                     r->octree = noct_ctx.existing;
                 }
             }
+            noct_note_ready(key);
         } else {
             LONG64 at = InterlockedIncrement64(&noct_rows) - 1;
             noct_ring[(uint64_t)at % NOCT_RING] = (noct_row){.tick = noct_frame(),
@@ -144,7 +148,7 @@ static uint64_t noct_content(const unsigned char *octree, uint64_t *cells) {
 /* Inside a build ('deadline', 'agreed'): the octree just made, hidden until its record shows. The builder
  * thread, or a join's inline build. */
 static void *noct_octree_with(noct_octree_fn original, void *builder) {
-    void *octree = original(builder);
+    void *octree = noct_snap_octree(original, builder);
     if (!octree || !noct_ctx.valid || !noct_lock_ready) {
         return octree;
     }
@@ -152,6 +156,7 @@ static void *noct_octree_with(noct_octree_fn original, void *builder) {
     EnterCriticalSection(&noct_lock);
     uint64_t key = noct_ctx.key, id = key >> 1;
     noct_ctx.built = 1;
+    noct_model_made(key, content, cells);
     noct_record *r = noct_find(key);
     if (r) {
         r->content = content;
@@ -190,17 +195,22 @@ static void *noct_octree_with(noct_octree_fn original, void *builder) {
     LeaveCriticalSection(&noct_lock);
     return octree;
 }
-/* MoveWorker (and lookups): a request opens its record before the native request. */
+/* MoveWorker (and lookups): a request opens its record before the native request. X4 is not asked for the
+ * octree its builder thread is working on: it would build it once more from nothing. */
 static void noct_request_with(noct_request_fn original, void *cache, uint64_t id, uint32_t flag) {
+    int building = 0;
     if (noct_installed && noct_lock_ready && (noct_deadline() || noct_snapshot)) {
         EnterCriticalSection(&noct_lock);
         if (noct_deadline()) {
             noct_note_request(id, flag);
+            building = id && noct_building == id * 2 + (flag & 1u);
         }
         noct_snap_note(id, flag);
         LeaveCriticalSection(&noct_lock);
     }
-    original(cache, id, flag);
+    if (!building) {
+        original(cache, id, flag);
+    }
 }
 /* The invalidation drops the object's octrees and requests natively; its
  * records go after it, and builds popped before it become stale. */
@@ -226,6 +236,9 @@ static void noct_invalidate_with(noct_invalidate_fn original, unsigned site, voi
         return;
     }
     int kept = noct_held && noct_held_id == id; /* a build popped before this invalidation becomes stale */
+    if (noct_building >> 1 == id) {
+        noct_building = 0; /* the next request needs a build of its own */
+    }
     if (noct_record_count) {
         for (unsigned flag = 0; flag < 2; flag++) {
             noct_record *r = noct_find(id * 2 + flag);
@@ -244,16 +257,32 @@ static void noct_invalidate_with(noct_invalidate_fn original, unsigned site, voi
     }
     LeaveCriticalSection(&noct_lock);
 }
+static unsigned nlh_scope(void); /* determinism/navigation/nav_local_hold.h */
+/* The ask flag X4 may act on. A missing octree is asked for by the simulation only: what this PC's own HUD, camera or
+ * picture asks for would take a place in the list every PC shares, on this PC alone. The display reads what is there.
+ * The step of an agreed click runs inside X4's UI move on every PC: its asks are taken away too, on all PCs alike. */
+static uint32_t noct_asks(uint32_t ask) {
+    if (!(ask & 0xffu) || !noct_deadline() || !nlh_scope()) {
+        return ask;
+    }
+    EnterCriticalSection(&noct_lock);
+    ++noct_view_asks;
+    LeaveCriticalSection(&noct_lock);
+    return ask & ~0xffu;
+}
 /* A lookup: a hidden octree reads as absent (the reference it took is given
- * back; the request a miss would make is made). */
+ * back; the request a miss would make is made). Not for the finished octree of a live record: X4's build does
+ * not look whether the cache holds it, so every lookup until its due tick would build the same octree again
+ * while the requests behind it wait. */
 static void **noct_get_with(noct_get_fn original, noct_request_fn request, unsigned site, void *cache,
                             void **out, void *object, uint32_t flag, uint32_t ask) {
+    ask = noct_asks(ask);
     void **result = original(cache, out, object, flag, ask);
     if (!noct_deadline() || !out) {
         return result;
     }
     void *octree = *out;
-    int hidden = 0;
+    int hidden = 0, finished = 0;
     uint64_t id = 0;
     if (object) {
         created_read((unsigned char *)object + 8, &id, 8);
@@ -266,6 +295,7 @@ static void **noct_get_with(noct_get_fn original, noct_request_fn request, unsig
         }
     }
     const noct_record *r = id ? noct_find(id * 2 + (flag & 1u)) : NULL;
+    finished = hidden && r && r->state == NOCT_R_BUILT && r->octree == octree;
     if (hidden || (r && noct_is_live(r))) {
         noct_look_note(id, site, flag & 1u, ask & 0xffu ? 1u : 0u,
                        hidden   ? NOCT_L_HIDDEN
@@ -278,7 +308,7 @@ static void **noct_get_with(noct_get_fn original, noct_request_fn request, unsig
     }
     InterlockedDecrement((volatile LONG *)octree);
     *out = NULL;
-    if ((ask & 0xffu) && id) {
+    if ((ask & 0xffu) && id && !finished) {
         EnterCriticalSection(&noct_lock);
         ++noct_rerequests;
         LeaveCriticalSection(&noct_lock);
@@ -292,8 +322,13 @@ static void **noct_get_with(noct_get_fn original, noct_request_fn request, unsig
 static void **noct_existing_with(noct_existing_fn original, void *cache, void **out, void *root,
                                  uint32_t flag) {
     void **result = original(cache, out, root, flag);
-    if (noct_ctx.valid && result && *result) {
+    if (noct_ctx.valid && result) {
         noct_ctx.existing = *result;
+        if (noct_lock_ready) {
+            EnterCriticalSection(&noct_lock);
+            noct_model_looked(noct_ctx.key, (uint64_t)(uintptr_t)root, *result);
+            LeaveCriticalSection(&noct_lock);
+        }
     }
     return result;
 }
@@ -319,4 +354,30 @@ static void noct_invalidate(void *object) {
 static void **noct_get(void *cache, void **out, void *object, uint32_t flag, uint32_t ask) {
     return noct_get_with((noct_get_fn)(void *)(X4P(NOCT_GET)), (noct_request_fn)(void *)(X4P(NOCT_REQUEST)),
                          noct_site_of(__builtin_return_address(0), 0), cache, out, object, flag, ask);
+}
+/* The collector's moving parts: X4 answers with the place the animation has now, on the PC that moves it (one that
+ * draws the station). An octree takes every part at rest: its own place at +0xf0, X4's answer for one that rests. */
+static void *noct_part_pose(void *component, void *part) {
+    if (noct_old_way()) {
+        return ((void *(*)(void *, void *))(void *)(X4P(NOCT_PART_POSE)))(component, part);
+    }
+    return (unsigned char *)part + 0xf0;
+}
+/* Where the collector takes a child to stand in its object: X4 composes the places this PC last published for its
+ * picture (old ones, or none, on a PC that does not draw the object). Inside our collection the live chain answers at
+ * the step's time, as the walk meshes' gather does; everywhere else X4's own answer. */
+static void *noct_child_place(void *child, float *out, void *object, uint64_t flag) {
+    if (out && !(flag & 0xffu) && !noct_old_way() &&
+        (DWORD)InterlockedCompareExchange(&noct_collector, 0, 0) == GetCurrentThreadId()) {
+        unsigned char *tls = noct_tls_block();
+        double now = 0;
+        if (tls) {
+            memcpy(&now, tls + X4_OFF_THREAD_STATE_GAME_TIME, 8);
+        }
+        ((void (*)(void *, float *, double, void *, uint8_t))(void *)(X4P(NOCT_LIVE_PLACE)))(child, out, now,
+                                                                                            object, 0);
+        return out;
+    }
+    return ((void *(*)(void *, float *, void *, uint64_t))(void *)(X4P(NOCT_CHILD_PLACE)))(child, out, object,
+                                                                                          flag);
 }

@@ -10,10 +10,30 @@ static void *hitn_find(uint64_t runtime) {
     }
     return ((hitn_find_fn)(X4P(HITN_FIND)))(map, runtime, 4);
 }
+#include "core/v3_probe.h"
+static int sample_copy_guarded(uint8_t *dest, const unsigned char *source, size_t bytes); /* core/gate/reads.h */
+/* X4MP_V3_PROBE part 1: a plain store that fails on a fault, where the way before asks Windows (a system call a hit).
+ * Compared: the store first, then Windows' write, the bytes and the answers of both. */
 static int hitn_write(void *destination, const void *source, size_t bytes) {
     SIZE_T done = 0;
-    return destination && WriteProcessMemory(GetCurrentProcess(), destination, source, bytes, &done) &&
-           done == bytes;
+    const int way = x4_v3_probe(V3_PROBE_HITS);
+    unsigned char stored[8] = {0};
+    int plain = 0;
+    if (way) {
+        plain = destination && sample_copy_guarded((uint8_t *)destination, (const unsigned char *)source, bytes);
+        if (way == 2) {
+            x4_v3_probe_count(V3_PROBE_HITS, -1);
+            return plain;
+        }
+        plain = plain && bytes <= sizeof(stored) && read_local(destination, stored, bytes);
+    }
+    const int written = destination &&
+                        WriteProcessMemory(GetCurrentProcess(), destination, source, bytes, &done) &&
+                        done == bytes;
+    if (way) {
+        x4_v3_probe_count(V3_PROBE_HITS, plain == written && (!plain || !memcmp(stored, source, bytes)));
+    }
+    return written;
 }
 static int hitn_vtable_is(const unsigned char *object, unsigned rva) {
     uintptr_t vtable = 0;

@@ -182,7 +182,7 @@ table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors
     0x10  0x2  0x0
     0x18  0x20  0x0
     0x38  0xc  0x0
-    0x44  0x4  0x0
+    0x44  0x2  0x0
 
 class parallel_path_steering_behaviour
 table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
@@ -203,3 +203,210 @@ table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors
     0x10  0x2  0x0
     0x18  0x8  0x0
     0x20  0x40  0x1
+
+class keep_in_range_capital_combat_steering_behaviour
+global vtable  0x2c4f3c0  -- vtable of U::Path::KeepInRangeCapitalCombatSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x5  0x0
+
+class broadside_capital_combat_steering_behaviour
+global vtable  0x2c4ec38  -- vtable of U::Path::BroadsideCapitalCombatSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x5  0x0
+
+class left_broadside_capital_combat_steering_behaviour
+global vtable  0x2c4eb70  -- vtable of U::Path::LeftBroadsideCapitalCombatSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x5  0x0
+
+class right_broadside_capital_combat_steering_behaviour
+global vtable  0x2c4eaa8  -- vtable of U::Path::RightBroadsideCapitalCombatSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x5  0x0
+
+class big_fight_behaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x20  0x40  0x1
+    0x60  0x18  0x0
+    0x80  0x5  0x0
+
+class evasive_loop_behaviour
+global vtable  0x2c4d348  -- vtable of U::Path::EvasiveLoopBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x10  0x0
+
+class evasive_roll_steering_behaviour
+global vtable  0x2c4d108  -- vtable of U::Path::EvasiveRollSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x20  0x0
+    0x38  0xc  0x0
+    0x44  0x2  0x0
+
+class attack_run_steering_behaviour
+global vtable  0x2c51b58  -- vtable of U::Path::AttackRunSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0xa0  0x1  0x0
+
+class close_to_object_steering_behaviour
+global vtable  0x2c4f180  -- vtable of U::Path::CloseToObjectSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class development_steering_behaviour
+global vtable  0x2c4f240  -- vtable of U::Path::DevelopmentSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class dock_behaviour
+global vtable  0x2c4dff0  -- vtable of U::Path::DockBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x2  0x0
+    0x1c  0x4  0x0
+    0x20  0x50  0x1
+
+class highspeed_dock_behaviour
+global vtable  0x2c4d790  -- vtable of U::Path::HighspeedDockBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class drone_attach_behaviour
+global vtable  0x2c4e480  -- vtable of U::Path::DroneAttachBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x1  0x0
+    0x20  0x1  0x0
+
+class drone_launch_behaviour
+global vtable  0x2c4e540  -- vtable of U::Path::DroneLaunchBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class follow_behaviour
+global vtable  0x2c4e240  -- vtable of U::Path::FollowBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class guided_missile_steering_behaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0xd  0x0
+
+class half_loop_behaviour
+global vtable  0x2c4e300  -- vtable of U::Path::HalfLoopBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x11  0x0
+
+class hard_braking_behaviour
+global vtable  0x2c4ddb0  -- vtable of U::Path::HardBrakingBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x4  0x0
+
+class khaak_behaviour
+global vtable  0x2c4d610  -- vtable of U::Path::KhaakBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x4  0x0
+
+class laser_tower_behaviour
+global vtable  0x2c4d550  -- vtable of U::Path::LaserTowerBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class full_loop_behaviour
+global vtable  0x2c4e180  -- vtable of U::Path::FullLoopBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x11  0x0
+
+class mine_steering_behaviour
+global vtable  0x2c4d408  -- vtable of U::Path::MineSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class observe_behaviour
+global vtable  0x2c4e780  -- vtable of U::Path::ObserveBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x1  0x0
+    0x20  0x30  0x1
+    0x50  0x4  0x0
+
+class pickup_behaviour
+global vtable  0x2c4ef40  -- vtable of U::Path::PickupBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x1  0x0
+    0x20  0x40  0x1
+    0x60  0x9  0x0
+
+class player_auto_pilot_behaviour
+global vtable  0x2c51a98  -- vtable of U::Path::PlayerAutoPilotBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class player_auto_pilot_behaviour2
+global vtable  0x2c4d6d0  -- vtable of U::Path::PlayerAutoPilotBehaviour2
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x1  0x0
+    0x20  0x20  0x1
+    0x40  0x4  0x0
+    0x50  0x40  0x1
+    0x90  0xe  0x0
+
+class racing_steering_behaviour
+global vtable  0x2c4f300  -- vtable of U::Path::RacingSteeringBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class roll_clockwise_behaviour
+global vtable  0x2c519d0  -- vtable of U::Path::RollClockwiseBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x5  0x0
+
+class roll_counter_clockwise_behaviour
+global vtable  0x2c51908  -- vtable of U::Path::RollCounterClockwiseBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x5  0x0
+
+class boarding_pod_behaviour
+global vtable  0x2c4cf88  -- vtable of U::Path::BoardingPodBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class run_away_behaviour
+global vtable  0x2c4e600  -- vtable of U::Path::RunAwayBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x1  0x0
+
+class steer_clear_behaviour
+global vtable  0x2c4de70  -- vtable of U::Path::SteerClearBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+    0x18  0x1  0x0
+    0x20  0x10  0x1
+    0x30  0x1  0x0
+
+class swarm_drone_behaviour
+global vtable  0x2c4d9f0  -- vtable of U::Path::SwarmDroneBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0
+
+class undock_behaviour
+global vtable  0x2c4df30  -- vtable of U::Path::UndockBehaviour
+table constructor_fields  type=x4_lane_range  fields=offset:u32,size:u32,vectors:byte  status=proposed  -- the fields its constructor writes and its steps read, from +0x10 (vectors: 16-byte groups, their x, y, z lanes)
+    0x10  0x2  0x0

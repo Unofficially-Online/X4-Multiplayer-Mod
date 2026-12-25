@@ -43,6 +43,18 @@ fn in_pair(camera: usize, offset: usize) -> bool {
         || camera == c_api::page().offset(offset + CAMERA_SIZE).value()
 }
 
+/// Each manager holds one of its own cameras or none.
+fn cameras_owned() -> bool {
+    let first = manager_camera().load_plain();
+    let second = manager2_camera().load_plain();
+    (2..STANDINS as u32).all(extra_owned) && in_pair(first, CAMERAS) && in_pair(second, CAMERAS2)
+}
+
+/// The terms of `owned` that are state, not code: our page's pointers and whose camera each manager holds.
+pub fn state_owned() -> bool {
+    c_api::patched() == 0 || (c_api::page_slots_ok() != 0 && cameras_owned())
+}
+
 /// Check the sites, call and jump targets, pages, scenes and the managers in gate order.
 pub fn owned() -> bool {
     if c_api::patched() == 0 {
@@ -60,9 +72,7 @@ pub fn owned() -> bool {
     {
         return false;
     }
-    let first = manager_camera().load_plain();
-    let second = manager2_camera().load_plain();
-    (2..STANDINS as u32).all(extra_owned) && in_pair(first, CAMERAS) && in_pair(second, CAMERAS2)
+    cameras_owned()
 }
 
 /// Check the calls and jumps for one group even if the global patched flag is clear.

@@ -75,3 +75,19 @@ lost their carrier reference every other step on the joiner alone and stood abou
 test dword [rax + riz + 0xd0], 0xff00 (a SIB byte, so every changed byte lies in one aligned 16-byte block: one
 compare-and-swap each). A changed test stops the gate (181); restore leaves a foreign one and takes it back once it is
 ours again. Status refs= (both swapped). gate.body_pose_refs(1|0) is set before gate.body_pose.
+
+## The dock limit's list is filled by X4's refresh alone (24 Dec)
+
+A ship that leaves a dock keeps the dock's speed limit through the exchange of its controller (body_pose/dock_contact.h):
+the hook in `0x7dae80` remembers which ships asked in a step, and that list decides the limit of the next step. The HUD's
+questions were kept out by the phase they run in. Still two PCs of one session counted differently, one more here, two
+more there, with equal whole-world records before and after (a game of 14,900 steps); in six replays of one start the
+counts of steps 5 and 6 were 9|1, 3|2, 12|15, 0|13, 0|0, 0|0. So a PC's own view asks outside those phases too; by
+reading the player's camera (`0x97ee40`) and the glow and the jets of engines (slot 822) can.
+
+It changed no limit: X4 builds the flight controller (`0x6e0160`, `0xea4a00`, `0xea8cf0`) and refreshes the limits in there
+while the ship still holds its undock controller, so the simulation enters the ship itself in the step of the exchange
+(read in the code). But a list that a view can write to is one change away from a split, and unequal counts hide a real
+one. Now the hook looks for the refresh `0xea1e80` on the stack. Only its question counts (`undock=` of BODY_POSE, equal on
+every PC) and enters the list; everybody else gets the same answer and is named once in the log (crash note `DOCK_ASKED`,
+X4's functions above the question).

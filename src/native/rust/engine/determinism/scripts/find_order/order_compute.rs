@@ -10,14 +10,23 @@ use super::c_api::{self, Lookup};
 use super::state::{STATE, fail};
 use super::types::{Entry, INSERTION_MAX, Measure, NATIVE_SEED, UNMAPPED_WEIGHT, world_key};
 
-/// Saved keys first, then created, then none; keyed entries by key, the rest in X4's relative order (C's
-/// find_order_entry_less).
+/// Saved keys first, then created, then none; keyed entries by key, unmapped entries by ascending runtime ID
+/// (null/zero last), equal keys in X4's relative order (C's find_order_entry_less).
 fn entry_less(a: &Entry, b: &Entry) -> bool {
     if a.klass != b.klass {
         return a.klass < b.klass;
     }
     if a.klass != world_key::NONE && a.saved != b.saved {
         return a.saved < b.saved;
+    }
+    if a.klass == world_key::NONE && a.runtime != b.runtime {
+        if a.runtime == 0 {
+            return false;
+        }
+        if b.runtime == 0 {
+            return true;
+        }
+        return a.runtime < b.runtime;
     }
     a.index < b.index
 }
@@ -145,7 +154,10 @@ pub fn measure(raw: u32, reader: Reader, lookup: Lookup) -> Option<Measure> {
         if saved == 0 || klass > world_key::NONE {
             klass = world_key::NONE;
         }
-        STATE.work.entries.set_at(m.count as usize, Entry { saved, pointer: p, index: m.count, klass });
+        STATE.work.entries.set_at(
+            m.count as usize,
+            Entry { saved, runtime, pointer: p, index: m.count, klass },
+        );
         if saved == 0 {
             m.unmapped += 1;
         } else {

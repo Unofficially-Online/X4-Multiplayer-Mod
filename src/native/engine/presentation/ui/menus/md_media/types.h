@@ -51,6 +51,8 @@
 #define MDV_NOTES 0x6cf1798u /* the notification manager: +0x50 the ID the UI says it displays */
 #define MDV_MAX 16u
 #define MDV_LIST_MAX 256u
+#define MDV_SAME_KEY_MAX 32u /* running cutscenes of one key a start passes at most */
+#define MDV_KEY_MAX 96u /* characters of a cutscene's key compared; X4's keys are shorter */
 #define MDV_UI 4u /* the UI's Lua functions: priority, start, stop, release */
 typedef struct lua_State lua_State;
 typedef int (*mdv_lua_fn)(lua_State *);

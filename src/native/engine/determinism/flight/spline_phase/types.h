@@ -24,6 +24,9 @@
 #define SCW_DRAIN_MS 25000u
 #define SCW_DELAY_MAX_MS 200u
 #define SCW_ENTRIES 2u
+#define SCW_OBSTACLES_MAX 65536u
+#define SCW_OBSTACLES_STACK 256u
+#define SCW_OBSTACLES_INSERTION 32u
 
 typedef uint64_t (*scw_fn)(void *, void *, void *, void *);
 typedef void (*scw_steer_fn)(void *);

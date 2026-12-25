@@ -206,6 +206,103 @@ call goes through our thunk with an empty filter, and the jobs whose own flag (`
 loop anyway get that flag cleared for the call and set back after it. The regular passes then spawn as the session's do.
 The older "hold the job engine in every boot frame" path stays in the code, off.
 
+Ships past their time (24 Dec): Init still updates every job, and a job's update removes the ships it ordered at a
+shipyard whose time to wait is over (`0xf073e0`, a map in the job's state at `+0x90`). The session's engine comes to a
+job only every hour or two (one job every few seconds, more than 1,200 jobs), so such ships wait there for their job's
+turn. In a join into a busy battle the joiner's load had removed eight of 703 waiting ships, of five jobs
+(`jobs=538:746:0:0:5`, the last number: jobs with another count of waiting ships), and the first step was apart: the
+eight were dying there and alive in the session. For the joiner's Init every such time is put off and set back after
+it (`jobends=put off:set back:not put off`), so its regular updates remove them when the session's do. Found by
+measurement and by reading X4's code; not yet played.
+
+Ships that touch (24 Dec): in five joins, the small and large ships apart at T+1 came only where ships touched at the
+join (4 and 2 of them; none in the three joins without a touch). Jolt starts a solve from the pushes of the step
+before and takes a pair's old points while its pose stays (`GetContactsFromCache 0x13e10b0`); no save holds either, so
+the joiner solved T+1 from nothing. Every playing client now sets the pushes to 0 and empties the list of pairs after
+step T, the joiner in its admission (crash note `JOIN_CONTACTS`). X4's own emptying of both caches (`0x13e22f0` with 0,
+0) was not used: it ends every touch, and a detector answers that with an animation event no save holds. The
+measurement shows the link with touching ships; that the pushes are the reason is read from the code. Not yet played.
+
+Ships stuck together (24 Dec): X4's contact listener keeps a record for every two ships that touch (a tree in the
+physics block at `+0x5f0`): how they lay to each other at `+0x50` and an end time at `+0x90`, 5 s on, 30 s for one
+kind of body, written anew when they moved against each other by more than 5 m or a tenth of the smaller one. Past the
+end time the physics step (`0xba600`) puts one of the two to a free place nearby (`0x835b80`), in every step until the
+touch ends. No save holds the records, so the session moved such a ship up to 30 s before the joiner did. In a join
+under fire four neighbouring ships were apart at T+1, in their motion only; that this is their reason is read from the
+code, not shown. Every playing client now sets each record after step T as if its ships had moved, so the next touch
+writes it with T+1's time as the joiner's (`JOIN_CONTACTS stuck= ended=`; `JOIN_TOUCH` names the ships and the time
+left, below 0 for a ship X4 was moving; after T+1 again, and `JOIN_TOUCHES` how many: both PCs must say the same).
+X4's answer to a touch that is new or old differs in a counter and in one byte of the collision event, which four of
+its ship scripts and some tutorials hear; the joiner still counts an old touch as new there. Not yet played.
+
+How the ships moved in step T+1 (24 Dec): the session's PC and the joiner both write every body's speed, push and place
+as hashes (`JOIN_MOVED`) and the pushed ships in numbers (`JOIN_PUSHED`). A push apart is a touch or a hit, a speed apart
+with the same push is steering, a place alone is a ship put elsewhere. For the four ships above: they flew against each
+other at 29 to 189 m/s, so the records of ships that stay together need not be their reason.
+
+Shots in flight (24 Dec): a hit on a player's ship is told by the shot's name (`hit_native`), made at the shot's first
+ray from the step, its gun and its place among that gun's rays. No save holds it, so a joiner named the shots in flight
+anew at T+1 while the session kept its names. Every playing client now forgets the names after step T, with the told hits
+still waiting and the names used up (crash note `JOIN_HITS`); the package's own copies of those two (`pilot_join.md`, hrI
+and hc) stay out at the joiner. A round's first step starts without names on every client (`hitn_forget`), and at T+1 all
+name the shots alike: a zone moves its shots by runtime ID, measured equal on host
+and joiner on 4 Nov. A shot whose gun has left the game gets no name on any client, since a joiner's load has no gun for
+it. The price is the hits told but not dealt by T. Found by reading; not yet played.
+
+Open route questions (24 Dec): in a join without a battle one small trader flew otherwise at T+1. It had asked X4's
+calculator for a route around obstacles and flew a preliminary one; the session took the answer at T+1, and the
+joiner had neither question nor answer (the package names such a ship, `splm why=requests`; three of eight joins had
+one or two). A question lives a step or a few, so the saver now declines a save while a ship has one
+(`path_questions:N`) and the relay asks for a later step. A ship in X4's cheap update can keep its question for long:
+after twelve saves declined in a row the next goes ahead, as before (crash note `JOIN_QUESTIONS`). Removing the
+questions on every client instead was not done: the ship's preliminary routes and its questions are counted in step,
+and a route without its question ends early when the next answer comes. Not yet played.
+
+An open call (24 Dec): the question a call or a notification asks a player is X4's own object and in no save, so an
+answer given after the join would act on every client but the joiner. The save waits for it too, in the same test
+(`call:1`), up to eighteen times in a row: the relay stops after twenty, and a join is worth more than one call. With
+sector loading and two or more savers nothing of this declines a save, as for the route questions. Found by reading.
+
+Walking people (24 Dec): in the same join one crew member on a player's bridge stood elsewhere at T+1. Of 7,979 people
+it was the only one walking, and in the six other joins with world records nobody walked and no person was apart. A
+walker is an agent of X4's crowd in the room's nav helper (docs/native/history/crowd_watch.md); no save holds it, and
+the joiner's room makes its mesh in the first step, so the joiner's walker stood still there. For a while the save was
+declined while someone walked too, for eight saves at most: on a station nearly always, and there a join still parted.
+
+Now every walk starts anew at a join, on every client in the same steps (`session/join/join/crowd_hold.h`). After step
+T everybody is taken out of every room's crowd, with X4's own call and before the save, and for twelve steps X4's
+lookup of a room's helper (`0x75b300`) answers none on every client: its first instruction is replaced. That is X4's
+own case of a room whose mesh is not made yet, so its twenty callers do then what the joiner's do: a walker stands and
+keeps its goal, which the save holds, and a walk that starts there ends at its goal at once. After step T+12 the lookup
+is X4's again, the crowds' last step times and path queues are set as new, and everybody is put back in the order of
+the runtime IDs, which gives each the same place on every client. X4 asks for the walkers' ways again by itself. So a
+walker stands for 0.4 seconds at a join, and the save waits for none.
+
+X4's check of a dock's places for people (`0x6b2c60`) uses the same lookup, and it drops the old places first. The
+joiner's docks get their mesh within the twelve steps, so they would have had no places afterwards, and the first script
+that looks for one would have parted the game. So after T+12 every dock is checked again on every client, by X4's own
+call for a moved fence (`0x80e7d0`: the places, then the people).
+
+Crash note `JOIN_CROWD` (out=1 after T, out=0 after T+12 with the docks checked, the number of people and a word over
+their order; `known=0`: another build's code, nothing was done). The Linux gate does not have it. Tested against the X4
+image and a played crowd, not yet in a game.
+
+Every saver must answer alike, because X4's save itself changes the world. With sector loading on, a room has its
+crowd only on the PC of a player near it, so with two or more savers nothing is declined there (a third player's join
+can part as before); the saves asked for are counted before every other busy test. The three older reasons, queued path
+orders, collisions and steering jobs, come from each PC's own world too and follow the same rule since 24 Dec: before, one
+saver could decline while the other saved, and the two players who already play would have parted (read, not seen in a
+game). Now at most the joiner lacks something, and crash note `JOIN_BUSY_KEPT` says what. One PC deciding for all would need the relay to hold the steps after
+T until its answer is there; that is not written.
+
+Ships in an area that hurts (24 Dec): the physics step posts a SensorTriggeredEvent (`0x2b9e880`, type 0x1a2) for each
+object inside an engine's exhaust or a blast, dealt in the next step (`U::AreaDamageSensor`, `0x87c380`). No save holds
+them; in one join into a battle 46 waited and six large ships had other health and shields at T+1. The sensors have no
+portable key, so every playing client drops the ones waiting after T, before the save, and the joiner its own (crash
+note `JOIN_SENSORS`). The price is one step of such damage at a join, a blast that fires in just that step included,
+and a mine that a ship touched in just that step stays silent for that ship, on every client alike.
+That those six ships were hurt by these events is inferred, not measured. Not yet played.
+
 ## The joiner's boot event passes (3 Nov)
 
 A load delivers the events due at its time before the first gated tick: `EventSystem_ProcessDueEvents 0x99bb50` from
@@ -228,6 +325,12 @@ A context keeps its wake mask set until Move runs it and asks for no second plac
 pilots' contexts queued in the joiner's boot lost their place when the vectors were emptied but kept their masks, so a
 wake at T+1 never queued them again and they never ran. The admission now clears every mask and gives the session's
 queued contexts theirs back.
+
+The place in the vectors (24 Dec): the contexts were put back in place, where the joiner's own vector had room. X4 uses
+the two vectors in turn and its load queues into the first alone, so contexts the session had in the second were dropped
+(`vec_missing`). Nobody saw it while X4 ran its scripts at the end of a step, when both vectors are empty; with
+`X4MP_V3_SCRIPTS` they wait for the next step, and the joiner's first step ran 295 scripts where the session ran 301. Now
+both are emptied and filled by X4's own `RequestWake`, which gives a vector its room.
 
 ## The construction ID counter and the job generator words (4 to 5 Nov)
 
@@ -417,6 +520,16 @@ admits them; the record types are in `join/records.h`; the byte format is
 - JOBE (v13): the job engine's last run and its round-robin cursor (a job ID); its update runs 5 s after its last run.
 - EVQT (v13): every event waiting in its source at T, by source, class, type, place and time. A source without a
   portable ID (a sector) goes by its runtime ID. Since 4 Dec a second record of an NPC created event names its NPC.
+  On 24 Dec a join in the middle of a battle parted in its first step: seven shots had hit in step T, their kills were
+  due in T+1, and the joiner's repost threw those kills away with twenty effects' fade-outs, because a shot has no
+  portable ID and the filter asked for nothing else. The joiner now notes, for each source the records name by the
+  session's runtime ID, the runtime ID it has here, and the filter asks with the session's. A shot keeps the session's
+  ID (`session/join/join_ids.h`); the load's effect objects do not (1,065 of 1,065 in that join).
+  The same join lacked thirteen turret-deactivated events of four corvettes. X4 posts one to the ship for the moment a
+  turret will have folded in, 0.4 to 3.1 s after the join there; the ship then plays the animation of the turret's
+  place. No save holds them. They are now rebuilt like the other four classes, and a second record names the turret.
+  Whether they change more than the picture was not measured; a turret's shot has hung on its frame before
+  (`anim_clock.md`).
 - GRAVD (v13): every ship's cached parent in both views: the radar's gather drops ships whose cached parent is an
   internal dock, and a joiner added two docked ships at T+1 that the session's scan left out.
 - VIEWK, VIEWKC (v13): on the session a docking bay whose ship was built in it after the start keeps its "children
@@ -447,4 +560,130 @@ admits them; the record types are in `join/records.h`; the byte format is
   apart at T+1 and the nav mesh apart from T+28.
 - BAYF (v13): a docking bay's flag `+0x36c`, which the undock queue's serve asks for; a load leaves every bay at 1.
 
+## A region cell's zone has no key (24 Dec)
+
+X4's region thread makes a temporary zone for each cell of an asteroid field or gas region near a ship. A running PC
+gives keys to what the frame's own thread makes, so these zones have none there (`CREATED_IDENTITIES foreign_other`:
+16 in a test battle, 5 to 272 in ordinary games). The save holds them, and a joiner's load gave a key to each: they
+stood in the joiner's step check alone, and every join while such zones existed parted at its first step (measured on
+the released 0.29.0.2 and the line after it: whole worlds of 531,000 objects equal but for these zones). Their
+KillCheckEvents were dropped too, because the zone they name had a key on the joiner. Now an object of the join save
+that the package names no key for gets none on the joiner (`load_unkeyed` counts them). The list that says so had
+4,096 places and a busy save has 5,000 to 7,000 such objects; it has 65,536. The rewritten neighbour lists of the zones
+round such a zone keep it (GRAVN extra, up to 256 a sector).
+
 removed by cut group 6a (hot-join closed rows)
+
+**Zones X4 has detached (24 Dec).** A temporary zone that is no longer needed loses its parent at once and is deleted some
+seconds later; no save holds it in between. Two gaps parted a late join at its first step while such zones stood (an
+ordinary busy save: 4 and 7 of them). A zone with an ID of the save was not counted as gone (only one made in the game was),
+so it stood on the session's side alone: now both kinds count as gone. And the session's step check gave a first row to a
+zone made and detached since its last whole pass, a row the joiner could not know of: a detached zone gets no first row now.
+
+**A mesh the load asked for (24 Dec).** A ship at attention 9 asks for the nav mesh of its rooms. The load can bring a ship
+up at 9 that the session holds at 8 (`attn_high` names it `9>8`); the admission takes it down, but X4's way down leaves a
+request that still waits. When the ship went up to 9 within the next steps, the session built its mesh and the joiner added
+no request, for the old one waited. Measured on a test build (a busy save, joined at step 2,592): the joiner built that
+mesh at 2,594, the session at 2,595, both worlds stayed equal, and the step check parted at 2,596 in its nav mesh part
+alone. Now the admission takes back every waiting request whose object no longer wants its mesh (crash note
+`JOIN_MESH_REQUESTS`: waiting, unwanted, erased, held, odd).
+
+**The same, from the first game with it (24 Dec).** That rule took nothing back in four late joins into a battle out of four
+(`unwanted` 1 to 7, `erased` 0). It asked whether X4's mesh thread holds a build. The thread holds none: it stands before its
+take, for our gate is shut until the joiner's first join. In the fourth join only the nav mesh part of the check differed,
+from T+3 on: the joiner built the mesh of a ship at T+2, the session ten steps later. A mesh that is there tells X4's
+scripts, which put people into the rooms, so this is the world and not a number. Now a thread before its take counts as one
+that holds none. Two more ways to part were closed with it. The package names only the builds of meshes X4 holds at T (crash
+note `JOIN_MESH_TERMS`), not of every mesh the session ever built: a ship that went down before T and comes up again behind
+it is built and counted on both sides. And the saver declines a T at which a request or a rebuild of the session's own waits
+(`nav_meshes:`), at most eight times in a row. Tests only, not played.
+
+**The asteroids X4 keeps (24 Dec).** An asteroid that leaves its field does not die. X4 keeps it in one pool for the whole
+game and gives it back, with its old runtime ID, to the next field that needs an asteroid of that macro; only without one
+does it make a new asteroid. No save holds the pool, and a load empties it. Measured in a late join at step 9,167 without a
+battle: of 73 asteroids made in play 26 were in the session's pool, some for thousands of steps, and the joiner had none of
+them. So at the next such asteroid the session takes an old ID where the joiner draws a new one, long after the join (read,
+not yet seen in a game). Counting them as gone would only have hidden that. Now every client that plays calls X4's own
+emptying of the pool in step T-1, on X4's step thread behind the flush of its event queue. The call destroys the asteroids
+there, and X4 frees memory and IDs a little later, before the save (crash note `JOIN_POOL`: rocks, emptied, left). On the
+main thread our event guard holds that flush back, and the death X4 orders first would meet a destroyed asteroid. An
+asteroid that comes into the pool later is the session's alone, so the saver asks for a later step (`field_rocks:N`), eight
+times in a row at most on the route questions' counter and, with sector loading on, only as the single saver.
+
+**A joiner's first shots and hits are in its log (24 Dec).** With `X4MP_HIT_LOG` the rows were written every 20 steps. A joiner
+that parts stops within a few steps, so none of its rows survived in three red joins of a battle, and its shots could not be
+compared with the session's. Its first 60 steps are written step by step now. Diagnostic only.
+
+## 24 Dec: ships that touch at T, two more causes
+
+A join into a 186-ship battle: at T+1 ten ships were pushed otherwise on the joiner, their speeds before the push equal
+but for player 1's. The pushes of player 1's ship and its neighbour stood in one ratio on every axis, so these two were
+an island of their own, and eight capital and large ships another.
+
+- Player 1's ship was steered by the collision avoidance of its PlayerController (`+0x194d0`, four floats): made at the
+  end of a step, used in the next, in no save. join/avoidance.h sets it to 0 on every client after T.
+- The eight: the joiner solved 339 touches in 3 islands, so one island had more than 300. Jolt walks two compound
+  shapes part by part and joins touches of nearly one direction in the order they come. X4 builds a ship's shape from
+  its lists of children; on the joiner those stand in the save's order until KIDS puts them right (714 objects, 1,101
+  lists in that join), which is after the shapes were built. join/parts.h puts the parts of every shape in one order
+  (portable ID, kind, place, turn) on every client after T. MEASURED in the next traced join: of 448 shapes 408 had the
+  same order, 36 the same parts in another order (the six ships pushed otherwise among them), 4 a part more.
+- The 4: small ships with their shield generator in the second shape (record `+0x268`) on the joiner only. The load
+  brings ships near player 1 up at attention 9, the session held these at 8 (62 crossings, attn_high). That part belongs
+  in the second shape only while the part or its owner is at 9; the change of level takes it out and asks again. X4
+  writes the ship's level first and then runs its parts. The admission went by portable ID, the parts sort before their
+  ship, so each was asked while its ship still stood at 9. admit/attention.h now changes the parents that cross 9 first.
+  MEASURED: the eight crossings kept in attn_high are parts of two of the four ships. The effect of the wrong part (a
+  shot that meets the shield's shape on one client, the hull on the others) is READ, not seen.
+
+Rows for the next one: JOIN_PAIR, JOIN_SHAPE, JOIN_PILOT, JOIN_AVOIDANCE, JOIN_PARTS (join/pairs.h, avoidance.h,
+parts.h); native_gate_physics_trace with _saved and _children shows every body, part and touch of a step.
+
+## 24 Dec: a third player joins while two are apart (Dynamic Sector Loading on)
+
+Every present client saves at T and tells the relay the key of its package, the client-independent content of the whole
+world. With the loading on and the players apart each PC works out its own neighbourhood finely, so two keys never agree.
+The relay compared them until the file savers' records were in: a third player's join was refused (`saver_disagree`)
+whenever another player's PC was done with its save before the host's, and went through when the host's was first. Found
+by reading, not seen in a game.
+
+From the first step in which the players are apart (ticklog.satt_part) a client tells the key OWN_WORLD, 32 zeros, and the
+relay compares only the keys that are told; its row says `key_not_compared slot=K`. Two players on the host's own PC are no
+exception: their worlds differ as well, and the joiner loads the first one's. The real key stands in the client's own
+JOIN_RESULT row and in the package. With the loading off, or the players never apart, nothing changes.
+
+## 24 Dec 2026: a host who talks while a friend joins
+
+X4 saves no game while its own player talks, sees a cutscene or a call video, or sits down (`0x9f2510`, asked by the save
+itself). The saver answers `not_possible` then, and the join failed at once. With one saver the relay asks again now, as
+after `busy`, every 3 s for 2 minutes (TALK_WAIT_S, TALK_EVERY_S in tools/dev/native_gate_join.py), and one chat line on
+the saver's PC says that a friend waits and why. With two or more savers the join still fails: the others
+saved at T and this one did not, and as X4's save itself changes the world, asking again does not mend that. OPEN: a rule
+every saver can follow from what all of them know (who talks), before T. Python tests only, not played.
+
+## 24 Dec 2026: a join while a player launches missiles
+
+A launcher's controller is in no package, so a joiner refuses a step T in which a player's launcher shoots
+(`missiles_at_T`, pilot_join_modules.h). Until now only the secondary trigger with a target did that; with both triggers as
+in X4 (`native_gate_pilot_fire_both`) every held primary trigger of a group with a launcher in it does. The save now waits
+as at `seta`: busy, `launchers:K` (the player), and the relay asks again some steps later, 20 times. The launchers' record
+is the simulation's, so every saver answers alike. Tests only, not played. OPEN: a trigger held longer than that ends the
+join.
+
+## 24 Dec: a joiner that says nothing any more
+
+MEASURED: a joiner's X4 crashed 271 steps after its join. The relay measures its rate between reports only, so it kept
+the last one, held the session at half speed for two minutes and placed the handover to nobody. Now a joiner that
+replays and sends neither a report nor NGBUSY for `JOINER_SILENT_S` (30 s) is lost (`joiner_lost:silent`), one that only
+says it is busy after `JOINER_BUSY_S` (120 s): the join ends before any handover and the session goes on at its speed.
+
+## 24 Dec: the ready file of a join that is over
+
+READING, not played. The early joiner's probe waits in the start menu for `native/join-ready.lua`; nothing ever took that
+file away. A player who dropped in, left and dropped in again with the same X4 had the first join's file there from the
+first frame: X4 would load the first join's save with the new session's token. And X4 back in its start menu by its own exit
+(no resync, no Back of ours) has the left game's interface, which found the file and would load that game again; the cure for
+a normal round (`netlobby.second_used`) does not reach it, a joiner has no common load second. Now `hotjoin.EarlyJoin.forget`
+removes the file before a kept X4 gets the next join's config, and the launcher marks it `used` once the joined game plays: a
+loaded game's interface still takes it, at every reload of the interface; at the start menu a used one starts nothing, and the
+probe asks for the launcher's menu word there (`X4LAN_AGAIN_ARM_AT`), as after a normal round.

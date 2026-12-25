@@ -1,16 +1,19 @@
 //! Navigation octree sites, pinned functions and the layout of a captured builder part.
 use x4::data::nav_octree::proposed::{function as octree, site as requests};
 use x4::data::nav_octree_cache::proposed::{function as cache, site as worker};
+use x4::data::object_nav_octree_builder::proposed::site as collector_site;
 use x4::data::{
-    container, docking_bay, nav_octree, nav_octree_builder, nav_octree_cache, positional, sector,
+    component, container, docking_bay, nav_octree, nav_octree_builder, nav_octree_cache, positional, sector,
 };
 use x4::facts::{Function, Site};
 use x4::{Address, Cell, data};
 
-use super::types::{BUILD, EXISTING, GET, INVALIDATE, MAKE, POP, REQUEST, Redirect, SITES};
+use super::types::{BUILD, EXISTING, GET, INVALIDATE, MAKE, PLACE, POP, POSE, REQUEST, Redirect, SITES};
 
 /// The collector's bounding box in a builder (checked against the builder's fact in types.rs).
 pub const BOUNDS_BYTES: usize = 0x30;
+/// In a part: its own place in its component. READING of X4's answer for a part that rests (0x74ccb0).
+const PART_AT_REST: usize = 0xf0;
 /// A near call or jump with a four-byte displacement.
 pub const INSTRUCTION: usize = 5;
 /// Near call with a return address.
@@ -28,6 +31,8 @@ const fn redirect(instruction: &Site, op: u8, kind: u8) -> Redirect {
         INVALIDATE => octree::INVALIDATE.rva,
         GET => cache::LOOKUP.rva,
         EXISTING => cache::FIND_BY_ROOT.rva,
+        POSE => component::proposed::rva::PUBLISHED_PART_POSE,
+        PLACE => component::proposed::function::GET_WORLD_TRANSFORM.rva,
         _ => panic!("unknown octree redirect"),
     };
     assert!(instruction.target == 0 || instruction.target == target);
@@ -53,6 +58,8 @@ const REDIRECTS: [Redirect; SITES] = [
     redirect(&docking_bay::site::CALL_OCTREE_LOOKUP_B, CALL, GET),
     redirect(&positional::site::NAV_OCTREE_LOOKUP_WITHOUT_TRIGGER_PARTS_CALL_CACHE_GET, CALL, GET),
     redirect(&worker::BUILD_CALL_FIND_BY_ROOT, CALL, EXISTING),
+    redirect(&collector_site::COLLECT_CALL_PART_POSE, CALL, POSE),
+    redirect(&collector_site::COLLECT_CALL_CHILD_PLACE, CALL, PLACE),
 ];
 
 /// One table for the gate and the C tests that build a synthetic image from it.
@@ -121,6 +128,11 @@ pub static DEADLINE_PINS: [&Function; 13] = [
     &docking_bay::proposed::pin::OCTREE_LOOKUP_BLOCK_A,
     &docking_bay::proposed::pin::OCTREE_LOOKUP_BLOCK_B,
 ];
+
+/// A part's own place in its component, whether X4 moves the part or not (what X4 answers for a part that rests).
+pub fn part_at_rest(part: Address) -> Address {
+    part.offset(PART_AT_REST)
+}
 
 /// The append callback takes the entry and its embedded transform separately.
 pub fn part_transform(entry: Address) -> Address {

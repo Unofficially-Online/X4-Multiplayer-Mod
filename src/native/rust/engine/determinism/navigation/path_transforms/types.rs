@@ -8,71 +8,129 @@ use x4::{Address, AtomicI64, Cell};
 
 /// Links a live chain is followed at most.
 pub const DEPTH: usize = 32;
-/// Sites redirected: five pathing calls, the route calculator's two calls, the Steering step's two dock calls,
-/// the dock/undock SteeringBehaviours' five calls, BigFightBehaviour's call, ChaseBehaviour's call,
-/// AvoidanceCacheRefresh's three FrameTransform (`0x3df3f0`) calls, and TargetPoint::GetTransformInSpace's call.
-pub const SITES: usize = 20;
+/// Sites redirected: five pathing calls, two route calculator calls, two Steering dock calls,
+/// five dock/undock SteeringBehaviour calls, BigFightBehaviour, ChaseBehaviour, three AvoidanceCacheRefresh
+/// FrameTransform (`0x3df3f0`) calls, TargetPoint::GetTransformInSpace, PTF_WALK's two velocity-transform
+/// `0x3df3f0` calls, Space::ContainsPoint_ViewCache, Component::GetPartLocalTransform, two
+/// WalkToNextObject_ViewCache calls, and three FindCommonAncestor_ViewCache calls.
+pub const SITES: usize = 29;
 /// The route calculator's first call; it and the next are on the calculator's thread, outside any pass.
 pub const SITE_ROUTE: u32 = 5;
-/// The first dock site; sites from here on are the Steering step's, SteeringBehaviours', AvoidanceCacheRefresh's,
+/// The first dock site; sites 7..=19 are the Steering step's, SteeringBehaviours', AvoidanceCacheRefresh's,
 /// and TargetPoint::GetTransformInSpace's.
 pub const SITE_DOCK: u32 = 7;
 /// First AvoidanceCacheRefresh site (16..18: `avoid_fast`, `avoid_agent`, `avoid_neighbor`).
 pub const SITE_AVOID: u32 = 16;
+/// TargetPoint::GetTransformInSpace site (last route/dock-walk site).
+pub const SITE_TARGET_POINT: u32 = 19;
+/// PTF_WALK's two `0x3df3f0` velocity-transform calls (compose via gtr directly, never recurse into walk).
+pub const SITE_WALK_VEL: u32 = 20;
+/// PTF_WALK's end `0x3df3f0` velocity-transform call.
+pub const SITE_WALK_END_VEL: u32 = 21;
+/// Agent::Update Space::ContainsPoint_ViewCache (`0xe90fd8 -> 0x83b850`).
+pub const SITE_SPACE_BOX: u32 = 22;
+/// Component::GetPartLocalTransform (`0x74c545 -> 0x74ccb0`).
+pub const SITE_PART_POSE: u32 = 23;
+/// PTF_WALK's two WalkToNextObject_ViewCache calls (`0xe8a170`, `0xe8a365 -> 0xf231e0`).
+pub const SITE_WALK_OBJ: u32 = 24;
+/// Pathing FindCommonAncestor_ViewCache calls (`0xe8a520`, `0xe8a94b`, `0xe9487f -> 0x3d8f90`).
+pub const SITE_COMMON_ANCESTOR: u32 = 26;
 /// The formation call, whose calls of the window's ticks are rows.
 pub const SITE_FORMATION: u32 = 4;
+/// The pathing walk's own hop between two frames (0xe8a221), a few calls a step.
+pub const SITE_WALK: u32 = 0;
+/// X4's Space::ContainsPoint_ViewCache (`0x83b850`).
+pub const SPACE_BOX_RVA: u32 = 0x0083_b850;
+/// X4's Component::GetPartLocalTransform (`0x74ccb0`).
+pub const PART_POSE_RVA: u32 = 0x0074_ccb0;
+/// X4's WalkToNextObject_ViewCache (`0xf231e0`).
+pub const WALK_OBJ_RVA: u32 = 0x00f2_31e0;
+/// X4's FindCommonAncestor_ViewCache (`0x3d8f90`).
+pub const COMMON_ANCESTOR_RVA: u32 = 0x003d_8f90;
+/// Class ID of Sector (`0x58`), where `0x83b850` stops its parent walk.
+pub const CLASS_SECTOR: u32 = 0x58;
+/// Offset of the bounding-box subobject inside a Space (`space+0x400`, vtable slot `+0x8` Contains).
+pub const SPACE_BOX_OFF: usize = 0x400;
+/// Offset of the static local transform matrix inside a part (`part+0xf0`, fallback of `0x74ccb0`).
+pub const PART_STATIC_POSE_OFF: usize = 0xf0;
+/// Offset of the intrusive strong refcount inside a Component (`comp+0x40`).
+pub const REFCOUNT_OFF: usize = 0x40;
+/// Offset of the intrusive ref state inside a Component (`comp+0x44`, `1 -> 2` on acquire).
+pub const REFSTATE_OFF: usize = 0x44;
 /// Inline published-parent walk hops replaced with live `[comp+0x70]` in non-observe modes:
-/// 0..3 AvoidanceCacheRefresh (`0xeaf660`), 4..6 SplineCalculator::Run (`0xec0cb0`).
-pub const AVOID_WALKS: usize = 7;
-/// Bytes of each inline walk hop patch.
+/// 0..3 AvoidanceCacheRefresh (`0xeaf660`), 4..6 SplineCalculator::Run (`0xec0cb0`),
+/// 7..8 convert_path_point (`0xe8be60`: `0xe8bee3` [12B] and `0xe8bf33` [8B]).
+pub const AVOID_WALKS: usize = 9;
+/// Maximum bytes of an inline walk hop patch.
 pub const AVOID_WALK_BYTES: usize = 12;
 
-/// One inline published-parent walk hop patch in AvoidanceCacheRefresh or SplineCalculator::Run.
+/// One inline published-parent walk hop patch in AvoidanceCacheRefresh, SplineCalculator::Run, or convert_path_point.
 pub struct AvoidWalkPatch {
-    /// 9.00 canonical RVA of `shl reg, 7; mov dst, [idx+base+0xe0]`.
+    /// 9.00 canonical RVA of the published-parent load.
     pub rva: u32,
-    /// X4's original 12 bytes.
+    /// Active byte count of this patch (12 or 8).
+    pub len: usize,
+    /// X4's original bytes (`[..len]` active).
     pub original: [u8; AVOID_WALK_BYTES],
-    /// Patched 12 bytes (`mov dst, [base+0x70]; nop8`).
+    /// Patched bytes (`mov dst, [base+0x70]; nop`, `[..len]` active).
     pub patched: [u8; AVOID_WALK_BYTES],
 }
 
-/// Inline published-parent walk hops: AvoidanceCacheRefresh (4) + SplineCalculator::Run (3).
+/// Inline published-parent walk hops: AvoidanceCacheRefresh (4) + SplineCalculator::Run (3) + convert_path_point (2).
 pub const AVOID_WALK_PATCHES: [AvoidWalkPatch; AVOID_WALKS] = [
     AvoidWalkPatch {
         rva: 0x00ea_fc2b,
+        len: 12,
         original: [0x48, 0xc1, 0xe7, 0x07, 0x4a, 0x8b, 0xbc, 0x2f, 0xe0, 0x00, 0x00, 0x00],
         patched: [0x49, 0x8b, 0x7d, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     },
     AvoidWalkPatch {
         rva: 0x00ea_fc6b,
+        len: 12,
         original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0xbc, 0x38, 0xe0, 0x00, 0x00, 0x00],
         patched: [0x48, 0x8b, 0x7f, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     },
     AvoidWalkPatch {
         rva: 0x00ea_fe12,
+        len: 12,
         original: [0x48, 0xc1, 0xe3, 0x07, 0x48, 0x8b, 0x9c, 0x0b, 0xe0, 0x00, 0x00, 0x00],
         patched: [0x48, 0x8b, 0x59, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     },
     AvoidWalkPatch {
         rva: 0x00ea_fe53,
+        len: 12,
         original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
         patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     },
     AvoidWalkPatch {
         rva: 0x00ec_0ef2,
+        len: 12,
         original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
         patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     },
     AvoidWalkPatch {
         rva: 0x00ec_12e2,
+        len: 12,
         original: [0x48, 0xc1, 0xe0, 0x07, 0x4a, 0x8b, 0x9c, 0x28, 0xe0, 0x00, 0x00, 0x00],
         patched: [0x49, 0x8b, 0x5d, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
     },
     AvoidWalkPatch {
         rva: 0x00ec_1322,
+        len: 12,
         original: [0x48, 0xc1, 0xe0, 0x07, 0x48, 0x8b, 0x9c, 0x18, 0xe0, 0x00, 0x00, 0x00],
         patched: [0x48, 0x8b, 0x5b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00e8_bee3,
+        len: 12,
+        original: [0x48, 0xc1, 0xe0, 0x07, 0x4c, 0x8b, 0xbc, 0x18, 0xe0, 0x00, 0x00, 0x00],
+        patched: [0x4c, 0x8b, 0x7b, 0x70, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+    },
+    AvoidWalkPatch {
+        rva: 0x00e8_bf33,
+        len: 8,
+        original: [0x4e, 0x8b, 0xbc, 0x38, 0xe0, 0x00, 0x00, 0x00, 0, 0, 0, 0],
+        patched: [0x4d, 0x8b, 0x7f, 0x70, 0x0f, 0x1f, 0x40, 0x00, 0, 0, 0, 0],
     },
 ];
 
@@ -84,6 +142,24 @@ static AVOID_AGENT_SITE: Site = Site::new(0x00eb_0193, &[], None, 0x003d_f3f0, S
 static AVOID_NEIGHBOR_SITE: Site = Site::new(0x00eb_0247, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
 /// TargetPoint::GetTransformInSpace `call 0x3dde10` (`0xa30e32`, called by PathPass & SteeringFlightControlModel).
 static TARGET_POINT_SITE: Site = Site::new(0x00a3_0e32, &[], None, 0x003d_de10, SiteKind::Call, 0);
+/// PTF_WALK velocity-transform `call 0x3df3f0` (`0xe8a214`).
+static WALK_VEL_SITE: Site = Site::new(0x00e8_a214, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
+/// PTF_WALK end velocity-transform `call 0x3df3f0` (`0xe8a40c`).
+static WALK_END_VEL_SITE: Site = Site::new(0x00e8_a40c, &[], None, 0x003d_f3f0, SiteKind::Call, 0);
+/// Agent::Update Space::ContainsPoint_ViewCache `call 0x83b850` (`0xe90fd8`).
+static SPACE_BOX_SITE: Site = Site::new(0x00e9_0fd8, &[], None, SPACE_BOX_RVA, SiteKind::Call, 0);
+/// Component::GetPartLocalTransform `call 0x74ccb0` (`0x74c545`).
+static PART_POSE_SITE: Site = Site::new(0x0074_c545, &[], None, PART_POSE_RVA, SiteKind::Call, 0);
+/// PTF_WALK first WalkToNextObject_ViewCache `call 0xf231e0` (`0xe8a170`).
+static WALK_NEXT_OBJ_SITE: Site = Site::new(0x00e8_a170, &[], None, WALK_OBJ_RVA, SiteKind::Call, 0);
+/// PTF_WALK second WalkToNextObject_ViewCache `call 0xf231e0` (`0xe8a365`).
+static WALK_NEXT_OBJ_2_SITE: Site = Site::new(0x00e8_a365, &[], None, WALK_OBJ_RVA, SiteKind::Call, 0);
+/// Agent::GetTransformBetween FindCommonAncestor_ViewCache `call 0x3d8f90` (`0xe8a520`).
+static FCA_BETWEEN_SITE: Site = Site::new(0x00e8_a520, &[], None, COMMON_ANCESTOR_RVA, SiteKind::Call, 0);
+/// Agent::GetTransform FindCommonAncestor_ViewCache `call 0x3d8f90` (`0xe8a94b`).
+static FCA_TRANSFORM_SITE: Site = Site::new(0x00e8_a94b, &[], None, COMMON_ANCESTOR_RVA, SiteKind::Call, 0);
+/// Agent::OnSpaceChanged FindCommonAncestor_ViewCache `call 0x3d8f90` (`0xe9487f`).
+static FCA_SPACE_SITE: Site = Site::new(0x00e9_487f, &[], None, COMMON_ANCESTOR_RVA, SiteKind::Call, 0);
 /// Rows kept in the ring.
 pub const RING: usize = 4096;
 /// Rows written in one tick at most.
@@ -116,6 +192,10 @@ pub const INPUT_BYTES: usize = 64;
 pub const TUPLE_BYTES: usize = 32;
 /// A transform matrix as X4 lays it out (position, then three axes, each four floats).
 pub type Matrix = [f32; MATRIX];
+/// A velocity block of FrameTransform and its live twin: linear and angular, four floats each.
+#[repr(C, align(16))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion(pub [f32; 8]);
 /// The identity transform the sibling compose starts b's chain from.
 pub const IDENTITY: Matrix = [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0];
 
@@ -173,62 +253,88 @@ pub mod row_kind {
     pub const DOCK_GATE: u32 = 3;
 }
 
-/// One redirected call: the fact of its `call rel32`, its name in rows, and whether it targets `0x3df3f0`.
+/// Which X4 function a redirected call site targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SiteTarget {
+    /// 4-arg GetWorldTransform (`0x3dde10`).
+    Hier,
+    /// 6-arg FrameTransform (`0x3df3f0`).
+    Frame,
+    /// Space::ContainsPoint_ViewCache (`0x83b850`).
+    SpaceBox,
+    /// Component::GetPartLocalTransform (`0x74ccb0`).
+    PartPose,
+    /// WalkToNextObject_ViewCache (`0xf231e0`).
+    WalkObj,
+    /// FindCommonAncestor_ViewCache (`0x3d8f90`).
+    CommonAncestor,
+}
+
+/// One redirected call: the fact of its `call rel32`, its name in rows, and its original target kind.
 pub struct SiteCall {
     /// The call instruction (its rel32 follows the opcode).
     pub site: &'static Site,
     /// Its name in rows and the status.
     pub name: &'static str,
-    /// True when the site calls 6-arg FrameTransform (`0x3df3f0`) rather than 4-arg GetWorldTransform (`0x3dde10`).
-    pub is_frame: bool,
+    /// Which X4 function this site originally calls.
+    pub target: SiteTarget,
 }
 
-/// The sixteen redirected calls, in C's order (ptf_sites).
+/// The twenty-nine redirected calls, in C's order (ptf_sites).
 pub const SITE_CALLS: [SiteCall; SITES] = [
     SiteCall {
         site: &navigation_agent::proposed::site::PATHING_HIERARCHY_WALK_CALL_NEXT,
         name: "walk",
-        is_frame: false,
+        target: SiteTarget::Hier,
     },
     SiteCall {
         site: &navigation_agent::proposed::site::PATHING_HIERARCHY_WALK_CALL_END,
         name: "walk_end",
-        is_frame: false,
+        target: SiteTarget::Hier,
     },
-    SiteCall { site: &navigation_agent::site::POINT_SPACE_TRANSFORM_CALL, name: "point_space", is_frame: false },
+    SiteCall { site: &navigation_agent::site::POINT_SPACE_TRANSFORM_CALL, name: "point_space", target: SiteTarget::Hier },
     SiteCall {
         site: &navigation_agent::proposed::site::FN_E93FD0_CALL_AGENT_SPACE,
         name: "agent_space",
-        is_frame: false,
+        target: SiteTarget::Hier,
     },
-    SiteCall { site: &navigation_agent::proposed::site::WINGMAN_TARGET_CALL, name: "formation", is_frame: false },
-    SiteCall { site: &spline_calculator::proposed::site::RUN_TRANSFORM_CALL_SITE, name: "route", is_frame: false },
+    SiteCall { site: &navigation_agent::proposed::site::WINGMAN_TARGET_CALL, name: "formation", target: SiteTarget::Hier },
+    SiteCall { site: &spline_calculator::proposed::site::RUN_TRANSFORM_CALL_SITE, name: "route", target: SiteTarget::Hier },
     SiteCall {
         site: &spline_calculator::proposed::site::RUN_TRANSFORM_CALL_SITE_2,
         name: "route_obstacle",
-        is_frame: false,
+        target: SiteTarget::Hier,
     },
     SiteCall {
         site: &steering_flight_control_model::proposed::site::DOCK_POINT_CALL,
         name: "dock_point",
-        is_frame: false,
+        target: SiteTarget::Hier,
     },
     SiteCall {
         site: &steering_flight_control_model::proposed::site::DOCK_FRAME_CALL,
         name: "dock_frame",
-        is_frame: false,
+        target: SiteTarget::Hier,
     },
-    SiteCall { site: &dock_path_behaviour_base::site::DOCK_PATH_BASE_CALL, name: "dock_path_base", is_frame: false },
-    SiteCall { site: &dock_path_behaviour::site::DOCK_PATH_CALL, name: "dock_path", is_frame: false },
-    SiteCall { site: &undock_path_behaviour::site::UNDOCK_PATH_CALL, name: "undock_path", is_frame: false },
-    SiteCall { site: &dock_behaviour::site::DOCK_SETUP_CALL, name: "dock_setup", is_frame: false },
-    SiteCall { site: &dock_behaviour::site::DOCK_STEP_CALL, name: "dock_step", is_frame: false },
-    SiteCall { site: &big_fight_behaviour::site::BIG_FIGHT_CALL, name: "big_fight", is_frame: false },
-    SiteCall { site: &chase_behaviour::site::CHASE_CALL, name: "chase", is_frame: true },
-    SiteCall { site: &AVOID_FAST_SITE, name: "avoid_fast", is_frame: true },
-    SiteCall { site: &AVOID_AGENT_SITE, name: "avoid_agent", is_frame: true },
-    SiteCall { site: &AVOID_NEIGHBOR_SITE, name: "avoid_neighbor", is_frame: true },
-    SiteCall { site: &TARGET_POINT_SITE, name: "target_point", is_frame: false },
+    SiteCall { site: &dock_path_behaviour_base::site::DOCK_PATH_BASE_CALL, name: "dock_path_base", target: SiteTarget::Hier },
+    SiteCall { site: &dock_path_behaviour::site::DOCK_PATH_CALL, name: "dock_path", target: SiteTarget::Hier },
+    SiteCall { site: &undock_path_behaviour::site::UNDOCK_PATH_CALL, name: "undock_path", target: SiteTarget::Hier },
+    SiteCall { site: &dock_behaviour::site::DOCK_SETUP_CALL, name: "dock_setup", target: SiteTarget::Hier },
+    SiteCall { site: &dock_behaviour::site::DOCK_STEP_CALL, name: "dock_step", target: SiteTarget::Hier },
+    SiteCall { site: &big_fight_behaviour::site::BIG_FIGHT_CALL, name: "big_fight", target: SiteTarget::Hier },
+    SiteCall { site: &chase_behaviour::site::CHASE_CALL, name: "chase", target: SiteTarget::Frame },
+    SiteCall { site: &AVOID_FAST_SITE, name: "avoid_fast", target: SiteTarget::Frame },
+    SiteCall { site: &AVOID_AGENT_SITE, name: "avoid_agent", target: SiteTarget::Frame },
+    SiteCall { site: &AVOID_NEIGHBOR_SITE, name: "avoid_neighbor", target: SiteTarget::Frame },
+    SiteCall { site: &TARGET_POINT_SITE, name: "target_point", target: SiteTarget::Hier },
+    SiteCall { site: &WALK_VEL_SITE, name: "walk_vel", target: SiteTarget::Frame },
+    SiteCall { site: &WALK_END_VEL_SITE, name: "walk_end_vel", target: SiteTarget::Frame },
+    SiteCall { site: &SPACE_BOX_SITE, name: "space_box", target: SiteTarget::SpaceBox },
+    SiteCall { site: &PART_POSE_SITE, name: "part_pose", target: SiteTarget::PartPose },
+    SiteCall { site: &WALK_NEXT_OBJ_SITE, name: "walk_next_obj", target: SiteTarget::WalkObj },
+    SiteCall { site: &WALK_NEXT_OBJ_2_SITE, name: "walk_next_obj_2", target: SiteTarget::WalkObj },
+    SiteCall { site: &FCA_BETWEEN_SITE, name: "fca_between", target: SiteTarget::CommonAncestor },
+    SiteCall { site: &FCA_TRANSFORM_SITE, name: "fca_transform", target: SiteTarget::CommonAncestor },
+    SiteCall { site: &FCA_SPACE_SITE, name: "fca_space", target: SiteTarget::CommonAncestor },
 ];
 
 /// One call of a site as X4 made it: GetWorldTransform-like (a, out, b, flag); `out` is 16 floats.

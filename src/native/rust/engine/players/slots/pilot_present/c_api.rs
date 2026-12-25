@@ -234,6 +234,8 @@ x4::c_api! {
         fn pres_plan_home() = plan_restore::plan_home();
         fn pres_plan_canon() = plan_set::canon();
         fn pres_before_sound() = crate::perf::background::window::before_sound();
+        fn pres_sound_keep(manager: *mut c_void) -> c_int =
+            flag(crate::perf::pipe_sound::keep(Opaque::of_value(manager as usize)));
     }
     imports {
         fn rng_word() -> *mut u64 = "(vps_rng_word ? vps_rng_word() : NULL)";
@@ -253,6 +255,8 @@ x4::c_api! {
         fn sound_plain() -> i64 = "pres_sound_plain";
         fn sound_listener() -> i64 = "pres_sound_listener";
         fn sound_faults() -> i64 = "pres_sound_faults";
+        fn sound_listen() = "pres_sound_listen()";
+        fn sound_unlisten() = "pres_sound_unlisten()";
         fn source_on() -> c_int = "pres_source";
         fn source_installed() -> c_int = "pres_source_installed";
         fn source_starts() -> i64 = "pres_source_starts";

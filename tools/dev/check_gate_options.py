@@ -1249,11 +1249,11 @@ def probe_rules(config_text, enabled):
         if not re.search(r'X4LAN_CONFIG\.native_gate_path_budget\s*=\s*\d', config_text):
             failures.append(dict(rule='native_gate_path_parallel needs native_gate_path_budget (the count rule it replays)',
                                  bits=['native_gate_path_budget']))
-    # Keyed turns (determinism/navigation/path_parallel.h): a step period 1..16, in the parallel pass (inline deals X4's turns).
+    # Keyed turns (determinism/navigation/path_parallel.h): a step period 1..48, in the parallel pass (inline deals X4's turns).
     for value in re.findall(r'X4LAN_CONFIG\.native_gate_path_keyed\s*=\s*([^\s;]+)', config_text):
         if value in ('false', 'nil', '0'): continue
-        if not re.fullmatch(r'\d+', value) or int(value) > 16:
-            failures.append(dict(rule='native_gate_path_keyed must be a step period 1..16', bits=[value]))
+        if not re.fullmatch(r'\d+', value) or int(value) > 48:
+            failures.append(dict(rule='native_gate_path_keyed must be a step period 1..48', bits=[value]))
         if re.search(r'X4LAN_CONFIG\.native_gate_path_parallel\s*=\s*(false|nil)', config_text):
             failures.append(dict(rule='native_gate_path_keyed needs native_gate_path_parallel', bits=['native_gate_path_parallel']))
     # Dock paths in one group (lockstep_path_parallel.h): true, 'observe' or false, in the parallel pass only.

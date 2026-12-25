@@ -15,7 +15,7 @@ use super::ledger_note::{ledger_at, note};
 use super::lua_export;
 use super::state::STATE;
 use super::status_write::status;
-use super::types::{LedgerRow, ROWS};
+use super::types::{ABORT_BYTES, JOIN_ABORT, JOIN_VERSION, LedgerRow, ROWS, SECTION_JOIN};
 
 /// pilot_inputs' PILOT_SLOTS: player slots 1..N.
 pub const PILOT_SLOTS: usize = 8;
@@ -38,6 +38,11 @@ struct RecordBuffer([u8; RECORD_BYTES]);
 /// The gate has started (C's `used`): pilot early is fixed from then on.
 pub fn used() -> bool {
     used_c() != 0
+}
+
+/// Whether a held stop dropped a pilot pass here since the session began (core/gate/split_hold.h).
+pub fn pass_dropped() -> bool {
+    pass_dropped_c() != 0
 }
 
 /// Pilot early is on (pilot_inputs' pilot_early).
@@ -163,6 +168,7 @@ x4::c_api! {
         pearly_unchecked: u64 = STATE.unchecked;
         pearly_same_step: u64 = STATE.same_step;
         pearly_helds: u64 = STATE.helds;
+        pearly_gones: u64 = STATE.gones;
         pearly_why: CText = STATE.why;
     }
     functions {
@@ -183,6 +189,7 @@ x4::c_api! {
     imports {
         fn used_c() -> c_int = "used != 0";
         fn early_c() -> c_int = "pilot_early != 0";
+        fn pass_dropped_c() -> c_int = "gate_split.dropped != 0";
         fn early_set_c(on: c_int) = "(void)(pilot_early = on)";
         fn slot_count() -> c_uint = "pilot_slot_count";
         fn native_stock_c() -> c_int = "pnat_armed && pnat_mode == PNAT_MODE_STOCK";
@@ -203,6 +210,8 @@ x4::c_api! {
         fn wire_adaptive_c() -> c_int = "wire_adaptive != 0";
         fn wire_clients() -> c_uint = "wire_clients";
         fn lookahead() -> c_uint = "wire_lookahead";
+        fn abort_apply(slot: c_uint, tick: u64, lookahead: c_uint) -> c_int =
+            "pilot_abort_apply(slot, tick, lookahead)";
         fn blob_input_c(i: c_uint) -> CText = "blob_inputs[i]";
         fn record_bytes() -> usize = "sizeof(pstk_record)";
         fn stock_decode_c(p: *const u8, size: c_uint, r: Address) -> c_int =
@@ -219,6 +228,10 @@ x4::c_api! {
         PILOT_DELAY_MAX = DELAY_MAX;
         GATE_CLIENTS_MAX = CLIENTS_MAX;
         PSTK_DOMAIN = STOCK_DOMAIN;
+        PEARLY_SECTION_JOIN = SECTION_JOIN;
+        PEARLY_JOIN_VERSION = JOIN_VERSION;
+        PEARLY_JOIN_ABORT = JOIN_ABORT;
+        PEARLY_ABORT_BYTES = ABORT_BYTES;
     }
     layouts {
         type pearly_row = LedgerRow { tick: tick, hash: hash };

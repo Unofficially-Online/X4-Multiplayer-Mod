@@ -37,3 +37,8 @@ pub fn branch_of(controller: Address) -> Option<Branch> {
     let own = ship.offset(component::IN_UNIVERSE.offset).read::<u8>()?;
     Some(if own != 0 { Branch::Manual } else { Branch::Parked })
 }
+
+/// The pilot flies `controller`'s ship by hand: neither the autopilot nor parked controls leave it to X4's Agent.
+pub(crate) fn is_by_hand(controller: Address) -> bool {
+    branch_of(controller) == Some(Branch::Manual)
+}

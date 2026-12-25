@@ -214,7 +214,7 @@ static int join_admit_world(void) {
         join_admit_anis(s, &mine);
     }
     if (s->version >= 10) {
-        join_admit_bullets(s); /* the bullets in flight: the joiner's against the census (diagnostic) */
+        join_admit_bullets(s); /* the bullets in flight: the damage clocks, and the joiner's against the census */
     }
     if (s->version >= 13) {
         join_admit_ecos(s, &mine); /* the economy schedules (opt-in) */

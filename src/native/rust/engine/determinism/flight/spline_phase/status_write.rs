@@ -38,4 +38,6 @@ pub fn write_status(row: &mut Row<'_>) {
     row.append_i64(get(&d.route_us_max)).append_text(":").append_i64(get(&d.steer_us_max));
     row.key("rqw");
     row.append_text("0:0:0");
+    row.key("obs");
+    row.append_i64(get(&STATE.obs.sorted)).append_text(":").append_i64(get(&STATE.obs.reordered));
 }

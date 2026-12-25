@@ -1,8 +1,8 @@
 //! One C-owned state for the tests, hooks, pilot modules and replay. Imports also cover mixed claim builds.
 use core::ptr;
 
-use x4::c::{Opaque, Word, c_char, c_int, c_uint, flag, refer, refer_slice};
 use crate::win_ffi::c_long;
+use x4::c::{Opaque, Word, c_char, c_int, c_uint, flag, refer, refer_slice};
 use x4::data::{bullet, component, event, physics, teb, thread_state};
 use x4::{Address, CText, Row, gate};
 
@@ -357,6 +357,7 @@ x4::c_api! {
         fn fire_arm(mode: c_int) -> c_int = "pfire_arm(mode)";
         fn fire_armed() -> c_int = "pfire_armed";
         fn set_script(mask: c_uint) = "pfire_script_mask = mask";
+        fn set_both(on: c_int) = "pfire_both_on = on";
         fn set_stock(mask: c_uint) = "pfire_stock_mask = mask";
         fn frame_c(out: *mut c_char, cap: usize) -> c_int = "pfire_frame_text(out, cap)";
         fn guns_c(out: *mut c_char, cap: usize) -> c_int = "pfire_guns_text(out, cap)";
@@ -382,7 +383,7 @@ x4::c_api! {
         fn split_c(blob: *const u8, n: usize, out: &mut CSections, why: &mut CText) -> c_int =
             "input_mux_decode(blob, n, out, why)";
         fn clear_entry(entry: *mut Entry) = "memset(entry, 0, sizeof(*entry))";
-        fn clear_table() = "memset(hitn_table, 0, sizeof(hitn_table))";
+        fn clear_table() = "memset(hitn_table, 0, sizeof(hitn_table)); hitn_far = 0";
         fn clear_ordinals() = "memset(hitn_ordinals, 0, sizeof(hitn_ordinals))";
         fn clear_owner() = "memset(&hitn_owner, 0, sizeof(hitn_owner))";
         fn clear_candidate(i: c_uint) = "memset(&hitn_queue[i], 0, sizeof(*hitn_queue))";
@@ -409,10 +410,10 @@ x4::c_api! {
         fn admitted(n: c_uint) = "hitn_admitted += n";
         fn add_resolved(n: c_uint) = "hitn_resolved += n";
         fn add_receipt(value: u64) = "hitn_receipt += value";
-        fn count_casts() = "++hitn_casts";
+        fn count_casts() = "++*(stats.issued ? &hitn_casts : &hitn_casts_early)";
         fn count_foreign() = "++hitn_foreign";
         fn count_keyed() = "++hitn_keyed";
-        fn count_unkeyed() = "++hitn_unkeyed";
+        fn count_unkeyed() = "++*(stats.issued ? &hitn_unkeyed : &hitn_unkeyed_early)";
         fn count_full() = "++hitn_full";
         fn count_suppressed_in() = "++hitn_suppressed_in";
         fn count_native_out() = "++hitn_native_out";
@@ -428,12 +429,14 @@ x4::c_api! {
         fn count_expired() = "++hitn_queue_expired";
     }
     c_vars {
-        ENTRIES: [Entry; 32768] = "hitn_table";
+        ENTRIES: [Entry; 131072] = "hitn_table";
+        FAR: c_uint = "hitn_far";
         SHOOTERS: [Ordinal; 1024] = "hitn_ordinals";
         ORDINAL_TICK: u64 = "hitn_ordinal_tick";
         OWNER: Owner = "hitn_owner";
-        CANDIDATES: [Candidate; 32] = "hitn_queue";
+        CANDIDATES: [Candidate; 256] = "hitn_queue";
         QUEUED: c_uint = "hitn_queue_count";
+        QUEUED_MAX: c_uint = "hitn_queue_max";
         PAGE: Address = "hitn_page";
         PATCHED: [u8; 16] = "hitn_block_patched";
         ARMED: c_int = "hitn_armed";
@@ -446,6 +449,8 @@ x4::c_api! {
         FOREIGN: u64 = "hitn_foreign";
         KEYED_COUNT: u64 = "hitn_keyed";
         UNKEYED: u64 = "hitn_unkeyed";
+        CASTS_EARLY: u64 = "hitn_casts_early";
+        UNKEYED_EARLY: u64 = "hitn_unkeyed_early";
         FULL: u64 = "hitn_full";
         SUPPRESSED_IN: u64 = "hitn_suppressed_in";
         NATIVE_OUT: u64 = "hitn_native_out";
@@ -543,5 +548,6 @@ x4::c_api! {
     }
     c_includes {
         "determinism/physics/hit_native/c_kept.h";
+        "determinism/physics/hit_native/forget.h";
     }
 }

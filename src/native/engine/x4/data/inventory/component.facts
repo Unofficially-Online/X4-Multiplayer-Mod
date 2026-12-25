@@ -439,6 +439,8 @@ field drones_armed  0x6a4  status=verified  -- drones armed, types 2, 1, 3 (3 by
 const loadout_random_caller_size  0x1624  status=proposed  -- pinned length, 5668 bytes
 const generate_loadout_size  0x3473  status=proposed  -- pinned length, 13427 bytes
 site ship_turret_update_call  0x4f0d7b  kind=call  target=0x4ef380  status=proposed  -- the ship's turret pass 0x4f0bc0 (Container::Move -> Defensible 0x4ce370): its only call of the weapon-mode update 0x4ef380
+site loadout_slot_walk_first  0x4fe143  in=loadout_random_caller  kind=call  target=0x4fae20  status=proposed  -- its first call of the walk over a ship's slots; our slot_walk turns it to itself
+site loadout_slot_walk_second  0x4fe1e8  in=loadout_random_caller  kind=call  target=0x4fae20  status=proposed  -- the second one
 site loadout_random_caller_random_call_site  0x4fe586  in=loadout_random_caller  kind=call  target=0x14ddc90  status=verified  -- original bytes of the call of FloatState (5 bytes; return address 0x4fe58b), rechecked per call
 site pick_equipment_candidate_random_call_site  0x50143b  in=pick_equipment_candidate  kind=call  target=0x14ddc90  status=verified  -- original bytes of the call of FloatState (5 bytes; return address 0x501440), rechecked per call
 site unit_allowance_rest_loop  0x503349  status=proposed  -- rest loop of an allowance division (map order); E9 to our detour, exit 0x5033e4
@@ -475,6 +477,8 @@ function attacked_by  0x5203f0  pin=0  status=proposed  -- Destructible attacked
 const set_movement_controller_size  0x20  status=proposed  -- pinned length, 32 bytes
 const create_physics_bodies_size  0xef  status=proposed  -- pinned bytes of destructible_create_physics_bodies
 field physics_records  0x260  status=audited  -- two XPhys body-record pointers, written only by U::Destructible code (0x51bb90, 0x51bc80, 0x515360)
+function damage_hull  0x51d570  pin=0x80  status=proposed  -- (destructible, points): takes the hull down, never below min_hull, and posts the HullDamagedEvent whose handler is hull_zero at 0; returns the points taken
+field min_hull  0x278  status=proposed  -- the hull value no damage goes below, a double; 0 as made (script action set_object_min_hull; X4 saves it as <hull min=>)
 field hull  0x280  status=verified  -- the hull value, a double
 field shield_group  0x290  status=verified  -- the shield group the object reads
 field attacker  0x298  status=verified  -- attacker's runtime ID
@@ -574,6 +578,8 @@ field parts  0x188  status=verified  -- parts vector begin (end +0x190, capacity
 field parts_end  0x190  status=verified  -- parts vector end
 field parts_capacity  0x198  status=verified  -- parts vector capacity end
 const size  0x1a0  status=proposed  -- bytes of a builder (our scratch builder has this size)
+site collect_call_child_place  0x1095a32  in=collect  kind=call  target=0x3dde10  status=proposed  -- the collector's question for a child's place in the object (e8)
+site collect_call_part_pose  0x1095cd6  in=collect  kind=call  target=component.published_part_pose  status=proposed  -- the collector's question for a moving part's place (e8)
 site exact_reciprocal_window_1096053_site  0x1096053  in=collect  status=proposed  -- rsqrtss->sqrtss + rcpss chain end in ObjectNavOctreeBuilder +0x823
 site vtable_collect  0x2c68f70  status=proposed  -- vfunc 1's vtable entry; swapped to our snapshot wrapper (8-byte compare-and-swap)
 

@@ -5,6 +5,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(rid_again_on), int), "c_a
 _Static_assert(_Generic(&(rid_again_on), volatile int *: 1, default: 0) == 0, "c_api.rs state rid_again_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_low_given), uint32_t), "c_api.rs state rid_low_given: not the C type");
 _Static_assert(_Generic(&(rid_low_given), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state rid_low_given: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(rid_low_room), uint32_t), "c_api.rs state rid_low_room: not the C type");
+_Static_assert(_Generic(&(rid_low_room), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state rid_low_room: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_again_used), uint32_t), "c_api.rs state rid_again_used: not the C type");
 _Static_assert(_Generic(&(rid_again_used), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state rid_again_used: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(rid_again_blocks), uint32_t), "c_api.rs state rid_again_blocks: not the C type");

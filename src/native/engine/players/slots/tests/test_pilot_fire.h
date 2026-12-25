@@ -143,6 +143,205 @@ static int test_pfire_now(double *now) {
     *now = test_pfire_clock;
     return 1;
 }
+static unsigned char *test_pfire_dumbfire[2]; /* the launchers whose missile is not guided */
+static int test_pfire_unguided(const unsigned char *launcher) {
+    return launcher == test_pfire_dumbfire[0] || launcher == test_pfire_dumbfire[1];
+}
+/* One step of slot 2 with these triggers (PFIRE_PRIMARY, PFIRE_SECONDARY). */
+static void test_pfire_both_tick(uint64_t tick, unsigned triggers) {
+    stats.issued = pilot_frame_tick = tick;
+    pilot_slots[1].record.buttons = 0;
+    pstk_fire_tick[1] = tick;
+    pstk_fire_on[1] = (unsigned char)((triggers & PFIRE_PRIMARY) != 0);
+    pstk_fire2_on[1] = (unsigned char)((triggers & PFIRE_SECONDARY) != 0);
+    assert(pfire_before_release());
+}
+static int test_pfire_flag(const unsigned char *gun) {
+    const unsigned char *controller = *(unsigned char *const *)(gun + PFIRE_CONTROLLER);
+    return controller ? controller[PFIRE_FLAG] : -1;
+}
+/* Both triggers (native_gate_pilot_fire_both). Slot 2's ship: the active primary group holds gun p, gun b and the dumbfire
+ * launcher d1; the active secondary one gun b, gun s, the dumbfire launcher d2 and the guided launcher g. */
+static void test_pfire_both_triggers(void *zone) {
+    static unsigned char ship[0x800], p[0x400], b[0x400], s[0x400], d1[0x400], d2[0x400], g[0x400],
+            target[0x400], player2[0x7000], first[0x18], second[2][0x18];
+    static uint64_t ids1[3] = {0x71, 0x72, 0x74}, ids2[4] = {0x72, 0x73, 0x75, 0x76};
+    test_pfire_object_count = 0;
+    memset(test_pfire_controllers, 0, sizeof(test_pfire_controllers));
+    test_pfire_controller_count = 0;
+    test_pfire_object(ship, 0x70, 0x7777, zone);
+    test_pfire_object(p, 0x71, PFIRE_WEAPON_VTABLE, ship);
+    test_pfire_object(b, 0x72, PFIRE_WEAPON_VTABLE, ship);
+    test_pfire_object(s, 0x73, PFIRE_WEAPON_VTABLE, ship);
+    test_pfire_object(d1, 0x74, PFIRE_LAUNCHER_VTABLE, ship);
+    test_pfire_object(d2, 0x75, PFIRE_LAUNCHER_VTABLE, ship);
+    test_pfire_object(g, 0x76, PFIRE_LAUNCHER_VTABLE, ship);
+    test_pfire_object(target, 0x79, 0x7777, zone);
+    uint64_t *a = ids1, *e = ids1 + 3;
+    memcpy(first, &a, 8);
+    memcpy(first + 8, &e, 8);
+    a = ids2;
+    e = ids2 + 4;
+    memset(second, 0, sizeof(second));
+    memcpy(second[0], &a, 8);
+    memcpy(second[0] + 8, &e, 8);
+    unsigned char *at = first, *end = first + 0x18;
+    memcpy(ship + PFIRE_GROUPS, &at, 8);
+    memcpy(ship + PFIRE_GROUPS + 8, &end, 8);
+    at = second[0];
+    end = second[0] + 2 * 0x18;
+    memcpy(ship + PFIRE_GROUPS2, &at, 8);
+    memcpy(ship + PFIRE_GROUPS2 + 8, &end, 8);
+    const unsigned families_was = uirep_families, mask_was = pstk_slot_mask;
+    const int mode_was = pnat_mode;
+    unsigned char *const player_was = pslots[2].player;
+    pslots[2].player = player2;
+    memset(player2 + PFIRE_SOFT_TARGET, 0, 8);
+    memset(pfire_slots, 0, sizeof(pfire_slots));
+    memset(pfire_missiles, 0, sizeof(pfire_missiles));
+    memset(pfire_second, 0, sizeof(pfire_second));
+    pfire_missile_starts = pfire_missile_stops = pfire_missile_empty = pfire_missile_no_target = 0;
+    memset(pilot_slots, 0, sizeof(pilot_slots));
+    pilot_slot_count = 2;
+    pilot_start = 100;
+    pilot_stop = 200;
+    pilot_slots[1] = (pilot_slot){.saved = 0x57, .object = ship, .resolved = 1, .driving = 1};
+    pfire_mode = PFIRE_RECORD;
+    pnat_mode = PNAT_MODE_STOCK;
+    pstk_slot_mask = 2;
+    uirep_families = UIREP_FAMILY_WEAPONS | UIREP_FAMILY_MISSILES | UIREP_FAMILY_TARGET;
+    pfire_shoot_at_override = test_pfire_shoot_at;
+    pfire_unguided_override = test_pfire_unguided;
+    test_pfire_dumbfire[0] = d1;
+    test_pfire_dumbfire[1] = d2;
+    test_pfire_shots = 0;
+    /* Off (every release up to 0.27.2): the players' report. The secondary trigger is held and nothing leaves. */
+    pfire_both_on = 0;
+    test_pfire_both_tick(100, PFIRE_SECONDARY);
+    assert(pfire_slots[1].count == 2 && !test_pfire_flag(p) && !test_pfire_flag(b) &&
+           test_pfire_flag(s) == -1 && test_pfire_flag(d1) == -1 && test_pfire_flag(d2) == -1 &&
+           !test_pfire_shots && pfire_missile_no_target == 1 && !pfire_missiles[1].count);
+    test_pfire_both_tick(101, PFIRE_PRIMARY);
+    assert(test_pfire_flag(p) == 1 && test_pfire_flag(b) == 1 && test_pfire_flag(s) == -1 &&
+           test_pfire_flag(d1) == -1);
+    /* On. The secondary trigger: the guns of its group and the launcher that needs no target; the guided one waits. */
+    pfire_both_on = 1;
+    s[PFIRE_FIRING] = 1;
+    test_pfire_both_tick(102, PFIRE_SECONDARY);
+    assert(pfire_slots[1].count == 2 && !test_pfire_flag(p) &&
+           test_pfire_flag(b) == 1); /* s is in a shot: taken later */
+    s[PFIRE_FIRING] = 0;
+    test_pfire_both_tick(103, PFIRE_SECONDARY);
+    assert(pfire_slots[1].count == 3 && pfire_slots[1].guns[0].groups == PFIRE_PRIMARY &&
+           pfire_slots[1].guns[1].groups == (PFIRE_PRIMARY | PFIRE_SECONDARY) &&
+           pfire_slots[1].guns[2].groups == PFIRE_SECONDARY);
+    assert(!test_pfire_flag(p) && test_pfire_flag(b) == 1 && test_pfire_flag(s) == 1);
+    assert(test_pfire_flag(d1) == -1 && test_pfire_flag(d2) == 1 && test_pfire_flag(g) == -1 &&
+           !test_pfire_shots && pfire_missiles[1].count == 1 && pfire_missiles[1].shooting &&
+           pfire_missiles[1].target == 0);
+    s[PFIRE_FIRING] = d2[PFIRE_FIRING] = 1;
+    test_pfire_both_tick(104, PFIRE_SECONDARY);
+    assert(pfire_second[1].held == 3 && !pfire_second[1].none && pfire_second[1].guns == 5 &&
+           pfire_second[1].fired == 1 && pfire_second[1].started == 1 && pfire_second[1].launching == 1 &&
+           pfire_second[1].no_target == 3 && !pfire_second[0].held);
+    s[PFIRE_FIRING] = d2[PFIRE_FIRING] = 0;
+    char status[2048];
+    assert(pfire_status(status, sizeof(status)) && strstr(status, " both=1 ") &&
+           strstr(status, " 2nd2=3/0/5/1/1/1/3 ") && !strstr(status, "2nd1="));
+    /* A target: the guided one goes for it, the other one flies on. */
+    uint64_t id = 0x79;
+    memcpy(player2 + PFIRE_SOFT_TARGET, &id, 8);
+    unsigned stops = test_pfire_stops;
+    test_pfire_both_tick(105, PFIRE_SECONDARY);
+    assert(test_pfire_shots == 1 && test_pfire_shot_target == target && test_pfire_stops == stops &&
+           pfire_missiles[1].count == 2 && pfire_missiles[1].target == 0x79 && test_pfire_flag(d2) == 1);
+    /* No target again: only the guided one stops. */
+    memset(player2 + PFIRE_SOFT_TARGET, 0, 8);
+    test_pfire_both_tick(106, PFIRE_SECONDARY);
+    assert(test_pfire_stops == stops + 1 && test_pfire_flag(g) == -1 && test_pfire_flag(d2) == 1 &&
+           pfire_missiles[1].count == 1);
+    /* The primary trigger: its guns, the gun of both groups and the launcher in its group; the other launcher stops. */
+    test_pfire_both_tick(107, PFIRE_PRIMARY);
+    assert(test_pfire_flag(p) == 1 && test_pfire_flag(b) == 1 && !test_pfire_flag(s) &&
+           test_pfire_flag(d1) == 1 && !test_pfire_flag(d2) && pfire_missiles[1].count == 1 &&
+           pfire_second[1].held == 5);
+    test_pfire_both_tick(108, PFIRE_PRIMARY | PFIRE_SECONDARY);
+    assert(test_pfire_flag(p) == 1 && test_pfire_flag(b) == 1 && test_pfire_flag(s) == 1 &&
+           test_pfire_flag(d1) == 1 && test_pfire_flag(d2) == 1 && pfire_missiles[1].count == 2);
+    test_pfire_both_tick(109, 0);
+    assert(!test_pfire_flag(p) && !test_pfire_flag(b) && !test_pfire_flag(s) && !test_pfire_flag(d1) &&
+           !test_pfire_flag(d2) && !pfire_missiles[1].count && !pfire_missiles[1].shooting);
+    /* The long-range scan mode: a weapon of the secondary group is silent, the others keep the primary trigger. */
+    const int scan_was = scl_armed;
+    int activity = SCL_SCAN;
+    scl_armed = 1;
+    memcpy(player2 + SCL_ACTIVITY, &activity, 4);
+    test_pfire_both_tick(110, PFIRE_PRIMARY | PFIRE_SECONDARY);
+    assert(test_pfire_flag(p) == 1 && !test_pfire_flag(b) && !test_pfire_flag(s) &&
+           test_pfire_flag(d1) == 1 && !test_pfire_flag(d2) && pfire_missiles[1].count == 1);
+    activity = 0;
+    memcpy(player2 + SCL_ACTIVITY, &activity, 4);
+    scl_armed = scan_was;
+    /* The empty secondary group: said, and the gun that was only in it is let go. */
+    uint32_t active = 1;
+    memcpy(ship + PFIRE_ACTIVE2, &active, 4);
+    const uint64_t none = pfire_second[1].none;
+    test_pfire_both_tick(111, PFIRE_SECONDARY);
+    assert(pfire_slots[1].count == 2 && pfire_second[1].none == none + 1 && !test_pfire_flag(b) &&
+           pfire_slots[1].guns[1].groups == PFIRE_PRIMARY);
+    active = 0;
+    memcpy(ship + PFIRE_ACTIVE2, &active, 4);
+    /* A script's controller on the launcher goes first. */
+    static unsigned char script[0xb0];
+    unsigned char *script_ = script;
+    const uintptr_t basic_vtable = (uintptr_t)(X4P(0x2b7fcc0u));
+    memcpy(script, &basic_vtable, 8);
+    memcpy(d2 + PFIRE_CONTROLLER, &script_, 8);
+    test_pfire_both_tick(112, PFIRE_SECONDARY);
+    assert(*(unsigned char **)(d2 + PFIRE_CONTROLLER) != script && test_pfire_flag(d2) == 1);
+    /* A guided missile is loaded while the trigger is held: it must not leave straight ahead. */
+    const uint64_t starts = pfire_second[1].started, waits = pfire_second[1].no_target;
+    test_pfire_dumbfire[1] = NULL;
+    test_pfire_both_tick(113, PFIRE_SECONDARY);
+    assert(!test_pfire_flag(d2) && !pfire_missiles[1].count && pfire_second[1].started == starts &&
+           pfire_second[1].no_target == waits + 1);
+    test_pfire_dumbfire[1] = d2;
+    test_pfire_both_tick(114, PFIRE_SECONDARY);
+    assert(test_pfire_flag(d2) == 1 && pfire_second[1].started == starts + 1);
+    /* A player who left the ship: its launchers stop, once; its guns stay as they are. */
+    pilot_slots[1].resolved = 0;
+    stops = test_pfire_stops;
+    test_pfire_both_tick(115, PFIRE_SECONDARY);
+    test_pfire_both_tick(116, PFIRE_SECONDARY);
+    assert(test_pfire_stops == stops + 1 && !pfire_missiles[1].count && !test_pfire_flag(d2));
+    pilot_slots[1].resolved = 1;
+    /* The session's stop clears the trigger of a launcher that flies straight. */
+    test_pfire_both_tick(117, PFIRE_SECONDARY);
+    assert(test_pfire_flag(d2) == 1);
+    const int armed_was = pfire_armed, released_was = pfire_released;
+    pfire_armed = 1;
+    pfire_released = 0;
+    pfire_restore();
+    assert(!test_pfire_flag(d2) && !test_pfire_flag(s) && pfire_released);
+    pfire_armed = armed_was;
+    pfire_released = released_was;
+    /* The window's end. */
+    test_pfire_both_tick(201, PFIRE_SECONDARY);
+    assert(!pfire_missiles[1].count && !test_pfire_flag(b));
+    pfire_both_on = 0;
+    pfire_unguided_override = NULL;
+    pfire_shoot_at_override = NULL;
+    uirep_families = families_was;
+    pstk_slot_mask = mask_was;
+    pnat_mode = mode_was;
+    pslots[2].player = player_was;
+    memset(pfire_slots, 0, sizeof(pfire_slots));
+    memset(pfire_missiles, 0, sizeof(pfire_missiles));
+    memset(pfire_second, 0, sizeof(pfire_second));
+    pfire_missile_starts = pfire_missile_stops = pfire_missile_empty = pfire_missile_no_target = 0;
+    pstk_fire_tick[1] = 0;
+    pstk_fire_on[1] = pstk_fire2_on[1] = 0;
+}
 static void test_pilot_fire(void) {
     DWORD protection;
     assert(VirtualProtect(X4P(PFIRE_START), 16, PAGE_EXECUTE_READWRITE, &protection) &&
@@ -731,6 +930,7 @@ static void test_pilot_fire(void) {
         pstk_fire_tick[1] = 0;
         pstk_fire2_on[1] = 0;
     }
+    test_pfire_both_triggers(zone);
     /* Reset to default off. */
     patk_restore();
     assert(!patk_installed && !memcmp(X4P(PATK_SITE), patk_site_original, 10));
@@ -774,5 +974,5 @@ static void test_pilot_fire(void) {
     world_identity_installed = saved_identity;
     ui_thread = saved_ui;
     printf("pilot fire group discovery/lease/replace/wait/trigger/travel mask/simulation re-take (H3k2)/trigger restore/lost gun/"
-           "local fail-closed/window end let-go/stop/script/receipt/group re-lease/missiles at the soft target tests PASS\n");
+           "local fail-closed/window end let-go/stop/script/receipt/group re-lease/missiles at the soft target/both triggers tests PASS\n");
 }

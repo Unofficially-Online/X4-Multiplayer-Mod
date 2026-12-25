@@ -30,7 +30,7 @@ static void test_tick_rate_core(void) {
     /* Configuration: valid rates, min <= max, the configured rate inside; once started only the same values. */
     gate_tick_hz = gate_tick_base = 30;
     trate_reset();
-    assert(!trate_configure(35, 20, 0) && !trate_configure(31.5, 35, 0) && !trate_configure(20, 61, 0) &&
+    assert(!trate_configure(35, 20, 0) && !trate_configure(31.5, 35, 0) && !trate_configure(20, 121, 0) &&
            !trate_configure(35, 40, 0) && !trate_configure(0, 35, 0) && !trate_configure(20, 1e9, 0) &&
            !trate_configure(NAN, 35, 0) && !trate_armed);
     assert(trate_configure(20, 35, 0) && trate_configure(20, 35, 1) && !trate_configure(20, 40, 1) &&
@@ -82,7 +82,7 @@ static void test_tick_rate_core(void) {
     assert(trate_note(&first, 121) == 0 && trate_copies == 2); /* an older permit's copy */
     assert(trate_step(131, f) == TRATE_STOP_REASON &&
            !strcmp(trate_why, "missed")); /* passed without applying */
-    /* A rate of 1 Hz steps (any integer the configured gate accepts; tickrates makes 20..60 valid). */
+    /* A rate of 1 Hz steps (any integer the configured gate accepts; tickrates makes 20..120 valid). */
     if (gate_tick_hz_valid(29)) {
         tr_arm(30, 20, 35);
         const trate_entry fine = {1, 10, 29};

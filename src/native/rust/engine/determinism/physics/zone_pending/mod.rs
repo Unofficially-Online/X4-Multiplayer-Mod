@@ -11,3 +11,5 @@ mod state;
 mod status_write;
 mod stub_write;
 mod x4_needs;
+
+pub(crate) use lock_take::{lost, session_begins};

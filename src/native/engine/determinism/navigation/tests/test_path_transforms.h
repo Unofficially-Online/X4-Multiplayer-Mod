@@ -46,6 +46,19 @@ static char test_ptf_is_space(void *self, int klass) {
     (void)klass;
     return 0;
 }
+static char test_ptf_is_sector(void *self, int klass) {
+    (void)self;
+    return klass == PTF_CLASS_SECTOR;
+}
+static float test_ptf_box_local[4];
+static char test_ptf_box_contains(void *box, const float *local) {
+    (void)box;
+    memcpy(test_ptf_box_local, local, sizeof(test_ptf_box_local));
+    return local[0] >= -5.0f && local[0] <= 5.0f && local[1] >= -5.0f && local[1] <= 5.0f &&
+           local[2] >= -5.0f && local[2] <= 5.0f;
+}
+static void *test_ptf_vt_sector[0x2a0];
+static void *test_ptf_vt_box[2];
 static test_ptf_component test_ptf_parts[6];
 static float test_ptf_offset(const void *self) {
     for (unsigned i = 0; i < 6; i++) {
@@ -55,11 +68,30 @@ static float test_ptf_offset(const void *self) {
     }
     return 0.0f;
 }
+/* Slot 0x1450 of the fake components: add the component's own motion (only the wreck, parts[2], moves and spins). */
+static void test_ptf_motion(void *self, float *vel, double time, uint64_t r9, unsigned char flag, float *m) {
+    (void)r9;
+    (void)flag;
+    (void)m;
+    assert(time == test_ptf_seen_time);
+    if (self == &test_ptf_parts[2]) {
+        vel[0] += 3.0f;
+        vel[1] += 4.0f;
+        vel[2] += 5.0f;
+        vel[6] += 0.5f;
+    }
+}
 static void test_ptf_vtables(void) {
     test_ptf_vt_object[PTF_CLASS_SLOT / 8] = (void *)test_ptf_is_object;
     test_ptf_vt_space[PTF_CLASS_SLOT / 8] = (void *)test_ptf_is_space;
+    test_ptf_vt_sector[PTF_CLASS_SLOT / 8] = (void *)test_ptf_is_sector;
     test_ptf_vt_object[0x1440 / 8] = (void *)test_ptf_local;
     test_ptf_vt_space[0x1440 / 8] = (void *)test_ptf_local;
+    test_ptf_vt_sector[0x1440 / 8] = (void *)test_ptf_local;
+    test_ptf_vt_object[0x1450 / 8] = (void *)test_ptf_motion;
+    test_ptf_vt_space[0x1450 / 8] = (void *)test_ptf_motion;
+    test_ptf_vt_sector[0x1450 / 8] = (void *)test_ptf_motion;
+    test_ptf_vt_box[1] = (void *)test_ptf_box_contains;
 }
 /* parts: 0 sector (space), 1 zone (space, child of 0), 2 wreck (object with a plain controller, child of 1),
  * 3 agent ship (object with a NavigationController, child of 1), 4 part of the wreck (space class, child of
@@ -183,7 +215,7 @@ static void test_path_transforms(void) {
            test_ptf_native_calls == 1);
     assert(test_ptf_gtr_a == wreck && test_ptf_gtr_b == zone && test_ptf_gtr_time == pass &&
            ptf_diverted == 1 && ptf_objects == 1 && ptf_rows == 1);
-    char out[1024];
+    char out[2048];
     assert(ptf_row_text(0, out, sizeof(out)) > 0 &&
            strstr(out,
                   "index=0 tick=2468 site=walk_end mode=sim a=0000000000176ad5/0/0 b=000000000013e75f/0/0 object=0000000000176ad5/0/0 ctrl=02c3f5f0 time=40549000") &&
@@ -364,6 +396,8 @@ static void test_path_transforms(void) {
     assert(ptf_row_text((uint64_t)rows + 4, out, sizeof(out)) > 0 &&
            strstr(out, " outcome=not_ancestor chain="));
     ptf_window_all = 0;
+    /* the walk's own hop: a row for every call in the window */
+    assert(PTF_CALL(0, zone, other, 0, PATH_THREAD_PASS) == (void *)0x77 && ptf_rows == rows + 6);
     rows = ptf_rows - 4;
     stats.issued = 2471;
     assert(PTF_CALL(PTF_SITE_FORMATION, zone, other, 0, PATH_THREAD_PASS) == (void *)0x77 &&
@@ -644,9 +678,9 @@ static void test_path_transforms(void) {
     ptf_rows = rows + 1;
     assert(ptf_status(out, sizeof(out)) > 0 && strstr(out, "mode=sim installed=0 ") &&
            strstr(out, " spaces=1 diverted=") &&
-           strstr(out, " time=4054900000000000 sites=walk:1,walk_end:") &&
+           strstr(out, " time=4054900000000000 sites=walk:2,walk_end:") &&
            strstr(out, "point_space:6,agent_space:0,formation:4,route:0,route_obstacle:0,") &&
-           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0,avoid_fast:0,avoid_agent:0,avoid_neighbor:0,target_point:0") &&
+           strstr(out, "route_obstacle:0,dock_point:9,dock_frame:1,dock_path_base:0,dock_path:0,undock_path:0,dock_setup:0,dock_step:0,big_fight:0,chase:0,avoid_fast:0,avoid_agent:0,avoid_neighbor:0,target_point:0,walk_vel:0,walk_end_vel:0,space_box:0,part_pose:0,walk_next_obj:0,walk_next_obj_2:0,fca_between:0,fca_transform:0,fca_space:0") &&
            strstr(out, " dock_agents=2 siblings=4 parents="));
     assert(!ptf_status(out, 40));
     /* The route calculator's two calls (its own thread: no pass class, a view word set): route and
@@ -722,7 +756,7 @@ static void test_path_transforms(void) {
      * (ship -> zone, e.g. SteeringFlightControlModel aiming at a moving ship) and sibling chains where the
      * target frame b is a moving NavCtrl ship (wreck -> ship, e.g. waypoint arrival test in PathPass). */
     {
-        const unsigned tp_site = PTF_SITES - 1u;
+        const unsigned tp_site = PTF_SITE_TARGET_POINT;
         const LONG64 div0 = ptf_diverted, da0 = ptf_dock_agents, sib0 = ptf_siblings, fail0 = ptf_failures;
         ptf_walk_native = test_ptf_walk;
         m[0] = 1.0f;
@@ -741,6 +775,18 @@ static void test_path_transforms(void) {
         assert(ptf_diverted == div0 + 3 && ptf_dock_agents == da0 + 2 && ptf_siblings == sib0 + 1 &&
                ptf_failures == fail0);
         assert(ptf_site_calls[tp_site] == 2);
+        /* walk_vel (20) and walk_end_vel (21) live inside PTF_WALK: must compose via gtr without recursing. */
+        {
+            const unsigned walks0 = test_ptf_walks, gtr0 = test_ptf_gtr_calls;
+            m[0] = 1.0f;
+            m[5] = 0.0f;
+            assert(PTF_CALL(PTF_SITE_WALK_VEL, wreck, zone, 0, PATH_THREAD_PASS) == m && m[0] == 101.0f &&
+                   m[5] == 0.0f && test_ptf_walks == walks0 && test_ptf_gtr_calls == gtr0 + 1);
+            m[0] = 2.0f;
+            m[5] = 0.0f;
+            assert(PTF_CALL(PTF_SITE_WALK_END_VEL, wreck, zone, 0, PATH_THREAD_PASS) == m && m[0] == 102.0f &&
+                   m[5] == 0.0f && test_ptf_walks == walks0 && test_ptf_gtr_calls == gtr0 + 2);
+        }
         ptf_walk_native = NULL;
     }
 #undef PTF_CALL
@@ -776,10 +822,11 @@ static void test_path_transforms_native_image(const char *path) {
     for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
         assert(ptf_avoid_walk_state(i) == 0);
     }
-    unsigned char walk[PTF_WALK_SIZE], point[0x18], avoid_orig[0xe57];
+    unsigned char walk[PTF_WALK_SIZE], point[0x18], avoid_orig[0xe57], convert_orig[0x520];
     memcpy(walk, X4P(PTF_WALK), sizeof(walk));
     memcpy(point, X4P(0xe8d5dc), sizeof(point));
     memcpy(avoid_orig, X4P(X4_RVA_AVOIDANCE_CACHE_REFRESH_WHOLE), sizeof(avoid_orig));
+    memcpy(convert_orig, X4P(0xe8be60u), sizeof(convert_orig));
     /* Refused: not the serial join, not before the first admitted frame, a mode. */
     stats.active = 1;
     stats.issued = 0;
@@ -801,12 +848,18 @@ static void test_path_transforms_native_image(const char *path) {
     X4P(0xa30e24u)[0] ^= 1;
     assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "pins"));
     X4P(0xa30e24u)[0] ^= 1;
+    X4P(0xe90fceu)[0] ^= 1;
+    assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "pins"));
+    X4P(0xe90fceu)[0] ^= 1;
     X4P(ptf_sites[2].site + 1)[0] ^= 1;
     assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "sites"));
     X4P(ptf_sites[2].site + 1)[0] ^= 1;
     X4P(ptf_avoid_walks[0].rva)[2] ^= 1;
     assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "sites"));
     X4P(ptf_avoid_walks[0].rva)[2] ^= 1;
+    X4P(ptf_avoid_walks[8].rva)[2] ^= 1;
+    assert(!ptf_arm(PTF_SIM) && !strcmp(ptf_stage, "sites"));
+    X4P(ptf_avoid_walks[8].rva)[2] ^= 1;
     assert(!ptf_installed && !ptf_done && !ptf_avoid_walks_done);
     /* Armed: the calls go to the stubs and AvoidanceCacheRefresh walks read live +0x70; other readers see X4's bytes. */
     assert(ptf_arm(PTF_SIM) && ptf_installed && ptf_done == (1u << PTF_SITES) - 1 &&
@@ -829,6 +882,14 @@ static void test_path_transforms_native_image(const char *path) {
         unsigned char run_view[12288];
         const x4_function *const run_pin[] = {&x4_fn_spline_calculator_run};
         assert(x4_require(run_pin, 1, run_view, sizeof(run_view)));
+    }
+    /* convert_path_point (0xe8be60) pin also sees X4's original bytes through fp_patch_view despite the 2 live-parent hops. */
+    assert(memcmp(X4P(0xe8be60u), convert_orig, sizeof(convert_orig)));
+    assert(hash_ok(X4P(0xe8be60u), sizeof(convert_orig),
+                   "4c0e585c1be84586d171aa40f14ccdc0724bcf3167dc0be62eac7150fc95300e"));
+    {
+        unsigned char cview[0x520];
+        assert(read_local(X4P(0xe8be60u), cview, sizeof(cview)) && !memcmp(cview, convert_orig, sizeof(cview)));
     }
     assert(ptf_arm(PTF_SIM) && !ptf_arm(PTF_OBSERVE)); /* a reloaded UI state: only the same mode */
     for (unsigned i = 0; i < PTF_SITES; i++) {
@@ -885,24 +946,25 @@ static void test_path_transforms_native_image(const char *path) {
     path_pass_open = 1;
     unsigned char *wreck = (unsigned char *)&test_ptf_parts[2], *zone = (unsigned char *)&test_ptf_parts[1],
                   *part = (unsigned char *)&test_ptf_parts[4];
-    for (unsigned i = 0; i < PTF_SITES; i++) {
+    for (unsigned i = 0; i <= PTF_SITE_WALK_END_VEL; i++) {
         __declspec(align(16)) float m[16] = {1, 2, 3, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
         __declspec(align(16)) float vel[8] = {0};
         test_ptf_locals = 0;
         test_ptf_seen_time = 0;
-        if (ptf_sites[i].is_frame) {
+        if (ptf_sites[i].kind == PTF_KIND_FRAME) {
             ptf_frame_fn fstub = (ptf_frame_fn)(void *)(ptf_page + 0x10u * i);
             fstub(wreck, m, vel, zone, 0, 1);
         } else {
             ptf_hier_fn stub = (ptf_hier_fn)(void *)(ptf_page + 0x10u * i);
             assert(stub(wreck, m, zone, 0) == m);
         }
+        const int is_walked = i >= PTF_SITE_ROUTE && i <= PTF_SITE_TARGET_POINT;
         assert(test_ptf_locals == 1 && test_ptf_seen_time == pass);
         assert(m[0] == 31.0f && m[1] == 62.0f && m[2] == 93.0f && m[4] == 1.0f && m[9] == 1.0f &&
-               m[14] == 1.0f && m[5] == (i >= PTF_SITE_ROUTE ? 1000.0f : 0.0f));
+               m[14] == 1.0f && m[5] == (is_walked ? 1000.0f : 0.0f));
         float n[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
         test_ptf_locals = 0;
-        if (ptf_sites[i].is_frame) {
+        if (ptf_sites[i].kind == PTF_KIND_FRAME) {
             ptf_frame_fn fstub = (ptf_frame_fn)(void *)(ptf_page + 0x10u * i);
             fstub(part, n, vel, zone, 0, 1);
         } else {
@@ -912,10 +974,32 @@ static void test_path_transforms_native_image(const char *path) {
         assert(test_ptf_locals == 2 && n[0] == 80.0f && n[1] == 160.0f && n[2] == 240.0f);
         assert(InterlockedCompareExchange64(&ptf_site_calls[i], 0, 0) == 2);
     }
-    /* Each route/dock/avoid call also made one call of the end site inside its walk. */
-    assert(ptf_diverted == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_ROUTE) &&
-           ptf_objects == 2 * PTF_SITES + 2 * (PTF_SITES - PTF_SITE_ROUTE) && !ptf_failures &&
-           ptf_site_calls[1] == 2 + 2 * (PTF_SITES - PTF_SITE_ROUTE) && !ptf_dock_agents);
+    /* Sites 0..21 (22 sites) ran 2 calls each; sites 5..19 (15 walked sites) also made 2 nested walk_end calls. */
+    {
+        const LONG64 xform_sites = PTF_SITE_WALK_END_VEL + 1u;
+        const LONG64 walked_sites = PTF_SITE_TARGET_POINT - PTF_SITE_ROUTE + 1u;
+        assert(ptf_diverted == 2 * xform_sites + 2 * walked_sites &&
+               ptf_objects == 2 * xform_sites + 2 * walked_sites && !ptf_failures &&
+               ptf_site_calls[1] == 2 + 2 * walked_sites && !ptf_dock_agents);
+    }
+    /* The pathing walk's two velocity calls, X4's own code on them: the wreck's speed and spin are added to what
+     * the walk hands in (also to nothing), and a part of it 50, 100, 150 away sweeps with the spin of 0.5 about z:
+     * (-50, 25, 0) more. X4 passes 0, 0 there. */
+    for (unsigned i = PTF_SITE_WALK_VEL; i <= PTF_SITE_WALK_END_VEL; i++) {
+        ptf_frame_fn fstub = (ptf_frame_fn)(void *)(ptf_page + 0x10u * i);
+        __declspec(align(16)) float m[16] = {1, 2, 3, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        __declspec(align(16)) float vel[8] = {0};
+        const LONG64 div0 = ptf_diverted;
+        fstub(wreck, m, vel, zone, 0, 0);
+        assert(m[0] == 31.0f && m[1] == 62.0f && m[2] == 93.0f);
+        assert(vel[0] == 3.0f && vel[1] == 4.0f && vel[2] == 5.0f && !vel[4] && !vel[5] && vel[6] == 0.5f);
+        __declspec(align(16)) float n[16] = {0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+        __declspec(align(16)) float part_vel[8] = {1.0f, 0, 0, 0, 0, 0, 0.25f, 0};
+        fstub(part, n, part_vel, zone, 0, 0);
+        assert(n[0] == 80.0f && n[1] == 160.0f && n[2] == 240.0f);
+        assert(part_vel[0] == -46.0f && part_vel[1] == 29.0f && part_vel[2] == 5.0f && part_vel[6] == 0.75f);
+        assert(ptf_diverted == div0 + 2 && !ptf_failures);
+    }
     /* AvoidanceCacheRefresh non-zero velocity: single-link (wreck->zone) keeps vel unchanged; multi-link
      * (part->zone) rotates linear velocity by parent(part)->zone's basis (where test_ptf_walk sets m[5]=1000). */
     {
@@ -929,15 +1013,98 @@ static void test_path_transforms_native_image(const char *path) {
         avoid_stub(part, m2, v2, zone, 0, 1);
         assert(v2[0] == 1.0f && v2[1] == 1002.0f && v2[2] == 3.0f && v2[4] == 4.0f && !ptf_failures);
     }
+    /* Site 22 (space_box: 0xe90fd8 -> 0x83b850): live parent Sector walk + real GetTransformRelativeTo(flag=1)
+     * + Box::Contains, completely ignoring NULL published parent (+0xe0). */
+    {
+        struct {
+            test_ptf_component base;
+            unsigned char pad3[PTF_SPACE_BOX_OFF - sizeof(test_ptf_component)];
+            void *box_vt;
+        } fake_space;
+        memset(&fake_space, 0, sizeof(fake_space));
+        test_ptf_parts[0].vtable = test_ptf_vt_sector;
+        fake_space.base.vtable = test_ptf_vt_space;
+        fake_space.base.parent = (unsigned char *)&test_ptf_parts[0]; /* live parent = sector; +0xe0 = NULL */
+        fake_space.box_vt = test_ptf_vt_box;
+        ptf_contains_fn sb_stub = (ptf_contains_fn)(void *)(ptf_page + 0x10u * PTF_SITE_SPACE_BOX);
+        const float inside_pos[4] = {1.0f, -2.0f, 3.0f, 0.0f};
+        const float outside_pos[4] = {50.0f, 0.0f, 0.0f, 0.0f};
+        test_ptf_seen_time = 0;
+        assert(sb_stub(&fake_space, inside_pos) == 1 && test_ptf_seen_time == pass &&
+               test_ptf_box_local[0] == 1.0f && test_ptf_box_local[1] == -2.0f &&
+               test_ptf_box_local[2] == 3.0f);
+        assert(sb_stub(&fake_space, outside_pos) == 0 && ptf_site_calls[PTF_SITE_SPACE_BOX] == 2 &&
+               !ptf_failures);
+        test_ptf_parts[0].vtable = test_ptf_vt_space;
+    }
+    /* Site 23 (part_pose: 0x74c545 -> 0x74ccb0): returns deterministic static part+0xf0 on pathing pass
+     * (view == 0) even when part has animated flags 0x30; falls back to native 0x74ccb0 when view == 1. */
+    {
+        unsigned char fake_comp[0x200], fake_part[0x140];
+        memset(fake_comp, 0, sizeof(fake_comp));
+        memset(fake_part, 0, sizeof(fake_part));
+        fake_part[0xe8] = 0x30; /* animated flag set, but pathing pass must still return static +0xf0 */
+        ptf_part_pose_fn pp_stub = (ptf_part_pose_fn)(void *)(ptf_page + 0x10u * PTF_SITE_PART_POSE);
+        const LONG64 div0 = ptf_diverted, out0 = ptf_outside;
+        assert(pp_stub(fake_comp, fake_part) == fake_part + PTF_PART_STATIC_POSE &&
+               ptf_diverted == div0 + 1 && ptf_outside == out0);
+        /* UI/render view == 1: keeps native 0x74ccb0 (clear animated flag so real 0x74ccb0 returns +0xf0). */
+        fake_part[0xe8] = 0;
+        *(uint32_t *)(tls + PTF_TLS_VIEW) = 1;
+        assert(pp_stub(fake_comp, fake_part) == fake_part + PTF_PART_STATIC_POSE &&
+               ptf_outside == out0 + 1 && ptf_diverted == div0 + 1);
+        *(uint32_t *)(tls + PTF_TLS_VIEW) = 0;
+        assert(ptf_site_calls[PTF_SITE_PART_POSE] == 2 && !ptf_failures);
+    }
+    /* Sites 24..25 (walk_next_obj, walk_next_obj_2 -> 0xf231e0): walk live +0x70 ignoring NULL +0xe0,
+     * acquire intrusive refcount (+0x44 1->2, +0x40 += 1), honor inc_self and stop_at. */
+    {
+        int32_t rc = 1, st = 1;
+        memcpy(wreck + PTF_REFCOUNT_OFF, &rc, 4);
+        memcpy(wreck + PTF_REFSTATE_OFF, &st, 4);
+        ptf_walk_obj_fn w1 = (ptf_walk_obj_fn)(void *)(ptf_page + 0x10u * PTF_SITE_WALK_OBJ);
+        ptf_walk_obj_fn w2 = (ptf_walk_obj_fn)(void *)(ptf_page + 0x10u * (PTF_SITE_WALK_OBJ + 1u));
+        void *res = NULL;
+        assert(w1(part, &res, 1, NULL) == &res && res == wreck);
+        memcpy(&rc, wreck + PTF_REFCOUNT_OFF, 4);
+        memcpy(&st, wreck + PTF_REFSTATE_OFF, 4);
+        assert(rc == 2 && st == 2);
+        res = (void *)0x1;
+        assert(w2(wreck, &res, 0, NULL) == &res && res == NULL);
+        res = (void *)0x1;
+        assert(w1(part, &res, 1, wreck) == &res && res == NULL && !ptf_failures);
+    }
+    /* Sites 26..28 (fca_between, fca_transform, fca_space -> 0x3d8f90): live +0x70 common ancestor + refcount. */
+    {
+        unsigned char *sector = (unsigned char *)&test_ptf_parts[0];
+        unsigned char *other = (unsigned char *)&test_ptf_parts[5];
+        int32_t rc = 1, st = 1;
+        memcpy(sector + PTF_REFCOUNT_OFF, &rc, 4);
+        memcpy(sector + PTF_REFSTATE_OFF, &st, 4);
+        for (unsigned k = 0; k < 3u; k++) {
+            ptf_common_ancestor_fn fca =
+                    (ptf_common_ancestor_fn)(void *)(ptf_page + 0x10u * (PTF_SITE_COMMON_ANCESTOR + k));
+            void *res = NULL;
+            assert(fca(part, &res, other, 1, 1, NULL) == &res && res == sector);
+        }
+        memcpy(&rc, sector + PTF_REFCOUNT_OFF, 4);
+        memcpy(&st, sector + PTF_REFSTATE_OFF, 4);
+        assert(rc == 4 && st == 2);
+        ptf_common_ancestor_fn fca0 =
+                (ptf_common_ancestor_fn)(void *)(ptf_page + 0x10u * PTF_SITE_COMMON_ANCESTOR);
+        void *res = (void *)0x1;
+        assert(fca0(part, &res, other, 1, 1, sector) == &res && res == NULL && !ptf_failures);
+    }
     ptf_walk_native = NULL;
     test_ptf_walk_page = NULL;
     /* The MoveWorker gets the native call. */
     ui_thread = GetCurrentThreadId();
     {
         float m[16] = {0};
+        const LONG64 out0 = ptf_outside;
         test_ptf_native_value = 4.0f;
         assert(((ptf_hier_fn)(void *)(ptf_page + 0x10u))(wreck, m, zone, 0) == (void *)0x77 && m[0] == 4.0f &&
-               ptf_outside == 1);
+               ptf_outside == out0 + 1);
     }
     memcpy(X4P(PTF_MANAGER), &saved_manager, 8);
     ptf_test_tls = NULL;
@@ -962,14 +1129,15 @@ static void test_path_transforms_native_image(const char *path) {
     ptf_failures = 0;
     assert(!ptf_installed && ptf_restored && !ptf_done && !ptf_avoid_walks_done &&
            !memcmp(X4P(PTF_WALK), walk, sizeof(walk)) && !memcmp(X4P(0xe8d5dc), point, sizeof(point)) &&
-           !memcmp(X4P(X4_RVA_AVOIDANCE_CACHE_REFRESH_WHOLE), avoid_orig, sizeof(avoid_orig)) && !ptf_on());
+           !memcmp(X4P(X4_RVA_AVOIDANCE_CACHE_REFRESH_WHOLE), avoid_orig, sizeof(avoid_orig)) &&
+           !memcmp(X4P(0xe8be60u), convert_orig, sizeof(convert_orig)) && !ptf_on());
     for (unsigned i = 0; i < PTF_SITES; i++) {
         assert(ptf_site_state(i) == 0);
     }
     for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
         assert(ptf_avoid_walk_state(i) == 0);
     }
-    char out[1024];
+    char out[2048];
     assert(ptf_status(out, sizeof(out)) > 0 && strstr(out, "mode=sim installed=0 restored=1 stage=restored"));
     /* 'observe' leaves the AvoidanceCacheRefresh walk hops untouched while still owning the call stubs. */
     ptf_restored = 0;

@@ -136,6 +136,10 @@ pub fn write(i: u32, out: Address, resume: Address) -> u32 {
         c_api::queue_jump(out)
     } else if rva == traffic::RENDER_HOOK_SITE.rva {
         c_api::traffic_jump(out)
+    } else if rva == traffic::RENDER_START_TIME_SITE.rva {
+        c_api::traffic_start_jump(out)
+    } else if rva == traffic::RENDER_END_TIME_SITE.rva {
+        c_api::traffic_end_jump(out)
     } else if rva == highway::INIT_SPEED_MULTIPLIER_SITE.rva {
         speed(out, resume)
     } else if rva == highway::STEP_WOBBLE_SEED_SITE.rva {

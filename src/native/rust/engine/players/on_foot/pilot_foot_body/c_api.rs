@@ -7,10 +7,12 @@ use x4::patch::CodePage;
 use x4::{Address, CText, Row};
 
 use super::state::STATE;
-use super::types::{CAMERA_BYTES, DeliveryFn, KILL_STUB_OFFSET, LAST_SLOT, PAGE_BYTES, SETTLE_TICKS};
+use super::types::{
+    CAMERA_BYTES, DeliveryFn, KILL_STUB_OFFSET, LAST_SLOT, PAGE_BYTES, PARENT_SLOT_OFFSET, SETTLE_TICKS,
+};
 use super::{
     bodies_apply, bodies_arm, kill_install, kill_resolve, kill_restore, kill_verify, lua_export, marks_set,
-    moves_apply, parks_resolve, pass_apply, patches_install, pins_verify, rooms_apply, status_write,
+    moves_apply, parent_guard, parks_resolve, pass_apply, patches_install, pins_verify, rooms_apply, status_write,
 };
 
 /// The stand-in camera's size under C's name, for the state entry's array length (compared as CAMERA_BYTES).
@@ -163,6 +165,11 @@ x4::c_api! {
         pfbody_kill_off: Volatile<i64> = STATE.kill_off;
         pfbody_kill_spared: Volatile<i64> = STATE.kill_spared;
         pfbody_kill_late: Volatile<i64> = STATE.kill_late;
+        pfbody_parent_native: Option<extern "C" fn(*mut void, *mut void, *mut void, *mut void, *mut void, u8)> = STATE.parent_native;
+        pfbody_set_camera: Option<extern "C" fn(*mut void)> = STATE.set_camera;
+        pfbody_parent_installed: c_int = STATE.parent_installed;
+        pfbody_camera_guarded: Volatile<i64> = STATE.camera_guarded;
+        pfbody_camera_reverted: Volatile<i64> = STATE.camera_reverted;
         pfbody_mark: Option<extern "C" fn(*mut void, u8)> = STATE.mark;
         pfbody_attention: Option<extern "C" fn(*mut void, c_int)> = STATE.attention;
         pfbody_marks: Volatile<i64> = STATE.marks;
@@ -205,6 +212,8 @@ x4::c_api! {
         fn pfbody_move_parked(object: *mut void, out: *mut *mut void, capacity: c_uint) -> c_uint = moves_apply::parked(Address::new(object as usize), capacity, |i, player| x4::ffi::put(out.wrapping_add(i as usize), player.as_c().cast()));
         fn pfbody_move_drive(object: *mut void, now: f64) = rooms_apply::drive(Address::new(object as usize), now);
         #[hook] fn pfbody_room(object: *mut void, target: *mut void, time: f64, room: *mut void, extra: *mut void, a: u8, b: u8) = rooms_apply::room(Address::new(object as usize), Address::new(target as usize), time, Address::new(room as usize), Address::new(extra as usize), a, b);
+        #[hook] fn pfbody_parent_change(object: *mut void, old_parent: *mut void, old_conn: *mut void, new_parent: *mut void, new_conn: *mut void, flag: u8) = parent_guard::parent_change(Address::new(object as usize), old_parent, old_conn, new_parent, new_conn, flag);
+        fn pfbody_parent_install(on: c_int) = parent_guard::install(on != 0);
         fn pfbody_pins() -> c_int = flag(pins_verify::pins());
         fn pfbody_status(out: *mut c_char, capacity: usize) -> c_int = status_at(out, capacity);
     }
@@ -228,6 +237,7 @@ x4::c_api! {
         fn set_slot_walk_room(k: c_uint, room: Address) = "(void)(pslots[k].walk_room = room)";
         fn slot_at(k: c_uint) -> Address = "pslot_at(&pslots[k])";
         fn slot_ship_dying(k: c_uint) -> c_int = "pslot_ship_dying(&pslots[k])";
+        fn view_index(k: c_uint) -> c_int = "view_index_of_slot(k)";
         fn slot_mask() -> c_uint = "pslot_mask";
         fn slot_p1() -> Address = "pslot_p1";
         fn scope_slot() -> c_uint = "pstk_scope_slot";
@@ -287,6 +297,7 @@ x4::c_api! {
         fn people_install(on: c_int) = "pfppl_install(on)";
         fn slot_swap(rva: c_uint, expected: Address, value: Address) -> c_int = "script_rng_slot_swap(rva, expected, value)";
         fn room_hook() -> Address = "(unsigned char *)(void *)pfbody_room";
+        fn parent_hook() -> Address = "(unsigned char *)(void *)pfbody_parent_change";
         fn slot_page_c() -> Address = "pslot_page";
         fn kill_site_swap_in() -> c_int = "pview_cas(PFBODY_KILL_SITE, pfbody_kill_bytes, pfbody_kill_patched, 5)";
         fn kill_site_swap_out() -> c_int = "pview_cas(PFBODY_KILL_SITE, pfbody_kill_patched, pfbody_kill_bytes, 5)";
@@ -333,6 +344,9 @@ x4::c_api! {
         PFBODY_ROOM_HANDLER = data::entity::proposed::function::TRANSPORT_TO_ROOM_AT_OFFSET.rva;
         PFBODY_ROOM_SIZE = data::entity::proposed::pin::TRANSPORT_TO_ROOM_AT_OFFSET_WHOLE.size;
         PFBODY_ROOM_ENTRY = data::player::global::VTABLE.rva as usize + data::entity::proposed::slot::TRANSPORT_TO_ROOM_AT_OFFSET.offset();
+        PFBODY_PARENT_SLOT_OFFSET = PARENT_SLOT_OFFSET;
+        PFBODY_PARENT_ENTRY = data::player::global::VTABLE.rva as usize + PARENT_SLOT_OFFSET as usize;
+        PFBODY_PARENT_HANDLER = data::player::proposed::function::CHANGE_PARENT.rva;
     }
     layouts {
         type pslot_slot = SlotRecord {};

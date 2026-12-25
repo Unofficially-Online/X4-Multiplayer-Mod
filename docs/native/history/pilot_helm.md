@@ -60,3 +60,27 @@ save holds posts nothing: the save holds the NPC's state.
 The NPC lookup also asks the room's seat: live, on a destroyer's bridge, X4's click on the commander's terminal with
 the returned pilot there sent it away and did not seat the player; the ship's own lookup alone never finds a bridge's
 commander.
+
+## Sector loading: the clicking player's PC says who is in the seat (24 Dec 2026)
+
+A game with sector loading on parted here. Player 2 got up, the ship's pilot went to the chair, player 2 clicked the
+seat, the pilot left, player 2 clicked again. On its own PC the chair was empty and player 2 sat down. On the other PC
+the pilot was still in it, was told to leave once more, and player 2 stayed on foot there for the rest of the game. The
+two rows read `helm2=1/2/1/0` and `helm2=2/1/2/0`. The ship's pilot is everybody's script, but with sector loading on it
+walks on each PC by itself, and X4's state machine takes the next "leave" only when its walk has ended.
+
+So the sit-down no longer asks each PC's own world there. The PC of the player who clicks asks once, when it records the
+click: the seat is free, taken, or X4 would refuse the click. The answer goes out in the click's own event, and every PC
+goes by it (`phelm_sit(k, told)`):
+
+- free: the player sits. A pilot who is still in the chair on another PC is told to leave, as at any seat just made.
+- taken: the pilot is told to leave and the player stays on foot, also where the chair is empty.
+- refused: the player stays on foot and nobody is told anything.
+
+For slots 2..N the answer rides in GET_UP's value (`PFOOT_SEAT_TOLD` plus 1 to 3 in place of the seat's position), for
+player 1 in two bits of its click's event (docs/native/history/ui_compslot.md). The row `helm_told=<told>/<otherwise>`
+counts the clicks carried out as told and those where this PC's own world had the seat otherwise; it appears with the
+first such click. The left and returned counts of `helm<k>=` may differ between PCs, since the pilots differ; who sits
+may not. With sector loading off nothing is told and nothing changes.
+
+Covered by unit tests with both worlds against all three answers; no game has played it yet.

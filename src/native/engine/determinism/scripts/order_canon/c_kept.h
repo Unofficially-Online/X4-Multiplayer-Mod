@@ -102,6 +102,8 @@ static int oc_pins(void) {
     return oc_less_state() >= 0 && hash_ok(oc_less_orig, OC_LESS_SIZE, OC_LESS_SHA);
 }
 #include "determinism/scripts/order_canon/c_kept_prod.h"
+#include "determinism/scripts/order_canon/c_kept_patch.h"
+#include "determinism/scripts/order_canon/c_kept_orgsub.h"
 /* A page within rel32 reach of every site, searched outward from a point between them. */
 static unsigned char *oc_alloc_page(void) {
     uintptr_t at = (uintptr_t)(X4P(0x800000u)) & ~(uintptr_t)65535;
@@ -125,8 +127,12 @@ static unsigned char *oc_alloc_page(void) {
             {
                 intptr_t d1 = (intptr_t)p - (intptr_t)(X4P(OC_PROD1_SITE) + 5);
                 intptr_t d2 = (intptr_t)p - (intptr_t)(X4P(OC_PROD2_SITE) + 5);
+                intptr_t d3 = (intptr_t)p - (intptr_t)(X4P(OC_PATCH_SITE) + 5);
+                intptr_t d4 = (intptr_t)p - (intptr_t)(X4P(OC_ORGSUB_SITE) + 5);
                 ok = ok && d1 > INT32_MIN + 0x1000 && d1 < INT32_MAX - 0x1000 &&
-                     d2 > INT32_MIN + 0x1000 && d2 < INT32_MAX - 0x1000;
+                     d2 > INT32_MIN + 0x1000 && d2 < INT32_MAX - 0x1000 &&
+                     d3 > INT32_MIN + 0x1000 && d3 < INT32_MAX - 0x1000 &&
+                     d4 > INT32_MIN + 0x1000 && d4 < INT32_MAX - 0x1000;
             }
             if (ok) {
                 return p;
@@ -160,7 +166,9 @@ static void oc_restore(void) {
         }
     }
     oc_prod_restore();
-    if (!oc_done && !oc_prod_done) {
+    oc_patch_restore();
+    oc_orgsub_restore();
+    if (!oc_done && !oc_prod_done && !oc_patch_done && !oc_orgsub_done) {
         oc_installed = 0;
         oc_restored = 1;
         oc_mode = OC_OFF;

@@ -75,3 +75,23 @@ Not covered: client 1 rescans at every section event while player 1 is in a high
 
 Pins (they refuse the arming; the probe asserts): 0xad8dc0, 0xad8f30, 0xad8f00, 0xaea500, 0xad92e0, the section
 event's dispatch 0x5be230, the four vtables' slot 570, and their slots 114/118 (0xad92e0).
+
+## 24 December: the rooms of a dock player 1 reached in another player's ship
+
+A host could click on nothing and talk to nobody on a station, for 5,783 steps, after riding there as a passenger in
+player 2's ship (0.29.0.2; no target in 13 room changes; it ended when that player flew off in a ship of its own).
+
+X4's three room scanners on foot (0x2be8f70, 0x2bed820, 0x2be47b8) know a room only by PlayerVisibleRoomAddedEvent
+(0x167), posted to X4's player (universe +0x230) and only for a room that was not near before. "Near" (0x772190) is
+every room of the outermost container: a docked ship's passenger is near all rooms of the station. Two places post it:
+- U::Player's change of parent (0x702f40): the player walks.
+- U::Ship's change of parent (0x7ccdf0): the ship with the player in it docks or leaves.
+X4 docks a player's ship from that player's own Move (0x7113e0: 0x731560, 0x7d0de0, 0x540530, the connect). The Move of
+player k runs in slot k's scope (player_timer.h), so "X4's player" is player k there and the rooms are told to player
+k. Player 1, walking in that ship, is not told; when it walks out nothing is new, so it never is.
+
+On the PCs of players 2..N the room pass (pilot_hud_rooms.h) finds such rooms by itself. It now runs on player 1's PC
+too, in its UI move outside any scope, and adds what X4 did not tell. No presentation is installed on that PC, so the
+UI entry there is `ophud_ui_move` (own_predict_hud), never `pres_ui_move`: the first version hung in the latter and was
+never called (found by reading, before a game). The test goes through the installed entry. Local to that PC. X4MP_FIRST_ROOMS=0: off.
+Status: `hud_rooms=` of the pilot_present row, fourth number: listeners added.

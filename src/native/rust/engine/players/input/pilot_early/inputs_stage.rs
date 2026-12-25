@@ -1,18 +1,31 @@
-//! The stock and UI sections of the inputs this step admitted, staged at the top of the pilot pass (C's
-//! pearly_fail, pearly_stage).
+//! The stock and UI sections of the inputs this step admitted, staged at the top of the pilot pass, and the word
+//! that a joined slot is gone (C's pearly_fail, pearly_gone, pearly_stage).
 use x4::CText;
 
 use super::c_api::{self, CLIENTS_MAX};
 use super::hex_read::unhex;
 use super::ledger_note::ledger_at;
 use super::state::STATE;
-use super::types::{BLOB_BYTES, BLOB_FORM, BLOB_VERSION, SECTION_STOCK, SECTION_UI};
+use super::types::{
+    ABORT_BYTES, BLOB_BYTES, BLOB_FORM, BLOB_VERSION, JOIN_ABORT, JOIN_VERSION, SECTION_JOIN, SECTION_STOCK,
+    SECTION_UI,
+};
 
 /// A refusal: its name noted and answered.
 fn fail(name: &'static core::ffi::CStr) -> Result<(), CText> {
     let name = CText::of(name);
     STATE.why.set(name);
     Err(name)
+}
+
+/// The word that a joined slot's player is gone (ABORT), in the first row without a record of theirs: this step
+/// already needs that record, so it counts from here; the probe's later call finds it done.
+fn gone(slot: u32, p: &[u8], tick: u64) {
+    let word =
+        p.len() == ABORT_BYTES && p[0] == JOIN_VERSION && p[1] == JOIN_ABORT && u32::from(p[2]) == slot;
+    if word && c_api::source_set() && c_api::abort_apply(slot, tick, c_api::lookahead()) != 0 {
+        STATE.gones.set(STATE.gones.get() + 1);
+    }
 }
 
 /// The pilot pass, before this tick's replays: each client's sections of the sectioned blob form staged
@@ -46,6 +59,9 @@ pub fn stage(tick: u64) -> Result<(), CText> {
             }
             let p = &b[at..at + size];
             at += size;
+            if kind == SECTION_JOIN {
+                gone(slot, p, tick);
+            }
             if kind != SECTION_STOCK && kind != SECTION_UI {
                 continue;
             }

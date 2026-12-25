@@ -51,7 +51,7 @@ pub fn classify(vtable: usize) -> u32 {
 }
 
 /// The vtable's RVA as the type of its objects; u32::MAX outside the image (C's CREATED_TYPE_OF).
-fn type_of(vtable: usize) -> u32 {
+pub fn type_of(vtable: usize) -> u32 {
     let rva = image::rva900_of(Address::new(vtable));
     if vtable >= image::address(0).value() && rva < x4::data::image::rva::END as usize {
         rva as u32

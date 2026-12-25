@@ -253,6 +253,11 @@ class LinuxBuildAuditTests(unittest.TestCase):
         self.assertIn('x4perf_restore_all', gate_c)
         self.assertIn('x4_linux_lua_selftest', gate_c)
         self.assertIn('x4gate_lua_steam_rich_presence', gate_c)
+        self.assertIn('x4gate_lua_split_attention_state', gate_c)
+        self.assertIn('x4perf_satt_update_player', gate_c)
+        self.assertIn('x4perf_satt_in_local_bubble', gate_c)
+        self.assertIn('x4perf_affinity_pin_sim_worker_thread', gate_c)
+        self.assertIn('METHOD(path_parallel_status)', gate_c)
 
         with tempfile.TemporaryDirectory() as td:
             vmap = builder.write_version_script(Path(td) / 'test.map', builder.CORE_EXPORTS + builder.RUST_EXPORTS)
@@ -320,6 +325,162 @@ class PosixEndToEndInstallTests(unittest.TestCase):
             self.assertEqual(un.returncode, 0, un.stdout + un.stderr)
             self.assertFalse(cmd.exists())
             self.assertFalse((self.home / '.local/share/x4-online-native').exists())
+
+
+def find_posix_sh():
+    """Return (sh_path, extra_path_dir) for running tools/linux/*-native.sh on Linux and Windows Git Bash."""
+    if POSIX:
+        sh = shutil.which('sh')
+        return (sh, None) if sh else (None, None)
+    for candidate in (
+        Path(r'C:\Program Files\Git\usr\bin\sh.exe'),
+        Path(r'C:\Program Files (x86)\Git\usr\bin\sh.exe'),
+    ):
+        if candidate.is_file():
+            return str(candidate), str(candidate.parent)
+    return None, None
+
+
+def to_sh_path(path):
+    p = str(Path(path).resolve())
+    if POSIX:
+        return p
+    if len(p) >= 2 and p[1] == ':':
+        return '/' + p[0].lower() + p[2:].replace('\\', '/')
+    return p.replace('\\', '/')
+
+
+class NativeUninstallKeepSavesTests(unittest.TestCase):
+    """End-to-end tests for install-native.sh / uninstall-native.sh save preservation (Linux + Windows Git Bash)."""
+
+    def setUp(self):
+        self.sh, self.sh_bin = find_posix_sh()
+        if not self.sh:
+            self.skipTest('no POSIX sh or Git Bash available')
+        if POSIX and hasattr(os, 'geteuid') and os.geteuid() == 0:
+            self.skipTest('install-native.sh refuses root')
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = self.tmp / 'home'
+        self.home.mkdir()
+        self.kit = make_fake_kit(self.tmp, 'fedcba987654-0123456789ab')
+        self.gate_so = self.tmp / 'libx4lan_gate_64.so'
+        self.math_so = self.tmp / 'libx4mp_portable_math.so'
+        self.gate_so.write_bytes(make_elf64_bytes(payload=b'gate-keep'))
+        self.math_so.write_bytes(make_elf64_bytes(payload=b'math-keep'))
+        self.data = self.tmp / 'x4-online-native-data'
+
+    def unpack_version(self, version):
+        out_dir = self.tmp / f'dist-{version}'
+        self.assertEqual(pkg.main([
+            '--kit', str(self.kit),
+            '--gate-so', str(self.gate_so),
+            '--portable-math-so', str(self.math_so),
+            '--version', version,
+            '--out', str(out_dir),
+        ]), 0)
+        tar_path = out_dir / f'X4-Online-{version}-linux-native.tar.gz'
+        dest = self.tmp / f'unpacked-{version}'
+        with tarfile.open(tar_path, 'r:gz') as tf:
+            tf.extractall(dest, filter='tar') if hasattr(tarfile, 'data_filter') else tf.extractall(dest)
+        return dest / f'X4-Online-{version}-linux-native'
+
+    def make_env(self, extra_path=None):
+        env = os.environ.copy()
+        path_parts = []
+        if extra_path:
+            path_parts.append(str(extra_path))
+        if self.sh_bin:
+            path_parts.append(self.sh_bin)
+        if env.get('PATH'):
+            path_parts.append(env['PATH'])
+        env['PATH'] = os.pathsep.join(path_parts)
+        env['HOME'] = to_sh_path(self.home)
+        env['USERPROFILE'] = str(self.home)
+        env['XDG_DATA_HOME'] = to_sh_path(self.home / '.local/share')
+        env['XDG_BIN_HOME'] = to_sh_path(self.home / '.local/bin')
+        env['X4ONLINE_PYTHON'] = to_sh_path(sys.executable)
+        if not POSIX:
+            env['MSYS'] = 'winsymlinks:lnk'
+        return env
+
+    def run_sh(self, script, *args, env=None, check=None):
+        out = subprocess.run([self.sh, to_sh_path(script), *args], capture_output=True, text=True,
+                             env=env or self.make_env(), cwd=self.tmp)
+        if check is not None:
+            self.assertEqual(out.returncode, check, out.stdout + out.stderr)
+        return out
+
+    def seed_saves(self, version, save_bytes=b'\x1f\x8bNATIVE-SAVE\x00\xfe', settings='{"native":true}\n'):
+        local = self.data / version / 'kit/repo/.local'
+        save = local / 'runs/native-run-1/save_001.xml.gz'
+        save.parent.mkdir(parents=True, exist_ok=True)
+        save.write_bytes(save_bytes)
+        (local / 'launcher-settings.json').write_text(settings, encoding='utf-8')
+        return save_bytes, settings
+
+    def test_saves_survive_uninstall_and_reinstall_native(self):
+        pkg_old = self.unpack_version('0.29.0')
+        self.run_sh(pkg_old / 'install-native.sh', '--skip-game-check', '--data', to_sh_path(self.data), check=0)
+        save_bytes, settings = self.seed_saves('0.29.0')
+
+        out = self.run_sh(self.data / 'uninstall-native.sh', '--data', to_sh_path(self.data), check=0)
+        self.assertIn('Multiplayer saves and settings kept in:', out.stdout)
+        self.assertIn('kept-saves/0.29.0', out.stdout)
+        self.assertFalse((self.data / '0.29.0').exists())
+        self.assertEqual((self.data / 'kept-saves/0.29.0/runs/native-run-1/save_001.xml.gz').read_bytes(), save_bytes)
+        self.assertEqual((self.data / 'kept-saves/0.29.0/launcher-settings.json').read_text(encoding='utf-8'), settings)
+
+        # Reinstall newer version restores saves byte-for-byte
+        pkg_new = self.unpack_version('0.30.0')
+        out_re = self.run_sh(pkg_new / 'install-native.sh', '--skip-game-check', '--data', to_sh_path(self.data), check=0)
+        self.assertIn('Restored multiplayer saves and settings from:', out_re.stdout)
+        restored = self.data / '0.30.0/kit/repo/.local'
+        self.assertEqual((restored / 'runs/native-run-1/save_001.xml.gz').read_bytes(), save_bytes)
+        self.assertEqual((restored / 'launcher-settings.json').read_text(encoding='utf-8'), settings)
+        self.assertFalse((self.data / 'kept-saves').exists())
+
+    def test_purge_removes_versions_and_kept_saves_native(self):
+        pkg = self.unpack_version('0.30.0')
+        self.run_sh(pkg / 'install-native.sh', '--skip-game-check', '--data', to_sh_path(self.data), check=0)
+        self.seed_saves('0.30.0')
+        older = self.data / 'kept-saves/0.28.0'
+        older.mkdir(parents=True, exist_ok=True)
+        (older / 'launcher-settings.json').write_text('{"old":1}\n', encoding='utf-8')
+
+        out = self.run_sh(self.data / 'uninstall-native.sh', '--data', to_sh_path(self.data), '--purge', check=0)
+        self.assertIn('--purge', out.stdout)
+        self.assertIn('kept-saves', out.stdout)
+        self.assertFalse(self.data.exists())
+
+    def test_move_failure_aborts_and_deletes_nothing_native(self):
+        pkg = self.unpack_version('0.30.0')
+        self.run_sh(pkg / 'install-native.sh', '--skip-game-check', '--data', to_sh_path(self.data), check=0)
+        save_bytes, settings = self.seed_saves('0.30.0')
+        desktop = self.home / '.local/share/applications/x4-online-native.desktop'
+        self.assertTrue(desktop.is_file())
+
+        fake_bin = self.tmp / 'fake-bin'
+        fake_bin.mkdir()
+        mv_shim = fake_bin / 'mv'
+        mv_shim.write_text('#!/bin/sh\necho "simulated mv failure" >&2\nexit 1\n', encoding='utf-8')
+        mv_shim.chmod(0o755)
+        out = self.run_sh(self.data / 'uninstall-native.sh', '--data', to_sh_path(self.data),
+                          env=self.make_env(extra_path=fake_bin))
+        self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn('nothing was deleted', out.stderr)
+        self.assertEqual((self.data / '0.30.0/kit/repo/.local/runs/native-run-1/save_001.xml.gz').read_bytes(), save_bytes)
+        self.assertEqual((self.data / '0.30.0/kit/repo/.local/launcher-settings.json').read_text(encoding='utf-8'), settings)
+        self.assertTrue((self.data / '0.30.0/kit/release.json').is_file())
+        self.assertTrue((self.data / 'installed.txt').is_file())
+        self.assertTrue((self.data / 'uninstall-native.sh').is_file())
+        self.assertTrue(desktop.is_file())
+
+    def test_syntax_check_sh_native(self):
+        for name in pkg.SCRIPTS:
+            out = subprocess.run([self.sh, '-n', to_sh_path(ROOT / 'tools/linux' / name)],
+                                 capture_output=True, text=True, env=self.make_env())
+            self.assertEqual(out.returncode, 0, f'{name}: {out.stderr}')
 
 
 if __name__ == '__main__':

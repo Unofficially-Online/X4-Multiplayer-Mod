@@ -2,8 +2,123 @@
 
 /* ---- Install, restore and arming ---- */
 
+/* Whether `player` is one of slots 2..PILOT_SLOTS' synthetic U::Player objects (never slot 1). */
+static int pfbody_is_slot_player(const void *player) {
+    if (!player) {
+        return 0;
+    }
+    for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
+        if (pslots[k].player && player == (const void *)pslots[k].player) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* Fallback: if X4 ever overwrote Universe+0x3c8/+0x3d0 during a slot player's parent change anyway,
+ * restore +0x3c8 via X4's setter (0x97df60, as ptele_restore does) and +0x3d0 via plain write. */
+static void pfbody_restore_cameras(unsigned char *universe, unsigned char *const before[2]) {
+    unsigned char *now[2] = {NULL, NULL};
+    if (!universe || !read_local(universe + PFBODY_CAMERAS, now, sizeof(now))) {
+        return;
+    }
+    const int changed0 = before[0] && now[0] != before[0];
+    const int changed1 = before[1] && now[1] != before[1];
+    if (!changed0 && !changed1) {
+        return;
+    }
+    if (changed0 && pfbody_set_camera) {
+        __try {
+            pfbody_set_camera(before[0]);
+        } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                     : EXCEPTION_CONTINUE_SEARCH) {
+        }
+    }
+    unsigned char *volatile *const cams = (unsigned char *volatile *)(universe + PFBODY_CAMERAS);
+    if (changed0 && cams[0] != before[0]) {
+        cams[0] = before[0];
+    }
+    if (changed1 && cams[1] != before[1]) {
+        cams[1] = before[1];
+    }
+    InterlockedIncrement64(&pfbody_camera_reverted);
+}
+/* U::Player vtable +0x1380 (Player::ChangeParent, 0x702f40) wrapper:
+ * For synthetic slot players P_2..P_N without a camera (+0x4e8 == NULL), temporarily place the zeroed
+ * pfbody_no_camera stand-in in +0x4e8 for the duration of 0x702f40 and remove it afterwards. X4 runs the
+ * full parent change identically on every PC, makes no camera, leaves P_k+0x4e8 empty (no stop 222), and
+ * leaves Universe+0x3c8/+0x3d0 untouched. Slot 1 and non-slot players pass straight through. */
+static void pfbody_parent_change(void *self, void *old_parent, void *old_conn, void *new_parent,
+                                 void *new_conn, unsigned char flag) {
+    pfbody_parent_change_fn const native = pfbody_parent_native;
+    if (!native) {
+        return;
+    }
+    if (!pfbody_is_slot_player(self)) {
+        native(self, old_parent, old_conn, new_parent, new_conn, flag);
+        return;
+    }
+    unsigned char *const p = (unsigned char *)self;
+    unsigned char *universe = NULL, *before[2] = {NULL, NULL}, *camera = (unsigned char *)1;
+    int have_cams = 0, placed_standin = 0;
+    if (pnat_base && read_local(X4B(pnat_base, VPL_UNIVERSE), &universe, 8) && universe &&
+        read_local(universe + PFBODY_CAMERAS, before, sizeof(before))) {
+        have_cams = 1;
+    }
+    if (read_local(p + PFBODY_CAMERA, &camera, 8) && !camera) {
+        *(unsigned char *volatile *)(p + PFBODY_CAMERA) = pfbody_no_camera;
+        placed_standin = 1;
+        InterlockedIncrement64(&pfbody_camera_guarded);
+    }
+    __try {
+        native(self, old_parent, old_conn, new_parent, new_conn, flag);
+    } __finally {
+        if (placed_standin) {
+            unsigned char *after = NULL;
+            if (read_local(p + PFBODY_CAMERA, &after, 8) && after == pfbody_no_camera) {
+                *(unsigned char *volatile *)(p + PFBODY_CAMERA) = NULL;
+            }
+            for (unsigned i = 0; i < PFBODY_CAMERA_SIZE; i++) {
+                if (pfbody_no_camera[i]) {
+                    memset(pfbody_no_camera, 0, sizeof(pfbody_no_camera));
+                    break;
+                }
+            }
+        }
+        if (have_cams) {
+            pfbody_restore_cameras(universe, before);
+        }
+    }
+}
+/* on: pin verified, U::Player vtable +0x1380 swapped for pfbody_parent_change. off: X4's handler back. */
+static void pfbody_parent_install(int on) {
+    if (on && !pfbody_parent_installed) {
+        if (!image || !pnat_base) {
+            return;
+        }
+        unsigned char *const handler = X4P(PFBODY_PARENT_HANDLER);
+        if (!hash_ok(handler, x4_fn_player_change_parent.size, x4_fn_player_change_parent.sha900)) {
+            return;
+        }
+        pfbody_parent_native = (pfbody_parent_change_fn)(void *)handler;
+        if (!pfbody_set_camera && hash_ok(X4P(X4_RVA_UNIVERSE_SET_CAMERA_WHOLE),
+                                          x4_pin_universe_set_camera_whole.size,
+                                          x4_pin_universe_set_camera_whole.sha900)) {
+            pfbody_set_camera = (pfbody_set_camera_fn)(void *)X4P(X4_RVA_UNIVERSE_SET_CAMERA_WHOLE);
+        }
+        if (script_rng_slot_swap(PFBODY_PARENT_ENTRY, handler, (void *)pfbody_parent_change)) {
+            pfbody_parent_installed = 1;
+        }
+    } else if (!on && pfbody_parent_installed) {
+        if (script_rng_slot_swap(PFBODY_PARENT_ENTRY, (void *)pfbody_parent_change,
+                                 (void *)pfbody_parent_native)) {
+            pfbody_parent_installed = 0;
+        }
+    }
+}
+
 /* The Move hooks, the room wrapper and the parts, all on or all off. */
 static void pfbody_moves_install(int on) {
+    pfbody_parent_install(on);
     pt_slot_enter = on ? pfbody_move_enter : NULL;
     pt_slot_leave = on ? pfbody_move_leave : NULL;
     pt_slot_parked = on ? pfbody_move_parked : NULL;
@@ -86,6 +201,7 @@ static int pfbody_arm_using(void) {
     pfbody_returns = pfbody_roomless = 0;
     pfbody_kill_installed = 0;
     pfbody_kill_off = pfbody_kill_spared = pfbody_kill_late = 0;
+    pfbody_camera_guarded = pfbody_camera_reverted = 0;
     pfbody_held = 0;
     memset(pfbody_no_camera, 0, sizeof(pfbody_no_camera));
     pfbody_moves_scoped = pfbody_moves_parked = pfbody_moves_plain = 0;

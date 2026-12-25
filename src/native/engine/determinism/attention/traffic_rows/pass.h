@@ -70,6 +70,9 @@ static void tp_run_view(void *network, void *zone, void *view) {
     } else {
         tp_render_state.only = tp_thread;
     }
+    if (tp_render_state.inside == network) {
+        InterlockedIncrement64(&tp_render_state.met);
+    }
     tp_update(network, zone, view);
     tp_thread = tp_render_state.skip = 0;
     if (tp_mode == TP_VIEW) {

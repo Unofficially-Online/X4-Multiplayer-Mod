@@ -2,15 +2,21 @@
 //! transform is composed up the live parent chain at the pass's game time ('sim'), by X4's own pathing walk for the
 //! dock sites, or compared with X4's view-cache result ('observe'); every other call keeps X4's. The route
 //! calculator's two calls (its own thread) compose a chain holding an object without an Agent at the pass's time.
-use x4::data::{component, pathing_manager, thread_state};
+use x4::data::{class_id, component, pathing_manager, thread_state};
 use x4::guard::{self, Filter};
 use x4::{Address, AtomicI64, Ordering, gate};
 
-use super::c_api::{self, FrameFn, GtrFn, HierFn};
-use super::chains_read::{Chain, ChainObject, chain_read, is_ancestor, overlaid, published_differs};
+use super::c_api::{
+    self, CommonAncestorFn, ContainsFn, FrameFn, GtrFn, HierFn, PartPoseFn, WalkObjFn,
+};
+use super::chains_read::{Chain, ChainObject, chain_read, is_ancestor, is_class, overlaid, published_differs};
 use super::rows_write::{CallRow, call_row_write};
 use super::state::{STATE, stage_set};
-use super::types::{Call, DEPTH, IDENTITY, MATRIX, Matrix, Mode, Outcome, SITE_AVOID, SITE_DOCK, SITE_ROUTE};
+use super::types::{
+    CLASS_SECTOR, Call, DEPTH, IDENTITY, MATRIX, Matrix, Mode, Motion, Outcome, PART_STATIC_POSE_OFF, REFCOUNT_OFF,
+    REFSTATE_OFF, SITE_AVOID, SITE_DOCK, SITE_ROUTE, SITE_TARGET_POINT, SITE_WALK_END_VEL, SITE_WALK_VEL,
+    SPACE_BOX_OFF,
+};
 use crate::perf::picture::tripwire;
 use crate::presentation::render::render_display;
 
@@ -107,8 +113,9 @@ pub fn outside_composed() -> (i64, i64) {
 /// 'all+outside': the thread's game time (TLS) for a pathing site's call outside a joined pass in admitted
 /// frames, None when it stays X4's; a client that does not view the object composes it at this time.
 fn outside_time(context: &Context, call: &Call) -> Option<f64> {
+    let is_walk_vel = call.site == SITE_WALK_VEL || call.site == SITE_WALK_END_VEL;
     if STATE.mode.get() != Mode::ALL_OUTSIDE
-        || call.site >= SITE_DOCK
+        || (call.site >= SITE_DOCK && !is_walk_vel)
         || !is_on()
         || !gate::active()
         || gate::boot_phase() != ADMITTED_PHASE
@@ -219,6 +226,19 @@ fn frame_vel(context: &Context) -> Address {
     }
 }
 
+/// The velocity block and the 6th argument of one of the pathing walk's own two calls (`walk_vel`, `walk_end_vel`),
+/// None at every other site or without a velocity: these need the motion of every link added to it (a drifting
+/// wreck's own speed and spin), so X4's live twin of FrameTransform does the whole call.
+fn walk_motion(context: &Context, call: &Call) -> Option<(Address, u8)> {
+    if call.site != SITE_WALK_VEL && call.site != SITE_WALK_END_VEL {
+        return None;
+    }
+    match context.native {
+        NativeFn::Frame { vel, include_vel, .. } if !vel.is_null() => Some((vel, include_vel)),
+        _ => None,
+    }
+}
+
 /// True when `vel` is non-null and holds a non-zero linear velocity `(vx, vy, vz)`.
 fn vel_nonzero(vel: Address) -> Option<[f32; 4]> {
     if vel.is_null() {
@@ -263,11 +283,12 @@ fn dock_compose(
     };
     let mut sim = matrix_load(call.out);
     let vel_addr = frame_vel(context);
-    let vel_in = if call.site >= SITE_AVOID && STATE.mode.get() != Mode::OBSERVE {
-        vel_nonzero(vel_addr)
-    } else {
-        None
-    };
+    let vel_in =
+        if call.site >= SITE_AVOID && call.site <= SITE_TARGET_POINT && STATE.mode.get() != Mode::OBSERVE {
+            vel_nonzero(vel_addr)
+        } else {
+            None
+        };
     let parent_a = if vel_in.is_some() {
         call.a
             .offset(component::PARENT.offset)
@@ -425,11 +446,12 @@ fn dock_sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -
     };
     let walk = c_api::walk_function();
     let vel_addr = frame_vel(context);
-    let vel_in = if call.site >= SITE_AVOID && STATE.mode.get() != Mode::OBSERVE {
-        vel_nonzero(vel_addr)
-    } else {
-        None
-    };
+    let vel_in =
+        if call.site >= SITE_AVOID && call.site <= SITE_TARGET_POINT && STATE.mode.get() != Mode::OBSERVE {
+            vel_nonzero(vel_addr)
+        } else {
+            None
+        };
     let parent_a = if vel_in.is_some() && call.a != c {
         call.a
             .offset(component::PARENT.offset)
@@ -539,9 +561,23 @@ fn sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Add
     };
     let mut ta = matrix_load(call.out);
     let mut tb = IDENTITY;
+    let vel_addr = frame_vel(context);
+    let vel_in = if STATE.mode.get() != Mode::OBSERVE { vel_nonzero(vel_addr) } else { None };
+    let parent_a = if vel_in.is_some() && call.a != c {
+        call.a
+            .offset(component::PARENT.offset)
+            .read::<Address>()
+            .filter(|p| !p.is_null() && *p != c)
+    } else {
+        None
+    };
+    let mut pa_mat = IDENTITY;
     let composed = guard::catch(Filter::Any, || {
         if call.a != c {
             c_api::gtr_call(context.gtr, call.a, &mut ta, time, c);
+        }
+        if let Some(pa) = parent_a {
+            c_api::gtr_call(context.gtr, pa, &mut pa_mat, time, c);
         }
         if call.b != c {
             c_api::gtr_call(context.gtr, call.b, &mut tb, time, c);
@@ -583,6 +619,15 @@ fn sibling_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Add
     STATE.counts.diverted.fetch_add(1, Ordering::SeqCst);
     STATE.counts.siblings.fetch_add(1, Ordering::SeqCst);
     call.out.store_plain::<Matrix>(sim);
+    if let Some(mut v) = vel_in {
+        if parent_a.is_some() {
+            v = rotate_vel(v, &pa_mat);
+        }
+        if call.b != c {
+            v = inv_rotate_vel(v, &tb);
+        }
+        vel_addr.store_plain::<[f32; 4]>(v);
+    }
     call.out
 }
 
@@ -613,7 +658,7 @@ fn resolve_target_b_with(
     if !b.is_null() {
         return Some(b);
     }
-    if site < SITE_DOCK {
+    if !(SITE_DOCK..=SITE_TARGET_POINT).contains(&site) {
         return None;
     }
     let parent = parent_of(a)?;
@@ -656,16 +701,20 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
             STATE.counts.parent_differs.fetch_add(1, Ordering::SeqCst);
         }
     }
-    // Route calculator (5..6), dock/steering (7..15), and avoidance (16..18) sites all compose through X4's
-    // pathing hierarchy walk so moving Agent ships read the deterministic pathing read bank and non-Agent
-    // spans/sibling zones compose up live parents at the pass time rather than the published view cache.
-    if call.site >= SITE_ROUTE
+    // Route calculator (5..6), dock/steering (7..15), avoidance (16..18), and target_point (19) compose
+    // through X4's pathing hierarchy walk so moving Agent ships read the deterministic pathing read bank and
+    // non-Agent spans/sibling zones compose up live parents at the pass time rather than the published view
+    // cache. walk_vel/walk_end_vel (20..21) live inside PTF_WALK and must compose without it: via gtr, with a
+    // velocity via its live twin that adds every link's own motion.
+    let motion = walk_motion(context, call);
+    let is_route_or_dock = (SITE_ROUTE..=SITE_TARGET_POINT).contains(&call.site);
+    if is_route_or_dock
         && chain != Chain::NotAncestor
         && (chain == Chain::Ancestor || is_ancestor(call.a, target_b))
     {
         return dock_compose(context, call, target_b, found, chain == Chain::Navigated, outcome);
     }
-    if call.site >= SITE_ROUTE {
+    if is_route_or_dock {
         return dock_sibling_compose(context, call, outcome);
     }
     if chain == Chain::Navigated {
@@ -675,7 +724,9 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
         if mode == Mode::SIM || nested {
             return keep_native(context, call, outcome, Outcome::NOT_ANCESTOR, &STATE.counts.not_ancestor);
         }
-        return sibling_compose(context, call, outcome);
+        if motion.is_none() {
+            return sibling_compose(context, call, outcome);
+        }
     }
     // Spaces only (zones, sectors, parts): 'sim' keeps X4's bits there; 'all' composes them too.
     if found.object.is_null() && mode == Mode::SIM && !nested {
@@ -685,8 +736,32 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
         return fail(context, call, outcome, c"pass_time");
     };
     let mut sim = matrix_load(call.out);
-    let composed =
-        guard::catch(Filter::Any, || c_api::gtr_call(context.gtr, call.a, &mut sim, time, call.b)).is_ok();
+    let vel_addr = frame_vel(context);
+    let vel_in = if mode != Mode::OBSERVE && motion.is_none() { vel_nonzero(vel_addr) } else { None };
+    let mut moved = Motion([0.0; 8]);
+    if let Some((vel, _)) = motion {
+        moved.0 = vel.load_plain::<[f32; 8]>();
+    }
+    let parent_a = if vel_in.is_some() {
+        call.a
+            .offset(component::PARENT.offset)
+            .read::<Address>()
+            .filter(|p| !p.is_null() && *p != call.b)
+    } else {
+        None
+    };
+    let mut pa_mat = IDENTITY;
+    let composed = guard::catch(Filter::Any, || {
+        if let Some((_, include_vel)) = motion {
+            c_api::live_motion_call(call.a, &mut sim, &mut moved, time, call.b, include_vel);
+        } else {
+            c_api::gtr_call(context.gtr, call.a, &mut sim, time, call.b);
+        }
+        if let Some(pa) = parent_a {
+            c_api::gtr_call(context.gtr, pa, &mut pa_mat, time, call.b);
+        }
+    })
+    .is_ok();
     if !composed {
         return fail(context, call, outcome, c"compose");
     }
@@ -697,7 +772,325 @@ pub fn call_compose(context: &Context, call: &Call, outcome: &mut Outcome) -> Ad
     if mode == Mode::OBSERVE && !nested {
         return observe(context, call, outcome, &sim, found, time, !found.object.is_null());
     }
-    divert(call, outcome, &sim, found, time)
+    let out = divert(call, outcome, &sim, found, time);
+    if let Some((vel, _)) = motion {
+        vel.store_plain::<[f32; 8]>(moved.0);
+    }
+    if let (Some(v), Some(_)) = (vel_in, parent_a) {
+        vel_addr.store_plain::<[f32; 4]>(rotate_vel(v, &pa_mat));
+    }
+    out
+}
+
+/// Intrusive refcount acquire matching `0xf232d3` and `0x3d912b` (`state 1 -> 2`, `count += 1`).
+fn acquire_ref(comp: Address) {
+    let _ = comp.offset(REFSTATE_OFF).compare_exchange_i32(1, 2);
+    let _ = comp.offset(REFCOUNT_OFF).increment_i32();
+}
+
+/// Local space point `(R^T * (pos - mat.t))` matching `0x83b710` / `0x83b850`'s exact SSE evaluation order.
+fn space_box_local(pos: [f32; 3], mat: &Matrix) -> [f32; 4] {
+    let dx = pos[0] - mat[0];
+    let dy = pos[1] - mat[1];
+    let dz = pos[2] - mat[2];
+    [
+        (dy * mat[5] + dx * mat[4]) + dz * mat[6],
+        (dy * mat[9] + dx * mat[8]) + dz * mat[10],
+        (dy * mat[13] + dx * mat[12]) + dz * mat[14],
+        0.0,
+    ]
+}
+
+/// Active gate + composition time for helper sites (`space_box`, `walk_next_obj`, `fca_*`).
+fn helper_time(class: u32, tls: Address, manager: Address) -> Option<f64> {
+    let mode = STATE.mode.get();
+    if !is_on() || !gate::active() || gate::boot_phase() != ADMITTED_PHASE || mode == Mode::OBSERVE {
+        return None;
+    }
+    if c_api::dock_depth() != 0 {
+        return pass_time(manager);
+    }
+    if class == c_api::pass_class()
+        && !tls.is_null()
+        && tls.offset(thread_state::VIEW_SELECTOR).read::<u32>() == Some(0)
+    {
+        return pass_time(manager);
+    }
+    if mode == Mode::ALL_OUTSIDE && !tls.is_null() {
+        let time = tls.offset(thread_state::GAME_TIME).read::<f64>().filter(|t| t.is_finite())?;
+        let view = tls.offset(thread_state::VIEW_SELECTOR).read::<u32>();
+        let counter = if view == Some(0) { &OUTSIDE_COMPOSED } else { &OUTSIDE_COMPOSED_VIEW };
+        counter.fetch_add(1, Ordering::SeqCst);
+        return Some(time);
+    }
+    None
+}
+
+/// Site 22 (`space_box`: `0xe90fd8 -> 0x83b850`): Space::ContainsPoint via live parent Sector walk and
+/// `GetTransformRelativeTo(..., flag=1)`, matching X4's live twin `0x83b710`.
+#[allow(clippy::too_many_arguments)]
+pub fn space_box_compose(
+    site: u32,
+    space: Address,
+    pos: Address,
+    class: u32,
+    tls: Address,
+    native: ContainsFn,
+    gtr: GtrFn,
+    manager: Address,
+) -> i8 {
+    STATE.counts.site_calls[site as usize].fetch_add(1, Ordering::SeqCst);
+    let Some(time) = helper_time(class, tls, manager) else {
+        STATE.counts.outside.fetch_add(1, Ordering::SeqCst);
+        return c_api::contains_call(native, space, pos);
+    };
+    if space.is_null() || pos.is_null() {
+        STATE.counts.trivial.fetch_add(1, Ordering::SeqCst);
+        return c_api::contains_call(native, space, pos);
+    }
+    let Some(mut link) = space.offset(component::PARENT.offset).read::<Address>() else {
+        stage_set(c"space_box");
+        STATE.counts.failures.fetch_add(1, Ordering::SeqCst);
+        return c_api::contains_call(native, space, pos);
+    };
+    let mut sector = Address::NULL;
+    let mut depth = 0;
+    while !link.is_null() && depth < DEPTH {
+        let Some(is_sec) = is_class(link, CLASS_SECTOR) else {
+            stage_set(c"space_box");
+            STATE.counts.failures.fetch_add(1, Ordering::SeqCst);
+            return c_api::contains_call(native, space, pos);
+        };
+        if is_sec {
+            sector = link;
+            break;
+        }
+        let Some(parent) = link.offset(component::PARENT.offset).read::<Address>() else {
+            stage_set(c"space_box");
+            STATE.counts.failures.fetch_add(1, Ordering::SeqCst);
+            return c_api::contains_call(native, space, pos);
+        };
+        link = parent;
+        depth += 1;
+    }
+    let box_addr = space.offset(SPACE_BOX_OFF);
+    let contains = box_addr
+        .read::<Address>()
+        .filter(|vt| !vt.is_null())
+        .and_then(|vt| vt.offset(8).read::<Address>())
+        .and_then(Address::as_c_fn::<ContainsFn>);
+    let Some(contains) = contains else {
+        stage_set(c"space_box");
+        STATE.counts.failures.fetch_add(1, Ordering::SeqCst);
+        return c_api::contains_call(native, space, pos);
+    };
+    let mut mat = IDENTITY;
+    let mut ans = 0i8;
+    let ok = guard::catch(Filter::Any, || {
+        c_api::gtr_call_flag(gtr, space, &mut mat, time, sector, 1);
+        let p = pos.load_plain::<[f32; 3]>();
+        let local = space_box_local(p, &mat);
+        ans = c_api::contains_local(contains, box_addr, &local);
+    })
+    .is_ok();
+    if !ok {
+        stage_set(c"space_box");
+        STATE.counts.failures.fetch_add(1, Ordering::SeqCst);
+        return c_api::contains_call(native, space, pos);
+    }
+    STATE.last_time.set(time);
+    STATE.counts.diverted.fetch_add(1, Ordering::SeqCst);
+    ans
+}
+
+/// Whether `part_pose` (`0x74c545 -> 0x74ccb0`) should return deterministic static `part + 0xf0`.
+fn part_pose_should_divert(mode: Mode, nested: bool, is_pass: bool, tls_present: bool, view: Option<u32>) -> bool {
+    if mode == Mode::OBSERVE {
+        return false;
+    }
+    nested
+        || (is_pass && view == Some(0))
+        || (mode == Mode::ALL_OUTSIDE && (!tls_present || view == Some(0)))
+}
+
+/// Site 23 (`part_pose`: `0x74c545 -> 0x74ccb0`): return deterministic static `part + 0xf0` instead of the
+/// render-published animated part matrix bank (`+0x110`) on simulation/pathing threads (`view == 0` or nested).
+pub fn part_pose_compose(
+    site: u32,
+    comp: Address,
+    part: Address,
+    class: u32,
+    tls: Address,
+    native: PartPoseFn,
+) -> Address {
+    STATE.counts.site_calls[site as usize].fetch_add(1, Ordering::SeqCst);
+    if !is_on() || !gate::active() || gate::boot_phase() != ADMITTED_PHASE {
+        STATE.counts.outside.fetch_add(1, Ordering::SeqCst);
+        return c_api::part_pose_call(native, comp, part);
+    }
+    let view = if tls.is_null() { None } else { tls.offset(thread_state::VIEW_SELECTOR).read::<u32>() };
+    if !part_pose_should_divert(
+        STATE.mode.get(),
+        c_api::dock_depth() != 0,
+        class == c_api::pass_class(),
+        !tls.is_null(),
+        view,
+    ) {
+        STATE.counts.outside.fetch_add(1, Ordering::SeqCst);
+        return c_api::part_pose_call(native, comp, part);
+    }
+    if part.is_null() {
+        STATE.counts.trivial.fetch_add(1, Ordering::SeqCst);
+        return c_api::part_pose_call(native, comp, part);
+    }
+    STATE.counts.diverted.fetch_add(1, Ordering::SeqCst);
+    part.offset(PART_STATIC_POSE_OFF)
+}
+
+/// Pure live-parent walk to next class-0x49 object before `stop_at` (`None` on read error or depth overflow).
+fn walk_obj_with(
+    comp: Address,
+    inc_self: bool,
+    stop_at: Address,
+    mut parent_of: impl FnMut(Address) -> Option<Address>,
+    mut is_obj: impl FnMut(Address) -> Option<bool>,
+) -> Option<Address> {
+    let mut link = comp;
+    if !inc_self && !link.is_null() {
+        link = parent_of(link)?;
+    }
+    let mut depth = 0;
+    while !link.is_null() && link != stop_at && depth < DEPTH {
+        if is_obj(link)? {
+            return Some(link);
+        }
+        link = parent_of(link)?;
+        depth += 1;
+    }
+    if !link.is_null() && link != stop_at {
+        return None;
+    }
+    Some(Address::NULL)
+}
+
+/// Sites 24..25 (`walk_next_obj`, `walk_next_obj_2`: `0xe8a170`, `0xe8a365 -> 0xf231e0`).
+#[allow(clippy::too_many_arguments)]
+pub fn walk_obj_compose(
+    site: u32,
+    comp: Address,
+    out: Address,
+    inc_self: u8,
+    stop_at: Address,
+    class: u32,
+    tls: Address,
+    native: WalkObjFn,
+    manager: Address,
+) -> Address {
+    STATE.counts.site_calls[site as usize].fetch_add(1, Ordering::SeqCst);
+    if helper_time(class, tls, manager).is_none() {
+        STATE.counts.outside.fetch_add(1, Ordering::SeqCst);
+        return c_api::walk_obj_call(native, comp, out, inc_self, stop_at);
+    }
+    if out.is_null() {
+        STATE.counts.trivial.fetch_add(1, Ordering::SeqCst);
+        return c_api::walk_obj_call(native, comp, out, inc_self, stop_at);
+    }
+    let found = walk_obj_with(
+        comp,
+        inc_self != 0,
+        stop_at,
+        |link| link.offset(component::PARENT.offset).read::<Address>(),
+        |link| is_class(link, class_id::proposed::OBJECT),
+    );
+    let Some(found) = found else {
+        stage_set(c"walk_obj");
+        STATE.counts.failures.fetch_add(1, Ordering::SeqCst);
+        return c_api::walk_obj_call(native, comp, out, inc_self, stop_at);
+    };
+    if !found.is_null() {
+        acquire_ref(found);
+    }
+    out.store_plain::<Address>(found);
+    STATE.counts.diverted.fetch_add(1, Ordering::SeqCst);
+    out
+}
+
+/// Pure live-parent FindCommonAncestor matching `0x3d8f90`'s `inc_a`, `inc_b`, `stop_at` (`None` on read error/overflow).
+fn common_ancestor_live_with(
+    a: Address,
+    b: Address,
+    inc_a: bool,
+    inc_b: bool,
+    stop_at: Address,
+    mut parent_of: impl FnMut(Address) -> Option<Address>,
+) -> Option<Address> {
+    if a.is_null() || b.is_null() {
+        return Some(Address::NULL);
+    }
+    let mut cur_a = if inc_a { a } else { parent_of(a)? };
+    let mut cur_b = if inc_b { b } else { parent_of(b)? };
+    let mut above = [Address::NULL; DEPTH];
+    let mut n = 0;
+    while !cur_b.is_null() && n < DEPTH {
+        above[n] = cur_b;
+        n += 1;
+        cur_b = parent_of(cur_b)?;
+    }
+    if !cur_b.is_null() {
+        return None;
+    }
+    let mut depth = 0;
+    while !cur_a.is_null() && cur_a != stop_at && depth < DEPTH {
+        if above[..n].contains(&cur_a) {
+            return Some(cur_a);
+        }
+        cur_a = parent_of(cur_a)?;
+        depth += 1;
+    }
+    if !cur_a.is_null() && cur_a != stop_at {
+        return None;
+    }
+    Some(Address::NULL)
+}
+
+/// Sites 26..28 (`fca_between`, `fca_transform`, `fca_space`: `0xe8a520`, `0xe8a94b`, `0xe9487f -> 0x3d8f90`).
+#[allow(clippy::too_many_arguments)]
+pub fn common_ancestor_compose(
+    site: u32,
+    a: Address,
+    out: Address,
+    b: Address,
+    inc_a: u8,
+    inc_b: u8,
+    stop_at: Address,
+    class: u32,
+    tls: Address,
+    native: CommonAncestorFn,
+    manager: Address,
+) -> Address {
+    STATE.counts.site_calls[site as usize].fetch_add(1, Ordering::SeqCst);
+    if helper_time(class, tls, manager).is_none() {
+        STATE.counts.outside.fetch_add(1, Ordering::SeqCst);
+        return c_api::common_ancestor_call(native, a, out, b, inc_a, inc_b, stop_at);
+    }
+    if out.is_null() {
+        STATE.counts.trivial.fetch_add(1, Ordering::SeqCst);
+        return c_api::common_ancestor_call(native, a, out, b, inc_a, inc_b, stop_at);
+    }
+    let found = common_ancestor_live_with(a, b, inc_a != 0, inc_b != 0, stop_at, |link| {
+        link.offset(component::PARENT.offset).read::<Address>()
+    });
+    let Some(found) = found else {
+        stage_set(c"common_ancestor");
+        STATE.counts.failures.fetch_add(1, Ordering::SeqCst);
+        return c_api::common_ancestor_call(native, a, out, b, inc_a, inc_b, stop_at);
+    };
+    if !found.is_null() {
+        acquire_ref(found);
+    }
+    out.store_plain::<Address>(found);
+    STATE.counts.diverted.fetch_add(1, Ordering::SeqCst);
+    out
 }
 
 #[cfg(test)]
@@ -708,61 +1101,85 @@ mod tests {
     use x4::Address;
 
     use super::{
-        Context, DockSiblingWalk, NativeFn, dock_sibling_walk_with, inv_rotate_vel, native,
-        resolve_target_b_with, rotate_vel, sibling_matrix,
+        Context, DockSiblingWalk, NativeFn, common_ancestor_live_with, dock_sibling_walk_with, inv_rotate_vel,
+        native, part_pose_should_divert, resolve_target_b_with, rotate_vel, sibling_matrix, space_box_local,
+        walk_obj_with,
     };
     use crate::determinism::navigation::path_transforms::chains_read::{Chain, ChainObject};
     use crate::determinism::navigation::path_transforms::types::{
-        AVOID_WALK_PATCHES, AVOID_WALKS, Call, IDENTITY, Matrix, PAGE_BYTES, SITE_AVOID, SITE_CALLS, SITE_DOCK,
-        SITE_FORMATION, SITE_ROUTE, SITES, STUBS_BYTES,
+        AVOID_WALK_PATCHES, AVOID_WALKS, COMMON_ANCESTOR_RVA, Call, IDENTITY, Matrix, Mode, PAGE_BYTES,
+        PART_POSE_RVA, SITE_AVOID, SITE_CALLS, SITE_COMMON_ANCESTOR, SITE_DOCK, SITE_FORMATION, SITE_PART_POSE,
+        SITE_ROUTE, SITE_SPACE_BOX, SITE_TARGET_POINT, SITE_WALK_END_VEL, SITE_WALK_OBJ, SITE_WALK_VEL, SITES,
+        SPACE_BOX_RVA, STUBS_BYTES, SiteTarget, WALK_OBJ_RVA,
     };
 
-    /// All 20 redirected sites have valid `SITE_DOCK`/`SITE_AVOID` indexing, expected call targets (`0x3dde10`
-    /// vs `0x3df3f0`), unique names, non-overlapping 5-byte call spans, and fit inside the stubs page.
+    /// All 29 redirected sites have valid indexing, expected call targets, unique names, non-overlapping 5-byte
+    /// call spans, fit inside the stubs page, and all 9 inline live-parent patches fit inside 16-byte CAS blocks.
     #[test]
-    fn twenty_sites_have_valid_dock_indexing_and_non_overlapping_pins() {
-        assert_eq!(SITES, 20);
+    fn twenty_nine_sites_have_valid_indexing_and_non_overlapping_pins() {
+        assert_eq!(SITES, 29);
         assert_eq!(SITE_CALLS.len(), SITES);
         assert_eq!(SITE_FORMATION, 4);
         assert_eq!(SITE_ROUTE, 5);
         assert_eq!(SITE_DOCK, 7);
         assert_eq!(SITE_AVOID, 16);
-        assert_eq!(AVOID_WALKS, 7);
+        assert_eq!(SITE_TARGET_POINT, 19);
+        assert_eq!(SITE_WALK_VEL, 20);
+        assert_eq!(SITE_WALK_END_VEL, 21);
+        assert_eq!(SITE_SPACE_BOX, 22);
+        assert_eq!(SITE_PART_POSE, 23);
+        assert_eq!(SITE_WALK_OBJ, 24);
+        assert_eq!(SITE_COMMON_ANCESTOR, 26);
+        assert_eq!(AVOID_WALKS, 9);
         assert_eq!(AVOID_WALK_PATCHES.len(), AVOID_WALKS);
-        // SplineCalculator::Run inline published-parent hops (4..6) each lie within one 16-byte CAS block.
-        let expected_route_walks = [0x00ec_0ef2u32, 0x00ec_12e2, 0x00ec_1322];
-        for (i, rva) in expected_route_walks.into_iter().enumerate() {
-            let patch = &AVOID_WALK_PATCHES[4 + i];
+        // SplineCalculator::Run (4..6) and convert_path_point (7..8) inline hops each lie within one 16-byte block.
+        let expected_inline_walks = [
+            (4usize, 0x00ec_0ef2u32, 12usize),
+            (5, 0x00ec_12e2, 12),
+            (6, 0x00ec_1322, 12),
+            (7, 0x00e8_bee3, 12),
+            (8, 0x00e8_bf33, 8),
+        ];
+        for (i, rva, len) in expected_inline_walks {
+            let patch = &AVOID_WALK_PATCHES[i];
             assert_eq!(patch.rva, rva);
-            assert_eq!(patch.rva >> 4, (patch.rva + 11) >> 4);
+            assert_eq!(patch.len, len);
+            assert_eq!(patch.rva >> 4, (patch.rva + len as u32 - 1) >> 4);
         }
         const {
             assert!(STUBS_BYTES as usize <= PAGE_BYTES);
             assert!(SITES <= 32);
         }
 
-        let expected_dock_sites = [
-            (7usize, "dock_point", 0xec7cfeu32, false),
-            (8, "dock_frame", 0xec7e1b, false),
-            (9, "dock_path_base", 0xed310b, false),
-            (10, "dock_path", 0xed37be, false),
-            (11, "undock_path", 0xed4149, false),
-            (12, "dock_setup", 0xed4cd8, false),
-            (13, "dock_step", 0xed5169, false),
-            (14, "big_fight", 0xed0e9e, false),
-            (15, "chase", 0xed6a3c, true),
-            (16, "avoid_fast", 0xeafa98, true),
-            (17, "avoid_agent", 0xeb0193, true),
-            (18, "avoid_neighbor", 0xeb0247, true),
-            (19, "target_point", 0xa30e32, false),
+        let expected_sites = [
+            (7usize, "dock_point", 0xec7cfeu32, SiteTarget::Hier, 0x3dde10u32),
+            (8, "dock_frame", 0xec7e1b, SiteTarget::Hier, 0x3dde10),
+            (9, "dock_path_base", 0xed310b, SiteTarget::Hier, 0x3dde10),
+            (10, "dock_path", 0xed37be, SiteTarget::Hier, 0x3dde10),
+            (11, "undock_path", 0xed4149, SiteTarget::Hier, 0x3dde10),
+            (12, "dock_setup", 0xed4cd8, SiteTarget::Hier, 0x3dde10),
+            (13, "dock_step", 0xed5169, SiteTarget::Hier, 0x3dde10),
+            (14, "big_fight", 0xed0e9e, SiteTarget::Hier, 0x3dde10),
+            (15, "chase", 0xed6a3c, SiteTarget::Frame, 0x3df3f0),
+            (16, "avoid_fast", 0xeafa98, SiteTarget::Frame, 0x3df3f0),
+            (17, "avoid_agent", 0xeb0193, SiteTarget::Frame, 0x3df3f0),
+            (18, "avoid_neighbor", 0xeb0247, SiteTarget::Frame, 0x3df3f0),
+            (19, "target_point", 0xa30e32, SiteTarget::Hier, 0x3dde10),
+            (20, "walk_vel", 0xe8a214, SiteTarget::Frame, 0x3df3f0),
+            (21, "walk_end_vel", 0xe8a40c, SiteTarget::Frame, 0x3df3f0),
+            (22, "space_box", 0xe90fd8, SiteTarget::SpaceBox, SPACE_BOX_RVA),
+            (23, "part_pose", 0x74c545, SiteTarget::PartPose, PART_POSE_RVA),
+            (24, "walk_next_obj", 0xe8a170, SiteTarget::WalkObj, WALK_OBJ_RVA),
+            (25, "walk_next_obj_2", 0xe8a365, SiteTarget::WalkObj, WALK_OBJ_RVA),
+            (26, "fca_between", 0xe8a520, SiteTarget::CommonAncestor, COMMON_ANCESTOR_RVA),
+            (27, "fca_transform", 0xe8a94b, SiteTarget::CommonAncestor, COMMON_ANCESTOR_RVA),
+            (28, "fca_space", 0xe9487f, SiteTarget::CommonAncestor, COMMON_ANCESTOR_RVA),
         ];
-        for (idx, name, rva, is_frame) in expected_dock_sites {
-            assert!(idx as u32 >= SITE_DOCK);
+        for (idx, name, rva, target, target_rva) in expected_sites {
             assert_eq!(SITE_CALLS[idx].name, name);
             assert_eq!(SITE_CALLS[idx].site.rva, rva);
-            assert_eq!(SITE_CALLS[idx].is_frame, is_frame);
-            let expected_target = if is_frame { 0x3df3f0 } else { 0x3dde10 };
-            assert_eq!(SITE_CALLS[idx].site.target, expected_target);
+            assert_eq!(SITE_CALLS[idx].target, target);
+            assert_eq!(SITE_CALLS[idx].site.target, target_rva);
         }
 
         // Every pair of sites has distinct names and non-overlapping 5-byte `call rel32` ranges.
@@ -774,6 +1191,81 @@ mod tests {
                 assert!(a + 5 <= b || b + 5 <= a, "sites {i} and {j} overlap");
             }
         }
+    }
+
+    /// `space_box_local` matches `0x83b710`/`0x83b850`'s `R^T * (pos - mat.t)` coordinate transform.
+    #[test]
+    fn space_box_local_transforms_point_into_space_frame() {
+        let rot_z90: Matrix = [
+            10.0, 20.0, 30.0, 0.0, // translation
+            0.0, 1.0, 0.0, 0.0, // x-axis
+            -1.0, 0.0, 0.0, 0.0, // y-axis
+            0.0, 0.0, 1.0, 0.0, // z-axis
+        ];
+        assert_eq!(space_box_local([13.0, 24.0, 35.0], &rot_z90), [4.0, -3.0, 5.0, 0.0]);
+        assert_eq!(space_box_local([1.0, 2.0, 3.0], &IDENTITY), [1.0, 2.0, 3.0, 0.0]);
+    }
+
+    /// `part_pose` diverts pathing/simulation threads (`view == 0` or nested) and leaves UI/render (`view == 1`)
+    /// and `OBSERVE` mode on X4's native `0x74ccb0`.
+    #[test]
+    fn part_pose_diverts_sim_threads_and_preserves_ui_view_and_observe() {
+        assert!(part_pose_should_divert(Mode::SIM, false, true, true, Some(0)));
+        assert!(!part_pose_should_divert(Mode::SIM, false, true, true, Some(1)));
+        assert!(part_pose_should_divert(Mode::SIM, true, false, true, Some(1)));
+        assert!(part_pose_should_divert(Mode::ALL_OUTSIDE, false, false, true, Some(0)));
+        assert!(part_pose_should_divert(Mode::ALL_OUTSIDE, false, false, false, None));
+        assert!(!part_pose_should_divert(Mode::ALL_OUTSIDE, false, false, true, Some(1)));
+        assert!(!part_pose_should_divert(Mode::OBSERVE, false, true, true, Some(0)));
+        assert!(!part_pose_should_divert(Mode::OBSERVE, true, true, true, Some(0)));
+    }
+
+    /// `walk_obj_with` and `common_ancestor_live_with` match `0xf231e0` and `0x3d8f90` on live parents.
+    #[test]
+    fn walk_obj_and_common_ancestor_follow_live_parents_and_stop_at() {
+        let sector = Address::new(0x1000);
+        let zone_a = Address::new(0x2000);
+        let ship = Address::new(0x3000);
+        let part = Address::new(0x4000);
+        let zone_b = Address::new(0x5000);
+        let parent_of = |x: Address| -> Option<Address> {
+            match x {
+                x if x == part => Some(ship),
+                x if x == ship => Some(zone_a),
+                x if x == zone_a => Some(sector),
+                x if x == zone_b => Some(sector),
+                x if x == sector => Some(Address::NULL),
+                _ => None,
+            }
+        };
+        let is_obj = |x: Address| Some(x == ship);
+
+        assert_eq!(walk_obj_with(part, true, Address::NULL, parent_of, is_obj), Some(ship));
+        assert_eq!(walk_obj_with(ship, true, Address::NULL, parent_of, is_obj), Some(ship));
+        assert_eq!(walk_obj_with(ship, false, Address::NULL, parent_of, is_obj), Some(Address::NULL));
+        assert_eq!(walk_obj_with(part, true, ship, parent_of, is_obj), Some(Address::NULL));
+        assert_eq!(walk_obj_with(Address::NULL, false, Address::NULL, parent_of, is_obj), Some(Address::NULL));
+
+        assert_eq!(
+            common_ancestor_live_with(part, zone_b, true, true, Address::NULL, parent_of),
+            Some(sector)
+        );
+        assert_eq!(
+            common_ancestor_live_with(part, zone_b, true, true, sector, parent_of),
+            Some(Address::NULL)
+        );
+        assert_eq!(
+            common_ancestor_live_with(ship, ship, false, false, Address::NULL, parent_of),
+            Some(zone_a)
+        );
+        assert_eq!(
+            common_ancestor_live_with(part, ship, true, true, Address::NULL, parent_of),
+            Some(ship)
+        );
+        assert_eq!(
+            common_ancestor_live_with(part, ship, true, false, Address::NULL, parent_of),
+            Some(zone_a)
+        );
     }
 
     /// Velocity rotation helpers match `0x3df3f0` forward (`R * v`) and inverse (`R^T * v`) conventions.

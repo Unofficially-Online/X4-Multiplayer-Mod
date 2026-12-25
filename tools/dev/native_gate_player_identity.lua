@@ -133,15 +133,29 @@ local function portable(k)
  local id=gate.created_identity and gate.created_identity(ships[k])
  return (K.saved(id) and id) or 'created'..k
 end
+-- With dynamic sector loading a slot's ship that nobody plays in may be lost or captured on one PC alone (each PC works out
+-- its own player's surroundings): its row keeps the owner it had when its player left. A ship lost under its player is
+-- lost on every PC in one step (players/slots/ship_lost), so that stays a difference.
+local kept,left={},{}   -- by slot: the owner in the row; whether nobody plays in the ship
+local function plays_in(k)
+ local runtime=gate.pilot_ship and gate.pilot_ship(k)
+ if runtime==nil or string.format('%.0f',runtime)~=ships[k] then return false end
+ -- a place open since the start, or whose player left, has its ship too: SETA's voters are who plays in this step
+ local present=gate.seta_state and select(3,gate.seta_state())
+ return not present or math.floor(present/2^(k-1))%2==1
+end
 local function slot_rows()
+ local loading=gate.split_attention_state~=nil and (gate.split_attention_state())==2
  local rows={}
  for k,row in ipairs(P.slots) do
   local runtime=ships[k]
   local text=k..'/'..portable(k)
   if runtime and C.IsComponentOperational(ConvertStringTo64Bit(runtime)) then
-   local owner=GetComponentData(ConvertStringToLuaID(runtime),'owner')
-   text=text..'/'..tostring(owner)
-  else text=text..'/dead' end
+   local owner=tostring(GetComponentData(ConvertStringToLuaID(runtime),'owner'))
+   left[k]=loading and not plays_in(k)
+   if not (left[k] and kept[k]) then kept[k]=owner end
+   text=text..'/'..kept[k]
+  else text=text..'/'..(left[k] and kept[k] or 'dead') end
   rows[#rows+1]=text..'/'..row.faction
  end
  return table.concat(rows,',')
@@ -201,10 +215,11 @@ X4LAN_NATIVE_PLAYER_IDENTITY={
   if X4LAN_JOIN_CORE then
    X4LAN_JOIN_CORE.provide('identity',function()
     local portables={};for k=1,#P.slots do portables[k]=ships[k] and portable(k) or '-' end
+    local owners='';for k=1,#P.slots do if left[k] then owners=owners..'|'..k..'='..kept[k] end end   -- a row that keeps its owner
     return string.format('v1|%d|%d|%d|%s|%s|%s',last_tick,setup_done and 1 or 0,ready and 1 or 0,digest or '-',md_text or '-',
-     table.concat(portables,','))
+     table.concat(portables,','))..owners
    end,function(text)
-    local last,setup,folded,plan_digest,md,list=text:match('^v1|(%d+)|([01])|([01])|([%x%-]+)|([%x%-]+)|(.*)$')
+    local last,setup,folded,plan_digest,md,list,owners=text:match('^v1|(%d+)|([01])|([01])|([%x%-]+)|([%x%-]+)|([^|]*)(.*)$')
     assert(last and setup=='1' and folded=='1','player identity: a join needs a session past its fold tick, got '..tostring(text))
     assert(X4LAN_SHA256 and X4LAN_SHA256.digest(canonical)==plan_digest,'player identity: the joiner has another plan than the session')
     digest,steps,md_text,setup_done,ready,last_tick=plan_digest,K.steps(P,plan_digest),md,true,true,tonumber(last)
@@ -224,6 +239,7 @@ X4LAN_NATIVE_PLAYER_IDENTITY={
      end
     end
     assert(i==#P.slots,'player identity: slot ships missing from the package')
+    for k,owner in owners:gmatch('|(%d+)=([^|]+)') do kept[tonumber(k)],left[tonumber(k)]=owner,true end
     log('PLAYER_IDENTITY JOIN_RESTORED last='..last_tick..' md='..md_text)
    end)
   end

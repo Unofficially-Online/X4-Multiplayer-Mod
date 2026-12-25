@@ -23,6 +23,8 @@
  *   seta_restore()                at the stop: X4's bytes back, a speed the gate wrote back to normal
  *   seta_frame_text(out, size)    players/slots/pilot_stock.h: the |V part of the per-tick receipt
  *   seta_may_start(player)        presentation/ui/replay/ui_replay.h: the adapter's SETA start for slots 2..N
+ *   seta_start_kept, seta_take, seta_told   sector loading on (seta/own_tell.h): players/input/pilot_stock.h and
+ *                                 ui_replay ask before a start, the record carries and brings an interruption
  *   seta_at_rest()                session/join/join.h: a join save waits for normal speed
  *   seta_overlaps / seta_unpatch_copy   core/gate.c fp_patch_view: other pins read X4's own bytes
  *   seta_status(out, size)        gate.seta_status: the SETA row; gate.seta_state: the HUD's values
@@ -131,11 +133,17 @@ static uint64_t seta_ticks(double seconds) {
     const double t = seconds * (double)(gate_tick_hz ? gate_tick_hz : 30u);
     return t < 1.0 ? 1u : (uint64_t)(t + 0.5);
 }
+static volatile LONG seta_told_ends; /* own_tell.h */
 static int seta_at_rest(void) {
-    return seta_speed == 1.0 && !seta_ramp_n && !seta_engaged && !seta_veto;
+    return seta_speed == 1.0 && !seta_ramp_n && !seta_engaged && !seta_veto &&
+           !InterlockedCompareExchange(&seta_told_ends, 0, 0);
 }
 
 /* ---- X4's conditions ---- */
+
+/* Sector loading on: the player's own PC judged the world around it before it sent the start (own_tell.h). */
+static int seta_loading(void);
+static int seta_of_world(int reason);
 
 /* X4's conditions for a player (reason, 0 none, -1 a fault): check=0, and the notification the UI shows held
  * at none for the call, because reason 6 reads this client's UI. */
@@ -173,7 +181,8 @@ static int seta_may_start(const unsigned char *player) {
         InterlockedIncrement64(&seta_refused);
         return 0;
     } /* the host switched SETA off */
-    if (seta_conditions((void *)player) != 0) {
+    const int reason = seta_conditions((void *)player);
+    if (reason && !(seta_loading() && seta_of_world(reason))) {
         InterlockedIncrement64(&seta_refused);
         return 0;
     }
@@ -189,6 +198,9 @@ __attribute__((noinline)) static int seta_md_available(void *player, void *unuse
         return 1;
     } /* the host switched SETA off: "no SETA" */
     const int reason = seta_conditions(player);
+    if (seta_loading() && seta_of_world(reason)) {
+        return 0;
+    }
     return reason < 0 ? 1 : reason;
 }
 
@@ -240,6 +252,27 @@ static void seta_interrupt(unsigned k, void *player, int reason) {
     }
 }
 
+static int seta_votes(const unsigned char *player) {
+    int activity = 0;
+    return player && read_local(player + SETA_ACTIVITY, &activity, 4) && activity == SETA_ACT;
+}
+/* X4's own step tells md/modes.xml once its ramp is done ('activitycharged': the cockpit tint stops pulsing); here for
+ * player 1 (MD's player) once the session's SETA runs at full speed, in its Move as X4's step does (sector loading
+ * on: at the replay). */
+static unsigned seta_book; /* own_tell.h */
+static void seta_charge(void) {
+    if (!seta_engaged) {
+        seta_charged = 0;
+    }
+    if (seta_engaged && seta_speed == SETA_FACTOR && !seta_charged && !seta_clear &&
+        (seta_loading() ? (int)(seta_book & 1u) : seta_votes(seta_player(1)))) {
+        seta_charged = 1;
+        (seta_charged_test ? seta_charged_test : (seta_charged_fn)(void *)(X4P(SETA_CHARGED)))(NULL,
+                                                                                               SETA_ACT);
+    }
+}
+#include "session/seta/own_tell.h"
+
 /* ---- The stubs X4 calls ---- */
 
 /* U::Player's Move, for every player object, in its slot's scope (players/player_timer.h). */
@@ -250,21 +283,23 @@ __attribute__((noinline)) static void seta_frame(void *player) {
     }
     const unsigned k = seta_slot_of(player);
     int activity = 0;
-    if (k == 1 && !seta_engaged) {
-        seta_charged = 0;
-    }
     if (!k || !read_local((const unsigned char *)player + SETA_ACTIVITY, &activity, 4)) {
         return;
+    }
+    if (seta_loading()) {
+        seta_own_judge(k, player, activity == SETA_ACT);
+        return; /* the rest at the replay, on every PC (seta_end_votes) */
+    }
+    if (k == 1) {
+        seta_charge();
     }
     if (activity != SETA_ACT) {
         /* majority and host: a player who has not voted still ends a running SETA when X4 says it is in danger (hit, under
          * fire: reasons 7 and 10); its other reasons (on foot, in a conversation...) are only the asking player's business */
-        if ((seta_engaged || seta_speed != 1.0) &&
-            (seta_rule == SETA_RULE_MAJORITY || seta_rule == SETA_RULE_HOST) &&
-            !(seta_skip >> (k - 1) & 1u)) {
+        if (seta_non_voter_heard(k)) {
             InterlockedIncrement64(&seta_checks);
             const int reason = seta_conditions(player);
-            if (reason == 7 || reason == 10) {
+            if (seta_danger(reason)) {
                 seta_note(k, reason);
             }
         }
@@ -274,13 +309,6 @@ __attribute__((noinline)) static void seta_frame(void *player) {
         seta_stop_activity(k, player);
         return;
     } /* a cancel ends every vote: this step's frame ends this one */
-    /* X4's own step tells md/modes.xml once its ramp is done ('activitycharged': the cockpit tint stops pulsing); here for
-     * player 1 (MD's player) once the session's SETA runs at full speed, in its Move as X4's step does. */
-    if (k == 1 && seta_engaged && seta_speed == SETA_FACTOR && !seta_charged) {
-        seta_charged = 1;
-        (seta_charged_test ? seta_charged_test : (seta_charged_fn)(void *)(X4P(SETA_CHARGED)))(NULL,
-                                                                                               SETA_ACT);
-    }
     InterlockedIncrement64(&seta_checks);
     const int reason = seta_conditions(player);
     if (reason > 0) {
@@ -365,6 +393,10 @@ static void seta_step(uint64_t t) {
             requests |= 1u << (k - 1);
         }
     }
+    if (seta_loading()) { /* the votes the records told; a save's own ones at the first step */
+        seta_book = (!seta_present_seen && t <= 1u ? requests : seta_book) & present;
+        requests = seta_book;
+    }
     seta_clear = 0;
     /* A cancel ends every vote (the session's rule, any mode): while SETA runs, X4's interruption of any player (its
      * conditions, the STOP key, game over) or a voter turning it off; at any time a player joining or leaving, a client
@@ -398,6 +430,9 @@ static void seta_step(uint64_t t) {
     }
     if (cause != SETA_CAUSE_NONE && (running || requests)) {
         seta_clear = 1;
+        if (seta_loading()) {
+            InterlockedOr(&seta_told_ends, (LONG)((1u << n) - 1u)); /* at the next replay, on every PC */
+        }
         ++seta_clears;
         seta_veto |= requests;
         seta_cause = cause;
@@ -495,6 +530,12 @@ static void seta_reset(void) {
     seta_cause_tick = 0;
     seta_clears = 0;
     seta_skip = 0;
+    seta_told_ends = 0;
+    seta_own_reason = seta_own_wanted = 0;
+    seta_book = seta_book_off = 0;
+    seta_own_held = seta_own_vote = 0;
+    seta_own_vote_asked = seta_own_votes = 0;
+    seta_own_asked = seta_own_asks = seta_own_told = seta_own_stale = seta_own_kept = seta_own_ended = 0;
     seta_steps = seta_fast_steps = seta_engages = seta_drops = seta_forced = seta_ramps = 0;
     seta_game_fast = 0;
     seta_frames = seta_checks = seta_interrupts = seta_x4_cancels = seta_enters = seta_leaves = seta_refused =
@@ -594,11 +635,19 @@ static int seta_frame_text(char *out, size_t capacity) {
     return n > 0 && (size_t)n < capacity ? n : -1;
 }
 static int seta_status(char *out, size_t capacity) {
+    char own[192] = "";
+    if (seta_loading()) {
+        snprintf(own, sizeof(own),
+                 " own=%d asks=%llu told=%llu stale=%llu kept=%llu ended=%llu book=0x%x votes=%llu",
+                 seta_own_reason, (unsigned long long)seta_own_asks, (unsigned long long)seta_own_told,
+                 (unsigned long long)seta_own_stale, (unsigned long long)seta_own_kept,
+                 (unsigned long long)seta_own_ended, seta_book, (unsigned long long)seta_own_votes);
+    }
     int n = snprintf(
             out, capacity,
             "armed=%d rule=%s skip=0x%x speed=%.4f engaged=%d present=0x%x requests=0x%x veto=0x%x ramp=%llu steps=%llu fast=%llu "
             "game_fast=%.1f engages=%llu drops=%llu forced=%llu interrupts=%lld x4_cancels=%lld last=%ld:%ld@%lld frames=%lld checks=%lld "
-            "enters=%lld leaves=%lld refused=%lld md_asks=%lld cond_faults=%lld clears=%llu cause=%d:0x%x@%llu restored=%d why=%s failures=%lld",
+            "enters=%lld leaves=%lld refused=%lld md_asks=%lld cond_faults=%lld clears=%llu cause=%d:0x%x@%llu%s restored=%d why=%s failures=%lld",
             seta_armed, seta_rule_names[seta_rule >= 1 && seta_rule <= 4 ? seta_rule : 0], seta_skip,
             seta_speed, seta_engaged, seta_present_mask, seta_request_mask, seta_veto,
             (unsigned long long)seta_ramp_n, (unsigned long long)seta_steps,
@@ -608,7 +657,7 @@ static int seta_status(char *out, size_t capacity) {
             (long long)seta_last_tick, (long long)seta_frames, (long long)seta_checks, (long long)seta_enters,
             (long long)seta_leaves, (long long)seta_refused, (long long)seta_md_asks,
             (long long)seta_cond_faults, (unsigned long long)seta_clears, seta_cause, seta_cause_mask,
-            (unsigned long long)seta_cause_tick, seta_restored, seta_why, (long long)seta_failures);
+            (unsigned long long)seta_cause_tick, own, seta_restored, seta_why, (long long)seta_failures);
     return n > 0 && (size_t)n < capacity ? n : 0;
 }
 #else

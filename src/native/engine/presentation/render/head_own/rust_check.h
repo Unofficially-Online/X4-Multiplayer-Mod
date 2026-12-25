@@ -31,6 +31,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(hown_foreign), volatile i
 _Static_assert(_Generic(&(hown_foreign), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hown_foreign: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hown_swept), volatile int64_t), "c_api.rs state hown_swept: not the C type");
 _Static_assert(_Generic(&(hown_swept), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hown_swept: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hown_dice), volatile int64_t), "c_api.rs state hown_dice: not the C type");
+_Static_assert(_Generic(&(hown_dice), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hown_dice: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hown_word_test), uint64_t *(*)(void)), "c_api.rs state hown_word_test: not the C type");
+_Static_assert(_Generic(&(hown_word_test), uint64_t *(*volatile (*))(void): 1, default: 0) == 0, "c_api.rs state hown_word_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hown_make_original), void (*)(void *)), "c_api.rs state hown_make_original: not the C type");
 _Static_assert(_Generic(&(hown_make_original), void (*volatile (*))(void *): 1, default: 0) == 0, "c_api.rs state hown_make_original: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hown_unlink), void *(*)(void *, void *)), "c_api.rs state hown_unlink: not the C type");

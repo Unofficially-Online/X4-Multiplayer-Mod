@@ -35,6 +35,8 @@ pub const EVENT_ALIGNMENT: u32 = 0x10;
 pub const SEAT_CLICK: u32 = 1;
 /// The bits of a GET_UP value above the seat click's byte: the seat's control position plus one.
 pub const CLICK_POSITION_SHIFT: u32 = 8;
+/// Above the low byte, this plus 1..3: the pilot's seat as the clicking player's PC had it (PFOOT_SEAT_TOLD).
+pub const SEAT_TOLD: u32 = 0xff_fff0;
 
 /// The identity pose X4's seated update glides its own player's controller to (pfslot_settle).
 pub const IDENTITY_POSE: [f32; POSE_FLOATS] =

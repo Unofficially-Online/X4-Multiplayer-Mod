@@ -15,6 +15,7 @@
 
 static struct {
     volatile LONG apart; /* the probe's split verdict: 1 apart */
+    volatile LONG dropped; /* 1: a pilot pass was dropped here since the reset (pilot_split_held) */
     volatile LONG64 held; /* every stop held */
     struct {
         unsigned reason;
@@ -130,6 +131,7 @@ static __attribute__((unused)) int gate_split_hold(unsigned reason, const char *
 /* A stop, or a new session's arming: the session starts in sync; the per-reason rows start again. */
 static __attribute__((unused)) void gate_split_reset(void) {
     InterlockedExchange(&gate_split.apart, 0);
+    InterlockedExchange(&gate_split.dropped, 0);
     AcquireSRWLockExclusive(&gate_split.lock);
     gate_split.reasons = 0;
     ReleaseSRWLockExclusive(&gate_split.lock);

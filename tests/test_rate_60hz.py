@@ -290,6 +290,50 @@ class LadderAndFrameReserveTests(unittest.TestCase):
         self.assertLessEqual(hz_off, 50)
 
 
+class WallTests(unittest.TestCase):
+    """A PC whose load at one rate promises room the next rate does not have (21 Dec: 17.2 ms at 40 Hz, full at 45 with 43.7
+    steps made): work that fits into the pace hold is no load, until there is no hold left."""
+
+    def play(self, policy, seconds, seen=lambda t: 17.2, full=lambda t: 1000/43.7, hz=40):
+        now, pending, changes, made_sum = 0.0, None, [], 0.0
+        for _ in range(int(seconds/0.5)):
+            now += 0.5
+            if pending and now >= pending[0]:
+                hz, pending = pending[1], None
+            made = min(hz, 1000/full(now))
+            busy = 1000/made if made < hz else seen(now)
+            for slot in (1, 2):
+                policy.load(slot, now, 0, int(1000*busy), int(made/2), int(1200*busy), hz)
+            made_sum += made
+            target = policy.decide(now, hz, (1, 2), measured_hz=made, net_max_hz=75.0, blocked=pending is not None)
+            if target is not None:
+                changes.append((now, hz, target, policy.last['why']))
+                pending = (now+40/made, target)
+        return hz, changes, made_sum/int(seconds/0.5)
+
+    def test_a_rate_that_does_not_hold_is_not_tried_again_at_once(self):
+        hz, changes, mean = self.play(tick_rate.RatePolicy(20, 60, rate_60hz=True), 900)
+        with mock.patch.object(tick_rate.RatePolicy, 'wall', lambda self, now, hz, want, *rest: want):
+            _, before, mean_before = self.play(tick_rate.RatePolicy(20, 60, rate_60hz=True), 900)
+        self.assertGreater(len(before), 150)                    # the game of the logs: up and down every few seconds
+        self.assertLess(len(changes), 30, changes)
+        self.assertGreaterEqual(mean, mean_before-0.7, (mean, mean_before))   # as fast (42 all the time, not 40 and 43.7 by turns)
+        self.assertEqual({to for _, _, to, why in changes if why == 'down'}, {42})   # just under what they made, not 40
+
+    def test_the_wall_goes_when_the_load_does(self):
+        policy = tick_rate.RatePolicy(20, 60, rate_60hz=True)
+        light = lambda t: t >= 300
+        hz, changes, _ = self.play(policy, 330, seen=lambda t: 12.0 if light(t) else 17.2, full=lambda t: 13.0 if light(t) else 1000/43.7)
+        self.assertGreaterEqual(hz, 55, changes)
+        self.assertIsNone(policy.wall_hz)
+
+    def test_a_heavier_scene_still_goes_down_from_the_wall(self):
+        policy = tick_rate.RatePolicy(20, 60, rate_60hz=True)
+        hz, changes, _ = self.play(policy, 200, seen=lambda t: 30.0 if t >= 150 else 17.2, full=lambda t: 31.0 if t >= 150 else 1000/43.7)
+        self.assertLessEqual(hz, 32, changes)
+        self.assertGreaterEqual(hz, 25, changes)
+
+
 class GameTimeCadenceInvarianceTests(unittest.TestCase):
     """dt_for_hz + accumulated step-time drift verification + GameTimeCadence."""
 

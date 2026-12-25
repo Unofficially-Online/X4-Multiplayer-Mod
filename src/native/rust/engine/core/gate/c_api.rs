@@ -728,6 +728,7 @@ x4::c_api! {
         fn join_jobinit_restore_c() = "join_jobinit_restore()";
         fn join_bootev_restore_c() = "join_bootev_restore()";
         fn join_pcf_restore_c() = "join_pcf_restore()";
+        fn join_crowd_restore_c() = "join_crowd_restore()";
         fn join_fmt_restore_c() = "join_fmt_restore()";
         fn join_parse_restore_c() = "join_parse_restore()";
         fn join_sref_restore_c() = "join_sref_restore()";
@@ -1497,6 +1498,7 @@ x4::c_api! {
         fn rid_frame_refused_c() -> c_int = "!rid_frame(stats.completed)";
         fn rc_join_refused_c() -> c_int = "rc_installed && !rc_join_point(stats.completed)";
         fn join_boundary_c() = "join_boundary(stats.completed)";
+        fn join_pool_step_c() = "join_pool_step(stats.issued)";
         fn psave_boundary_c() = "psave_boundary(stats.completed)";
         fn capture_refused_c(frame: Opaque, loading: u8) -> c_int =
             "portable_needs_rotation() || !portable_native_capture(stats.completed, frame, loading)";
@@ -1547,7 +1549,7 @@ x4::c_api! {
         fn wire_recv_c(reply: *mut c_char, capacity: c_int) -> c_int = "gate_wire_recv(reply, capacity)";
         fn swatch_waited_c() = "swatch_waited()";
         fn receive_failed_c() -> c_int =
-            "({ int error = WSAGetLastError(); error != WSAETIMEDOUT && error != WSAEWOULDBLOCK && error != WSAEINTR && error != WSAEMSGSIZE && error != WSAENETDOWN && error != WSAENETUNREACH && error != WSAENETRESET && error != WSAECONNABORTED && error != WSAECONNRESET && error != WSAENOBUFS && error != WSAECONNREFUSED && error != WSAEHOSTUNREACH; })";
+            "({ int error = WSAGetLastError(); error != WSAETIMEDOUT && error != WSAEWOULDBLOCK && error != WSAEINTR && error != WSA_IO_PENDING && error != WSAEMSGSIZE && error != WSAENETDOWN && error != WSAENETUNREACH && error != WSAENETRESET && error != WSAECONNABORTED && error != WSAECONNRESET && error != WSAENOBUFS && error != WSAECONNREFUSED && error != WSAEHOSTUNREACH; })";
         fn wcg_stop_c() -> c_uint = "wcg.stop";
         fn join_own_c() -> CText = "join_own(stats.completed, blob_proposal)";
         fn permit_blobs_c(reply: *const c_char, count: usize, permit: *const c_char, own: CText) -> c_int =
@@ -1580,7 +1582,7 @@ x4::c_api! {
         boot_mode: c_int = "boot_mode";
         boot_phase: c_int = "boot_phase";
         boot_adopted: c_int = "boot_adopted";
-        ui_thread: c_ulong = "ui_thread";
+        ui_thread: c_ulong = "ui_thread_move";
         main_thread: c_ulong = "main_thread";
         gate_check_turns: c_uint = "gate_check_turns";
         gate_check_calls: u64 = "gate_check_calls";

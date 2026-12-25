@@ -601,8 +601,9 @@ static void tdock_set_class(unsigned char *object, uint32_t table) {
 }
 static struct {
     volatile LONG slot;
-    unsigned char *ship[2], *model[2], *beh[2];
+    unsigned char *ship[2], *model[2], *beh[2], *outside /* it lies in no dock */;
 } tdock;
+extern uint32_t x4leavers_set(uint32_t mode); /* X4MP_UNDOCK_LAST: path_parallel/leavers.rs */
 static void tdock_agent(void *agent, void *list, float dt, double time, unsigned char cheap) {
     test_ppar_agent(agent, list, dt, time, cheap);
     if (agent == tdock.ship[0] || agent == tdock.ship[1]) {
@@ -631,6 +632,9 @@ static void tdock_run(test_ppar_batch *batches, unsigned cursor, unsigned helper
     test_ppar_reset();
     *(unsigned char **)(batches[4].batch + 0x18) = batches[4].ships[cursor].node;
     tdock.ship[0][TDOCK_MOVED] = tdock.ship[1][TDOCK_MOVED] = UINT8_MAX;
+    if (tdock.outside) {
+        tdock.outside[TDOCK_MOVED] = 0;
+    }
     InterlockedExchange(&tdock.slot, 0);
     test_ppar_calls = 0;
     test_ppar_pass(40, helpers, order);
@@ -730,6 +734,17 @@ static void test_dock_requested(test_ppar_batch *batches, const test_ppar_world 
         char row[2048];
         assert(ppar_status(row, sizeof(row)) && strstr(row, " dock=on:8:16:8:8:0:0:0:0:16:0:0 "));
     }
+    /* X4MP_UNDOCK_LAST: the first ship lies in a dock and leaves, so it goes behind the group: the slot is the
+     * second's in every run, and the group's order check leaves the first out. */
+    const uint32_t undock_last = x4leavers_set(2);
+    tdock.outside = tdock.ship[1];
+    for (unsigned r = 0; r < sizeof(tdock_runs) / sizeof(*tdock_runs); r++) {
+        tdock_fresh_reset();
+        tdock_run(batches, 1, tdock_runs[r].helpers, tdock_runs[r].order, reference);
+        assert(tdock.ship[0][TDOCK_MOVED] == 0 && tdock.ship[1][TDOCK_MOVED] == 1 && !pdock_order_differs);
+    }
+    tdock.outside = NULL;
+    x4leavers_set(undock_last);
     /* Observe: the reversed schedule gives the slot to the second ship, counted. The rule's own check: a
      * waypoint of another type (not asked, not flagged) whose update still makes a dock behaviour is
      * late. */
@@ -781,6 +796,82 @@ static void test_dock_path_group(test_ppar_batch *batches, const test_ppar_world
             pdock_rows = pdock_asked_sum = 0;
     pdock_late = pdock_late_tick = 0;
     ppar_agent_override = test_ppar_agent;
+}
+/* X4MP_UNDOCK_LAST: a ship that leaves a dock turns the place it shows to all others round in its own update. Who
+ * asks for it in the same pass gets the old form, whatever the order and the helpers; without the switch it depends
+ * on them. The three ships of the test: two alone, the third leads a formation. */
+#define TUNDOCK 3
+static struct {
+    unsigned char *ship[TUNDOCK];
+    volatile LONG shown, seen, turn;
+    LONG at[TUNDOCK];
+} tundock;
+static void tundock_agent(void *agent, void *list, float dt, double time, unsigned char cheap) {
+    for (unsigned s = 0; s < TUNDOCK; s++) {
+        if (agent == tundock.ship[s]) {
+            tundock.at[s] = InterlockedIncrement(&tundock.turn);
+            InterlockedIncrement(&tundock.shown);
+        }
+    }
+    if (tundock.shown && agent != tundock.ship[0] && agent != tundock.ship[1] && agent != tundock.ship[2]) {
+        InterlockedIncrement(&tundock.seen);
+    }
+    test_ppar_agent(agent, list, dt, time, cheap);
+}
+static void tundock_run(unsigned helpers, int order, test_ppar_world *w) {
+    test_ppar_reset();
+    tundock.shown = tundock.seen = tundock.turn = 0;
+    test_ppar_calls = 0;
+    test_ppar_pass(40, helpers, order);
+    test_ppar_join_threads();
+    test_ppar_take(w);
+    assert(!ppar_failures && !ppar_inline_passes && test_ppar_calls == 34 && tundock.turn == TUNDOCK);
+}
+static void test_undock_last(test_ppar_batch *batches) {
+    static const uint64_t lies_in = 0x51;
+    const uint32_t before = x4leavers_set(2), keyed = ppar_keyed;
+    tundock.ship[0] = batches[5].ships[2].agent;
+    tundock.ship[1] = batches[4].ships[2].agent;
+    tundock.ship[2] = batches[4].ships[1].agent;
+    for (unsigned s = 0; s < TUNDOCK; s++) {
+        /* A way that waits, or one it has: nothing here looks into it. */
+        const unsigned field = s == 1 ? PDOCK_WAYPOINTS : PDOCK_PENDING;
+        memcpy(tundock.ship[s] + TDOCK_MOVED, &lies_in, sizeof(lies_in));
+        tdock_set_pointer(tundock.ship[s], field, tundock.ship[s]);
+        tdock_set_pointer(tundock.ship[s], field + 8, tundock.ship[s] + PDOCK_WP_SIZE);
+    }
+    ppar_agent_override = tundock_agent;
+    for (unsigned k = 0; k < 2; k++) {
+        test_ppar_world first, w;
+        ppar_keyed = k ? 3u : 0u;
+        for (unsigned r = 0; r < sizeof(tdock_runs) / sizeof(*tdock_runs); r++) {
+            tundock_run(tdock_runs[r].helpers, tdock_runs[r].order, r ? &w : &first);
+            assert(!tundock.seen && (!r || test_ppar_same(&w, &first)));
+            assert(tundock.at[2] == 1 && tundock.at[1] == 2 && tundock.at[0] == 3); /* by key, or by place */
+        }
+    }
+    {
+        char row[4096];
+        assert(ppar_status(row, sizeof(row)) && strstr(row, " ul_mode=2 ul_ships=") &&
+               strstr(row, " ul_most=3 ") && strstr(row, " ul_full=0"));
+    }
+    /* Off, on one thread: by the order of the groups the others see it (the fault itself). */
+    x4leavers_set(0);
+    LONG seen = 0;
+    for (unsigned r = 0; r < 2; r++) {
+        test_ppar_world w;
+        tundock_run(0, r ? PPAR_ORDER_FORWARD : PPAR_ORDER_REVERSE, &w);
+        assert(!r || seen != tundock.seen);
+        seen = tundock.seen;
+    }
+    for (unsigned s = 0; s < TUNDOCK; s++) {
+        memset(tundock.ship[s] + TDOCK_MOVED, 0, sizeof(lies_in));
+        memset(tundock.ship[s] + PDOCK_WAYPOINTS, 0, 16);
+        memset(tundock.ship[s] + PDOCK_PENDING, 0, 16);
+    }
+    ppar_keyed = keyed;
+    ppar_agent_override = test_ppar_agent;
+    x4leavers_set(before);
 }
 static void test_path_parallel(void) {
     static test_ppar_batch batches[TEST_PPAR_BATCHES];
@@ -911,21 +1002,27 @@ static void test_path_parallel(void) {
     ppar_key_chunk = PPAR_KEY_CHUNK;
     test_path_pass(manager, reference); /* determinism/navigation/path_pass.h on this world */
     assert(test_ppar_peak >= 2); /* the helpers really ran groups at the same time */
-    /* The largest-first schedule (a counting sort): every group once, by size, then by index. */
+    /* The largest-first schedule (a counting sort): every group once, by size, then by index; the Rust one may
+     * weigh a full agent as four (own path): then by that work, then by index. */
     {
         ppar_make_schedule(PPAR_ORDER_SIZE);
         static unsigned char seen[PPAR_MAX_TASKS];
+        int by_size = 1, by_work = 1;
         memset(seen, 0, ppar_ngroups);
         for (uint32_t i = 0; i < ppar_ngroups; i++) {
             assert(ppar_schedule[i] < ppar_ngroups && !seen[ppar_schedule[i]]);
             seen[ppar_schedule[i]] = 1;
             if (i) {
                 const ppar_group *a = &ppar_groups[ppar_schedule[i - 1]], *b = &ppar_groups[ppar_schedule[i]];
-                assert(a->count > b->count ||
-                       (a->count == b->count && ppar_schedule[i - 1] < ppar_schedule[i]));
+                const uint32_t wa = a->count + 3u * (a->pad < a->count ? a->pad : a->count);
+                const uint32_t wb = b->count + 3u * (b->pad < b->count ? b->pad : b->count);
+                const int later = ppar_schedule[i - 1] < ppar_schedule[i];
+                by_size &= a->count > b->count || (a->count == b->count && later);
+                by_work &= wa > wb || (wa == wb && later);
             }
         }
-        assert(ppar_groups[ppar_schedule[0]].count == ppar_last_largest);
+        assert(by_size || by_work);
+        assert(!by_size || ppar_groups[ppar_schedule[0]].count == ppar_last_largest);
     }
     /* Without the actor keys every agent carries its batch's word: every batch one
      * group (some joined by formations). */
@@ -1067,6 +1164,7 @@ static void test_path_parallel(void) {
         }
     }
     test_dock_path_group(batches, reference);
+    test_undock_last(batches);
     /* Late helpers: their jobs start after the pass; they find the token
      * spent, run nothing and give it back. */
     test_ppar_reset();

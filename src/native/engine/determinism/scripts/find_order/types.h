@@ -42,9 +42,10 @@ typedef uintptr_t (*find_assign_fn)(void *, void *, void *, void *);
 typedef uint64_t (*find_order_lookup_fn)(uint64_t, unsigned *);
 typedef struct {
     uint64_t saved;
+    uint64_t runtime;
     uintptr_t pointer;
     uint32_t index, klass;
-} find_order_entry; /* saved: portable key, 0 none */
+} find_order_entry; /* saved: portable key, 0 none; runtime: Component::runtime_id fallback */
 typedef struct {
     uint64_t tick, scope;
     uint32_t count, used;

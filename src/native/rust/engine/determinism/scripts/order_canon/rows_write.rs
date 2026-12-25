@@ -109,5 +109,9 @@ pub fn write_status(row: &mut Row<'_>) -> i32 {
     row.int("restored", STATE.restored.raw());
     row.ctext("stage", STATE.stage.get());
     row.i64("failures", STATE.failures.load(Ordering::SeqCst));
+    row.key("orgsub");
+    row.append_u64(u64::from(STATE.orgsub_done.get() != 0));
+    row.append_text("/");
+    row.append_u64(STATE.orgsub_calls.load(Ordering::SeqCst) as u64);
     row.end()
 }

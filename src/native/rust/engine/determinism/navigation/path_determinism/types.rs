@@ -42,6 +42,22 @@ pub struct Item {
 impl Item {
     /// All zero (C's static initial value).
     pub const ZERO: Item = Item { id: 0, controller: Address::NULL, klass: Class::SAVED, pad: [0; 4] };
+
+    /// The item of an admitted member: its key `saved` of the world-key class `key_class` (0: none), its runtime ID.
+    #[inline]
+    pub fn of(saved: u64, key_class: u32, runtime: u64, controller: Address) -> Item {
+        if key_class == super::c_api::KEY_CREATED {
+            return Item { id: saved, controller, klass: Class::CREATED, pad: [0; 4] };
+        }
+        let id = if saved != 0 { saved } else { (1u64 << 63) | runtime };
+        Item { id, controller, klass: if id >> 63 != 0 { Class::LOCAL } else { Class::SAVED }, pad: [0; 4] }
+    }
+
+    /// Keyed on this client only: left out of the hashes.
+    #[inline]
+    pub fn is_local(&self) -> bool {
+        self.klass == Class::LOCAL
+    }
 }
 
 /// One member of the previous walk, in traversal order: the saved-ID cache (C's path_det_member).

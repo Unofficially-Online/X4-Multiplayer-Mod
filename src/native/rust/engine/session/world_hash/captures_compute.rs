@@ -17,11 +17,12 @@ use super::rows_skip;
 use super::state::{STATE, stage};
 use super::statics_write::reset;
 use super::tables_open::init;
+use crate::perf::pipe_checks::census;
 
 /// With canonical shields, the shield clock of this tick from X4's thread block; false when it does not read
-/// or is not finite.
+/// or is not finite. A part beside the frame thread has the clock the frame thread read for it.
 pub fn shield_time() -> bool {
-    if !shield_canonical() {
+    if !shield_canonical() || census::clock_held() {
         return true;
     }
     stage(c"shield_time");
@@ -122,6 +123,21 @@ fn elapsed_us(start: i64, stop: i64, frequency: i64) -> u64 {
     if frequency != 0 { (stop.wrapping_sub(start).wrapping_mul(1_000_000) / frequency) as u64 } else { 0 }
 }
 
+/// Whether the spread cycle [first, publish] of `schema` is open.
+pub fn spread_open(first: u64, publish: u64, schema: u32) -> bool {
+    let spread = &STATE.spread;
+    STATE.capture.is_open.get() != 0
+        && spread.first.get() == first
+        && spread.publish.get() == publish
+        && schema == STATE.census.schema.get()
+}
+
+/// A part in the middle of the open cycle, beside the frame thread (`perf::pipe_checks::census`).
+pub fn spread_part(tick: u64, first: u64, publish: u64, schema: u32) -> bool {
+    let mut published = false;
+    spread_step(tick, first, publish, false, schema, x4_find(), &mut published) && !published
+}
+
 /// One part of a spread cycle [first, publish]: the cycle opens at `first`, each tick reads its share of the
 /// rows, the last part (or `finish`) publishes; `published` says whether it did (C: world_spread_step).
 #[allow(clippy::too_many_arguments)]
@@ -152,11 +168,7 @@ pub fn spread_step(
         spread.first.set(first);
         spread.publish.set(publish);
         spread.sum_us.set(0);
-    } else if STATE.capture.is_open.get() == 0
-        || spread.first.get() != first
-        || spread.publish.get() != publish
-        || schema != STATE.census.schema.get()
-    {
+    } else if !spread_open(first, publish, schema) {
         return false;
     }
     let total = u64::from(STATE.capture.total.get());

@@ -51,6 +51,9 @@ pub fn execute(
 
 /// Observe every chain first, then dispatch to a fixture gun, actor_all or the original Move.
 pub fn apply(object: Opaque) {
+    if crate::perf::fight_guns::guns::list(object) {
+        return; // worked after the walk (perf/fight_guns)
+    }
     let original = weapon::function::MOVE.as_c_fn::<Move>();
     let found = if in_frame() { samples_find::registered(object) } else { None };
     let Some((gun, actor, slot)) = found else {

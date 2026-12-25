@@ -4,8 +4,8 @@
 pub const NAME_MAX: usize = 60;
 /// The longest control panel type id an event carries ("hack_shieldgenerators") (UICS_TYPE_MAX).
 pub const TYPE_MAX: usize = 40;
-/// The vtable words copied for a seat's apply: the class has 14, the rest never called.
-pub const SHADOW_SLOTS: usize = 16;
+/// The vtable words copied for a seat's apply: every slot of the class; one missing is read from behind the copy.
+pub const SHADOW_SLOTS: usize = x4::data::control_position_action::proposed::VTABLE_SLOTS as usize;
 /// The event's connection name for "Go to Ship" (UICS_TELEPORT_NAME).
 pub const TELEPORT_NAME: &[u8] = b"ship";
 /// The event's connection name for a spacesuit asked through the transporter menu (UICS_TRANSPORT_NAME).
@@ -19,6 +19,11 @@ pub const MODE_PASS: i32 = 0;
 pub const MODE_PEEK: i32 = 1;
 /// The hooks run X4's perform of the expected class.
 pub const MODE_APPLY: i32 = 2;
+
+/// Slot 1's click on the pilot's seat at the apply: X4's click as it is (UICS_SEAT_CLICK).
+pub const WAY_CLICK: i32 = 1;
+/// X4's click with the NPC pilot hidden from it, so that it seats the player (UICS_SEAT_HIDDEN).
+pub const WAY_HIDDEN: i32 = 2;
 
 /// A verdict row's bit: slot 1 may use the class (UICS_SLOT_ONE).
 pub const SLOT_ONE: u32 = 1;

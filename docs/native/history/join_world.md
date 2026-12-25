@@ -126,6 +126,18 @@ registrations are the engine's own.
   FrontalCapitalCombat and Mining. A loaded one has the load's time and its own draw.
 - 10 Nov: EvasiveSpiralSteeringBehaviour (start time +0x18 and its parameters): the joiner's had the load's time
   and was gone at T+2 where the session's still flew its spiral.
+- 24 Dec: the big ships' attacks (KeepInRangeCapitalCombat, Broadside with its left and right one, BigFight). Their
+  constructors set the distance to keep to 2,000 and ask X4 for the turrets' range; the answer (slot 10) puts it at
+  +0x18 (BigFight +0x80). A fresh load has 2,000 again. In a test join into a battle exactly four objects of 532,000
+  differed, four destroyers with KeepInRange, and the joiner left the lockstep at T+1.
+- 24 Dec: every kind of steering X4's factory (0xec54b0) makes, 47 with the 18 above; the two of a docking path are
+  UNDK's. In a test join into a battle one object of 530,667 differed: a ship in the middle of an evasive loop
+  (EvasiveLoop, 0x2c4d348). Its start time was not carried, so the joiner's ship began the loop at the join. Fields
+  that no constructor sets are carried as zeros until the first step has set them (HalfLoop, FullLoop, Observe), and
+  EvasiveSpiral's two bytes behind +0x45, which nothing sets, are no longer carried: two savers could have disagreed.
+  The player's autopilot (PlayerAutoPilotBehaviour2) keeps its target's runtime ID, which is each process's own: the
+  record says only whether it is the model's target, and the joiner writes its own number. A loaded EvasiveRoll takes
+  the save's time as its start, as the other kinds with a start time do (load_steer).
 - 5 Dec: the model's two constructor draws (+0x33c, +0x340) are each process's own: in a three-client session two
   savers' packages differed in exactly these 8 bytes for 55 ships while the present clients stayed in step. The
   record holds zeros there and the joiner keeps its own draws, as each present client does.
@@ -171,6 +183,11 @@ registrations are the engine's own.
   each new one. GRAVB carries the maps by role and inserts each entry through the map's own operator[] 0x10beb90.
 - grav_dead (9 Nov): the joiner's radar lists keep the session's contacts destroyed shortly before T, so the next
   scan removes them as on the session.
+- grav_dead, a contact with a name (24 Dec): the saver marked a contact as destroyed only when it had no portable name.
+  An object of the save that was destroyed before T keeps its name in the table, so it travelled as a living one, the
+  joiner found no object and left it out. MEASURED in the late join qj3: 128 places of destroyed contacts in the lists of
+  48 units, 48 marked and 80 not (the joiner counted grav_unmapped=80). One such object stood in 24 lists, 20 of them due
+  for a scan by step T+1; seven of those 20 told 'has scanned' to their scripts at T+2, in the session only. Now the saver asks for the object first and for the name second: a lookup per contact, some 670,000 in a busy save.
 
 ## The job engine: JOBE and the job hold (3 Nov)
 
@@ -560,6 +577,29 @@ steps T+1 with the session. Oldest first within each section.
 - SHOOT and ATTK carry only what the save's four decimals change. Of 330,224 destructibles 329,857 had their three
   attack times at -1, which the save holds exactly; of 121,464 weapons 971 had a last shot time the save could not
   hold. A record is captured only where a time is not exact.
+- ATTK's second kind (24 Dec), a ship's evasion: how far the guns' aim at a ship is off. X4 raises it while somebody
+  fires at the player's ship (0.8 a shot, at most 7, or 8 for some ships) and takes 0.5 a second off again. Neither
+  X4's save nor the package had it: a load starts at 1.0 with no time, so for up to 14 seconds after a join into a
+  fight the joiner's guns aimed at that ship elsewhere than everybody else's. Found by reading. A row holds the time
+  and the value of every ship somebody has aimed at; packages without such rows stay readable.
+- ATTK's third and fourth kind (24 Dec), what a gun's controller chose. The guns of a small or medium ship hold a list
+  of up to about 90 targets, often one battleship and every turret, shield and engine on it, and keep the one they
+  chose while it can be hit (controller +0xc0). X4's save has the list and the first target, not the chosen one, and
+  SHOOT did not carry it: a fresh joiner's gun takes the first of the list, which is the ship's middle. In a join into
+  a battle six guns of two corvettes fired in the joiner's first step that had been silent in the session for 6 to 60
+  seconds, and the step was apart. The two target choices as the cause is read from X4's code and the package, not yet
+  played. A big ship's gun aims beside its target's middle, at a point found when its target is set (controller
+  +0xa0, four floats); a load leaves 0. Each gun with such a controller has a row, "none chosen" too, so the joiner's
+  gun ends in the session's state either way. Status: guns=.
+- ATTK's fifth kind (24 Dec), who shot at a player lately. A gun that has the player's ship in its line of fire raises
+  the ship's evasion (0x7e6a50), but one shooter only once in a while: the player's object keeps a list at +0x73c0, an
+  XLib map from the shooter's runtime ID to the game time until which it does not count again (the wait is a value of
+  X4's config, +0x1f8). No save has it. MEASURED in gk4 (a join into a battle, player 1 flying by hand): everything
+  equal at T+1, the ship's evasion raised at the joiner at T+8 and not at the host, 41 guns aim apart from there on and
+  the motion is apart at T+107. That the empty list is the cause is read from X4's code, not yet played. The joiner's
+  own entries are made past (X4 takes them out itself) and the session's go in as X4 puts them. Behind the list, at
+  +0x7400, stands when X4 last cleaned it: -1.0 in a new player, and with that a player on foot loses the whole list at
+  its next Move, so it becomes 0.0 when a shooter goes in. Status: noticed=.
 - The shoot controller's flag byte (+0x84) is a bit set, not a bool: one ship's guns held 0x47. It is written back
   as read.
 - shoot_far (9 Nov, on in play sessions with joinable slots): the weapon load delivers an AmmoChangedEvent at once.
@@ -663,6 +703,12 @@ lists the first few refusals with the reason.
   state (7 of 11,734 NPCs held one on the session, 5 on the joiner). The created pilots were active on both sides
   with the joiner's load time as their stamps. The admission makes a missing state with X4's own call (no draw),
   then writes the flag and the stamps; the animation's index after it is counted.
+- NPCA on by default (24 Dec): a late join on a busy save parted some 690 steps after the join. The session had nine
+  people aboard player 1's large ship with an animation state and an idle timer due within 0.8 s; the package carried
+  them, the admission left them out. A person draws once in 0.9 to 1.0 s inside its ship's Move, on the ship's own
+  keyed word: the ship drew in 147 of 480 steps on the session and in 7 on the joiner, and what the ship draws later
+  in the same step (the next refresh of its flight parameters) came out differently. The people of a ship no player is
+  aboard have no animation state, so a save with player 1 in a small ship does not show it.
 - CODE (5 Nov): X4's object codes ("ABC-123") come from a global counter, wrapped at 2^24 and advanced for every new
   code, mixed with the game's code seed. A code seeds more than its name: a ship's vfunc hashes it (FNV-1a) and the
   job quota draws from that hash. After the same first spawn the linked jobs' quotas were 2 and 1 on the session, 1
@@ -1031,6 +1077,26 @@ at once on the joiner and a few steps later on the session, and a fighter found 
 (U::TargetInvalidEvent; the digest's ID part parted soon after). The count compared with the session's is therefore
 the own one less those references (join_rcnt_kept_refs in session/join/join.h).
 
+## RCNT and the waiting events (24 Dec)
+
+Every event that waits in a source's queue holds one reference on that source (PostEvent takes it, the event's
+destructor gives it back), and a load posts events of its own: MEASURED on the save of the red game, one X4 alone, two
+or three RelationRangeChangedEvents to every turret, missile turret and shield generator of a station part. The admission
+(RCNT) lowered a count that was 1 to 4 higher than the session's, the events' references inside. 22 pieces of a station
+part under construction had 5 on the joiner (their parent, the two views, two such events) and 1 on the session, were
+lowered to 1, and X4 deleted them when the events went in the first step: gone at T+1, in two joins of two during that
+build step. EVQT does not take this class away and JOIN_EVQT_DIFF does not show it. An event of EVQT's own classes does
+the same harm, it goes behind RCNT.
+
+The counts are now compared without the references of the waiting events, on the joiner its queue and every kept boot
+event (by the events' own handles: a stand-in the holds left in the queue has none), on the session the package's EVQT
+records of the object, which hold every class (flags 0: a PAYLOAD record belongs to another source's event). The order
+of the two parts no longer matters, and it holds for a count of any size. Nothing is lowered when the events alone
+hold more than the count, when the queue does not read or is longer than EVQT walks, or when the session's count is
+its events' alone (EVQT removes before it posts, and the count would pass 0). Status: rcnt_events=objects:refs:alone,
+the objects with more waiting events than on the session, how many more (the old rule would have lowered them by as
+many too far), and the objects held by events alone on the session.
+
 ## The spline flight models: SPLM (version 12, 3 Nov)
 
 - Layout, from the constructor, the route push, the deque grow and clear and the step: deques {proxy, map, map size
@@ -1161,6 +1227,10 @@ sections above. Layouts and addresses are X4 9.00's. T is the join's step.
 
 ## SPLM and EVQT on the joiner (3 Nov)
 
+- 24 Dec: FLIGHT and SPLM go into a player's ship as well. On the autopilot its Agent flies a spline model as any
+  other ship's, but both admissions asked for a NavigationController where a player's ship has X4's PlayerController,
+  so the session's route was refused (`splm side=joiner why=kind kind=0`, `flight ... check=agent`) and the joiner's
+  ship braked in step T+1. The Agent now comes from join_nav_agent, as for AGENT, ROUTE, PARAM, STEER and SOLVER.
 - SPLM's deques are rebuilt with a map of a power of two entries above the count (the joiner's own map when it has
   the room), one 0x50-byte block per entry, offset 0. Each entry's CompositeSpline<5> comes from the engine's
   allocator with this process's vtable and its own segment and pair vectors. The T+1 rows show the state word
@@ -1205,3 +1275,34 @@ shooter first where both sides name one. A pair is "apart" when a word differs o
 ID (`+8`); the flight's words (`+0x260` on) are compared first.
 
 removed by cut group 6a (hot-join closed rows)
+
+## A burning shot's damage clock (24 Dec)
+
+A beam, and a shot that clings to its target, hurts every 0.1 s by its own clock (U::Bullet +0x288, -1 before the
+first tick). X4's save writes the shot's start, last test, next test and hit count beside it and leaves the clock
+out; the load leaves -1, which means "hurt now". Test game p1-3-01 (a battle of a busy save, join at 7,226): three
+beams burned at the save, one with its clock at 4870.8066, the time its target last lost shield in the session; the
+joiner's first step hurt that ship again at 4870.8666, and the two were apart at 7,227. The package's BULLET rows
+already held the shot's bytes, so the admission writes the clock back onto the shot it pairs (bullet_clock= in the
+JOIN status). The package's format is the same. A shot the pairing does not find keeps X4's -1.
+The pairing compared every shot with every other and gave up without a word above 16.7 million pairs (about 4,096
+shots on each side); it now finds a shot by its start time, at any number, and picks the same partner as before.
+
+## Listeners that stayed in an object's lists after their end (24 Dec)
+
+X4's destructors of a listener (0x9985a0) and of a source (0x998da0) take the object out of the lists only when the
+MoveWorker's thread runs them, or when there is no MoveWorker. The admission runs on the main thread while the
+MoveWorker waits. Its attention changes take animations down, and each animation unit listens to its object: the
+destroyed unit stayed in the object's list. When such an object came near again X4 built its animations and posted a
+TriggerAnimationEvent to it, and the delivery, which checks the pointer alone, called the dead unit. Two joiners
+crashed that way or alike right after a stop (late joins of 24 Dec: at b26c8, where the call goes through the function
+table the destructor leaves behind, and at 991d96, by the look of it the same family); in a session that goes on it
+waits until the object comes near.
+
+The whole admission now runs with the MoveWorker's thread identity (session/join/move_worker.h, called by the gate's
+frame; the identity is lent by `as_move_worker`, which the event queues use for their helpers). Five places in X4 ask
+for that identity: the two destructors, the script expressions' stack, and the two threads' own loops. The gate's frame
+and the join's world ship as C, so C calls the Rust function; a build without Rust keeps the plain call. The
+PERF_ENGINE row on a joiner: `join_attn_looked` (objects whose attention the admission changed), `join_listeners`
+(listeners in their lists afterwards), `join_dead` (destroyed ones: 0). Without `join_attn_looked` the row says
+nothing. Not on Linux.

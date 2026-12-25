@@ -385,18 +385,57 @@ static unsigned uirep_call_length(const uirep_call_spec *c, const unsigned char 
 }
 static void
 scf_frame_top(void); /* core/scope_flags.h: the frame thread's scope flags count from such an entry */
+/* The step driver (Rust, step_driver.rs): with native_gate_step_driver the probe's step runs once at the outermost
+ * Move's end, and native_gate_ui_cap leaves out a Move that comes sooner than the cap: the step runs without it. */
+#ifdef X4_RUST_BRIDGE
+extern int x4step_move_begin(void);
+extern int x4step_move_skip(void);
+extern void x4step_move_finish(int skipped);
+extern void x4step_move_cancel(void);
+extern void x4step_move_reset(void);
+extern uint64_t x4step_count(int which);
+#else /* a C build has no driver: every Move runs and the step stays in onUpdate */
+static int x4step_move_begin(void) {
+    return 0;
+}
+static int x4step_move_skip(void) {
+    return 0;
+}
+static void x4step_move_finish(int skipped) {
+    (void)skipped;
+}
+static void x4step_move_cancel(void) {
+}
+static void x4step_move_reset(void) {
+}
+static uint64_t x4step_count(int which) {
+    (void)which;
+    return 0;
+}
+#endif
 static void uirep_ui_move(void *self) {
     if (ppar_ui_thread_move(self)) {
         return;
     }
-    if (InterlockedIncrement(&uirep_ui_depth) == 1) {
+    const int outer = InterlockedIncrement(&uirep_ui_depth) == 1;
+    if (outer) {
         uicons_cid_ui(1);
         uicode_ui(1);
         scf_frame_top();
     } /* the station editor's ID draws stay local (presentation/ui/menus/ui_construct.h) */
+    const int driver = outer && x4step_move_begin();
     __try {
-        uirep_fn.ui_move(self);
+        const int skipped = driver && x4step_move_skip();
+        if (!skipped) {
+            uirep_fn.ui_move(self);
+        }
+        if (driver) {
+            x4step_move_finish(skipped);
+        }
     } __finally {
+        if (driver) {
+            x4step_move_cancel();
+        }
         if (!InterlockedDecrement(&uirep_ui_depth)) {
             uicons_cid_ui(0);
             uicode_ui(0);

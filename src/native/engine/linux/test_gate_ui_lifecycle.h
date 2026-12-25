@@ -300,21 +300,28 @@ static void test_pilot_death_and_join_linux(void) {
     lx_pdeath_alive_override = NULL;
     lx_uirep_comp_override = NULL;
 
-    /* 2. Absent/handover state roundtrip + pilot_join park window + real X4MPJN01 v13 save/package roundtrip. */
+    /* 2. Absent/handover state roundtrip (canonical Windows/Linux "1|<hex>|..." format + legacy "v1|..."). */
+    lx_pilot_open_mask = 0x0eu; /* slots 2, 3, 4 */
     lx_pilot_absent_mask = 0x06u; /* slots 2 & 3 */
     lx_pilot_rejoin_mask = 0x08u; /* slot 4 */
+    memset(lx_pilot_handover_tick, 0, sizeof(lx_pilot_handover_tick));
+    memset(lx_pilot_abort_tick, 0, sizeof(lx_pilot_abort_tick));
+    memset(lx_pilot_drop_tick, 0, sizeof(lx_pilot_drop_tick));
+    memset(lx_pilot_enroll_tick, 0, sizeof(lx_pilot_enroll_tick));
     lx_pilot_handover_tick[1] = 120u;
+    lx_pilot_enroll_tick[1] = 120u;
     lx_pilot_abort_tick[2] = 150u;
-    lx_pilot_drop_tick[3] = 200u;
     char state_buf[512];
     int sn = lx_pilot_absent_state_text(state_buf, sizeof(state_buf));
-    assert(sn > 0);
-    lx_pilot_absent_mask = lx_pilot_rejoin_mask = 0;
+    assert(sn > 0 && strncmp(state_buf, "1|e|120,-1,120|-1,150,-1|0,-1,0|-1,-1,-1|-1,-1,-1|-1,-1,-1|-1,-1,-1", 67) == 0);
+    lx_pilot_open_mask = lx_pilot_absent_mask = lx_pilot_rejoin_mask = 0;
     memset(lx_pilot_handover_tick, 0, sizeof(lx_pilot_handover_tick));
+    memset(lx_pilot_abort_tick, 0, sizeof(lx_pilot_abort_tick));
+    memset(lx_pilot_enroll_tick, 0, sizeof(lx_pilot_enroll_tick));
     assert(lx_pilot_absent_restore_text(state_buf) == 1);
-    assert(lx_pilot_absent_mask == 0x06u && lx_pilot_rejoin_mask == 0x08u &&
+    assert(lx_pilot_open_mask == 0x0eu && lx_pilot_rejoin_mask == 0x08u &&
            lx_pilot_handover_tick[1] == 120u && lx_pilot_abort_tick[2] == 150u &&
-           lx_pilot_drop_tick[3] == 200u);
+           lx_pilot_enroll_tick[1] == 120u);
 
     /* Park window T=300 -> parked at 300, resumed at 301 */
     lx_pjoin.park_tick = 300u;

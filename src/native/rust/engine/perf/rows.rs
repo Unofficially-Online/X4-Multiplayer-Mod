@@ -96,8 +96,10 @@ fn append_whole(row: &mut Row<'_>, min_room: usize, emit: impl FnOnce(&mut Row<'
     let _ = row.keep_whole_or_clear(mark, 0);
 }
 
-/// The status line: the stage's rows, PIC-PREP, and `bank_writer` prioritized ahead of optional sections
-/// so `bw_*` is never silently dropped at the 2048-byte `BACKGROUND` status buffer limit.
+/// The `BACKGROUND` status line: stage rows, `PIC-PREP`, `picture` + `window`, `bank_writer` + `pose_guard`,
+/// and `step_breakdown` (`sb_*`). Extended modules (`ui_thread`, `pres_hooks`, `own_ui`, `perf_engine`,
+/// `m2b_*`, `m3b_*`, `oos_*`, `brm_*`) live in the dedicated `PERF_ENGINE` row (`write_perf_engine`) so
+/// neither row ever overflows or silently drops counters.
 pub(crate) fn write(row: &mut Row<'_>) {
     super::background::fields(row);
     for counter in [&BG_STAGE, &BG_FRAME, &PIC_PREP] {
@@ -109,17 +111,61 @@ pub(crate) fn write(row: &mut Row<'_>) {
         }
     }
     append_whole(row, OPTIONAL_ROOM_GUARD, super::picture::fields);
-    // Prioritize bank_writer (`bw_*` + `pg_*`) before optional tail modules so it is never crowded out at 2048 B.
     append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::step_breakdown::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::orphans::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_path::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_checks::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::own_trim::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::v3_cuts::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::v3_probe::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_far::lists::helped_fields);
+}
+
+/// Dedicated `PERF_ENGINE` status row (`gate.path_parallel_status('perf')`) emitting `ui_thread`,
+/// `pres_hooks`, `own_ui`, `perf_engine` (`satt_*`, `lf_*`, `aff_*`, `pres_ctx_*`, `m3_*`, `m56_*`),
+/// `m2_bypasses`, `m3_bypasses`, `oos_stride`, and `bubble_remerge` with a full 4096 B budget.
+pub(crate) fn write_perf_engine(row: &mut Row<'_>) {
+    row.text("pe", "on");
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_hud::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_sound::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::font_guard::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::space_guard::fields);
     append_whole(row, OPTIONAL_ROOM_GUARD, crate::presentation::ui::replay::ui_replay::ui_thread::fields);
     if super::pres_hooks::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
     }
+    if super::v3_faction_picture::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::v3_faction_picture::fields);
+    }
     if super::own_ui::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::own_ui::fields);
     }
-    // Active perf_engine modules (0 bytes when switches are off); each module self-guards its own room.
+    if super::pipe_anim::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_anim::fields);
+    }
+    if super::pipe_line::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_line::fields);
+    }
+    if super::pipe_walk::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_walk::fields);
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_walk::spent_fields);
+    }
+    if super::pipe_copy::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_copy::fields);
+    }
+    if super::fight_move::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::fight_move::fields);
+    }
+    if super::pipe_events::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::pipe_events::fields);
+    }
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::dead_listeners::fields);
     x4::perf_hooks::write_rows(row);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::walk_root::fields);
+    if super::fight_guns::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::fight_guns::fields);
+    }
     if super::m2_bypasses::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::m2_bypasses::fields);
     }
@@ -132,13 +178,18 @@ pub(crate) fn write(row: &mut Row<'_>) {
     if super::bubble_remerge::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::bubble_remerge::fields);
     }
+    if super::octree_store::requested() {
+        append_whole(row, OPTIONAL_ROOM_GUARD, super::octree_store::fields);
+    }
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::zones::fields);
 }
 
-/// Compact dedicated `PERF_W2` status row emitting `bw_*`, `own_ui`, `ui_thread`, Wave-2 bypass, `pres_hooks`, and `perf_engine` counters.
+/// Compact dedicated `PERF_W2` status row (kept for test coverage; delegates shared modules cleanly).
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn write_wave2(row: &mut Row<'_>) {
     row.text("w2", "on");
     append_whole(row, OPTIONAL_ROOM_GUARD, super::bank_writer::fields);
+    append_whole(row, OPTIONAL_ROOM_GUARD, super::step_breakdown::fields);
     if super::pres_hooks::requested() {
         append_whole(row, OPTIONAL_ROOM_GUARD, super::pres_hooks::fields);
     }
@@ -165,7 +216,7 @@ pub(crate) fn write_wave2(row: &mut Row<'_>) {
 mod tests {
     use x4::Row;
 
-    use super::{OPTIONAL_ROOM_GUARD, append_whole, write, write_wave2};
+    use super::{OPTIONAL_ROOM_GUARD, append_whole, write, write_perf_engine, write_wave2};
 
     /// Verify `append_whole` rolls back any overflowing section so `STATUS_ROW_CUT` never fires.
     #[test]
@@ -259,5 +310,21 @@ mod tests {
         write_wave2(&mut row);
         assert!(row.fits());
         assert!(row.len() < buf.len());
+    }
+
+    /// Verify `rows::write_perf_engine` emits `pe=on` and never truncates `oos_*`/`m2b_*`/`lf_*` inside 4096 B.
+    #[test]
+    fn perf_engine_row_fits_within_4096_bytes_with_all_extended_sections() {
+        let mut buf = [0u8; 4096];
+        let mut row = Row::begin(&mut buf);
+        write_perf_engine(&mut row);
+        assert!(row.fits());
+        let len = row.finish();
+        let text = core::str::from_utf8(&buf[..len]).expect("utf8");
+        assert!(text.starts_with("pe=on"), "expected pe=on prefix, got {text}");
+        assert!(
+            buf.len().saturating_sub(len) >= 2048,
+            "PERF_ENGINE row used {len} / 4096 bytes, leaving insufficient headroom for active counters"
+        );
     }
 }

@@ -6,6 +6,8 @@
 static uint32_t gshadow_gen;
 static gshadow_chunk *gshadow_chunks, *gshadow_chunk_now;
 static SRWLOCK gshadow_lock = SRWLOCK_INIT;
+/* Pins filed in the current window: 0 lets gshadow_lookup skip the pin hash probe completely. */
+static volatile LONG gshadow_pins_window;
 /* Each pathing thread's stand-in unit and its scratch for a capture. */
 static _Thread_local gshadow_standin_t gshadow_standin;
 static _Thread_local uint64_t *gshadow_scratch;

@@ -388,8 +388,12 @@ def build_capture_overlay(gamestart, fixedtick_dll, out, allowed=None, extra_md=
 
 
 def digest(path):
+    """SHA-256 of a file, read in pieces: hashlib.file_digest came with Python 3.11, a Linux player may have 3.10."""
+    sha = hashlib.sha256()
     with open(path, 'rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
+        while piece := f.read(1 << 20):
+            sha.update(piece)
+    return sha.hexdigest()
 
 
 SAVE_ID = re.compile(r'\[0x[0-9a-f]{1,16}\]')
@@ -400,6 +404,19 @@ WALKABLE = ('room', 'dockingbay')   # where X4's own player walks outside a ship
 
 def _is_ship(element):
     return (element.get('class') or '').startswith('ship_') or element.get('class') == 'spacesuit'
+
+
+def _of_another(components, ship):
+    """{} for the players' own ship around X4's own player (or one without an owner in the save); else whose it is, the ship
+    X4's player last controlled and where it stands in it ({owner, last, room, place, place_macro}): a host on foot aboard a
+    story's carrier (GitHub issue 47). A continue gives slot 1 a ship of its own then (launcher milestone.slot1_own_ship)."""
+    owner = ship.get('owner')
+    if not owner or owner == 'player' or ship.get('class') == 'spacesuit':
+        return {}
+    last = components[-1].get('lastcontrolled') or ''
+    room = next((s for s in reversed(components[:-1]) if s.get('class') in WALKABLE), None) or {}
+    saved = lambda i: f'{int(i[3:-1], 16):016x}' if SAVE_ID.fullmatch(i or '') else None
+    return {'owner': owner, 'last': saved(last), 'room': saved(room.get('id')), 'place': room.get('class'), 'place_macro': room.get('macro')}
 
 
 class _NotLines(Exception):
@@ -464,7 +481,7 @@ def _header_lines(path, ship=None, shipless=False):
                         if not SAVE_ID.fullmatch(found.get('id', '')):
                             raise ValueError('snapshot player is not inside a ship')
                         player = {'ship': f'{int(found.get("id")[3:-1], 16):016x}', 'macro': found.get('macro'),
-                                  'sector': sector.get('macro') if sector is not None else None}
+                                  'sector': sector.get('macro') if sector is not None else None, **_of_another(components, found)}
                     if not info.get('start'):
                         raise ValueError('snapshot header or player ship missing')
                     return {**info, 'player': player}
@@ -502,7 +519,8 @@ def header_of(first, components, ship, chain_of):
     if found is not None:
         if not SAVE_ID.fullmatch(found.get('id', '')):
             raise LookupError('a ship without an ID')
-        return {**info, 'player': {'ship': f'{int(found["id"][3:-1], 16):016x}', 'macro': found.get('macro'), 'sector': sector.get('macro')}}
+        return {**info, 'player': {'ship': f'{int(found["id"][3:-1], 16):016x}', 'macro': found.get('macro'), 'sector': sector.get('macro'),
+                                   **_of_another(components, found)}}
     try:
         wanted = _walks_at(components, (ship or '').strip().lower())
     except ValueError as error:
@@ -641,7 +659,7 @@ def _header_tree(path, ship=None):
                     if not SAVE_ID.fullmatch(ship.get('id', '')):
                         raise ValueError('snapshot player is not inside a ship')
                     player = {'ship': f'{int(ship.get("id")[3:-1], 16):016x}', 'macro': ship.get('macro'),
-                              'sector': sector.get('macro') if sector is not None else None}
+                              'sector': sector.get('macro') if sector is not None else None, **_of_another(components, ship)}
                     break
                 continue
             stack.pop()

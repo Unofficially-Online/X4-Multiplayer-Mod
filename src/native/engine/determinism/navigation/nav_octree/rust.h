@@ -15,13 +15,13 @@
 /* ---- Constants C neighbours and tests read by name (#[c_define]; rust_checks.h checks them) */
 
 #ifndef NOCT_JOIN_MS
-#define NOCT_JOIN_MS 10000u
+#define NOCT_JOIN_MS 180000u
 #endif
 #ifndef NOCT_STOP_REASON
 #define NOCT_STOP_REASON 137u
 #endif
 #ifndef NOCT_SITES
-#define NOCT_SITES 17ull
+#define NOCT_SITES 19ull
 #endif
 #ifndef NOCT_BASE_SITES
 #define NOCT_BASE_SITES 3ull
@@ -336,7 +336,7 @@ static _Thread_local uint8_t noct_hash_buffer[NOCT_CHUNK_BYTES];
 
 /* ---- State: the Rust fields under the C names ---- */
 
-noct_site (*x4noct_state_noct_sites(void))[17];
+noct_site (*x4noct_state_noct_sites(void))[19];
 #define noct_sites (*x4noct_state_noct_sites())
 uint32_t (*x4noct_state_noct_look_returns(void))[9];
 #define noct_look_returns (*x4noct_state_noct_look_returns())
@@ -456,6 +456,8 @@ uint64_t *x4noct_state_noct_hides(void);
 #define noct_hides (*x4noct_state_noct_hides())
 uint64_t *x4noct_state_noct_rerequests(void);
 #define noct_rerequests (*x4noct_state_noct_rerequests())
+uint64_t *x4noct_state_noct_view_asks(void);
+#define noct_view_asks (*x4noct_state_noct_view_asks())
 uint64_t *x4noct_state_noct_invalidations(void);
 #define noct_invalidations (*x4noct_state_noct_invalidations())
 uint64_t *x4noct_state_noct_stale(void);
@@ -707,6 +709,10 @@ static inline void **noct_existing_with(void **(*original)(void *, void **, void
 }
 void **x4noct_noct_existing(void *cache, void **out, void *root, uint32_t flag);
 #define noct_existing x4noct_noct_existing
+void *x4noct_noct_part_pose(void *component, void *part);
+#define noct_part_pose x4noct_noct_part_pose
+void *x4noct_noct_child_place(void *child, float *out, void *object, uint64_t flag);
+#define noct_child_place x4noct_noct_child_place
 noct_snap *x4noct_noct_snap_find(uint64_t key);
 static inline noct_snap *noct_snap_find(uint64_t key) {
     return x4noct_noct_snap_find(key);

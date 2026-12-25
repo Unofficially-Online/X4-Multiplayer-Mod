@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(ROOT / 'tools/dev'))
-from lockstep.launcher import game, gamedata, milestone, netkit, netlobby, steamplay  # noqa: E402
+from lockstep.launcher import game, gamedata, milestone, netkit, netlobby, netplay, steamplay  # noqa: E402
 import test_launcher_milestone as tm  # noqa: E402
 import test_native_gate_session_start as tss  # noqa: E402
 
@@ -244,10 +244,46 @@ class PassedDownTests(Base):
         self.assertEqual(seen['game'], self.root / 'X4')
         lines = netkit.failure_lines('The saved game cannot be continued:', caught.exception)
         self.assertEqual(lines[0], 'The saved game cannot be continued:')
-        self.assertTrue(lines[1].startswith('The game could not be continued from s.xml.gz: the new players'), lines)
+        self.assertTrue(lines[1].startswith('the new players'), lines)
+        self.assertTrue(lines[1].endswith(' (save: s.xml.gz)'), lines)
         self.assertEqual(lines[2], milestone.NO_X4_HELP)
-        self.assertTrue(all(len(line) <= netkit.LINE_MAX_CHARS for line in lines))
         self.assertEqual(netkit.failure_lines('T', netkit.KitError('plain')), ('T', 'plain'))
+
+    def test_a_refused_continue_says_why_before_it_names_the_save(self):
+        """24 Dec, two players' reports: the text began with the save's path of 150 characters, the page's row and the
+        launcher's log ended inside it, and nobody could tell why the game was refused."""
+        folder = self.root / ('runs' * 12) / ('20261222-115003-lobby1' * 3) / 'saves'
+        folder.mkdir(parents=True)
+        save = folder / 'evening-c1-t367944.xml.gz'
+        save.write_bytes(b'save')
+        kit = types.SimpleNamespace(gate_dll=self.root / 'gate.dll', sessions=self.root / 'sessions')
+        kit.gate_dll.write_bytes(b'dll')
+        why = 'its first pool was not read (not a whole save?)'
+
+        def refused(o, log):
+            raise milestone.ContinueError(f'{save}: {why}')
+        with mock.patch.object(netkit, 'milestone_players', lambda *_: 2), self.assertRaises(netkit.KitError) as caught:
+            netkit.milestone_session(kit, save, 3, prepare=refused, log=lambda *_: None)
+        lines = netkit.failure_lines('The saved game cannot be continued:', caught.exception)
+        self.assertEqual(lines[1], f'{why} (save: evening-c1-t367944.xml.gz)')
+        logged = []
+        flow = types.SimpleNamespace(log=logged.append, failed=lambda *_: None, ended=lambda *_: None)
+        job = netplay.Job.__new__(netplay.Job)
+        long_help = 'What to do: ' + 'x' * 400 + ' and then this.'
+        job.flow, job.stall_limit, job.step_text, job.cleanups = flow, 0, 'starting', []
+        job.run = mock.Mock(side_effect=netplay.JobFailed(*lines, long_help))
+        job.main()
+        self.assertIn(why, logged[0])
+        self.assertTrue(logged[0].endswith('and then this.'), logged[0][-60:])   # the log keeps all of it
+        state = netplay.State()
+        state.set('error', lines)
+        self.assertTrue(all(len(line) <= netplay.LINE_MAX_CHARS for line in state.lines) and why in state.lines[1])
+
+    def test_only_the_save_loses_its_folder(self):
+        save = Path('D:/games/saves/a.xml.gz')
+        self.assertEqual(netkit.refusal_reason(f'{save}.json: not JSON', save), 'a.xml.gz.json: not JSON (save: a.xml.gz)')
+        self.assertEqual(netkit.refusal_reason('a.xml.gz: another file', save), 'another file (save: a.xml.gz)')
+        self.assertEqual(netkit.refusal_reason('slot 2: no ship', save), 'slot 2: no ship (save: a.xml.gz)')
 
     def test_the_helper_passes_the_x4_its_start_found(self):
         helper = steamplay.NetHelper.__new__(steamplay.NetHelper)

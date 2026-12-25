@@ -38,4 +38,6 @@ mod trees_latch;
 mod types;
 
 pub(crate) use active_apply::{active_guidance_record, display_guidance_record};
-pub(crate) use notices_resolve::current_event_money;
+pub(crate) use calls_apply::as_player;
+pub(crate) use frames_resolve::acting_slot;
+pub(crate) use notices_resolve::{current_event_money, event_place};

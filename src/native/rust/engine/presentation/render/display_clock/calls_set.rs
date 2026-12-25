@@ -18,7 +18,8 @@ pub fn enter(site: c_uint) -> Option<(Address, f64)> {
     STATE.calls.bump_at(site as usize);
     let owner = times_compute::owner_thread();
     let expected = if owner != 0 { owner } else { c_api::ui_thread() };
-    if STATE.frame.valid.get() == 0 || os::thread_id() != expected || c_api::render_in_slot() == 0 {
+    let mine = os::thread_id() == expected || crate::perf::pipe_walk::helping();
+    if STATE.frame.valid.get() == 0 || !mine || c_api::render_in_slot() == 0 {
         return None;
     }
     let now = c_api::thread_time_at();

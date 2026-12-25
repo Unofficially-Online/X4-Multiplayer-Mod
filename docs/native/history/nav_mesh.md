@@ -214,3 +214,15 @@ now rewritten the way code is patched under running threads: a jump to itself ov
 thread arriving waits there), every processor of the process serialized, the far block's bytes, serialized again, then
 the call with its new near bytes. A thread that read the old call before the jump has its whole old call; one after it
 waits. The stub page stays executable while it is written, since sites may already point at it.
+
+## 2026-12-24: a joiner's floor plans and the scripts
+When a helper is done, its interior tells the scripts so (NPCSlotsValidatedEvent, to the interior and to its station
+or ship: two calls in NavContext's answer to NavHelperGeneratedEvent, two in that of a station's walkable module).
+X4's own script then puts people on a new floor. A joiner builds every floor again in its catch-up, floors the session
+built long ago, and the event made three or four people of a visiting ship's crew two steps after the save at the
+joiner alone (two games with a late join parted there). Now a plan that is among the session's terms and was built by
+the catch-up sends no such event: it is freed the way X4 frees one it cannot post, and counted (`slots_quiet=`; 0 on
+the host). The interior's own update after the two calls runs as before. The event goes out for a rebuilt plan (its
+flag at +0x20; the session sends that one too), for a plan the session did not have, for an interior without a
+portable key, when the same plan is asked for once more inside the window, and after the window. Not covered: a plan
+the session itself finished in the save's own step, whose event the session still sends one step later.

@@ -397,22 +397,23 @@ class RelayGame:
         self.lock = threading.Lock()
 
     def start(self):
-        """Start the relay and wait until it listens; RelayError (and nothing left running) when it does not."""
+        """Start the relay and wait until it listens; RelayError when it does not. Whatever breaks off, nothing is left
+        running or listening, and the game may start again in the same folder."""
         self.run_dir.mkdir(parents=True, exist_ok=True)
-        joinable = sorted({*self.settings.open_slots, *self.settings.rejoin_slots})
-        if joinable:
-            self.dropin = MasterDropIn(self.run_dir, self.token, self.bind, self.port, joinable,
-                                       sorted(self.allowed), self.log)
-        else:
-            self.allow_file.write_text('', encoding='ascii')
-        command = relay_command(self.settings, self.port, self.token, self.run_dir, self.bind, sorted(self.allowed),
-                                self.allow_file)
-        self.output = (self.run_dir / 'relay.log').open('w', encoding='utf-8')
         try:
+            joinable = sorted({*self.settings.open_slots, *self.settings.rejoin_slots})
+            if joinable:
+                self.dropin = MasterDropIn(self.run_dir, self.token, self.bind, self.port, joinable,
+                                           sorted(self.allowed), self.log)
+            else:
+                self.allow_file.write_text('', encoding='ascii')
+            command = relay_command(self.settings, self.port, self.token, self.run_dir, self.bind, sorted(self.allowed),
+                                    self.allow_file)
+            self.output = (self.run_dir / 'relay.log').open('w', encoding='utf-8')
             self.process = subprocess.Popen(command, cwd=session.ROOT, stdout=self.output, stderr=subprocess.STDOUT,
                                             stdin=subprocess.DEVNULL)
             self.wait_ready()
-        except (OSError, RelayError):
+        except BaseException:
             self.stop()
             raise
         return self
@@ -452,7 +453,7 @@ class RelayGame:
         if self.process.poll() is not None:
             return f'the relay ended with code {self.process.returncode}'
         idle = serve.idle_seconds(self.status_file, self.seen, now)
-        limit = serve.idle_limit(self.limits, self.seen[0], self.dropin)
+        limit = serve.idle_limit(self.limits, self.seen[0], self.dropin, serve.players_alive(self.status_file))
         if idle > limit:
             return f'no step for {limit} s'
         if serve.session_done(self.status_file):

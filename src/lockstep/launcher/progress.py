@@ -1391,6 +1391,8 @@ PLAIN = (
     (re.compile(r'X4: Foundations is no longer in the folder chosen', re.I),
      'X4: Foundations is no longer in the folder chosen for X4 Online. Click the X4 Online icon again: its window '
      'offers "Choose the X4 folder".'),
+    (re.compile(r'the join was refused: [^()]*\((\S+)\)'), lambda m: 'The copy of the running game that was made for you '
+     f'did not pass its check ({m.group(1)}). Join again; if it says the same, the host can press Resync to bring you in.'),
     (re.compile(r'is not an X4 build the gate accepts', re.I), lambda: 'This X4 is a version X4 Online does not '
      'support. ' + _supported() + ' Let Steam update X4, then try again.'),
     (re.compile(r"(Cannot access X4's multiplayer profile folder at [^\r\n]+)"), lambda m: m.group(1)),

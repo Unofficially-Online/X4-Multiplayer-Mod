@@ -30,7 +30,7 @@
 #define SPROF_SITE (1u << 31)
 #endif
 #ifndef SPROF_MARKS
-#define SPROF_MARKS 39ull
+#define SPROF_MARKS 48ull
 #endif
 #ifndef SPROF_GATE
 #define SPROF_GATE 4096ull

@@ -25,12 +25,17 @@ fn pass(row: &mut Row<'_>) {
     row.append_text(",draw_skip:").append_u64(c::draw_skipped.get() as u64);
     row.append_text(",relative:").append_u64(c::relative.get() as u64);
     row.append_text(",grown:").append_u64(c::grown.get() as u64);
+    row.append_text(",near:").append_u64(c::near_count.get() as u64);
+    row.append_text("/").append_u64(c::near_apart.get() as u64);
     row.append_text(",rebuild:").append_i64(c::rebuild_tick.get());
     row.append_text("/").append_i64(c::rebuilt.get());
     row.append_text("/").append_i64(c::rebuild_networks.get());
     row.append_text(",render:").append_i64(c::render_calls());
     row.append_text("/").append_i64(c::render_held());
     row.append_text("/").append_i64(c::render_full());
+    row.append_text(",still:").append_i64(i64::from(c::still.get()));
+    row.append_text("/").append_i64(c::render_kept());
+    row.append_text("/").append_i64(c::render_met());
 }
 
 /// The quiet window and the network states exchanged during the join.

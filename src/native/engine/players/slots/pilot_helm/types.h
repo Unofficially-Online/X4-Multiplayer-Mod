@@ -39,6 +39,12 @@ enum {
     PHELM_LEAVE = 1,
     PHELM_RETURN = 2
 };
+/* A pilot's seat as one PC's world has it: free, its NPC in it, or the click refused. 0: not asked. */
+enum {
+    PHELM_FREE = 1,
+    PHELM_TAKEN = 2,
+    PHELM_REFUSES = 3
+};
 typedef struct {
     void **(*occupant)(void *, void **, int); /* 456160 */
     void **(*room_occupant)(void *, void **, int); /* 771600 */

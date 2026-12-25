@@ -42,10 +42,15 @@ pub fn conversation_owner_frame(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.conversation_owner_take(k, a): 1 taken for slot k, 0 busy; a = 1 an answer's hold
-/// (C: lua_conversation_owner_take).
+/// gate.conversation_owner_take(k, a): 1 taken for slot k, 0 busy; a = 1 an answer's hold; a = 2 slot k's click named a
+/// person this PC does not have: applied, nothing taken; 1 when every PC was told so (C: lua_conversation_owner_take).
 pub fn conversation_owner_take(lua: &mut Lua) -> i32 {
     let slot = lua.number(1);
+    if lua.number(2) == 2.0 {
+        let slot = whole_slot(slot).filter(|_| c_api::accept_ui());
+        lua.push_flag(slot.is_some_and(|slot| owner_take::click(slot, c_api::issued())));
+        return 1;
+    }
     let grace = if lua.number(2) == 1.0 { ANSWER_GRACE } else { GRACE };
     let taken = c_api::accept_ui()
         && whole_slot(slot).is_some_and(|slot| owner_take::take_for(slot, c_api::issued(), grace));

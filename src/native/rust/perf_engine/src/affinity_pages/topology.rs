@@ -28,6 +28,8 @@ pub enum TopologyKind {
     MultiCcd,
     /// Multiple efficiency tiers (e.g. Intel hybrid P-cores and E-cores).
     Hybrid,
+    /// An L3 cache for every core (rented servers show each processor as a socket): which share one is not told.
+    Hidden,
 }
 
 impl TopologyKind {
@@ -37,15 +39,17 @@ impl TopologyKind {
             Self::Homogeneous => "homog",
             Self::MultiCcd => "multi_ccd",
             Self::Hybrid => "hybrid",
+            Self::Hidden => "hidden",
         }
     }
 
-    /// Numeric discriminant for compact atomic storage (`0` homog, `1` multi_ccd, `2` hybrid).
+    /// Numeric discriminant for compact atomic storage (`0` homog, `1` multi_ccd, `2` hybrid, `3` hidden).
     pub const fn as_u32(self) -> u32 {
         match self {
             Self::Homogeneous => 0,
             Self::MultiCcd => 1,
             Self::Hybrid => 2,
+            Self::Hidden => 3,
         }
     }
 
@@ -54,6 +58,7 @@ impl TopologyKind {
         match code {
             1 => Self::MultiCcd,
             2 => Self::Hybrid,
+            3 => Self::Hidden,
             _ => Self::Homogeneous,
         }
     }
@@ -166,6 +171,23 @@ impl CpuTopology {
             i += 1;
         }
 
+        // Windows 10, VBS/Hyper-V VMs, and older Wine/Proton layers sometimes report uniform
+        // `EfficiencyClass == 0` across all physical cores even on Intel hybrid P(SMT)+E(no-SMT) CPUs
+        // (e.g. i7-13620H 6P+4E, i7-13700K 8P+8E, i9-12900KS 8P+8E). When `EfficiencyClass` is
+        // uniform across all cores yet the machine mixes SMT cores (`>= 2` logical CPUs) with
+        // single-thread cores (`1` logical CPU), promote SMT cores to efficiency class 1 so P-cores
+        // and E-cores are still isolated accurately.
+        let mut infer_hybrid_from_smt = false;
+        if core_len >= 2 {
+            let first_eff = sorted[0].efficiency_class;
+            let uniform_eff = sorted[..core_len].iter().all(|r| r.efficiency_class == first_eff);
+            if uniform_eff {
+                let has_smt = sorted[..core_len].iter().any(|r| r.mask.count_ones() >= 2);
+                let has_single = sorted[..core_len].iter().any(|r| r.mask.count_ones() == 1);
+                infer_hybrid_from_smt = has_smt && has_single;
+            }
+        }
+
         let mut topo = Self::new();
         let count = (logical_count as usize).min(MAX_LOGICAL_CPUS);
         for id in 0..count {
@@ -183,7 +205,11 @@ impl CpuTopology {
             for (phys_idx, rec) in sorted[..core_len].iter().enumerate() {
                 if (rec.mask & cpu_bit) != 0 {
                     physical_core = phys_idx as u8;
-                    efficiency_class = rec.efficiency_class;
+                    efficiency_class = if infer_hybrid_from_smt {
+                        u8::from(rec.mask.count_ones() >= 2)
+                    } else {
+                        rec.efficiency_class
+                    };
                     break;
                 }
             }
@@ -245,6 +271,7 @@ impl CpuTopology {
             TopologyKind::Hybrid => plan_hybrid(slice),
             TopologyKind::MultiCcd => plan_multi_ccd(slice),
             TopologyKind::Homogeneous => plan_homogeneous(slice),
+            TopologyKind::Hidden => plan_hidden(slice),
         };
         // Defense-in-depth fail-closed clamp: never emit any bit outside `process_mask`.
         PlacementPlan {
@@ -286,7 +313,14 @@ const fn bit(logical_id: u8) -> u64 {
     1u64 << (logical_id as u32)
 }
 
-/// Classify a sorted slice of allowed logical processors into Hybrid, MultiCcd, or Homogeneous.
+/// True when no two physical cores share an L3 cache.
+fn caches_hidden(allowed: &[CoreInfo]) -> bool {
+    allowed
+        .iter()
+        .all(|a| allowed.iter().all(|b| a.l3_group != b.l3_group || a.physical_core == b.physical_core))
+}
+
+/// Classify a sorted slice of allowed logical processors into Hybrid, Hidden, MultiCcd, or Homogeneous.
 fn classify_slice(allowed: &[CoreInfo]) -> TopologyKind {
     if allowed.is_empty() {
         return TopologyKind::Homogeneous;
@@ -304,7 +338,7 @@ fn classify_slice(allowed: &[CoreInfo]) -> TopologyKind {
     if max_eff > min_eff {
         TopologyKind::Hybrid
     } else if max_l3 > min_l3 {
-        TopologyKind::MultiCcd
+        if caches_hidden(allowed) { TopologyKind::Hidden } else { TopologyKind::MultiCcd }
     } else {
         TopologyKind::Homogeneous
     }
@@ -395,24 +429,41 @@ fn assign_secondary_domain(allowed: &[CoreInfo], primaries: &[CoreInfo]) -> (u64
     }
 }
 
+/// The last L3 group of the simulation's lane: the first group, and where that has fewer than `SMALL` cores (Ryzen 5 of
+/// the 1000 to 3000 series, some Threadrippers) as many more as `ENOUGH` cores need. None: no group is left over.
+fn last_sim_group(allowed: &[CoreInfo]) -> Option<u8> {
+    /// A group of this many cores is the lane by itself.
+    const SMALL: usize = 4;
+    /// The cores a lane of several groups goes for.
+    const ENOUGH: usize = 6;
+    let next = |after: Option<u8>| {
+        allowed.iter().map(|c| c.l3_group).filter(|&g| after.is_none_or(|last| g > last)).min()
+    };
+    let mut last = next(None)?;
+    if collect_primaries(allowed, |c| c.l3_group == last).1 < SMALL {
+        while collect_primaries(allowed, |c| c.l3_group <= last).1 < ENOUGH {
+            last = next(Some(last))?;
+        }
+    }
+    next(Some(last)).map(|_| last)
+}
+
 /// Multi-CCD planner (e.g. Ryzen 7950X / 7950X3D): sim stays on the first/V-Cache CCD, Presentation on the second CCD.
 fn plan_multi_ccd(allowed: &[CoreInfo]) -> PlacementPlan {
-    let mut sim_l3 = u8::MAX;
-    for core in allowed {
-        sim_l3 = sim_l3.min(core.l3_group);
-    }
-    let (sim_buf, sim_len) = collect_primaries(allowed, |c| c.l3_group == sim_l3);
+    let Some(sim_l3) = last_sim_group(allowed) else {
+        return plan_homogeneous(allowed);
+    };
+    let (sim_buf, sim_len) = collect_primaries(allowed, |c| c.l3_group <= sim_l3);
     let (move_worker_mask, sim_workers_mask) = assign_sim_domain(allowed, &sim_buf[..sim_len]);
 
     let mut pres_l3 = u8::MAX;
     for core in allowed {
-        if core.l3_group != sim_l3 {
+        if core.l3_group > sim_l3 {
             pres_l3 = pres_l3.min(core.l3_group);
         }
     }
     let (pres_buf, pres_len) = collect_primaries(allowed, |c| c.l3_group == pres_l3);
-    let (extra_buf, extra_len) =
-        collect_primaries(allowed, |c| c.l3_group != sim_l3 && c.l3_group != pres_l3);
+    let (extra_buf, extra_len) = collect_primaries(allowed, |c| c.l3_group > sim_l3 && c.l3_group != pres_l3);
     let (presentation_mask, background_mask) = if extra_len > 0 {
         (mask_of(&pres_buf[..pres_len]), mask_of(&extra_buf[..extra_len]))
     } else {
@@ -446,8 +497,44 @@ fn plan_hybrid(allowed: &[CoreInfo]) -> PlacementPlan {
         PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
     } else {
         let (move_worker_mask, sim_workers_mask) = assign_sim_domain(allowed, p_cores);
-        let (presentation_mask, background_mask) = assign_secondary_domain(allowed, e_cores);
+        // On 3-tier hybrid CPUs (e.g. Meteor Lake P=2, E=1, LP-E=0) with <= 2 P-cores,
+        // prefer the higher-efficiency E-cores for Presentation and relegate LP-E cores to Background.
+        let mut max_e_eff = 0u8;
+        let mut min_e_eff = u8::MAX;
+        for c in e_cores {
+            max_e_eff = max_e_eff.max(c.efficiency_class);
+            min_e_eff = min_e_eff.min(c.efficiency_class);
+        }
+        let (presentation_mask, background_mask) = if max_e_eff > min_e_eff {
+            let (hi_buf, hi_len) = collect_primaries(allowed, |c| c.efficiency_class == max_e_eff);
+            let (lo_buf, lo_len) = collect_primaries(allowed, |c| c.efficiency_class < max_e_eff);
+            (full_cores_mask(allowed, &hi_buf[..hi_len]), full_cores_mask(allowed, &lo_buf[..lo_len]))
+        } else {
+            assign_secondary_domain(allowed, e_cores)
+        };
         PlacementPlan { move_worker_mask, sim_workers_mask, presentation_mask, background_mask }
+    }
+}
+
+/// Planner for a machine that hides its caches. The first cache's cores are one core there, and as the simulation's
+/// lane it held `MoveWorker` and every helper (x4-big, 24 Dec: about half the steps a second). So the simulation gets
+/// all cores but the last ones, as on one CCD; with many cores Presentation has two and background a quarter.
+fn plan_hidden(allowed: &[CoreInfo]) -> PlacementPlan {
+    /// From here on Presentation and background need not share a core.
+    const MANY: usize = 12;
+    let (buf, len) = collect_primaries(allowed, |_| true);
+    let primaries = &buf[..len];
+    if len < MANY {
+        return plan_homogeneous(allowed);
+    }
+    let presentation = len - 2;
+    let background = presentation - len / 4;
+    let (move_worker_mask, sim_workers_mask) = assign_sim_domain(allowed, &primaries[..background]);
+    PlacementPlan {
+        move_worker_mask,
+        sim_workers_mask,
+        presentation_mask: full_cores_mask(allowed, &primaries[presentation..]),
+        background_mask: full_cores_mask(allowed, &primaries[background..presentation]),
     }
 }
 

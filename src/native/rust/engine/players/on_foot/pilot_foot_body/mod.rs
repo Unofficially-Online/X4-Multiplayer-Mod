@@ -13,6 +13,7 @@ mod kill_verify;
 mod lua_export;
 mod marks_set;
 mod moves_apply;
+mod parent_guard;
 mod parks_resolve;
 mod pass_apply;
 mod patches_install;

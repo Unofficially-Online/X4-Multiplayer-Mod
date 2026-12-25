@@ -38,7 +38,7 @@ local core={'sha256','start','boot','load_requested','report','poll','stop','fra
  'join_arm','join_result','join_load','join_handover','join_base','join_lua','join_lua_state','join_status','join_unpaired','join_t1_row','join_shape_at','join_avdc_at','traffic_active_state','traffic_active_restore','traffic_quiet_at','traffic_pass_status',
  'play_mode','fast_reads','render_rng_split','render_rng_split_status','parked','parked_status',
  'warp_exit','warp_exit_status','flight_limits','flight_limits_status','body1_mass','body1_mass_status','body1_mass_census','body_step_diag','body_step_status','body_step','velocity','velocity_status','impulse_diag','impulse_status','impulse','ik_joints','ik_status','ik_step','ik_step_status','nav_probes','steer_roll','steer_roll_status','avoid_angle','avoid_angle_status','pursuit_speed','pursuit_speed_status','weave_phase','weave_phase_status','contact','contact_clear','contact_status','worker_layout','worker_layout_status','island_order','island_order_status','constraint_diag','constraint','constraint_clear','constraint_status','contact_mass','contact_mass_status','area_jobs','area_jobs_status','ik_wrap','ik_wrap_status','region_camera','region_camera_frame','region_camera_status','runtime_ids_local','runtime_ids_probe'}
-local rust_extras={'perf_status','selftest','steam_rich_presence','steam_rich_presence_clear'}
+local rust_extras={'host_switch','perf_status','selftest','steam_rich_presence','steam_rich_presence_clear'}
 local count=0
 for _,name in ipairs(core) do assert(type(gate[name])=='function','missing gate.'..name) end
 local expected=#core

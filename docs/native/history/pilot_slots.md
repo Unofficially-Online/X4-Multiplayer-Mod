@@ -180,6 +180,29 @@ later 4-client run rode a slot ship on a highway for the rest of the run in sync
 - 6 Dec: a continue puts every player 2..N where it was saved, on foot or in its suit (pilot_start); a post aboard
   another ship of the slot's faction.
 
+## 24 Dec: the exit check of a player without a seat (stop 164, `leave=parent`)
+
+A player's report of 23 Dec: player 2 died in the spacesuit at step 62,385; 141 steps later, still dead, a menu on
+their PC sent a mission click, and every client stopped with 164, `UI replay: mpp_leave`. The STOP row read
+`leave=2440/parent/2/0/121624fc`: P_k's parent was 0, the record still named the old suit's room.
+
+- When a seat ends, `unseat_player` itself takes P_k's parent off and gives P_k its own vector back. `release` leaves
+  the record's `room` as it was (`retire` clears it). The exit check measured this P_k against the seat it no longer
+  had: 'parent' after a release, 'vector' after a retire. So every scope of a dead player failed its exit: 2,440 times
+  in that game. Script frames only count it; a replayed mission call turns it into a stop, an inventory change of the
+  build menu too (`ui_build_inventory_scope`), a wrapped call into a failed session.
+- Now a P_k with no seat, no parent and its own vector passes the exit check and is counted (`leave_seatless=` behind
+  `unseat_kept=`). Every other check stays, also for it: singleton, reentry, store, bank, hash. A P_k without a seat
+  that hangs under something, or still has the record's vector, fails as before.
+- The record's `room` is left alone: `pilot_travel` and the death's place compare it with P_k's parent and take the
+  difference as 'no place'.
+- A dead player's mission click is not run at all (`<Export>:dead`, answer 0, on every client alike): the mission's
+  scripts would read a player without a ship and a zone. StopBriefing still runs, so an open briefing can close.
+
+The clicks that need the person ask one place first (`run` in native_gate_ui_replay_core.lua, by `gate.pilot_slot_dead`):
+from the death to the respawn a player begins no talk and takes no offer; the row ends in `:dead`, on every PC the same.
+Orders, trades, crew, buildings, map and votes stay theirs: a dead player still leads their company.
+
 ## The registry diagnostic (gate.pilot_slots_registry)
 
 Written for the personal missions design (reports/LOCKSTEP-UI-MISSIONS-20261101.txt, section 4a). MD keeps "the
@@ -231,3 +254,20 @@ registry. Its Lua function moved out of `core/gate.c` into the module's Lua file
   of 16 on, its text is behind a pointer at `+0`. GetPlayerCurrentControlGroup (`0x1a4310`) reads
   `names[player +0x6ab8]`.
 - A continued session's start post comes from the save's SAVE_SLOT row (post=) through gate.pilot_slot_start_post.
+
+## 24 Dec: the upkeep of a ship X4 does not move here
+
+X4 calls a controller's upkeep (entry 33) from the ship's Move, so from the object pass. With dynamic sector loading a PC's
+object pass has no ship of a player who is elsewhere, and only `0xd95180` (the hand step, called for every seated slot)
+ran for it. The upkeep smooths the pilot's throttle setting (`0x2f4b760`) into the engines' throttle (`0x2f4b764`); without
+it the hand step flew with the throttle of the last step both players were together: 0, or full for ever.
+
+- `far_upkeep.rs`: right before the hand step, in the slot's scope (player 1's on the other PCs: outside every scope), the
+  upkeep runs when X4 did not run it in this step. Entry 33 notes the step for slots 2..N, nav_player for player 1.
+- Only by hand (X4's own test, in the pilot's scope). On autopilot the upkeep gives the path pass orders; behind the swap
+  of the path banks they would come one step later than on the pilot's PC, and that copy flies right without it.
+- Read, 9.00: by hand nothing between the ship's Move and the hand step reads what the upkeep writes, so it is the same
+  there. It may draw from the thread's random word (a sound, 0x14e94f0); on the pilot's PC that is under the ship's own key,
+  here the word is given back.
+- Status `far_upkeep=<player 1>/<the others>/<of these drew>/<microseconds in all>`; `X4MP_FAR_UPKEEP=0` leaves it out.
+- Not covered: the boost's drain and its end at an empty shield (also in the ship's Move); the C twin of the Linux gate.

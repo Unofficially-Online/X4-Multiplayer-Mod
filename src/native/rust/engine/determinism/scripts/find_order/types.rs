@@ -70,6 +70,8 @@ pub mod world_key {
 pub struct Entry {
     /// The portable key; 0 none.
     pub saved: u64,
+    /// The component's runtime ID (deterministic fallback when unmapped; 0 for null/unreadable).
+    pub runtime: u64,
     /// The candidate's X4 object pointer, as X4 listed it.
     pub pointer: usize,
     /// The candidate's place in X4's list, repeats left out.
@@ -80,7 +82,7 @@ pub struct Entry {
 
 impl Entry {
     /// An empty entry (C's zeroed static).
-    pub const ZERO: Entry = Entry { saved: 0, pointer: 0, index: 0, klass: 0 };
+    pub const ZERO: Entry = Entry { saved: 0, runtime: 0, pointer: 0, index: 0, klass: 0 };
 }
 
 /// One (tick, scope) of the ordinal table (C's find_order_scope_t; tests read it).

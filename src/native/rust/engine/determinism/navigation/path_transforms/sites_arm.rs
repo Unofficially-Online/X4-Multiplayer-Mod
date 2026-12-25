@@ -8,8 +8,9 @@ use super::c_api;
 use super::gates_count::{gates_sweep, table_allocate};
 use super::state::{STATE, stage_set};
 use super::types::{
-    AVOID_WALK_BYTES, AVOID_WALK_PATCHES, AVOID_WALKS, GATE_FORGET, Mode, PAGE_BYTES, REACH_MARGIN, SITE_CALLS,
-    SITES, STUB_STRIDE, STUBS_BYTES,
+    AVOID_WALK_BYTES, AVOID_WALK_PATCHES, AVOID_WALKS, COMMON_ANCESTOR_RVA, GATE_FORGET, Mode, PAGE_BYTES,
+    PART_POSE_RVA, REACH_MARGIN, SITE_CALLS, SITES, SPACE_BOX_RVA, STUB_STRIDE, STUBS_BYTES, SiteTarget,
+    WALK_OBJ_RVA,
 };
 
 /// The opcode of `call rel32`.
@@ -60,19 +61,21 @@ fn rel_to(i: usize, target: Address) -> i32 {
     x4::patch::rel32(site_at(i), target) as i32
 }
 
-/// X4's hierarchy transform (`0x3dde10`).
-fn hierarchy_transform() -> Address {
-    x4::image::address(component::proposed::function::GET_WORLD_TRANSFORM.rva)
-}
-
-/// X4's 6-arg frame transform (`0x3df3f0`).
-fn frame_transform() -> Address {
-    x4::image::address(component::proposed::function::FRAME_TRANSFORM.rva)
+/// Original X4 call target RVA of a site target kind.
+pub fn target_rva(target: SiteTarget) -> u32 {
+    match target {
+        SiteTarget::Hier => component::proposed::function::GET_WORLD_TRANSFORM.rva,
+        SiteTarget::Frame => component::proposed::function::FRAME_TRANSFORM.rva,
+        SiteTarget::SpaceBox => SPACE_BOX_RVA,
+        SiteTarget::PartPose => PART_POSE_RVA,
+        SiteTarget::WalkObj => WALK_OBJ_RVA,
+        SiteTarget::CommonAncestor => COMMON_ANCESTOR_RVA,
+    }
 }
 
 /// Original X4 call target of site `i`.
 fn site_target(i: usize) -> Address {
-    if SITE_CALLS[i].is_frame { frame_transform() } else { hierarchy_transform() }
+    x4::image::address(target_rva(SITE_CALLS[i].target))
 }
 
 /// Where site `i`'s call points now; read raw, as X4 runs it (C's ptf_site_state: the original-byte view would
@@ -134,32 +137,33 @@ fn site_swap(i: usize, expected: Address, value: Address) -> bool {
     c_api::view_cas_bytes(SITE_CALLS[i].site.rva + 1, &e, &v)
 }
 
-/// AvoidanceCacheRefresh inline live-parent walk hop `i` state (raw memory) (C's ptf_avoid_walk_state).
+/// Inline live-parent walk hop `i` state (raw memory) (C's ptf_avoid_walk_state).
 pub fn avoid_walk_state(i: usize) -> SiteState {
     let p = &AVOID_WALK_PATCHES[i];
     let now = x4::image::address(p.rva).load_plain::<[u8; AVOID_WALK_BYTES]>();
-    if now == p.original {
+    if now[..p.len] == p.original[..p.len] {
         SiteState::Original
-    } else if now == p.patched {
+    } else if now[..p.len] == p.patched[..p.len] {
         SiteState::Ours
     } else {
         SiteState::Foreign
     }
 }
 
-/// Swap AvoidanceCacheRefresh walk hop `i` to live parent (`on`) or back to X4's (C's ptf_avoid_walk_cas).
+/// Swap inline walk hop `i` to live parent (`on`) or back to X4's (C's ptf_avoid_walk_cas).
 fn avoid_walk_swap(i: usize, on: bool) -> bool {
     let p = &AVOID_WALK_PATCHES[i];
     let (from, to) = if on { (&p.original, &p.patched) } else { (&p.patched, &p.original) };
-    c_api::view_cas_bytes_avoid_walk(p.rva, from, to)
+    c_api::view_cas_bytes_avoid_walk(p.rva, from, to, p.len as u32)
 }
 
 /// The functions and code around the sites are X4's studied ones: the hierarchy transform, GetTransformRelativeTo,
-/// the pathing walk, the route job, AvoidanceCacheRefresh whole, then the pinned argument setups and pass-time accesses
-/// (C's ptf_pinned, in its order).
+/// its twin with a velocity, the pathing walk, the route job, AvoidanceCacheRefresh whole, then the pinned argument
+/// setups and pass-time accesses (C's ptf_pinned, in its order).
 pub fn pinned() -> bool {
     if !x4::pin_ok(&component::proposed::function::GET_WORLD_TRANSFORM)
         || !x4::pin_ok(&component::proposed::pin::TRANSFORM_RELATIVE_TO_WHOLE)
+        || !c_api::live_motion_pinned()
         || !c_api::walk_pinned()
         || !x4::pin_ok(&spline_calculator::function::RUN)
         || !x4::pin_ok(&avoidance_cache::proposed::pin::REFRESH_WHOLE)

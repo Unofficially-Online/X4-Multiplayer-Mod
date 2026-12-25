@@ -77,4 +77,7 @@ pub fn status(row: &mut Row) {
     row.append_text("/").append_i64(c_api::locks_updates());
     row.append_text("/").append_i64(c_api::locks_changed());
     row.append_text("/").append_i64(c_api::locks_faults());
+    row.key("camera").append_int(STATE.parent_installed.raw());
+    row.append_text("/").append_i64(n(&STATE.camera_guarded));
+    row.append_text("/").append_i64(n(&STATE.camera_reverted));
 }

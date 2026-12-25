@@ -13,6 +13,9 @@ static int pres_sound_pins(void) {
 }
 static void pres_sound_move(void *self) {
     void (*const original)(void *) = pres_sound_original;
+    if (pres_sound_keep(self)) {
+        return; /* slot 10 runs it, in its own scope (X4MP_PIPE_SOUND) */
+    }
     pres_before_sound();
     if (!pres_enter()) {
         InterlockedIncrement64(&pres_sound_plain);
@@ -49,6 +52,38 @@ static void pres_sound_move(void *self) {
         }
         InterlockedIncrement64(&pres_sound_faults);
         pres_fault_stop();
+    }
+}
+/* X4MP_PIPE_SOUND (perf/pipe_sound): the update slot 9 kept runs inside slot 10's scope, beside the camera's walk. Its
+ * listener's room is slot k's from here to pres_sound_unlisten. MoveWorker; nothing on client 1. Without a scope the
+ * update runs as X4 has it, as in slot 9. */
+static unsigned char *pres_sound_heard, *pres_sound_room; /* the manager whose room is slot k's now; its own room */
+static __attribute__((unused)) void pres_sound_listen(void) {
+    unsigned char *manager = NULL;
+    uint64_t word = 0, *rng;
+    pres_sound_heard = NULL;
+    if (!pres_active) {
+        return;
+    }
+    if (!pres_open) {
+        InterlockedIncrement64(&pres_sound_plain);
+        return;
+    }
+    InterlockedIncrement64(&pres_sound_scopes);
+    if (!pres_listener_fn || !read_local(X4B(pnat_base, PRES_SOUND_MANAGER), &manager, 8) || !manager ||
+        !read_local(manager + PRES_LISTENER_ROOM, &pres_sound_room, 8)) {
+        return;
+    }
+    pres_sound_heard = manager;
+    rng = pres_rng_hold(&word);
+    pres_listener_fn(pslot_p1, 0);
+    pres_rng_back(rng, word);
+    InterlockedIncrement64(&pres_sound_listener);
+}
+static __attribute__((unused)) void pres_sound_unlisten(void) {
+    if (pres_sound_heard) {
+        *(unsigned char *volatile *)(pres_sound_heard + PRES_LISTENER_ROOM) = pres_sound_room;
+        pres_sound_heard = NULL;
     }
 }
 /* The entry ours (pres_start, clients 2..N) and X4's again (pres_unhook); the tick check reads installed. */

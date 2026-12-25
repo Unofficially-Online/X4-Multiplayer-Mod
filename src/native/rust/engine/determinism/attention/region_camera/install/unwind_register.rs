@@ -34,6 +34,8 @@ fn register_jump(base: Address, i: u32) -> bool {
     let jump = JUMP_SITES.at(i as usize);
     let rva = jump.rva;
     if rva == mass_traffic::proposed::site::RENDER_HOOK_SITE.rva
+        || rva == mass_traffic::proposed::site::RENDER_START_TIME_SITE.rva
+        || rva == mass_traffic::proposed::site::RENDER_END_TIME_SITE.rva
         || u32::from(jump.group) == group::VIEW_SCENES
     {
         return true;

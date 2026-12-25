@@ -67,6 +67,16 @@ volatile int64_t *x4pfbody_state_pfbody_kill_spared(void);
 #define pfbody_kill_spared (*x4pfbody_state_pfbody_kill_spared())
 volatile int64_t *x4pfbody_state_pfbody_kill_late(void);
 #define pfbody_kill_late (*x4pfbody_state_pfbody_kill_late())
+void (*(*x4pfbody_state_pfbody_parent_native(void)))(void *, void *, void *, void *, void *, uint8_t);
+#define pfbody_parent_native (*x4pfbody_state_pfbody_parent_native())
+void (*(*x4pfbody_state_pfbody_set_camera(void)))(void *);
+#define pfbody_set_camera (*x4pfbody_state_pfbody_set_camera())
+int *x4pfbody_state_pfbody_parent_installed(void);
+#define pfbody_parent_installed (*x4pfbody_state_pfbody_parent_installed())
+volatile int64_t *x4pfbody_state_pfbody_camera_guarded(void);
+#define pfbody_camera_guarded (*x4pfbody_state_pfbody_camera_guarded())
+volatile int64_t *x4pfbody_state_pfbody_camera_reverted(void);
+#define pfbody_camera_reverted (*x4pfbody_state_pfbody_camera_reverted())
 void (*(*x4pfbody_state_pfbody_mark(void)))(void *, uint8_t);
 #define pfbody_mark (*x4pfbody_state_pfbody_mark())
 void (*(*x4pfbody_state_pfbody_attention(void)))(void *, int);
@@ -206,6 +216,12 @@ static inline void pfbody_move_drive(void *object, double now) {
 }
 void x4pfbody_pfbody_room(void *object, void *target, double time, void *room, void *extra, uint8_t a, uint8_t b);
 #define pfbody_room x4pfbody_pfbody_room
+void x4pfbody_pfbody_parent_change(void *object, void *old_parent, void *old_conn, void *new_parent, void *new_conn, uint8_t flag);
+#define pfbody_parent_change x4pfbody_pfbody_parent_change
+void x4pfbody_pfbody_parent_install(int on);
+static inline void pfbody_parent_install(int on) {
+    x4pfbody_pfbody_parent_install(on);
+}
 int x4pfbody_pfbody_pins(void);
 static inline int pfbody_pins(void) {
     return x4pfbody_pfbody_pins();

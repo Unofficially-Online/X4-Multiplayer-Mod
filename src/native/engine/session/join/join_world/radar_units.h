@@ -142,7 +142,7 @@ static uint32_t join_gravn_cap;
  * gravn_kept=on:indices added. */
 static int join_gravn_extra_on;
 static uint64_t join_gravn_kept;
-#define JOIN_GRAVN_EXTRA_MAX 16u
+#define JOIN_GRAVN_EXTRA_MAX 256u
 /* in Rust: session/join/join_world/shapes_census.rs */
 static int join_gravn_cmp(const void *a, const void *b) {
     const join_gravn_rec *x = a, *y = b;

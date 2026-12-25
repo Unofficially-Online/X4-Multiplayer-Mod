@@ -6,6 +6,11 @@
 
 /* ---- X4's save call ---- */
 
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+extern void x4netm_look(void); /* rust determinism/attention/network_mend: a traffic network's address, one too low */
+extern void x4lost_lift(void); /* rust players/slots/ship_lost: our floor under the players' hulls stays out of a save */
+#endif
+
 typedef struct {
     union {
         char buf[16];
@@ -118,6 +123,10 @@ static int join_save_with_tls(const char *file, const char *name, uintptr_t work
         memcpy(mine + 0x314, worker + 0x314, 4);
         memcpy(mine + 0x318, worker + 0x318, 8);
     }
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+    x4lost_lift();
+    x4netm_look();
+#endif
     unsigned char ok = 0;
     const int precise = join_precise_on && join_save_call == join_save_native && join_fmt_install();
     if (precise) {

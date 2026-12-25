@@ -237,7 +237,7 @@
 #define RC_JUMP_STUBS 0x1400ull
 #endif
 #ifndef RC_PINS
-#define RC_PINS 187ull
+#define RC_PINS 189ull
 #endif
 #ifndef RC_MANAGER
 #define RC_MANAGER 0x100ull
@@ -255,10 +255,10 @@
 #define RC_CAMERAS2 12288ull
 #endif
 #ifndef RC_CALLS
-#define RC_CALLS 99u
+#define RC_CALLS 104u
 #endif
 #ifndef RC_JUMPS
-#define RC_JUMPS 10u
+#define RC_JUMPS 12u
 #endif
 #ifndef RC_PROBE
 #define RC_PROBE 12u
@@ -419,6 +419,9 @@
 #ifndef RC_MT_WP_EMPLACE_CALL
 #define RC_MT_WP_EMPLACE_CALL 96u
 #endif
+#ifndef RC_REPAIR_BOX_CALL
+#define RC_REPAIR_BOX_CALL 103u
+#endif
 #ifndef RC_MT_WP_TREE_ALLOC
 #define RC_MT_WP_TREE_ALLOC X4_RVA_MASS_TRAFFIC_WAYPOINT_TREE_ALLOC
 #endif
@@ -478,6 +481,9 @@
 #endif
 #ifndef RC_XS_DISTANCE_CALL
 #define RC_XS_DISTANCE_CALL 21u
+#endif
+#ifndef RC_XS_PLAYER_CALL
+#define RC_XS_PLAYER_CALL 99u
 #endif
 #ifndef RC_PROBE_CALL
 #define RC_PROBE_CALL 22u
@@ -709,11 +715,11 @@ unsigned (*x4rc_state_rc_k_cameras(void))[VIEW_MAX];
 #define rc_k_cameras (*x4rc_state_rc_k_cameras())
 rc_site_t (*x4rc_state_rc_sites(void))[26];
 #define rc_sites (*x4rc_state_rc_sites())
-rc_call_t (*x4rc_state_rc_calls(void))[99];
+rc_call_t (*x4rc_state_rc_calls(void))[104];
 #define rc_calls (*x4rc_state_rc_calls())
-rc_jump_t (*x4rc_state_rc_jumps(void))[10];
+rc_jump_t (*x4rc_state_rc_jumps(void))[12];
 #define rc_jumps (*x4rc_state_rc_jumps())
-rc_pin_t (*x4rc_state_rc_pins(void))[187];
+rc_pin_t (*x4rc_state_rc_pins(void))[189];
 #define rc_pins (*x4rc_state_rc_pins())
 const char *(*x4rc_state_rc_group_names(void))[26];
 #define rc_group_names (*x4rc_state_rc_group_names())
@@ -991,12 +997,24 @@ float (*(*x4rc_state_rc_xs_distance_native(void)))(void *);
 #define rc_xs_distance_native (*x4rc_state_rc_xs_distance_native())
 void **(*(*x4rc_state_rc_xs_target_native(void)))(void *, void **);
 #define rc_xs_target_native (*x4rc_state_rc_xs_target_native())
+float (*(*x4rc_state_rc_xs_player_native(void)))(void *, void *, void *, unsigned);
+#define rc_xs_player_native (*x4rc_state_rc_xs_player_native())
 volatile int64_t *x4rc_state_rc_xs_near(void);
 #define rc_xs_near (*x4rc_state_rc_xs_near())
 volatile int64_t *x4rc_state_rc_xs_far(void);
 #define rc_xs_far (*x4rc_state_rc_xs_far())
 volatile int64_t *x4rc_state_rc_xs_targets(void);
 #define rc_xs_targets (*x4rc_state_rc_xs_targets())
+volatile int64_t *x4rc_state_rc_xs_players(void);
+#define rc_xs_players (*x4rc_state_rc_xs_players())
+volatile int64_t *x4rc_state_rc_repair_boxes(void);
+#define rc_repair_boxes (*x4rc_state_rc_repair_boxes())
+volatile int64_t *x4rc_state_rc_repair_apart(void);
+#define rc_repair_apart (*x4rc_state_rc_repair_apart())
+volatile int64_t *x4rc_state_rc_repair_x4(void);
+#define rc_repair_x4 (*x4rc_state_rc_repair_x4())
+volatile int64_t *x4rc_state_rc_repair_ours(void);
+#define rc_repair_ours (*x4rc_state_rc_repair_ours())
 unsigned (*(*x4rc_state_rc_vpl_count(void)))(void);
 #define rc_vpl_count (*x4rc_state_rc_vpl_count())
 uint64_t (*(*x4rc_state_rc_vpl_target(void)))(unsigned);
@@ -1286,6 +1304,8 @@ rc_mt_emplace_result_t *x4rc_rc_mt_wp_emplace1(void *tree, rc_mt_emplace_result_
 #define rc_mt_wp_emplace1 x4rc_rc_mt_wp_emplace1
 rc_mt_emplace_result_t *x4rc_rc_mt_wp_emplace2(void *tree, rc_mt_emplace_result_t *out, void *hint, const void *wp);
 #define rc_mt_wp_emplace2 x4rc_rc_mt_wp_emplace2
+void *x4rc_rc_repair_box(void *part, float *out, void *ship, uint8_t flag);
+#define rc_repair_box x4rc_rc_repair_box
 void x4rc_rc_activate_pass(void *traffic);
 #define rc_activate_pass x4rc_rc_activate_pass
 void x4rc_rc_activate_update_a(void *traffic);
@@ -1420,6 +1440,10 @@ char x4rc_rc_xs_external(void);
 #define rc_xs_external x4rc_rc_xs_external
 float x4rc_rc_xs_distance(void *ship);
 #define rc_xs_distance x4rc_rc_xs_distance
+float x4rc_rc_xs_player_place(void *from, void *ship, void *space, unsigned flag);
+#define rc_xs_player_place x4rc_rc_xs_player_place
+float x4rc_rc_xs_player_ship(void *from, void *ship, void *space, unsigned flag);
+#define rc_xs_player_ship x4rc_rc_xs_player_ship
 float x4rc_rc_probe_crystal(void *object, void *camera);
 #define rc_probe_crystal x4rc_rc_probe_crystal
 void **x4rc_rc_probe_walk1(void *unused, void **out);
@@ -1801,6 +1825,10 @@ static inline int rc_join_point(uint64_t tick) {
 int x4rc_rc_join_install(uint64_t tick);
 static inline int rc_join_install(uint64_t tick) {
     return x4rc_rc_join_install(tick);
+}
+int x4rc_rc_state_owned(void);
+static inline int rc_state_owned(void) {
+    return x4rc_rc_state_owned();
 }
 int x4rc_rc_owned(void);
 static inline int rc_owned(void) {

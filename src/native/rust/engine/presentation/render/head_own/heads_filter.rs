@@ -1,4 +1,5 @@
 //! The two hooks at X4's head maker and head drop, and the per-tick sweep: heads only for this client's own player.
+use x4::c::Word;
 use x4::data::{
     camera, camera_movement_controller as link_class, cockpit_head_camera_movement_controller as head,
     universe,
@@ -23,7 +24,16 @@ pub fn make(controller: Address) {
         }
     }
     STATE.made.fetch_add(1, Ordering::SeqCst);
+    // The head draws its sway's phases from the thread's dice, on this client alone: the simulation's word comes back.
+    let word = if mode == MODE_ON { c_api::thread_word() } else { None };
+    let before = word.map(Word::get);
     c_api::make_original(controller);
+    if let (Some(word), Some(before)) = (word, before)
+        && word.get() != before
+    {
+        word.set(before);
+        STATE.dice.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// This client's camera: the universe's player camera, None without a universe or a camera (C's two reads).

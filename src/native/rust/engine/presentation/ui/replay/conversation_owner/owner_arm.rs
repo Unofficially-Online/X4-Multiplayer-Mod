@@ -59,6 +59,7 @@ pub fn arm() -> bool {
     STATE.owner_tick.set(0);
     STATE.owner_left_idle.set(0);
     STATE.owner_grace.set(GRACE);
+    super::owner_take::clicks_reset();
     clear(&STATE.again);
     clear(&STATE.md_taken);
     starts_queue::arm();

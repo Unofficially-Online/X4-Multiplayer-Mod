@@ -37,6 +37,8 @@ static void rid_again_status(status_row *row) {
         status_append_text(row, "->");
         status_append_uint(row, (uint32_t)rid_floor_heads);
     }
+    status_append_text(row, "/room:");
+    status_append_uint(row, rid_low_room);
 }
 
 static void rid_usage_status(status_row *row) {

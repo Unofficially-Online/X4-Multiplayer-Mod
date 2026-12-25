@@ -311,6 +311,8 @@ site vtable_move_slot  0x2b9af98  status=proposed  -- U::ShipExtraLarge vtable s
 class ship_extra_small
 function wants_body  0x7e5310  status=proposed  -- pin 0x140 bytes from 0x7e5310 (group xs)
 site wants_body_soft_target_site  0x7e5346  in=wants_body  kind=call  target=0x9fcd70  status=proposed  -- call 35: e8 call of x4_player_get_soft_target (0x9fcd70), group xs (stub moves 0x48,0x89,0xf1 first)
+site wants_body_player_distance_site  0x7e5391  in=wants_body  kind=call  target=0x3e1d00  status=proposed  -- call 99: e8 call of GetCachedDistanceSqTo 0x3e1d00 (X4's player, ship, 0, 1), group xs
+site wants_body_player_ship_distance_site  0x7e5404  in=wants_body  kind=call  target=0x3e1d00  status=proposed  -- call 100: the same from the ship X4's player steers from elsewhere, group xs
 site wants_body_external_view_site  0x7e5412  in=wants_body  status=proposed  -- call 20: e8 call of x4_camera_is_external_view_active (0x9fc0e0), group xs
 site wants_body_camera_distance_site  0x7e541e  in=wants_body  kind=call  target=0x3e40a0  status=proposed  -- call 21: e8 call of x4_component_cached_distance_sq_to_camera (0x3e40a0), group xs
 global vtable  0x2b7d738  status=verified  -- U::ShipExtraSmall vtable

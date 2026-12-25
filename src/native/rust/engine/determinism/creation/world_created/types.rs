@@ -12,7 +12,7 @@ pub const TICK_LIMIT: u64 = 0x7f_ffff;
 /// The hash bits of an ID (C's CREATED_HASH_MASK).
 pub const HASH_MASK: u64 = 0xff_ffff_ffff;
 /// Notes one frame holds (C's CREATED_PENDING).
-pub const PENDING: usize = 131_072;
+pub const PENDING: usize = 262_144;
 /// Live identities at most (C's CREATED_LIVE).
 pub const LIVE: usize = 524_288;
 /// Slots of each live index, twice the live table (C's CREATED_INDEX).

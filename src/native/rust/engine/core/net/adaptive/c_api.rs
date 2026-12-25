@@ -22,8 +22,9 @@ use super::schedule_resolve::{first_affected, is_quiet, lag_of, next_source};
 use super::state::STATE;
 use super::status_write::write_status;
 use super::types::{
-    ENTRIES, EPOCH_MAX, Entry, FWD_RING, LOOK, PILOT_MAX, Permit, RESEND_MS, RING, RateEntry, STOP_DROPPED,
-    STOP_FORWARD, STOP_FORWARD_TWICE, STOP_PILOT, STOP_PLAN, STOP_QUIET, STOP_SOURCE,
+    ENTRIES, EPOCH_MAX, Entry, FWD_RING, LOOK, PART_TEXT, PARTS_RING, PILOT_MAX, Permit, RESEND_MS, RING,
+    RateEntry, STOP_DROPPED, STOP_FORWARD, STOP_FORWARD_TWICE, STOP_PILOT, STOP_PLAN, STOP_QUIET,
+    STOP_SOURCE,
 };
 use super::{frame, reset};
 
@@ -255,6 +256,11 @@ x4::c_api! {
         adapt_fwd_received: u64 = STATE.copies_received;
         adapt_fwd_dupes: u64 = STATE.copy_duplicates;
         adapt_fwd_stale: u64 = STATE.copies_stale;
+        adapt_parts_hellos: u64 = STATE.parts_hellos;
+        adapt_parts_received: u64 = STATE.parts_received;
+        adapt_parts_joined: u64 = STATE.parts_joined;
+        adapt_lost_asked: u64 = STATE.lost_asked;
+        adapt_ring_waits: u64 = STATE.ring_waits;
         adapt_pings: u64 = STATE.pings;
         adapt_gaps: u64 = STATE.gaps;
         adapt_resends: u64 = STATE.resends;
@@ -399,6 +405,8 @@ x4::c_api! {
         ADAPT_STOP_FORWARD = STOP_FORWARD;
         ADAPT_STOP_FORWARD_TWICE = STOP_FORWARD_TWICE;
         ADAPT_FWD_RING = FWD_RING;
+        ADAPT_PART_TEXT = PART_TEXT;
+        ADAPT_PARTS_RING = PARTS_RING;
         LOOKAHEAD_RING = RING;
         LOOKAHEAD_STOP_AHEAD = STOP_AHEAD;
         LOOKAHEAD_STOP_CONFLICT = STOP_CONFLICT;

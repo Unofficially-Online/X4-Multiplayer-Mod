@@ -99,4 +99,10 @@ pub fn status(row: &mut Row<'_>) {
     row.append_text(":").append_i64(count(&counts.seat_whys));
     row.append_text(":").append_i64(count(&counts.seat_picks));
     row.key("seat_why").append_ctext(c_api::chair_text());
+    if c_api::seat_walked_count(0) != 0 {
+        // sector loading on: seats in another ship, carried out/brought there first/lost
+        row.key("seat_walked").append_i64(c_api::seat_walked_count(0));
+        row.append_text("/").append_i64(c_api::seat_walked_count(1));
+        row.append_text("/").append_i64(c_api::seat_walked_count(2));
+    }
 }

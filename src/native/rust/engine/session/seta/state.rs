@@ -50,6 +50,16 @@ pub struct State {
     pub cause_tick: Cell<u64>,
     /// Cancels so far.
     pub clears: Cell<u64>,
+    /// Tests: sector loading, 1 on, 0 off; -1 as the session has it.
+    pub loading_test: Cell<i32>,
+    /// Sector loading on, bit k-1: slot k's vote is on; from the records, the same on every PC.
+    pub book: Cell<u32>,
+    /// Sector loading on, bit k-1: another PC's player told its vote off, an activity left here ends.
+    pub book_off: Cell<u32>,
+    /// Sector loading on, bit k-1: slot k's SETA activity ends at the next replay, on every PC.
+    pub told_ends: AtomicI32,
+    /// Sector loading on: what this PC reads about its own player (UI thread).
+    pub own: Own,
     /// Counters of X4's calls into the stubs and of the refusals (any thread, Interlocked in C).
     pub calls: Calls,
 }
@@ -93,6 +103,35 @@ pub struct Boundary {
     pub ramps: Cell<u64>,
     /// Game seconds the session ran at another speed than 1.
     pub game_fast_seconds: Cell<f64>,
+}
+
+/// Sector loading on: this PC's own player, judged here alone, and the counters (UI thread).
+#[repr(C)]
+pub struct Own {
+    /// X4's answer in its last frame, 0 may run.
+    pub reason: Cell<i32>,
+    /// The reason the next record carries, 0 none.
+    pub wanted: Cell<i32>,
+    /// The tick whose record carried one, 0 none open.
+    pub asked_tick: Cell<u64>,
+    /// Interruptions this PC told.
+    pub asks: Cell<u64>,
+    /// Interruptions of every player noted here (the same on every PC).
+    pub told: Cell<u64>,
+    /// Told ones whose vote had ended meanwhile (the same on every PC).
+    pub stale: Cell<u64>,
+    /// Starts this PC did not send.
+    pub kept: Cell<u64>,
+    /// Votes ended at the replay (the same on every PC).
+    pub ended: Cell<u64>,
+    /// This PC's own vote was ended: its activity must be off before it counts again.
+    pub held: Cell<i32>,
+    /// What the next record says of this PC's own vote, 0 nothing.
+    pub vote: Cell<i32>,
+    /// The tick whose record said it, 0 none open.
+    pub vote_asked_tick: Cell<u64>,
+    /// Votes this PC told.
+    pub votes: Cell<u64>,
 }
 
 /// Counters of the stubs' calls and the refusals (C's volatile LONG64, Interlocked).
@@ -160,6 +199,24 @@ pub static STATE: State = State {
     cause_mask: Cell::new(0),
     cause_tick: Cell::new(0),
     clears: Cell::new(0),
+    loading_test: Cell::new(-1),
+    book: Cell::new(0),
+    book_off: Cell::new(0),
+    told_ends: AtomicI32::new(0),
+    own: Own {
+        reason: Cell::new(0),
+        wanted: Cell::new(0),
+        asked_tick: Cell::new(0),
+        asks: Cell::new(0),
+        told: Cell::new(0),
+        stale: Cell::new(0),
+        kept: Cell::new(0),
+        ended: Cell::new(0),
+        held: Cell::new(0),
+        vote: Cell::new(0),
+        vote_asked_tick: Cell::new(0),
+        votes: Cell::new(0),
+    },
     calls: Calls {
         frames: AtomicI64::new(0),
         checks: AtomicI64::new(0),

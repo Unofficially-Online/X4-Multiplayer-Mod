@@ -20,6 +20,7 @@ static void test_cl_load(test_cl_world *w, uint64_t base, uint32_t thread, unsig
     created_load_done = created_load_skipped = 0;
     created_load_candidates = created_load_foreign = created_load_assigned = 0;
     created_load_threads = 0;
+    created_load_unkeyed = 0;
     test_created_object_init(&w->sector, TEST_CREATED_VT_ZONE, base, "cluster_01_sector001_macro", NULL);
     test_created_object_init(&w->zone, TEST_CREATED_VT_ZONE, base + 1, "zone001_cluster_01_sector001_macro",
                              &w->sector);
@@ -99,6 +100,33 @@ static void test_created_load(void) {
     test_cl_load(&second, 0x7000, 900, 3, b);
     assert(!memcmp(a, b, sizeof(a)) && created_digest == digest && created_load_foreign == 1 &&
            created_load_assigned == 3);
+    /* A joining PC: the session has the second miner without an ID (as X4's region thread leaves a cell's zone), so it
+     * gets none here either; the others keep theirs. After the admission the join's list says nothing any more. */
+    memset(&join_rx, 0, sizeof(join_rx));
+    join_rx.loaded = 1;
+    join_unmapped_note(0x9004);
+    test_cl_load(&second, 0x9000, 900, 0, b);
+    assert(created_load_unkeyed == 1 && created_load_candidates == 3 && created_load_assigned == 2 &&
+           b[0] == a[0] && b[1] == a[1] && !b[2] && !world_identity_portable(0x9004));
+    {
+        char status[2048], want[48];
+        snprintf(want, sizeof(want), " load_unkeyed=1 load_unkeyed_by=%x:1", (unsigned)TEST_CREATED_VT_SHIP);
+        assert(created_status(status, sizeof(status)) && strstr(status, want));
+    }
+    join_unmapped_note(0xb004);
+    join_rx.admitted = 1;
+    test_cl_load(&second, 0xb000, 900, 0, b);
+    assert(!created_load_unkeyed && created_load_assigned == 3 && !memcmp(a, b, sizeof(a)));
+    memset(&join_rx, 0, sizeof(join_rx));
+    /* The list holds what a busy save has (5,000 to 7,000), and three times that. */
+    for (uint64_t i = 1; i <= 20000; i++) {
+        join_unmapped_note(0x100000 + i * 3);
+    }
+    for (uint64_t i = 1; i <= 20000; i++) {
+        assert(join_unmapped_has(0x100000 + i * 3) && !join_unmapped_has(0x100001 + i * 3));
+    }
+    assert(!join_rx.unmapped_set_full);
+    memset(&join_rx, 0, sizeof(join_rx));
     /* Overflow (or too many candidates) assigns none of them. */
     test_created_reset();
     created_load = test_cl_notes;

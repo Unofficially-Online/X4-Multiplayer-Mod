@@ -8,7 +8,7 @@ use super::super::c_api::{self as api, Tables};
 use super::super::capture::views_grav;
 use super::super::flight_read::flight_vector;
 use super::super::health_read::read_in_place;
-use super::super::poses_restore::{SPEC_ONE_SHOT, settled_build};
+use super::super::poses_restore::{SPEC_ONE_SHOT, settled_build, view_parent_set};
 use super::super::radar_capture::{
     GRAV_CONTACTS_MAX, GRAV_SECTOR_VT, GRAVC_DEAD, VIEW_POSE, VIEW_SLOTS, grav_worker, view_index,
 };
@@ -18,14 +18,15 @@ use super::super::radar_units::{
 use super::super::records::*;
 use super::super::shapes_census::GRAV_PASSIVE_VT;
 use super::super::views_weapons::{
-    self as views, ATTK_TIMES, LIVEF_FLAGS, NAVC_CACHE, SHOOT_AIM, SHOOT_CFLAGS, SHOOT_LASTSHOT, SHOOT_TOL,
-    SHOOT_WFLAGS, SPEC_MAX, SpecEntry,
+    self as views, ATTK_AIM, ATTK_EVASION, ATTK_NOTICED, ATTK_TARGET, ATTK_TIMES, EVADE_AT, EVADE_VALUE,
+    LIVEF_FLAGS, NAVC_CACHE, NOTICED_CLEANED, NOTICED_KEY, NOTICED_ROOT, NOTICED_UNTIL, SHOOT_AIM,
+    SHOOT_CFLAGS, SHOOT_LASTSHOT, SHOOT_TOL, SHOOT_WFLAGS, SPEC_MAX, SpecEntry,
 };
 use super::super::x4_needs::*;
 use super::{add, runtime_of, world_row};
 
 /// Maximum number of joiner-only groups retained per sector.
-pub const EXTRA_MAX: usize = 16;
+pub const EXTRA_MAX: usize = 256;
 /// Maximum list length for saving extra groups and comparing unordered neighbours.
 const NEIGHBOURS: usize = 64;
 /// The joiner-only groups' saved neighbour lists (the admission's scratch, main thread).
@@ -344,7 +345,8 @@ fn zone_key(group: Address) -> Option<u64> {
     api::reader().read::<Address>(group).map(gravn_key)
 }
 
-/// Save the original neighbours of joiner-only groups before changing any of this sector's vectors.
+/// Save the original neighbours of joiner-only groups before changing any of this sector's vectors. A zone without a
+/// key is one of them: the session has it too, without a record (a region cell's zone).
 fn save_extras(begin: Address, count: usize, sector: &[GravnRecord]) -> usize {
     let mut saved = 0;
     let mut index = 0;
@@ -352,10 +354,11 @@ fn save_extras(begin: Address, count: usize, sector: &[GravnRecord]) -> usize {
         let i = index;
         index += 1;
         let group = begin.offset(i * GRAVN_GROUP);
-        let Some(key) = zone_key(group).filter(|&k| k != 0) else {
+        let Some(zone) = api::reader().read::<Address>(group).filter(|zone| !zone.is_null()) else {
             continue;
         };
-        if !group_run(sector, key, |r| r.zone).is_empty() {
+        let key = gravn_key(zone);
+        if key != 0 && !group_run(sector, key, |r| r.zone).is_empty() {
             continue;
         }
         let Some([start, end, _]) = api::reader().read::<[usize; 3]>(group.offset(RADAR_NEIGHBOURS)) else {
@@ -682,10 +685,117 @@ fn live_flags(s: Tables, mine: Tables) {
     }
 }
 
+/// The session's evasion onto the ship: a load starts it over, and the guns' aim at a ship under fire is then
+/// off by another distance here than at every other player.
+fn evasion(object: Address, r: &AttkRecord) {
+    let mut own = AttkRecord::default();
+    if !views::evade_read(object, &mut own) {
+        api::attk_missing_c();
+        return;
+    }
+    let value = r.times[1] as u32;
+    let at = api::poke(object.offset(EVADE_AT), &r.times[0].to_le_bytes()) != 0;
+    if (api::poke(object.offset(EVADE_VALUE), &value.to_le_bytes()) != 0) | at {
+        api::attk_written_c();
+    } else {
+        api::attk_equal_c();
+    }
+}
+
+/// The session's choice into the joiner's gun: the target its controller chose last, with a reference as X4 takes
+/// one, or its aim point.
+fn gun_choice(weapon: Address, r: &AttkRecord, mine: Tables) {
+    let mut own = AttkRecord::default();
+    let choice = views::gun_read(weapon, &mut own).filter(|_| own.pad == r.pad);
+    if r.pad == ATTK_AIM {
+        match choice {
+            None => add(&api::gun_aim_missing),
+            Some(gun) => {
+                let low = api::poke(gun.slot, &r.times[0].to_le_bytes());
+                let high = api::poke(gun.slot.offset(size_of::<u64>()), &r.times[1].to_le_bytes());
+                if low | high != 0 {
+                    add(&api::gun_aim);
+                }
+            }
+        }
+        return;
+    }
+    let target = if r.attacker == 0 { Address::NULL } else { api::object(runtime_of(mine, r.attacker)) };
+    match choice {
+        Some(gun) if r.attacker == 0 || !target.is_null() => {
+            if view_parent_set(gun.slot, target) {
+                add(&api::gun_target);
+            }
+        }
+        _ => add(&api::gun_target_missing),
+    }
+}
+
+/// The joiner's own lists of who shot at a player lately start over: a time that is past counts as no entry (X4
+/// takes such nodes out itself).
+fn forget_shooters(mine: Tables) {
+    for i in 0..mine.id_count() {
+        views::each_noticed(api::object(mine.id(i).0), |node| {
+            api::poke(node.offset(NOTICED_UNTIL), &(-1.0f64).to_le_bytes());
+            true
+        });
+    }
+}
+
+/// A shooter of the session's list into the same player's here.
+fn shooter(r: &AttkRecord, mine: Tables) {
+    let reader = api::reader();
+    let runtime = runtime_of(mine, r.portable);
+    let map = views::noticed_map(api::object(runtime_of(mine, r.attacker))).filter(|_| runtime != 0);
+    let Some((map, mut node)) =
+        map.and_then(|map| Some((map, reader.read::<Address>(map.offset(NOTICED_ROOT))?)))
+    else {
+        add(&api::noticed_missing);
+        return;
+    };
+    let mut key = 0;
+    for _ in 0..64 {
+        let at = if node.is_null() { None } else { reader.read::<u64>(node.offset(NOTICED_KEY)) };
+        let Some(at) = at else { break };
+        key = at;
+        if key == runtime {
+            break;
+        }
+        let Some(next) = reader.read::<Address>(node.offset(if runtime < key { 8 } else { 0x10 })) else {
+            add(&api::noticed_missing);
+            return;
+        };
+        node = next;
+    }
+    if !node.is_null() && key == runtime {
+        api::poke(node.offset(NOTICED_UNTIL), &r.times[0].to_le_bytes());
+    } else {
+        api::noticed_add(map, runtime, r.times[0]);
+    }
+    // A player on foot whose list was never cleaned loses it at its next Move (0x7113e0): past counts as cleaned.
+    let cleaned = map.offset(NOTICED_CLEANED);
+    if reader.read::<f64>(cleaned).is_some_and(|time| time < 0.0) {
+        api::poke(cleaned, &0.0f64.to_le_bytes());
+    }
+    add(&api::noticed_written);
+}
+
 /// A single record can have both a corrected time and a time beyond the rounding tolerance.
 fn attacks(s: Tables, mine: Tables) {
     for r in s.radar_attacks() {
+        if r.pad == ATTK_NOTICED {
+            shooter(r, mine);
+            continue;
+        }
         let object = api::object(runtime_of(mine, r.portable));
+        if r.pad == ATTK_EVASION {
+            evasion(object, r);
+            continue;
+        }
+        if r.pad == ATTK_TARGET || r.pad == ATTK_AIM {
+            gun_choice(object, r, mine);
+            continue;
+        }
         let mut own = AttkRecord::default();
         if !views::attk_read(object, &mut own) {
             api::attk_missing_c();
@@ -849,7 +959,18 @@ pub fn admit(s: Tables, mine: Tables) -> i32 {
         views_grav::admit_viewm(s, mine); // VIEWM: the published motion beside those poses
     }
     api::shoot_far_written.set(0);
+    for count in [
+        &api::gun_target,
+        &api::gun_target_missing,
+        &api::gun_aim,
+        &api::gun_aim_missing,
+        &api::noticed_written,
+        &api::noticed_missing,
+    ] {
+        count.set(0);
+    }
     if s.version() >= 13 {
+        forget_shooters(mine);
         shots(s, mine);
         s.admit_radar_jobs();
         navigation(s, mine);

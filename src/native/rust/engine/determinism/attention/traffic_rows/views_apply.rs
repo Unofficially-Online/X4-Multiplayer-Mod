@@ -1,12 +1,31 @@
 //! Run the traffic update once per view in the zone's sector.
+use core::ffi::CStr;
+
 use x4::data::mass_traffic_object::proposed::LAST_UPDATE_TIME;
-use x4::{Address, os};
+use x4::{Address, os, thread};
 
 use super::c_api as c;
 use super::networks_read::{LIMIT, Objects};
 use super::queues_log::{self, Source};
 use super::types::{OBSERVE, OFF, VIEW, VIEWS};
 use super::{watch_log, x4_needs};
+use crate::perf::switches;
+
+/// Whether the renderer writes nothing into X4's traffic objects (default) or holds their times (`0`). `t` and a
+/// number behind it make each of its updates that many milliseconds longer, for tests only.
+const SWITCH: &CStr = c"X4MP_PICTURE_STILL";
+/// The renderer writes nothing.
+const STILL: i32 = 2;
+/// It holds the last update times and puts them back, as until 0.29.1.
+const HOLDS: i32 = 0;
+
+/// The switch's text: the mode and the milliseconds.
+fn setting(text: &[u8]) -> (i32, u32) {
+    let mut parts = text.split(|&byte| byte == b't');
+    let mode = if parts.next() == Some(b"0") { HOLDS } else { STILL };
+    let digits = parts.next().and_then(|digits| core::str::from_utf8(digits).ok());
+    (mode, digits.and_then(|digits| digits.parse::<u8>().ok()).map_or(0, u32::from))
+}
 
 /// True only in the current thread's own traffic pass.
 pub fn ours() -> bool {
@@ -31,7 +50,14 @@ pub fn reset() {
     leave();
     c::set_hook_only(0);
     c::clear_render();
+    let mut text = [0; 8];
+    let length = switches::setting(SWITCH, &mut text) as usize;
+    let (still, stretch) = setting(text.get(..length).unwrap_or(&[]));
+    c::still.set(still);
+    c::stretch.set(stretch);
     c::grown.set(0);
+    c::near_count.set(0);
+    c::near_apart.set(0);
     c::relative.set(0);
     c::draw_skipped.set(0);
     c::filter_skipped.set(0);
@@ -58,6 +84,9 @@ fn update(network: Address, zone: Address, view: Address) {
     } else {
         c::set_hook_only(c::pass_thread.get());
     }
+    if c::render_inside() == network {
+        c::count_met();
+    }
     x4_needs::update(network, zone, view);
     leave();
     if c::mode.get() == VIEW {
@@ -79,11 +108,28 @@ fn hold_time(previous: Option<u64>) -> Option<u64> {
     previous.filter(|&time| time != HELD)
 }
 
-/// Only the simulation pass advances traffic in view mode, even if a menu hides the scene.
+/// The render pass leaves the network it is in for the one it was in before.
+fn leave_render(outer: Address) {
+    if c::stretch.get() != 0 {
+        thread::sleep(c::stretch.get());
+    }
+    c::enter_render(outer);
+}
+
+/// Only the simulation pass advances traffic in view mode, even if a menu hides the scene. The start and end stubs
+/// keep the renderer from starting a member's window and from writing its time, so nothing is written here: our
+/// pass can be in the same network on its own thread, and it read the held time (published 0.29.0.3, one split).
 pub fn render(network: Address, zone: Address, view: Address) {
     c::count_call(c::RENDER);
     if c::mode.get() != VIEW || network.is_null() || ours() {
         x4_needs::update(network, zone, view);
+        return;
+    }
+    c::count_render();
+    let outer = c::enter_render(network);
+    if c::still.get() != HOLDS {
+        x4_needs::update(network, zone, view);
+        leave_render(outer);
         return;
     }
     let objects = Objects::read(network);
@@ -98,12 +144,12 @@ pub fn render(network: Address, zone: Address, view: Address) {
         }
     }
     x4_needs::update(network, zone, view);
+    leave_render(outer);
     for (&object, time) in objects.entries().iter().zip(saved) {
         if let Some(bits) = time {
             object.offset(LAST_UPDATE_TIME).store_plain(bits);
         }
     }
-    c::count_render();
     c::add_held(count);
     if objects.entries().len() >= LIMIT {
         c::count_render_full();
@@ -152,7 +198,18 @@ pub fn run(network: Address, zone: Address) {
 /// Time ownership for the native render hook.
 #[cfg(test)]
 mod tests {
-    use super::{HELD, hold_time};
+    use super::{HELD, HOLDS, STILL, hold_time, setting};
+
+    /// Unset, unknown and odd texts are the default; only `0` holds.
+    #[test]
+    fn the_switch() {
+        for text in [&b""[..], b"2", b"1", b"x", b"2t", b"2t999", b"tt"] {
+            assert_eq!(setting(text), (STILL, 0), "{text:?}");
+        }
+        assert_eq!(setting(b"0"), (HOLDS, 0));
+        assert_eq!(setting(b"0t3"), (HOLDS, 3));
+        assert_eq!(setting(b"2t40"), (STILL, 40));
+    }
 
     /// An outer hold, an unreadable object and ordinary time words take distinct paths.
     #[test]

@@ -41,8 +41,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(uics_ran), int), "c_api.r
 _Static_assert(_Generic(&(uics_ran), volatile int *: 1, default: 0) == 0, "c_api.rs state uics_ran: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_last), uint32_t), "c_api.rs state uics_last: not the C type");
 _Static_assert(_Generic(&(uics_last), volatile uint32_t *: 1, default: 0) == 0, "c_api.rs state uics_last: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(uics_shadow), uint64_t[17]), "c_api.rs state uics_shadow: not the C type");
-_Static_assert(_Generic(&(uics_shadow), volatile uint64_t (*)[17]: 1, default: 0) == 0, "c_api.rs state uics_shadow: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(uics_shadow), uint64_t[20]), "c_api.rs state uics_shadow: not the C type");
+_Static_assert(_Generic(&(uics_shadow), volatile uint64_t (*)[20]: 1, default: 0) == 0, "c_api.rs state uics_shadow: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_shadow_action), unsigned char *), "c_api.rs state uics_shadow_action: not the C type");
 _Static_assert(_Generic(&(uics_shadow_action), volatile unsigned char **: 1, default: 0) == 0, "c_api.rs state uics_shadow_action: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(uics_talk), uint64_t), "c_api.rs state uics_talk: not the C type");

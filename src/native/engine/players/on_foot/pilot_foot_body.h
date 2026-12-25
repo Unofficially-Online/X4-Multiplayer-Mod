@@ -79,6 +79,12 @@ static const unsigned char pfbody_kill_bytes[8] = {0xff, 0x90, 0x08, 0x14,
                                                    0x00, 0x00, 0x84, 0xc0}; /* the call, then test al,al */
 static unsigned char pfbody_kill_patched[5];
 static int pfbody_kill_installed;
+/* Player::ChangeParent (vtable +0x1380, 0x702f40) camera guard: holds pfbody_no_camera in
+ * P_k+0x4e8 around X4's parent change for synthetic slots 2..N so X4 skips 0x71a560 outside pfbody_guarded(). */
+static pfbody_parent_change_fn pfbody_parent_native;
+static pfbody_set_camera_fn pfbody_set_camera;
+static int pfbody_parent_installed;
+static volatile LONG64 pfbody_camera_guarded, pfbody_camera_reverted;
 
 /* ---- The "in the universe" mark ---- */
 

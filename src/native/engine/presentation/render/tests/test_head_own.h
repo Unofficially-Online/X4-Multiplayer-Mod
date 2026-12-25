@@ -35,7 +35,14 @@ static unsigned char *test_hown_first(void) {
     return l;
 }
 /* X4's d895a0 as far as the camera goes: a head for the controller in front of the chain, when the chain holds none. */
+/* The thread's dice in this test; X4's head draws one number for each axis it sways about, also in place of a head
+ * that is there already. */
+static uint64_t test_hown_dice;
+static uint64_t *test_hown_word(void) {
+    return &test_hown_dice;
+}
 static void test_hown_original(void *controller) {
+    test_hown_dice += 2;
     for (unsigned char *l = test_hown_first(); l; l = test_hown_next(l)) {
         if (*(void **)(void *)l == (void *)test_hown_head_vt) {
             return;
@@ -130,7 +137,9 @@ static void test_head_own(void) {
     ui_thread = GetCurrentThreadId();
     pstk_scope_slot = 0;
     hown_asked = hown_made = hown_skipped = hown_dropped = hown_kept = hown_plain = hown_foreign =
-            hown_swept = 0;
+            hown_swept = hown_dice = 0;
+    test_hown_dice = 0x1234;
+    hown_word_test = test_hown_word;
     test_hown_used = test_hown_made = test_hown_unlinked = 0;
     /* The seat's UI anchor link: the chain X4 keeps behind the head. */
     {
@@ -144,6 +153,7 @@ static void test_head_own(void) {
     hown_mode = HOWN_ON;
     hown_make(c1);
     assert(test_hown_made == 1 && test_hown_owner() == c1 && hown_made == 1 && !hown_skipped);
+    assert(test_hown_dice == 0x1234 && hown_dice == 1); /* no other client draws them: the word is as it was */
     /* The 7 Dec case: slot 2's stand-up (its controller's end) dropped player 1's head; now player 1 keeps it. */
     test_hown_end(c2);
     assert(test_hown_owner() == c1 && !test_hown_unlinked && hown_kept == 1 && !hown_dropped);
@@ -219,7 +229,7 @@ static void test_head_own(void) {
         unsigned char *const odd = test_hown_link(test_hown_head_vt, ship1, test_hown_first());
         memcpy(test_hown_camera + HOWN_CHAIN, &odd, 8);
         char row[384];
-        assert(hown_status(row, sizeof(row)) && strstr(row, " swept=0 head=?+1+2+3 foreign=1 own=3 "));
+        assert(hown_status(row, sizeof(row)) && strstr(row, " swept=0 dice=5 head=?+1+2+3 foreign=1 own=3 "));
         pstk_scope_slot = 3;
         hown_sweep();
         pstk_scope_slot = 0;
@@ -236,17 +246,19 @@ static void test_head_own(void) {
         assert(test_hown_heads() == 2 && hown_swept == 2 && test_hown_owner() == ship1);
         test_hown_unlink(test_hown_camera, odd);
         assert(test_hown_owner() == c3);
-        assert(hown_status(row, sizeof(row)) && strstr(row, " swept=2 head=3 foreign=1 own=3 "));
+        assert(hown_status(row, sizeof(row)) && strstr(row, " swept=2 dice=5 head=3 foreign=1 own=3 "));
     }
     test_hown_end(c3);
     assert(!test_hown_heads());
     /* Observe: counted, X4 does as it does: slot 2's seat makes a head on client 1, slot 2's end drops player 1's. */
     hown_own_test = 1;
     hown_mode = HOWN_OBSERVE;
+    assert(test_hown_dice == 0x1234 && hown_dice == 5);
     pstk_scope_slot = 2;
     hown_make(c2);
     pstk_scope_slot = 0;
     assert(test_hown_owner() == c2 && hown_skipped == 8);
+    assert(test_hown_dice == 0x1236 && hown_dice == 5); /* observe: X4's draws stay */
     hown_sweep();
     assert(test_hown_owner() == c2 && hown_swept == 2); /* observe: no sweep */
     test_hown_end(c2);
@@ -299,7 +311,8 @@ static void test_head_own(void) {
     hown_make_original = NULL;
     hown_unlink = NULL;
     hown_asked = hown_made = hown_skipped = hown_dropped = hown_kept = hown_plain = hown_foreign =
-            hown_swept = 0;
+            hown_swept = hown_dice = 0;
+    hown_word_test = NULL;
     (void)none;
     puts("head own: on client 1 another slot's end keeps player 1's head and its seat makes none (slots 2 and 3), player 1's own "
          "end drops its head and its seat makes it; on client 2 and 3 their own slot's seat makes theirs and another slot's or X4's "

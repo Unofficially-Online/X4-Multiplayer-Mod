@@ -28,6 +28,8 @@ pub const DRAW: u32 = 53;
 const ARRIVE: u32 = 55;
 /// Zone render call to the network update.
 pub const RENDER: u32 = 70;
+/// First of the two questions "is a player near this zone": the network update's, then the traffic task's.
+pub const NEAR: u32 = 101;
 
 /// The gate's opaque pointer as an address, including null.
 fn address(p: Opaque) -> Address {
@@ -151,6 +153,12 @@ pub fn filter(traffic: Address, ship: Address, now: f64, start: f64, end: f64, l
     native(traffic, ship, now, start, end, lane)
 }
 
+/// X4's own question about a zone: from the picture's copy with 1, from the zone itself with 0.
+pub fn near(zone: Address, copy: c_char, call: u32) -> c_char {
+    type Near = extern "C" fn(Address, c_char) -> c_char;
+    entry(near_entry(), call).as_c_fn::<Near>().expect("traffic near")(zone, copy)
+}
+
 /// Forward all eight words of the render call.
 pub fn draw([a, b, c, d, e, f, g, h]: [u64; 8]) {
     type Draw = extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64);
@@ -266,6 +274,10 @@ x4::c_api! {
             Opaque::of_value(calls_filter::filter(address(traffic), address(ship), now, start, end, address(lane)).value());
         #[hook] fn tp_draw(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64, g: u64, h: u64) =
             calls_filter::draw([a, b, c, d, e, f, g, h]);
+        #[hook] fn tp_near_view(zone: Opaque, copy: c_char) -> c_char =
+            calls_filter::near(address(zone), copy, views_apply::ours(), NEAR);
+        #[hook] fn tp_near_task(zone: Opaque, copy: c_char) -> c_char =
+            calls_filter::near(address(zone), copy, mode.get() != types::OFF, NEAR + 1);
         #[hook] fn tp_render(network: Opaque, zone: Opaque, view: Opaque) =
             views_apply::render(address(network), address(zone), address(view));
     }
@@ -331,6 +343,7 @@ x4::c_api! {
         fn place_entry() -> Address = "(unsigned char *)(void *)tp_place_native";
         fn filter_entry() -> Address = "(unsigned char *)(void *)tp_filter_native";
         fn draw_entry() -> Address = "(unsigned char *)(void *)tp_draw_native";
+        fn near_entry() -> Address = "(unsigned char *)(void *)tp_near_native";
         fn note_early(k: c_uint) = "InterlockedIncrement64(&tp_early[k])";
         fn early(k: c_uint) -> i64 = "tp_early[k]";
         fn note_late(k: c_uint) = "InterlockedIncrement64(&tp_late[k])";
@@ -343,7 +356,12 @@ x4::c_api! {
         fn count_calls() = "InterlockedIncrement64(&tp_calls)";
         fn set_hook_thread(thread: c_ulong) = "tp_render_state.skip = thread";
         fn set_hook_only(thread: c_ulong) = "tp_render_state.only = thread";
-        fn clear_render() = "tp_render_state.calls = tp_render_state.held = tp_render_state.full = 0";
+        fn clear_render() = "tp_render_state.calls = tp_render_state.held = tp_render_state.full = tp_render_state.kept = tp_render_state.met = 0";
+        fn enter_render(network: Address) -> Address = "InterlockedExchangePointer(&tp_render_state.inside, network)";
+        fn render_inside() -> Address = "tp_render_state.inside";
+        fn count_met() = "InterlockedIncrement64(&tp_render_state.met)";
+        fn render_met() -> i64 = "tp_render_state.met";
+        fn render_kept() -> i64 = "tp_render_state.kept";
         fn render_calls() -> i64 = "tp_render_state.calls";
         fn render_held() -> i64 = "tp_render_state.held";
         fn render_full() -> i64 = "tp_render_state.full";
@@ -355,6 +373,8 @@ x4::c_api! {
         fn count_draw_skipped() = "InterlockedIncrement64(&tp_draw_skipped)";
         fn count_relative() = "InterlockedIncrement64(&tp_relative)";
         fn count_grown() = "InterlockedIncrement64(&tp_grown)";
+        fn count_near() = "InterlockedIncrement64(&tp_near)";
+        fn count_near_apart() = "InterlockedIncrement64(&tp_near_apart)";
         fn count_rebuilt() = "InterlockedIncrement64(&tp_rebuilt)";
         fn count_rebuild_networks() = "InterlockedIncrement64(&tp_rebuild_networks)";
         fn count_quiet_checks() = "InterlockedIncrement64(&tp_quiet_checks)";
@@ -378,6 +398,8 @@ x4::c_api! {
     }
     c_vars {
         mode: c_int = "tp_mode";
+        still: c_int = "tp_still";
+        stretch: c_uint = "tp_stretch";
         pass_thread: Volatile<c_ulong> = "tp_thread";
         watch_len: c_uint = "tp_watch_nobjects";
         wait_ms: c_uint = "tp_switch_wait_ms";
@@ -393,6 +415,8 @@ x4::c_api! {
         draw_skipped: Volatile<i64> = "tp_draw_skipped";
         relative: Volatile<i64> = "tp_relative";
         grown: Volatile<i64> = "tp_grown";
+        near_count: Volatile<i64> = "tp_near";
+        near_apart: Volatile<i64> = "tp_near_apart";
         rebuilt: Volatile<i64> = "tp_rebuilt";
         rebuild_networks: Volatile<i64> = "tp_rebuild_networks";
         quiet_checks: Volatile<i64> = "tp_quiet_checks";
@@ -422,6 +446,7 @@ x4::c_api! {
         TP_FILTER_CALL = FILTER;
         TP_DRAW_CALL = DRAW;
         TP_RENDER_CALL = RENDER;
+        TP_NEAR_CALL = NEAR;
         TQ_TABLE = types::QUEUES;
         TP_OFF = types::OFF;
         TP_OBSERVE = types::OBSERVE;

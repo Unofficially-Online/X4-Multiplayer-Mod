@@ -7,6 +7,7 @@ mod c_api;
 mod cancel_trace;
 mod kinds_resolve;
 mod libraries_apply;
+mod lists_kept;
 mod lists_read;
 mod lua_export;
 mod owner_resolve;
@@ -18,3 +19,5 @@ mod state;
 mod status_write;
 mod types;
 mod uses_apply;
+
+pub(crate) use libraries_apply::holder;

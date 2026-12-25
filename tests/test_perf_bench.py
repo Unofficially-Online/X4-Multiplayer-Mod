@@ -4,11 +4,15 @@ Synthetic/offline tests only: made-up log rows, relay JSON artifacts, host-load 
 and --dry-run command generation (no X4 launched). Real-game performance and 0-desync / 0-error
 verification require live 2-client runs on heavy-battle and busy-station saves.
 """
+import argparse
 import gzip
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -18,6 +22,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location('perf_bench', ROOT / 'tools/dev/perf_bench.py')
 pb = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(pb)
+
+
+def load_options():
+    """The option rules a play overlay must pass (tools/dev/check_gate_options.py)."""
+    spec = importlib.util.spec_from_file_location('check_gate_options', ROOT / 'tools/dev/check_gate_options.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def write_text(base: Path, rel: str, text: str) -> Path:
@@ -816,6 +828,162 @@ class TestComparisonFormattingAndCLI(unittest.TestCase):
             self.assertEqual(meta['load_time_source'], 'harness_monotonic')
             self.assertTrue((run_dir / 'bench-runner.log').is_file())
             self.assertTrue((run_dir / 'bench-host-load.jsonl').is_file())
+
+
+class TestBackgroundAndVersus(unittest.TestCase):
+    def kit(self, base: Path, version: str) -> Path:
+        write_text(base, 'release.json', json.dumps({'version': version}))
+        write_text(base, 'native/x4lan_gate_64.dll', version)
+        write_text(base, 'repo/tools/x4ls.py', '')
+        return base
+
+    def dry(self, *arguments: str) -> str:
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(pb.main([*arguments, '--dry-run']), 0)
+        return out.getvalue()
+
+    def test_a_background_run_asks_for_the_same_pictures_as_a_window_in_front(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            save, dll = write_text(base, 'a.xml.gz', ''), write_text(base, 'g.dll', '')
+            common = ('run', '--scenario', 's', '--label', 'l', '--save', str(save), '--gate-dll', str(dll))
+            text = self.dry(*common, '--background', '--solo', '1', '--lanes', str(base / 'views'), '--set', 'native_gate_render_fps=240')
+            self.assertIn('native_gate_render_background_fps=240', text)
+            self.assertIn('--no-focus', text)
+            self.assertIn('--solo 1', text)
+            self.assertNotIn('--clients', text.split('PLAY:')[1])
+            text = self.dry(*common)
+            self.assertNotIn('native_gate_render_background_fps', text)
+            self.assertIn('--never-focus', text)
+
+    def test_a_background_run_without_extra_frames_asks_for_nothing_the_option_rules_refuse(self):
+        # the overlay builder writes native_gate_render_fps=false unless told otherwise; the word on the background needs it on
+        for settings, asked in (([], False), (['native_gate_render_fps=false'], False), (['native_gate_render_fps=240'], True),
+                                (['native_gate_render_fps=240', 'native_gate_render_fps = false'], False)):
+            args = pb.build_parser().parse_args(['run', '--scenario', 's', '--label', 'l', '--background', '--lanes', 'v',
+                                                 *(word for item in settings for word in ('--set', item))])
+            pb._complete(args)
+            self.assertEqual(any('background_fps' in item for item in args.set), asked, settings)
+        rules = load_options().check('X4LAN_CONFIG.native_gate_render_fps = false\nX4LAN_CONFIG.native_gate_render_background_fps = 240\n')[1]
+        self.assertTrue([f for f in rules if 'render_background_fps' in f['rule']])
+
+    def test_a_finished_overlay_that_draws_less_in_the_background_is_named(self):
+        with tempfile.TemporaryDirectory() as td:
+            config = Path(write_text(Path(td), 'ui/config.lua.append', 'X4LAN_CONFIG.native_gate_render_fps = false\n'))
+            self.assertIsNone(pb.background_limit(Path(td)))
+            config.write_text('X4LAN_CONFIG.native_gate_render_fps = 240\n', encoding='utf-8')
+            self.assertIn('60 pictures a second', pb.background_limit(Path(td)))
+            config.write_text('X4LAN_CONFIG.native_gate_render_fps = 240\nX4LAN_CONFIG.native_gate_render_background_fps = 240\n', encoding='utf-8')
+            self.assertIsNone(pb.background_limit(Path(td)))
+            self.assertIsNone(pb.background_limit(Path(td) / 'none'))
+
+    def test_the_result_says_how_the_window_was_shown_and_a_mixed_comparison_is_refused_the_word_comparable(self):
+        done = {'hidden_share': 0.97, 'chosen_by_the_person': 0}
+        with tempfile.TemporaryDirectory() as td:
+            run = make_synthetic_run(Path(td) / 'one')
+            plain = pb.aggregate_run(run)
+            meta = json.loads((run / 'bench-meta.json').read_text()) if (run / 'bench-meta.json').is_file() else {}
+            (run / 'bench-meta.json').write_text(json.dumps({**meta, 'window_mode': 'background', 'background': done}))
+            behind = pb.aggregate_run(run)
+        self.assertEqual((plain['metadata']['window_mode'], behind['metadata']['window_mode']), ('visible', 'background'))
+        text = pb.format_comparison_markdown(plain, behind)
+        self.assertIn('NOT comparable', text)
+        self.assertIn('background, 97 % hidden behind other windows', text)
+        self.assertNotIn('NOT comparable', pb.format_comparison_markdown(behind, behind))
+        both = pb.aggregate_repeats([behind, plain])
+        self.assertEqual(both['metadata']['window_mode'], 'background+visible')
+
+    def test_versus_plays_two_versions_in_turn_the_same_way_each_with_its_own_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            one, two = self.kit(base / 'one', '0.29.0.2'), self.kit(base / 'two', '0.30.0')
+            save = write_text(base, 'a.xml.gz', '')
+            text = self.dry('versus', '--a', str(one), '--b', str(two / 'repo'), '--save', str(save), '--solo', '1',
+                            '--background', '--lanes', str(base / 'views'), '--set', 'native_gate_render_fps=240')
+        self.assertIn('ORDER: a b b a a b', text)
+        self.assertIn('PLAY a (0.29.0.2)', text)
+        self.assertIn('PLAY b (0.30.0)', text)
+        for name, kit in (('a', one), ('b', two)):
+            play = next(line for line in text.splitlines() if line.startswith(f'PLAY {name}'))
+            prepare = next(line for line in text.splitlines() if line.startswith(f'PREPARE {name}'))
+            self.assertIn(str(kit / 'repo/tools/x4ls.py'), play)
+            self.assertIn(str(kit / 'native/x4lan_gate_64.dll'), prepare)
+            self.assertIn('native_gate_render_background_fps=240', prepare)
+            self.assertIn('--no-focus', play)
+
+    def test_an_installer_is_unpacked_once_and_not_installed(self):
+        calls = []
+
+        def run(command):
+            calls.append(command)
+            self.kit(Path(command[-1].split('=', 1)[1]) / 'LocalAppDataFolder/X4 Online', '0.30.0')
+            return subprocess.CompletedProcess(command, 0)
+        with tempfile.TemporaryDirectory() as td, redirect_stdout(io.StringIO()):
+            msi, folder = write_text(Path(td), 'X4-Online-0.30.0.msi', ''), Path(td) / 'v'
+            first = pb.unpack_msi(msi, folder, run)
+            self.assertEqual(pb.unpack_msi(msi, folder, run), first)
+            self.assertTrue((first / 'repo/tools/x4ls.py').is_file())
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][:2], ['msiexec', '/a'])   # an administrative unpack: no /i
+
+    def test_a_tool_in_its_own_folder_takes_the_installed_ones_saves_and_x4_folder(self):
+        from lockstep.launcher import game
+        seen = []
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td).resolve()
+            python = write_text(self.kit(base / 'installed', '1'), 'python/python.exe', '')
+            write_text(base / 'installed', f'repo/.local/{game.SETTINGS_NAME}', json.dumps({'game': str(base / 'x4')}))
+            with mock.patch.object(sys, 'executable', str(python)), \
+                    mock.patch('lockstep.launcher.savedgames.scan', side_effect=lambda runs: seen.append(runs) or [{'save': 's.xml.gz'}]):
+                self.assertEqual((pb.newest_save(), pb.chosen_game()), (Path('s.xml.gz'), base / 'x4'))
+            self.assertEqual(seen, [base / 'installed' / 'repo' / '.local' / 'runs'])
+            self.assertIsNone(pb.installed_repo(str(base / 'elsewhere' / 'python.exe')))
+
+    def test_a_persons_benchmark_never_plays_in_x4_onlines_own_profiles(self):
+        from lockstep.launcher import profile
+        self.assertEqual(profile.ALL_PROFILES[pb.OWN_PROFILE], 45863)
+        def used(command, given=None, clients=2, env=''):
+            args = argparse.Namespace(command=command, background=False, first_profile=given, game=Path('x4'), save=None,
+                                      set=[], lanes=Path('views'), clients=clients)
+            with mock.patch.dict('os.environ', {'X4LS_FIRST_PROFILE': env}):
+                pb._complete(args)
+            return args.first_profile
+        self.assertEqual([used('versus'), used('run'), used('run', 4), used('run', env='6')], [12, 12, 4, 6])
+        for case in ({'given': 0}, {'given': 3}, {'env': '2'}, {'given': 19}, {'clients': 9}):   # the last two wrap round
+            for command in ('run', 'versus'):
+                with self.assertRaises(SystemExit, msg=(command, case)):
+                    used(command, **case)
+        with tempfile.TemporaryDirectory() as td, mock.patch.object(pb.subprocess, 'Popen') as popen, \
+                mock.patch.object(pb, 'preflight_host_check', return_value=({}, {'is_clean': True})):
+            with self.assertRaises(SystemExit):
+                pb.execute_play_run(['x4ls'], {}, runs_root=Path(td), first_profile=0)
+        popen.assert_not_called()
+
+    def test_the_turns_table_says_when_there_is_no_clear_difference(self):
+        def report(tps, sim, label):
+            return {'metadata': {'label': label, 'window_mode': 'visible'}, 'host_load': {'status': 'CLEAN'},
+                    'relay': {'achieved_tps': tps}, 'clients': {'1': {'frame_timing': {'sim_us': {'p50': sim}}}}}
+        a = [report(30.0, 20000, 'A'), report(32.0, 21000, 'A')]
+        b = [report(31.0, 15000, 'B'), report(33.0, 16000, 'B')]
+        text = pb.format_turns(a[0], b[0], {'a': a, 'b': b}, ['a', 'b', 'b', 'a'])
+        steps, ms, pictures = (next(line for line in text.splitlines() if line.startswith(f'| {key}'))
+                               for key in ('steps a second', 'ms a step', 'pictures'))
+        self.assertIn('+1.00 (no clear difference', steps)
+        self.assertTrue(ms.endswith('| -5.00 |'), ms)
+        self.assertIn('n/a', pictures)
+        self.assertIn('Games in turn: A, B, B, A.', text)
+
+    @unittest.skipUnless(os.name == 'nt', "Windows' own calls")
+    def test_the_pcs_load_is_measured_without_psutil(self):
+        with mock.patch.dict(sys.modules, {'psutil': None}):
+            _, before = pb.sample_host_snapshot()
+            snap, _ = pb.sample_host_snapshot(prev_cpu_times=before, elapsed_s=1.0)
+        self.assertTrue(snap['psutil_available'])
+        self.assertGreater(snap['available_ram_gb'], 0)
+        self.assertGreaterEqual(snap['non_bench_host_cpu_pct'], 0)
+        self.assertGreater(len(before), 10)
+        self.assertIn(pb.evaluate_host_load([snap])['status'], ('CLEAN', 'NOISY'))
 
 
 if __name__ == '__main__':

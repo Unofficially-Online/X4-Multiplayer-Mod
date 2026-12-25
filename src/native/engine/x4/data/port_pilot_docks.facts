@@ -1,0 +1,4 @@
+# X4's own way to put a ship into a docking bay at once (players/slots/pilot_places). By hand; read in the 9.00 image.
+
+class docking_bay
+function put_ship_in  0x534990  -- (docking bay, ship) -> 1, or 0 when it does not take it: the script action spawn_docked's; no leave asked; refuses a bay another ship lies in or is on its way to

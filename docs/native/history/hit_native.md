@@ -77,6 +77,26 @@ runtime ID (the same on every client), an entry is replaced only by age (its tic
 holds a 30 s window of a big battle (about 13,000 projectiles in that run). The address is only checked against the
 entry, as the claims' validation does (`hitn_find(runtime) == object`).
 
+## 24 Dec: a place for a shot by the number of shots only
+
+The shots' runtime IDs were the same on both PCs (171 of 171 compared), but not the table: it is live before the load,
+so a shot of the load's last frames can be in one client's table only and shift the entries after it. A lookup saw 64
+slots from the ID's home, so which shots found all 64 taken was each client's own. In a big battle beside player 1 (24,046 keyed shots at step 1,820, 73 % of the table)
+27 casts had no entry on both clients, for other shots: player 2's PC let one of player 1's shots hit by itself at
+step 1,851, player 1's PC held it back and applied the claim at 1,856, and the session split at 1,852 (one script event
+at another step). In the busiest battles the count reached 155,521.
+
+Now a shot without a place in the 64 looks on through the whole table (`hitn_far`: how far a lookup must look, 0 while
+all lie in the 64), so it goes without only when every entry is younger than 30 s. That is a number of shots, equal on
+every client. Table 131,072 entries (a quarter full in that battle). Blanking a shot that has no entry would not have
+been a cure: the claim's shot must be found by its key on every client, or the hit counts on one only.
+
+With sector loading on, the clients see different numbers of shots, and a shot flying longer than 30 s could lose its
+entry on one client. So an entry now makes room only when its shot has left the game (`hitn_gone`: X4's own look-up by
+ID, two reads without a lock); such an entry was of no use, a claim for it is refused with or without it. Those older
+than 30 s go first, then younger ones near the home. A shot goes without only when all 131,072 entries are shots in
+flight. The C test `test_hit_native_places` gives two clients other IDs, 40,000 shots in 30 s, then a full table.
+
 ## 2 Dec
 
 Moved onto the build table for the X4 hotfix of 2 Dec; the call block's original bytes are the running build's
@@ -92,3 +112,20 @@ travel elsewhere, 83 km from its target. Each claimed hit on player 1's ship ran
 own action (`uirep_local_phase`), so client 2 sent it as player 2's, and player 2's travel stopped twice. The UI
 replay's local phase (`src/native/engine/presentation/ui/replay/ui_replay.h`) is now closed while `hitn_apply_depth`
 is set: such calls run stock at once, on every client alike (counted `apply_stock`).
+
+## 24 Dec: 41 hits that did not hurt the player's ship
+
+A battle of 6,200 steps with two players counted `dropped=41` at player 1 and 0 at player 2. Each client keeps the hits
+on its own ship in a list until they go out with its inputs, 8 a tick. The list had 32 places; in a burst of fire it
+was full, and a hit without a place did nothing: the ship took less damage than X4 gives it. No client was out of step,
+since only what goes out is applied. The list now has 256 places. A hit still waits at most `HIT_WINDOW` ticks,
+and it goes out behind the player's own record in a blob of 240 bytes: 6 or 7 hits a tick, 54 to 63 of one burst.
+Beyond that they count in `expired=`. A judge should want both numbers at 0; `queued_max=` is the longest list so far.
+
+## 24 Dec: 18 hits lost beside the fittings (sector loading on)
+
+A game with sector loading on counted `expired=18` of 506 hits on player 1's own ship by step 1,220. What a ship is fitted
+with goes out as one full part in every step, in runs of up to 25 steps, and is packed before the hits: beside the
+stick and a part of 160 bytes no hit fits, beside one of 128 bytes one, and none while the player fires. A hit waits
+eight steps. Now the fittings leave a step to the hits while some wait, three in a row at most (`ship_fittings`, `tell`).
+No client was out of step; the ship took less damage than X4 gives it. Not played yet.

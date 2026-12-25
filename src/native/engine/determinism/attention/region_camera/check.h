@@ -1,6 +1,23 @@
 /* Region camera, part: which bytes are ours, the check, every stand-in off, restore. */
 #ifndef X4MP_RUST_REGION_CAMERA
 
+/* rc_owned's terms that are state, not code: our page's pointers and whose camera each manager holds. */
+static int rc_state_owned(void) {
+    if (!rc_patched) {
+        return 1;
+    }
+    void *camera = *rc_manager_camera(), *camera2 = *rc_manager2_camera();
+    for (unsigned k = 2; k < VIEW_MAX; k++) {
+        void *ck = *rc_k_manager_camera(k);
+        if (ck && ck != rc_page + rc_k_cameras[k] && ck != rc_page + rc_k_cameras[k] + RC_CAMERA_SIZE) {
+            return 0;
+        }
+    }
+    return rc_page_slots_ok() &&
+           (!camera || camera == rc_page + RC_CAMERAS || camera == rc_page + RC_CAMERAS + RC_CAMERA_SIZE) &&
+           (!camera2 || camera2 == rc_page + RC_CAMERAS2 ||
+            camera2 == rc_page + RC_CAMERAS2 + RC_CAMERA_SIZE);
+}
 static int rc_owned(void) {
     if (!rc_patched) {
         return 1;

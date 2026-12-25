@@ -4,7 +4,7 @@ static void test_tick(void) {
     unsigned saved_hz = gate_tick_hz;
     int saved_pace = gate_tick_pace;
     assert(gate_tick_hz == GATE_TICK_HZ_DEFAULT && gate_tick_dt() == 1.0 / 60.0 && !gate_tick_pace);
-    assert(!gate_tick_configure(61, 1, 0) && !gate_tick_configure(19, 1, 0) &&
+    assert(!gate_tick_configure(121, 1, 0) && !gate_tick_configure(19, 1, 0) &&
            !gate_tick_configure(30.5, 1, 0) && !gate_tick_configure(30, 2, 0) &&
            !gate_tick_configure(NAN, 1, 0) && gate_tick_hz == 60);
     for (unsigned hz = 20; hz <= 60; hz++) {

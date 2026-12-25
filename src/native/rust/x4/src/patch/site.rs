@@ -3,12 +3,16 @@ use core::cell::UnsafeCell;
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{self, null, null_mut};
 
+use super::block::{REL32_INSTRUCTION, jump_bytes, rel32};
 use super::page::Word;
-use crate::facts;
+use crate::facts::{self, SiteKind};
 use crate::hook::Code;
+use crate::{Address, image};
 
 /// The most bytes one site compares (C's X4_PATCH_BYTES).
 const PATCH_BYTES: usize = 16;
+/// Behind our jump over an entry, up to X4's next instruction.
+const INT3: u8 = 0xcc;
 
 /// C's `x4_patch_site` (x4/patch.h), field for field; the C test (x4/tests/test_x4_patch.c) compares every offset.
 #[repr(C)]
@@ -174,6 +178,39 @@ impl Site {
         let stub = stub.map_or(null(), Code::as_bytes);
         // SAFETY: as aim_load.
         unsafe { super::x4c_patch_aim_jump_over(self.record(), fact, owner.as_ptr(), stub) }
+    }
+
+    /// A function's first instructions (`SiteKind::Entry`; the fact's bytes: whole instructions, 5..16 bytes, none
+    /// with a reference in it) become `jmp rel32` to `to` and int3 to their end: what stands there does their work
+    /// and jumps back past them (`CodeWriter::trampoline`). Without `to`, or with one beyond rel32 of the jump, only
+    /// X4's bytes are built; another fact leaves the site empty: every later call refuses.
+    pub fn aim_entry(&self, fact: &'static facts::Site, owner: &'static CStr, to: Option<Address>) {
+        let head = fact.original();
+        let fits =
+            matches!(fact.kind, SiteKind::Entry) && (REL32_INSTRUCTION..=PATCH_BYTES).contains(&head.len());
+        let rel = to.map(|to| rel32(image::address(fact.rva), to)).filter(|&rel| i32::try_from(rel).is_ok());
+        let (mut original, mut ours) = ([0; PATCH_BYTES], [0; PATCH_BYTES]);
+        if fits {
+            original[..head.len()].copy_from_slice(head);
+            ours[..head.len()].fill(INT3);
+            ours[..REL32_INSTRUCTION].copy_from_slice(&jump_bytes(rel.unwrap_or(0)));
+        }
+        let record = self.record();
+        // SAFETY: plain stores into our record (the thread rule above); the installed state and the list link are
+        // kept, as C's x4_patch_aim_span keeps them. 0 is C's X4_WRITE_BLOCKS and X4_MEMORY_CODE.
+        unsafe {
+            (*record).site = fact;
+            (*record).owner = owner.as_ptr();
+            (*record).base = null_mut();
+            (*record).at = fact.rva;
+            (*record).length = if fits { head.len() as u8 } else { 0 };
+            (*record).skip = 0;
+            (*record).write = 0;
+            (*record).memory = 0;
+            (*record).original = original;
+            (*record).ours = ours;
+            (*record).aimed = u8::from(fits && rel.is_some());
+        }
     }
 
     /// A `SiteKind::RipRef` fact's displacement in the running build: from the instruction's end to its

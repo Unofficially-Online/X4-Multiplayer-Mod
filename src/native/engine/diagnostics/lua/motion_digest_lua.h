@@ -1,9 +1,10 @@
 /* diagnostics/motion_digest.h's Lua side. gate.motion_digest(tick): the step's motion part
  * ("MOTION_1:<hash>:<near rows>:<slice rows>"), or nil and the stage; armed at the first call (its
- * pins). gate.motion_digest_status(): the MOTION_DIGEST status (us= the last step's cost).
+ * pins); with a second argument 1 only hands it to the lane (motion_beside.h): 1 or 0. gate.motion_digest_status(): the MOTION_DIGEST status (us= the last step's cost).
  * gate.motion_digest_rows(from, to, all_from, all_to, raw_from, raw_to): the ring's rows of steps
  * [from, to] as lines (MOTION_STEP, MOTION_HASHES: every row in [all_from, all_to], the near rows
  * elsewhere; MOTION_SHIP: the raw words in [raw_from, raw_to]), nil when none is held. */
+#include "diagnostics/lua/motion_beside.h"
 static int mdg_lua_tick(lua_State *L, int at, uint64_t *tick) {
     const double value = p_lua_tonumber(L, at);
     if (!isfinite(value) || value < 0 || floor(value) != value || value >= 9007199254740992.0) {
@@ -16,8 +17,12 @@ static int lua_motion_digest(lua_State *L) {
     char out[96];
     int n = 0;
     uint64_t tick = 0;
+    if (p_lua_tonumber(L, 2) == 1) {
+        p_lua_pushnumber(L, accept_ui() && mdg_lua_tick(L, 1, &tick) && mdg_lane_start(tick));
+        return 1;
+    }
     if (accept_ui() && mdg_lua_tick(L, 1, &tick) && tick >= 1 && mdg_arm()) {
-        n = mdg_frame(tick, out, sizeof(out));
+        n = mdg_lane_frame(tick, out, sizeof(out));
     }
     if (n > 0) {
         p_lua_pushlstring(L, out, (size_t)n);

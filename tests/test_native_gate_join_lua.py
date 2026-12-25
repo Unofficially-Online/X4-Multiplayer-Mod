@@ -3,6 +3,7 @@ JOIN record codec, the per-client section adapter (save arming, SAVED/FAILED pro
 probe state providers a joiner restores. No X4."""
 import importlib.util
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -68,6 +69,7 @@ class Client(unittest.TestCase):
           function make(slot,joiner)
             return X4LAN_JOIN_CORE.client{slot=slot,joiner=joiner,log=function(t) logs[#logs+1]=t end,
               arm=function(t,k,mask) armed[#armed+1]=t..'/'..k..'/'..mask;return t~=999 end,
+              cannot_save=function(k,alone) handed[#handed+1]='talk '..k..' '..tostring(alone) end,
               result=function() return result end,handover=function(k,h) handed[#handed+1]=k..'@'..h end}
           end''')
         self.g = self.lua.globals()
@@ -95,6 +97,31 @@ class Client(unittest.TestCase):
                                                      'portable': portable})
         self.assertIsNone(c.proposal(602, 480))                       # once
 
+    def test_a_saver_whose_world_is_its_own_tells_no_key(self):
+        # Dynamic Sector Loading, the players were apart (the probe's ticklog.satt_part sets apart): no key to compare; the
+        # client's own log keeps the real one. Its receipt, and with it the step's digest, is the same either way.
+        self.assertEqual(self.K.OWN_WORLD, join.OWN_WORLD)
+        package, portable = 'ab'*32, 'cd'*16
+        for apart in (False, True):
+            c = self.g.make(1)
+            c.apply(560, self.inputs('', '', join.encode_record(join.OP_SAVE_AT, 3, 600, mask=3, nonce=1)), 3)
+            self.g.result = f'done|600|3|99999|{package}|{portable}|0|-'
+            if apart:                                                 # also when it parted between the save and the record
+                c.apart = True
+            text = c.proposal(601, 480)
+            self.assertEqual(join.decode_record(text), {'op': 'saved', 'slot': 3, 'tick': 600, 'bytes': 99999,
+                                                         'package': package, 'portable': join.OWN_WORLD if apart else portable})
+            self.assertIn(f'JOIN_RESULT {self.g.result}', list(self.g.logs.values()))
+            self.assertEqual(c.apply(602, self.inputs(text, '', ''), 3), 'PJOIN_1|1:saved:3:600')
+
+    def test_the_probe_tells_the_join_core_when_the_players_part(self):
+        probe = (ROOT/'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8').replace('\r\n', '\n')
+        body = re.search(r'\nfunction ticklog\.satt_part\(\).*?\nend\n', probe, re.S).group(0)
+        for client in ('nil', 'make(1)'):                              # without a join client nothing to tell
+            self.lua.execute(f'ticklog={{}};satt_boot={{}};join_client={client};'+body+'ticklog.satt_part()')
+            self.assertTrue(self.g.ticklog.satt_has_split and self.g.satt_boot.split)
+        self.assertIs(self.g.join_client.apart, True)
+
     def test_the_record_waits_while_the_package_is_written(self):
         # session/join/join.h JOIN_WRITING: the package is written and hashed off the frame; the SAVED record follows the file.
         c = self.g.make(1)
@@ -113,6 +140,10 @@ class Client(unittest.TestCase):
         c.apply(560, self.inputs('', '', join.encode_record(join.OP_SAVE_AT, 3, 600, mask=2, nonce=1)), 3)
         self.g.result = 'failed|600|3|0|00|00|2|is_saving_possible'
         self.assertEqual(join.decode_record(c.proposal(601, 480))['reason'], 'not_possible')
+        c.apply(660, self.inputs('', '', join.encode_record(join.OP_SAVE_AT, 3, 700, mask=3, nonce=1)), 3)
+        self.g.result = 'failed|700|3|0|00|00|2|is_saving_possible'
+        self.assertEqual(join.decode_record(c.proposal(701, 480))['reason'], 'not_possible')
+        self.assertEqual(list(self.g.handed.values()), ['talk 3 true', 'talk 3 false'])   # alone: the relay asks again
         late = self.g.make(2)
         late.apply(600, self.inputs('', '', join.encode_record(join.OP_SAVE_AT, 3, 601, mask=2, nonce=1)), 3)
         self.assertEqual(join.decode_record(late.proposal(600, 480))['reason'], 'not_armed')

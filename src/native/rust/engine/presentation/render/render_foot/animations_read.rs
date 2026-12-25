@@ -68,6 +68,7 @@ pub fn read(npc: Address, person: &Person) {
     person.anims.set(0);
     person.current.set(u8::MAX);
     c_api::bump_anim_reads();
+    crate::perf::pipe_anim::door();
     let Some((state, array, count)) = controls(npc) else {
         c_api::bump_anim_fail();
         return;

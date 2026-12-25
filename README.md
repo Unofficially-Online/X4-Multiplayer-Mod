@@ -45,7 +45,12 @@ session** > **Open chat**. **Enter** sends, **Esc** closes; `/chatkey` changes t
 developers after the game, on by default and also after an update: the mod is pre-alpha and these reports are how
 problems are found. To opt out, turn **Send logs automatically** off on the Multiplayer page (it stays off across
 updates); a test rig sets `X4MP_AUTO_REPORTS=0`. **Send report** sends a report now and gives you a code to quote.
-Reports exclude saves and remove personal data. See [problem reports](docs/NETPLAY.md#problem-reports-1-dec).
+Three things go along, each with its own switch on the Multiplayer page and on by default: the game's logs (**Send logs
+automatically**); your multiplayer and Steam name, and the other players' names in the logs (**Include username in
+reports**); the save the game started from and every player's inputs (**Send save & inputs for replay tests**). Your
+Windows user name, PC name, Steam ID, e-mail and IP addresses, join codes and the chat are taken out of the logs first.
+The save and the inputs are sent as they are: the inputs hold the players' names and the chat lines of the game.
+See [problem reports](docs/NETPLAY.md#problem-reports-1-dec).
 
 ## Quick start (developers, Windows)
 

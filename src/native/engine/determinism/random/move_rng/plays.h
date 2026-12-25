@@ -125,6 +125,7 @@ static void bclk_adopt(uint64_t character, uint64_t motion) {
     if (!found) {
         return;
     }
+    bclk_carry_end(bclk_npc);
     bclk_entry_t *e = bclk_entry(bclk_npc, m, 1);
     e->start = found->start;
     e->whole = found->whole;
@@ -173,6 +174,7 @@ static void bclk_played(void *self, uint64_t character, uint64_t motion, int sta
     if ((npc & ~BCLK_RUNTIME_MASK) == BCLK_RUNTIME_TAG) {
         InterlockedIncrement64(&bclk_runtime_plays);
     }
+    bclk_carry_end(npc);
     bclk_entry_t *e = bclk_entry(npc, bclk_motion_key(motion), 1);
     double now = 0;
     e->whole = -1;

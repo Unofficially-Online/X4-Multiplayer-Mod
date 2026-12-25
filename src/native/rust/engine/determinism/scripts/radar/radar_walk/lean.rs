@@ -2,7 +2,7 @@
 //! Compute class hints only for the pinned after-filter and pinned accept filter.
 //! Accept and any unknown descend questions still run in the original depth-first order.
 use x4::c::Opaque;
-use x4::{Address, Cell, Ordering, mem};
+use x4::{Address, AtomicU64, Cell, Ordering, mem};
 
 use super::c_api;
 use super::children_find::{Out, children_field, descend_after, descend_filter, push};
@@ -27,6 +27,8 @@ const LEAF_CACHE_MASK: usize = LEAF_CACHE_SIZE - 1;
 const LEAF_MIN: usize = 2;
 /// Maximum child count eligible for the leaf-array pointer-hash cache.
 const LEAF_MAX: usize = 64;
+/// Multiplier of the pass in a leaf-array tag (odd: no two passes give the same word).
+const LEAF_PASS: u64 = 0xd6e8_feb8_6659_fd93;
 /// Multiplicative hash constant for aligned pointers.
 const VT_HASH: usize = 0x9e37_79b9_7f4a_7c15_u64 as usize;
 /// Second independent mixing prime for 128-bit leaf-array pointer fingerprints.
@@ -93,6 +95,16 @@ impl LeafEntry {
     const EMPTY: Self = Self { tag: 0, h1: 0, h2: 0 };
 }
 
+/// The radar pass the walks belong to. What a list of children holds is remembered within one pass only, while
+/// nothing is created or deleted: an entry names objects by their addresses, and X4 gives a deleted object's
+/// address to a new one, on one PC and not on the other.
+static PASS: AtomicU64 = AtomicU64::new(0);
+
+/// A radar pass is about to be published (frame thread).
+pub fn pass_begins() {
+    PASS.fetch_add(1, Ordering::Release);
+}
+
 /// Radar-thread cache of verified leaf-only non-radar child pointer arrays.
 struct LeafCache {
     /// Direct-mapped array of verified leaf-only child vectors.
@@ -156,13 +168,14 @@ const fn leaf_slot(component: usize, bank: usize) -> usize {
     ((key >> 49) as usize) & LEAF_CACHE_MASK
 }
 
-/// Compute a nonzero 64-bit tag for a component's published children buffer `(component, bank, begin, n)`.
+/// Compute a nonzero 64-bit tag for a component's published children buffer `(component, bank, begin, n)` in
+/// one radar `pass`.
 #[inline(always)]
-const fn leaf_tag(component: usize, bank: usize, begin: usize, n: usize) -> u64 {
+const fn leaf_tag(component: usize, bank: usize, begin: usize, n: usize, pass: u64) -> u64 {
     let a = (component as u64).wrapping_mul(VT_HASH as u64);
     let b = (begin as u64).wrapping_mul(LEAF_MIX2);
     let c = ((bank as u64) << 40) ^ ((n as u64).wrapping_mul(LEAF_FNV));
-    let mut x = a ^ b.rotate_left(17) ^ c;
+    let mut x = a ^ b.rotate_left(17) ^ c ^ pass.wrapping_mul(LEAF_PASS);
     x ^= x >> 33;
     x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
     x ^= x >> 33;
@@ -192,6 +205,27 @@ fn leaf_fingerprint(at: Address, n: usize) -> (i64, u64, u64) {
     }
     let (h1, h2) = leaf_fold(h1, h2, non_null as u64);
     (non_null, h1, h2)
+}
+
+/// This pass's note on the `n` children at `begin`: `Ok` with their number when the list was found to hold
+/// nothing for the radar earlier in the same pass, else the place and the entry that would say so.
+#[inline(always)]
+fn leaf_note(
+    component: usize,
+    bank: usize,
+    begin: Address,
+    n: usize,
+    pass: u64,
+) -> Result<i64, (usize, LeafEntry)> {
+    let (non_null, h1, h2) = leaf_fingerprint(begin, n);
+    let tag = leaf_tag(component, bank, begin.value(), n, pass);
+    let slot = leaf_slot(component, bank);
+    let entry = LEAF_CACHE.entries.at(slot);
+    if entry.tag == tag && entry.h1 == h1 && entry.h2 == h2 {
+        Ok(non_null)
+    } else {
+        Err((slot, LeafEntry { tag, h1, h2 }))
+    }
 }
 
 /// Check whether an 84-byte slice matches the pinned radar accept filter body.
@@ -279,6 +313,8 @@ struct Walk<'a> {
     descend: DescendMode,
     /// Bank selected by the radar thread.
     bank: usize,
+    /// The radar pass this walk belongs to (`PASS`).
+    pass: u64,
     /// The two known constant containment functions.
     answers: [usize; 2],
     /// Bit zero enables classification, bits one and two exclude yes and no.
@@ -434,16 +470,14 @@ impl Walk<'_> {
             && (LEAF_MIN..=LEAF_MAX).contains(&total);
         let mut leaf_meta = None;
         if can_leaf_cache {
-            let (non_null, h1, h2) = leaf_fingerprint(begin, total);
-            let tag = leaf_tag(component.value(), self.bank, begin.value(), total);
-            let slot = leaf_slot(component.value(), self.bank);
-            let entry = LEAF_CACHE.entries.at(slot);
-            if entry.tag == tag && entry.h1 == h1 && entry.h2 == h2 {
-                self.counts.0 += non_null;
-                self.known += non_null;
-                return;
+            match leaf_note(component.value(), self.bank, begin, total, self.pass) {
+                Ok(non_null) => {
+                    self.counts.0 += non_null;
+                    self.known += non_null;
+                    return;
+                }
+                Err(note) => leaf_meta = Some(note),
             }
-            leaf_meta = Some((slot, LeafEntry { tag, h1, h2 }));
         }
         let mut all_leaf_skip = can_leaf_cache;
         let mut at = begin;
@@ -604,6 +638,7 @@ pub fn walk(scan: &Scan, out: &mut Out, bank: usize, counts: &mut (i64, i64)) {
         accept_pinned,
         descend,
         bank,
+        pass: PASS.load(Ordering::Acquire),
         answers,
         bits,
         known: 0,
@@ -676,7 +711,8 @@ mod tests {
     /// Leaf-array tags are nonzero and distinguish bank, buffer pointer, and count; folds detect any change.
     #[test]
     fn leaf_cache_tag_and_fingerprint_detect_changes() {
-        use super::{LEAF_CACHE_SIZE, leaf_fold, leaf_slot, leaf_tag};
+        use super::{LEAF_CACHE_SIZE, leaf_fold, leaf_slot, leaf_tag as tag_in};
+        let leaf_tag = |component, bank, begin, n| tag_in(component, bank, begin, n, 7);
         let t0 = leaf_tag(0x1000, 0, 0x2000, 8);
         assert_ne!(t0, 0);
         assert_ne!(t0, leaf_tag(0x1000, 128, 0x2000, 8));
@@ -686,5 +722,23 @@ mod tests {
         let a = leaf_fold(1, 2, 0x3000);
         let b = leaf_fold(1, 2, 0x3008);
         assert_ne!(a, b);
+    }
+
+    /// A list found to hold nothing is passed over in the same radar pass and looked at anew in the next one: by
+    /// then a new object may have a deleted one's address.
+    #[test]
+    fn a_list_is_remembered_within_one_radar_pass_only() {
+        use super::{LEAF_CACHE, PASS, leaf_note, pass_begins};
+        use x4::Ordering;
+        let kids = [0x1000usize, 0x2000, 0, 0x3000];
+        let at = Address::new(kids.as_ptr() as usize);
+        let note = |pass| leaf_note(0x7700, 0, at, kids.len(), pass);
+        pass_begins();
+        let pass = PASS.load(Ordering::Acquire);
+        let Err((slot, entry)) = note(pass) else { panic!("nobody looked at this list yet") };
+        LEAF_CACHE.entries.set_at(slot, entry);
+        assert!(matches!(note(pass), Ok(3)), "known in the same pass, with its three objects");
+        pass_begins();
+        assert!(note(PASS.load(Ordering::Acquire)).is_err(), "the next pass looks at it again");
     }
 }

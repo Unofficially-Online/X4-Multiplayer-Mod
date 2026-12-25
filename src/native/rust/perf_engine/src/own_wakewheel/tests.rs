@@ -165,5 +165,16 @@ fn runtime_state_and_status_fields() {
         assert!(text.contains("owake_fired=2"), "row={text}");
         assert!(super::restore());
         assert_eq!(super::mode(), MODE_OFF);
+
+        // Live WakeTreeInsert mirror (`observe_live_wake`) is a strict no-op when OFF and schedules when Verify/Replace.
+        assert!(!super::observe_live_wake(500, 120, 1));
+        super::set_mode(MODE_VERIFY);
+        assert!(!super::observe_live_wake(0, 120, 1));
+        assert!(super::observe_live_wake(500, 120, 1));
+        assert!(super::observe_live_wake(300, 120, 2));
+        let mut live_due = [WakeEntry::EMPTY; 4];
+        assert_eq!(super::pop_due(120, &mut live_due), 2);
+        assert_eq!((live_due[0].entity_rid, live_due[1].entity_rid), (300, 500));
+        assert!(super::restore());
     });
 }

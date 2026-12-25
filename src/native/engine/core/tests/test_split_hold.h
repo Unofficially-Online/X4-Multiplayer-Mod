@@ -71,6 +71,57 @@ static void test_split_hold_pilot(void) {
     pilot_failures = failures;
     pilot_live = 0;
 }
+/* The dropped step's record, which the pass never staged (native_gate_pilot_early): the probe hands it over
+ * afterwards. It goes with the pass; the next step's is refused as ever. */
+static void test_split_hold_record(void) {
+    static pstk_staged ring[PSTK_RING];
+    const unsigned mask = pstk_slot_mask, delay = pilot_delay;
+    const int early = pilot_early, capturing = pstk_capturing;
+    const uint64_t start = pstk_capture_start;
+    unsigned char rec[PSTK_BYTES_MAX];
+    pstk_record r;
+    memcpy(ring, pstk_ring[0], sizeof(ring));
+    memset(pstk_ring[0], 0, sizeof(pstk_ring[0]));
+    memset(&r, 0, sizeof(r));
+    pilot_early = 1;
+    pilot_delay = 4;
+    pstk_slot_mask = 3;
+    pstk_capturing = 0;
+    pstk_capture_start = 10;
+    r.capture16 = (uint16_t)(37068 - 4);
+    unsigned n = pstk_encode(&r, rec);
+    assert(pstk_stage(1, rec, n, 37068));
+    r.capture16++;
+    n = pstk_encode(&r, rec);
+    assert(!pstk_stage(1, rec, n, 37069));
+    /* Many held steps: this PC's own record of a dropped step gives its place free, the next step's keeps it. */
+    const uint64_t replayed = pstk_frame_tick;
+    pstk_local own = {0};
+    pstk_frame_tick = 37000;
+    own.used = 1;
+    own.apply = 37068;
+    assert(!pstk_local_waits(&own));
+    own.apply = 37069;
+    assert(pstk_local_waits(&own));
+    /* This PC's ledger lacks the step for good: none is told and none compared until the next session. */
+    uint32_t hash = 0;
+    const pearly_row was = pearly_rows[37070 % PEARLY_ROWS];
+    pearly_rows[37070 % PEARLY_ROWS].tick = 37070;
+    assert(!pearly_ledger_at(37070, &hash));
+    gate_split_reset();
+    assert(pearly_ledger_at(37070, &hash));
+    own.apply = 37068; /* a new session counts its steps from the start: nothing was dropped in it */
+    assert(pstk_local_waits(&own));
+    pstk_frame_tick = replayed;
+    pearly_rows[37070 % PEARLY_ROWS] = was;
+    gate_split_set(1);
+    memcpy(pstk_ring[0], ring, sizeof(ring));
+    pstk_slot_mask = mask;
+    pilot_delay = delay;
+    pilot_early = early;
+    pstk_capturing = capturing;
+    pstk_capture_start = start;
+}
 /* The pilot family's refusal, part 1: the owner's stop 155, in sync and apart. */
 static void test_split_hold_pilot_held(void) {
     char row[SPLIT_HOLD_ROW_BYTES];
@@ -91,6 +142,8 @@ static void test_split_hold_pilot_held(void) {
     pilot_frame_tick = 37068;
     assert(!pilot_split_skip());
     assert(gate_split_next_row(row, sizeof(row)) && strstr(row, "reason=155 ") && strstr(row, "tick=37068 "));
+    pilot_frame_tick = 37067;
+    test_split_hold_record();
 }
 /* The pilot family's refusal, part 2: a failure found outside the pass, a local fault, the inputs' own. */
 static void test_split_hold_pilot_more(void) {

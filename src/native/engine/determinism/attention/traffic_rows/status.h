@@ -35,6 +35,10 @@ static void tp_status_zones(status_row *row) {
     status_append_u64(row, tp_relative);
     status_append_text(row, ",grown:");
     status_append_u64(row, tp_grown);
+    status_append_text(row, ",near:");
+    status_append_u64(row, tp_near);
+    status_append_text(row, "/");
+    status_append_u64(row, tp_near_apart);
     status_append_text(row, ",rebuild:");
     status_append_i64(row, tp_rebuild_tick);
     status_append_text(row, "/");
@@ -47,6 +51,12 @@ static void tp_status_zones(status_row *row) {
     status_append_i64(row, tp_render_state.held);
     status_append_text(row, "/");
     status_append_i64(row, tp_render_state.full);
+    status_append_text(row, ",still:");
+    status_append_i64(row, tp_still);
+    status_append_text(row, "/");
+    status_append_i64(row, tp_render_state.kept);
+    status_append_text(row, "/");
+    status_append_i64(row, tp_render_state.met);
     status_append_text(row, ",quiet:");
     status_append_u64(row, mt_quiet_from);
     status_append_text(row, "-");

@@ -2,6 +2,7 @@
 //! tick, saved ID and ordinal (or only observed), and the caller's word and last error are put back.
 use x4::c::{Opaque, Word};
 use x4::guard::{self, Flow};
+use x4::own_trim::{self, REGION};
 use x4::{Address, Ordering, gate, os};
 
 use super::c_api::{self, MoveFn};
@@ -45,8 +46,18 @@ pub fn run(original: MoveFn, rng: Option<Word<u64>>, object: Opaque) {
         return run_failed(original, object);
     };
     let runtime = c_api::read_word(region.offset(x4::data::component::RUNTIME_ID.offset)).unwrap_or(0);
-    if runtime == 0 || !fields(region, &mut before, &mut count, true) {
+    if runtime == 0 {
         return run_failed(original, object);
+    }
+    // The damage fields only make the pass rows and their sums: without them `before` stays empty.
+    if !own_trim::on(REGION) {
+        let read = fields(region, &mut before, &mut count, true);
+        if own_trim::compares(REGION) {
+            own_trim::compared(REGION, read); // unread fields stop the session: the one thing the walk decides
+        }
+        if !read {
+            return run_failed(original, object);
+        }
     }
     let tick = gate::tick();
     let saved = c_api::saved_id(runtime);

@@ -1,9 +1,10 @@
 //! Which ids ride the record, run on this client only or are refused (C: pilot_stock/verdict.h), per slot, and
 //! whether a record is one a slot may carry.
 use super::c_api::{
-    FAMILY_AUTOPILOT, FAMILY_DOCK, FAMILY_FLIGHT, FAMILY_TARGET, FAMILY_TRAVEL, FAMILY_WEAPONS,
-    FOOT_REFUSE_ID, FOOT_SPLIT_ID, FOOT_WALK_ID, aim_armed, families, foot_armed, foot_id, foot_slots_armed,
-    mfs_key_replayed, pcov_key_replayed, scan_long_armed, scan_mode_armed, scan_on, seta_armed,
+    FAMILY_AUTOPILOT, FAMILY_DOCK, FAMILY_FLIGHT, FAMILY_QUEUE, FAMILY_TARGET, FAMILY_TRAVEL, FAMILY_WEAPONS,
+    FOOT_REFUSE_ID, FOOT_SPLIT_ID, FOOT_WALK_ID, aim_armed, comm_on, families, foot_armed, foot_id,
+    foot_slots_armed, mfs_key_replayed, pcov_key_replayed, scan_long_armed, scan_mode_armed, scan_on,
+    seta_armed, wing_on,
 };
 use super::types::{
     FLAG_AIM, KIND_ACTION, KIND_RANGE, KIND_SPACE, KIND_STATE, LOCAL, REFUSE, REPLAY, REPLAY_RANGE_COUNT,
@@ -39,7 +40,32 @@ const ACTION_TRAVEL: i32 = 0x12f;
 /// The action id of the long-range scan key.
 const ACTION_SCAN_LONG: i32 = 0x131;
 /// The action id of the SETA key (TOGGLE_SETA_MODE).
-const ACTION_SETA: i32 = 0xe1;
+pub const ACTION_SETA: i32 = 0xe1;
+
+/// The action id of the comm key.
+const ACTION_COMM: i32 = 0x81;
+
+/// The flares', drones' and deploy keys (C: pstk_item_key).
+fn item_key(id: i32) -> bool {
+    id == 0x133 || id == 0x149 || (0x159..=0x15d).contains(&id)
+}
+
+/// The keys that put out the last item again (C: pstk_repeat_key).
+fn repeat_key(id: i32) -> bool {
+    (0x15e..=0x160).contains(&id)
+}
+
+/// The open map's own keys, whose script's calls a family of `fam` captures: the autopilot, travel mode, SETA, the
+/// selected ship's last order; the guidance key 0x13f, whose course is this client's own (C: pstk_map_key).
+fn map_key(id: i32, fam: u32) -> bool {
+    match id {
+        0xd0 | 0x13f => fam & FAMILY_AUTOPILOT != 0,
+        0x142 => fam & FAMILY_TRAVEL != 0,
+        0x143 => fam & FAMILY_TRAVEL != 0 && seta_armed(),
+        0x107 => fam & FAMILY_QUEUE != 0,
+        _ => false,
+    }
+}
 
 /// Whether `id` is in `list` (C: pstk_listed).
 pub fn listed(list: &[u16], id: i32) -> bool {
@@ -98,6 +124,21 @@ fn family_verdict(kind: u32, id: i32) -> Option<u32> {
     if action && id == 0x147 && scan_on() && fam & FAMILY_FLIGHT != 0 {
         return Some(LOCAL);
     }
+    if action && item_key(id) && fam & FAMILY_FLIGHT != 0 {
+        return Some(REPLAY);
+    }
+    if action && repeat_key(id) && fam & FAMILY_FLIGHT != 0 {
+        return Some(LOCAL);
+    }
+    if action && matches!(id, 0x157 | 0x158) && wing_on() {
+        return Some(LOCAL);
+    }
+    if action && id == ACTION_COMM && comm_on() {
+        return Some(LOCAL);
+    }
+    if action && map_key(id, fam) {
+        return Some(LOCAL);
+    }
     None
 }
 
@@ -141,7 +182,11 @@ pub fn slot_record_ok(r: &Record, slot: u32) -> bool {
         if x.kind == KIND_SPACE && slot >= 2 && x.id != 8 {
             return false; // FIRST_PERSON: slot 1's only
         }
-        if x.kind == KIND_ACTION && x.value != 0 && (slot < 2 || !foot_slots_armed()) {
+        if x.kind == KIND_ACTION
+            && x.value != 0
+            && i32::from(x.id) != ACTION_SETA
+            && (slot < 2 || !foot_slots_armed())
+        {
             return false; // the seat click: slots 2..N only
         }
         if x.kind != KIND_SPACE && verdict_slot(u32::from(x.kind), i32::from(x.id), slot) != REPLAY {

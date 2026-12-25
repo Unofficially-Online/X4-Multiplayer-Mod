@@ -178,12 +178,7 @@ fn word_of<const N: usize>(bytes: &[u8; N], at: usize) -> [u8; 8] {
 #[inline]
 fn find_script_name(script: usize, header: &[u8; HEADER_BYTES]) -> Option<&'static ScriptNameEntry> {
     let set = &STATE.script_name_cache[(mix(script as u64) & (SCRIPT_NAME_SETS as u64 - 1)) as usize];
-    for entry in set {
-        if entry.script.get() == script && &entry.header.get() == header {
-            return Some(entry);
-        }
-    }
-    None
+    set.iter().find(|entry| entry.script.get() == script && &entry.header.get() == header)
 }
 
 /// Store a resolved AI script name entry in the 2-way `script_name_cache`.

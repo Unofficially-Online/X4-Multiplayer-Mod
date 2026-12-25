@@ -15,6 +15,9 @@ use core::sync::atomic::{
 
 use x4::{Row, gate, net};
 
+use crate::perf::ab::{self, Change};
+use crate::perf::v3_cuts;
+
 use sites::{IDX_BULLET_UPDATE_FLIGHT, IDX_POSITIONAL_MOVE, IDX_WEAPON_MOVE};
 
 /// Environment switch key (`0` off, `1` verify, `2` active default when unset).
@@ -42,7 +45,8 @@ pub(crate) fn mode() -> u32 {
     }
     let mut text = [0u8; 4];
     let len = net::environment_variable(SWITCH_KEY, &mut text);
-    let parsed = parse_mode(len, text[0]);
+    // X4MP_V3_CUTS part 1: never put in, so X4's own functions run without a detour.
+    let parsed = if v3_cuts::hooks_out() { 0 } else { parse_mode(len, text[0]) };
     MODE.store(parsed, Release);
     parsed
 }
@@ -51,6 +55,7 @@ pub(crate) fn mode() -> u32 {
 pub(super) fn mode_now() -> u32 {
     match MODE.load(Acquire) {
         UNREAD => 0,
+        _ if !ab::on(Change::Move) => 0,
         v => v,
     }
 }
@@ -112,6 +117,11 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("m2b_b_skip", dispatch::site_bypassed(IDX_BULLET_UPDATE_FLIGHT));
     row.u64("m2b_w_skip", dispatch::site_bypassed(IDX_WEAPON_MOVE));
     row.u64("m2b_p_skip", dispatch::site_bypassed(IDX_POSITIONAL_MOVE));
+    let nleaf = dispatch::positional_nonleaf_bypassed();
+    if nleaf != 0 {
+        row.u64("m2b_p_nleaf", nleaf);
+        row.u64("m2b_p_inl", dispatch::positional_inline_leaves());
+    }
     let checked = dispatch::verify_checked();
     let diffs = dispatch::verify_diffs();
     if m == 1 || checked != 0 || diffs != 0 {

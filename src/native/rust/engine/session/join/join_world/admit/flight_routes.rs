@@ -6,7 +6,7 @@ use x4::{Address, Row, image};
 use super::super::agent_state::{AGENT_MODEL, CONTROLLER, SPLINE_VTABLE, nav_agent};
 use super::super::c_api::{self, Tables, poke};
 use super::super::flight_read::{AGENT_PENDING, AGENT_WAYPOINT, AGENT_WAYPOINTS, agent_read, flight_vector};
-use super::super::health_read::{NAV_VTABLE, read_in_place};
+use super::super::health_read::read_in_place;
 use super::super::records::*;
 use super::super::route_capture::*;
 use super::super::shapes_flight::{FLIGHT_LINEAR, STEER_VTABLE, UNDOCK_VTABLE, route_count};
@@ -132,13 +132,13 @@ fn linear_state(model: Address, r: &FlightRecord, blocks: &[SplineRecord]) -> Re
     Ok(update)
 }
 
-/// FLIGHT requires the navigation controller itself. A readable null model is a kind mismatch.
+/// The Agent of a navigation controller or of a player's ship, which flies a flight model on the autopilot.
+/// A readable null model is a kind mismatch.
 pub(super) fn flight_agent(object: Address) -> Option<(Address, Address)> {
-    let controller = pointer(object.offset(CONTROLLER))?;
-    if pointer(controller)? != image::address(NAV_VTABLE) {
+    let agent = nav_agent(object);
+    if agent.is_null() {
         return None;
     }
-    let agent = pointer(controller.offset(x4::data::navigation_controller::AGENT))?;
     let model = c_api::reader().read::<usize>(agent.offset(AGENT_MODEL))?;
     Some((agent, Address::new(model)))
 }

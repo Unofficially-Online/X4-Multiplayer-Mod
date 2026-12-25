@@ -148,6 +148,13 @@ player's activity (player 1: X4's activity stop, md/modes.xml; players 2..N: the
 interruption. MD's `player.timewarp.available` (md/modes.xml's test before player 1's SETA starts) and the adapter's
 start for players 2..N ask the same test, so a start is refused on the same reasons on every client.
 
+**With sector loading on** each PC's world holds the enemies and shots of its own players' sectors only, so the test's
+answer differs between PCs. There each PC asks X4 about its own player alone: a start X4 refuses is not sent, and an
+interruption goes out in the player's stock record (the SETA key's event with X4's reason as its value), which every PC
+notes at the replay of the same step (`session/seta/own_tell.h`). The votes go the same way: only the voter's own PC reads
+its activity, because the autopilot's travel drive takes that at another step on each PC. A vote that ends, for whatever cause, ends behind the
+step's records on every PC, not in the player's Move, which X4 runs on that player's own PC only.
+
 **What X4's step did and the gate does instead for player 1's MD:** once the session runs at full speed, player 1's Move
 posts X4's `activitycharged` signal (`0x9fd530`, as X4's step does at the end of its ramp), so md/modes.xml stops the
 cockpit tint's pulse; the tint pulses while the player waits. Not done: X4's SETA sounds and the UI calls of its start

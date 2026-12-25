@@ -173,7 +173,7 @@ class LuaSaveSwitchViewTests(unittest.TestCase):
         drawn = fake.Drawn(lua, g)
         self.assertEqual(fake.lua_list(g.widget_errors), [])
         self.assertIn('Send save & inputs for replay tests', drawn.texts())
-        self.assertTrue(any('deduplicated' in tip for tip in drawn.tips()))
+        self.assertTrue(any("holds the players' names and the chat" in tip for tip in drawn.tips()))
         drawn.press('On')
 
         state_off = "{stamp = 2, phase = 'idle', lines = {}, report_save = {on = false}}"

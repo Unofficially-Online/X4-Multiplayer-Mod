@@ -70,6 +70,8 @@ pub type SoundChoiceFn = extern "C" fn(Opaque, Opaque, Opaque, Opaque) -> u64;
 pub type XsExternalFn = extern "C" fn() -> c_char;
 /// X4's GetCachedDistanceSqToCamera 0x3e40a0 of a ship (C's rc_xs_distance_fn).
 pub type XsDistanceFn = extern "C" fn(Opaque) -> f32;
+/// X4's GetCachedDistanceSqTo 0x3e1d00 (from, to, space, flag) (C's rc_xs_player_fn).
+pub type XsPlayerFn = extern "C" fn(Opaque, Opaque, Opaque, c_uint) -> f32;
 /// X4's soft target getter 0x9fcd70 (ship, out) -> out (C's rc_xs_target_fn).
 pub type XsTargetFn = extern "C" fn(Opaque, *mut Opaque) -> *mut Opaque;
 /// The players' slot count (C's rc_vpl_count; None: pilot_stock_view's vpl_slot_count).
@@ -156,6 +158,14 @@ pub struct State {
     pub lane_camera_native: Cell<Option<LaneCameraFn>>,
     /// Tests only: 0x3dde10 in place of X4's at Mass Traffic simulation sites (C's rc_traffic_rel_native).
     pub traffic_rel_native: Cell<Option<TrafficRelFn>>,
+    /// Parts to be mended whose place on their ship was asked (Interlocked; C's rc_repair_boxes).
+    pub repair_boxes: AtomicI64,
+    /// Of these, X4's answer more than 1 cm from ours (Interlocked; C's rc_repair_apart).
+    pub repair_apart: AtomicI64,
+    /// The sum over X4's answers (C's rc_repair_x4).
+    pub repair_x4: AtomicI64,
+    /// The sum over ours, the same on every PC (C's rc_repair_ours).
+    pub repair_ours: AtomicI64,
     /// Tests only: 0x8b04f0 in place of X4's at BuildLanes waypoint filter sites (C's rc_mt_wp_filter_native).
     pub mt_wp_filter_native: Cell<Option<MtWpFilterFn>>,
     /// Tests only: 0x966d90 in place of X4's at BuildLanes 0x8b38b0 emplace sites (C's rc_mt_wp_emplace_native).
@@ -276,12 +286,16 @@ pub struct State {
     pub xs_distance_native: Cell<Option<XsDistanceFn>>,
     /// Tests only: the soft target getter in place of X4's (C's rc_xs_target_native).
     pub xs_target_native: Cell<Option<XsTargetFn>>,
+    /// Tests only: the distance to X4's player in place of X4's (C's rc_xs_player_native).
+    pub xs_player_native: Cell<Option<XsPlayerFn>>,
     /// XS distances answered near (< 4.0e6, squared metres; Interlocked; C's rc_xs_near).
     pub xs_near: AtomicI64,
     /// XS distances answered far (Interlocked; C's rc_xs_far).
     pub xs_far: AtomicI64,
     /// XS ships answered as some slot's soft target (Interlocked; C's rc_xs_targets).
     pub xs_targets: AtomicI64,
+    /// XS ships answered as near a player (< 4.0e6, squared metres; Interlocked; C's rc_xs_players).
+    pub xs_players: AtomicI64,
     /// The players' view, test stand-ins (C's rc_vpl_count; None: pilot_stock_view's).
     pub vpl_count: Cell<Option<VplCountFn>>,
     /// The same, soft targets (C's rc_vpl_target).
@@ -445,6 +459,10 @@ pub static STATE: State = State {
     collect_native: Cell::new(None),
     lane_camera_native: Cell::new(None),
     traffic_rel_native: Cell::new(None),
+    repair_boxes: AtomicI64::new(0),
+    repair_apart: AtomicI64::new(0),
+    repair_x4: AtomicI64::new(0),
+    repair_ours: AtomicI64::new(0),
     mt_wp_filter_native: Cell::new(None),
     mt_wp_emplace_native: Cell::new(None),
     mt_wp_alloc_native: Cell::new(None),
@@ -505,9 +523,11 @@ pub static STATE: State = State {
     xs_external_native: Cell::new(None),
     xs_distance_native: Cell::new(None),
     xs_target_native: Cell::new(None),
+    xs_player_native: Cell::new(None),
     xs_near: AtomicI64::new(0),
     xs_far: AtomicI64::new(0),
     xs_targets: AtomicI64::new(0),
+    xs_players: AtomicI64::new(0),
     vpl_count: Cell::new(None),
     vpl_target: Cell::new(None),
     vpl_external: Cell::new(None),

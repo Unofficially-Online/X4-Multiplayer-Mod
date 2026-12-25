@@ -6,12 +6,13 @@
 //! simulation threads; objects live in the native caller (plain loads, as C; no guard).
 use core::ffi::{c_char, c_int, c_uint};
 
+use x4::c::Opaque;
 use x4::data::component;
 use x4::{Address, Ordering};
 
 use super::super::c_api::{
-    call_xs_distance, call_xs_external, call_xs_target, pick_rows_ticks, pilot_count, pilot_ship, stub_count,
-    vpl_external_view, vpl_slot_count, vpl_soft_target, world_portable,
+    call_xs_distance, call_xs_external, call_xs_player, call_xs_target, pick_rows_ticks, pilot_count,
+    pilot_ship, stub_count, vpl_external_view, vpl_slot_count, vpl_soft_target, world_portable,
 };
 use super::super::pick_rows_log::{Extra, note};
 use super::super::state::STATE;
@@ -144,6 +145,40 @@ pub fn distance(ship: Address) -> f32 {
     counter.fetch_add(1, Ordering::SeqCst);
     if pick_rows_ticks() != 0 && !ship.is_null() {
         note(XS_DISTANCE_SITE, ship, object::R12, i32::from(best < NEAR), Extra::Position([best, 0.0, 0.0]));
+    }
+    best
+}
+
+/// The ship's squared distance to the nearest player (stubs 99 and 100, `call`): X4 asks it of its own player and of
+/// the ship he steers from elsewhere, in the picture's copies of the places, which each PC's own camera writes. With
+/// player 1 in the outside view his PC answered "far" for the drones beside his ship and made their bodies anew, and
+/// the other PC kept them (24 Dec 2026). Here: the nearest latched view point in the ship's Sector, both where the
+/// simulation has them (3.0e38 without one). X4's own answer before the first latch.
+pub fn player_distance(call: u32, from: Opaque, ship: Address, space: Opaque, flag: c_uint) -> f32 {
+    stub_count(call);
+    let count = STATE.shape_count.load(Ordering::SeqCst);
+    if count < 0 {
+        return call_xs_player(call, from, ship, space, flag);
+    }
+    let sector = object_sector(ship);
+    let now = thread_time();
+    let mut best = -1.0f32;
+    let points = usize::try_from(count).unwrap_or(0).min(STANDINS);
+    for i in 0..if sector.is_null() { 0 } else { points } {
+        let point = STATE.shape_points.at(i).value();
+        if point == 0 || STATE.shape_sectors.at(i).value() != sector.value() {
+            continue;
+        }
+        let d = distance_squared(Address::new(point), ship, now, sector);
+        if best < 0.0 || d < best {
+            best = d;
+        }
+    }
+    if best < 0.0 {
+        best = NO_VIEW;
+    }
+    if best < NEAR {
+        STATE.xs_players.fetch_add(1, Ordering::SeqCst);
     }
     best
 }

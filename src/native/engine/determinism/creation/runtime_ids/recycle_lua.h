@@ -36,9 +36,10 @@ static int lua_runtime_ids_recycle_refused(lua_State *L) {
     }
     return 0;
 }
-/* runtime_ids_recycle_agree(tick, clients, payloads): the admitted 'ids' sections of every slot,
+/* runtime_ids_recycle_agree(tick, clients, payloads, apart): the admitted 'ids' sections of every slot,
  * comma separated ('' for none); the receipt for the declared state, nil when refused. A slot that
- * does not play (noct_silent_slots) is not waited for. */
+ * does not play (noct_silent_slots) is not waited for. apart 1: the players' worlds have parted, at the same
+ * step on every client (recycle_apart.h). */
 static int lua_runtime_ids_recycle_agree(lua_State *L) {
     double tick = p_lua_tonumber(L, 1), clients = p_lua_tonumber(L, 2);
     const char *payloads = p_lua_tolstring(L, 3, NULL);
@@ -46,6 +47,9 @@ static int lua_runtime_ids_recycle_agree(lua_State *L) {
     int n = 0;
     if (accept_ui() && isfinite(tick) && tick >= 0 && floor(tick) == tick && isfinite(clients) &&
         floor(clients) == clients && clients >= 1 && clients <= RRC_CLIENTS && clients == wire_clients) {
+        if (p_lua_tonumber(L, 4) == 1) {
+            rrc_part(rrc, rid_map());
+        }
         n = rrc_agree_text(rrc, rid_map(), (uint64_t)tick, (unsigned)clients, payloads,
                            noct_silent_slots((unsigned)clients, (uint64_t)tick), out, sizeof(out));
     }
@@ -57,7 +61,7 @@ static int lua_runtime_ids_recycle_agree(lua_State *L) {
     return 1;
 }
 static int lua_runtime_ids_recycle_status(lua_State *L) {
-    char out[1000];
+    char out[1200];
     int n = accept_ui() ? rrc_status_text(rrc, out, sizeof(out)) : 0;
     if (n) {
         p_lua_pushlstring(L, out, (size_t)n);

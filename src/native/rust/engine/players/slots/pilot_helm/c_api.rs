@@ -6,7 +6,7 @@ use x4::c::*;
 use x4::{Address, CText};
 
 use super::state::STATE;
-use super::types::{DIGEST_DOMAIN, Due, HelmSlot, InlineText, PointerText, STOP_REASON, Signal};
+use super::types::{DIGEST_DOMAIN, Due, HelmSlot, InlineText, PointerText, STOP_REASON, Seat, Signal};
 use super::{helm_arm, lua_export, pins_verify, seats_resolve, signals_write, status_write};
 use x4::data;
 
@@ -160,13 +160,16 @@ x4::c_api! {
         phelm_pins_checked: c_int = STATE.pins_checked;
         phelm_hold: c_int = STATE.hold;
         phelm_digest: u64 = STATE.digest;
+        phelm_told: Volatile<i64> = STATE.told;
+        phelm_apart: Volatile<i64> = STATE.apart;
         phelm_stage: CText = STATE.stage;
         phelm_why: CText = STATE.why;
     }
     functions {
         fn phelm_flush(k: c_uint) -> c_int = flag(signals_write::flush(k));
         fn phelm_seat(k: c_uint) = seats_resolve::seat(k);
-        fn phelm_sit(k: c_uint) -> c_int = flag(seats_resolve::sit(k));
+        fn phelm_sit(k: c_uint, told: c_int) -> c_int = flag(seats_resolve::sit(k, Seat(told)));
+        fn phelm_ask(ship: *mut u8, room: *mut u8) -> c_int = seats_resolve::ask(Address::new(ship as usize), Address::new(room as usize)).value();
         fn phelm_stand(k: c_uint) = seats_resolve::stand(k);
         fn phelm_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);
         fn phelm_pins() -> c_int = flag(pins_verify::pins());
@@ -206,6 +209,9 @@ x4::c_api! {
         PHELM_DOMAIN = DIGEST_DOMAIN;
         PHELM_LEAVE = Signal::LEAVE.value();
         PHELM_RETURN = Signal::RETURN.value();
+        PHELM_FREE = Seat::FREE.value();
+        PHELM_TAKEN = Seat::TAKEN.value();
+        PHELM_REFUSES = Seat::REFUSES.value();
         PHELM_OCCUPANT = data::ship::proposed::function::CONTROL_POSITION_OCCUPANT.rva;
         PHELM_ROOM_OCCUPANT = data::room::proposed::function::CONTROL_POSITION_OCCUPANT.rva;
         PHELM_AIPILOT = data::ship::proposed::function::AIPILOT_ENTITY.rva;

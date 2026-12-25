@@ -38,8 +38,9 @@ use x4::hook::Code;
 use x4::patch::{Site, Stub};
 use x4::{Cell, Row, call, gate, guard, os, thread};
 
-use super::{PENDING, parked_picture, picture, switches};
+use super::{PENDING, parked_picture, picture, sound_entry, switches};
 use x4::perf_hooks;
+use crate::perf::pipe_hud;
 use crate::presentation::render::render_display;
 use crate::presentation::ui::replay::ui_replay::ui_thread;
 
@@ -98,6 +99,25 @@ static NOT_STEP: AtomicU64 = AtomicU64::new(0);
 static FENCE_NS: AtomicU64 = AtomicU64::new(0);
 /// Publishes with the site installed but no window (switch conditions, no call, a generation in flight).
 static SHUT: AtomicU64 = AtomicU64::new(0);
+/// Bitmask of reasons `open()` returned shut (0 when never shut; emitted only when `SHUT > 0`).
+static SHUT_MASK: AtomicU64 = AtomicU64::new(0);
+/// `open()` shut reason bit: a window is already open.
+const SHUT_OPEN: u64 = 1 << 0;
+/// `open()` shut reason bit: background stage is inactive.
+const SHUT_INACTIVE: u64 = 1 << 1;
+/// `open()` shut reason bit: background stage is unhealthy.
+const SHUT_UNHEALTHY: u64 = 1 << 2;
+/// `open()` shut reason bit: caller is not on MoveWorker.
+const SHUT_NOT_MOVE: u64 = 1 << 3;
+/// `open()` shut reason bit: this step's UI move waits for the MoveWorker's own walk of the player's camera, or runs
+/// with the presentation scope (`pipe_hud::holds_picture`).
+const SHUT_HUD: u64 = 1 << 15;
+/// `open()` shut reason bit: not a step frame (extra or midstep frame open).
+const SHUT_NOT_STEP: u64 = 1 << 4;
+/// `open()` shut reason bit: a background batch (`PENDING`) is still in flight.
+const SHUT_PENDING: u64 = 1 << 5;
+/// `open()` shut reason bit: `picture::wait::window_input_checked` returned `Err`.
+const SHUT_INPUT: u64 = 1 << 6;
 /// Launches or joins the pool refused (the stage stops).
 static FAULTS: AtomicU64 = AtomicU64::new(0);
 /// Arms whose install was refused (the stage goes on without the window).
@@ -174,9 +194,11 @@ const REFUSAL_ROOM: usize = 560;
 /// The largest mode X4MP_PICTURE_WINDOW takes.
 const MODE_MAX: u8 = 6;
 
-/// '1' on, '2' after the UI move, '3' one scope owner, '4' '3' + the join before the sample + the pose lock,
-/// '5' '4' opened at the UI move's exit, '6' unified presentation split with ui_thread; else off.
+/// Unset defaults to mode 5 on experimental (`0` disables); `'1'..='6'` selects that mode; else off.
 fn switch_value(length: u32, first: u8) -> u32 {
+    if length == 0 {
+        return 5;
+    }
     if length == 1 && (b'1'..=b'0' + MODE_MAX).contains(&first) { u32::from(first - b'0') } else { 0 }
 }
 
@@ -377,11 +399,11 @@ fn hold_ms() -> u32 {
     ms
 }
 
-/// The job on the pool helper: pins presentation lane once, runs picture with pres_context telemetry, then hold.
+/// The job on the pool helper: ensures presentation-lane pin once, runs picture with pres_context telemetry, then hold.
 fn job(first: usize, end: usize) {
     if first == 0 {
         let tid = os::thread_id();
-        if PRES_PINNED_TID.load(Relaxed) != tid {
+        if tid != super::pool::pres_pinned_tid() && PRES_PINNED_TID.load(Relaxed) != tid {
             let _ = perf_hooks::pin_pres_thread();
             PRES_PINNED_TID.store(tid, Relaxed);
         }
@@ -439,16 +461,59 @@ extern "C" fn publish_hook(a: usize, b: usize, c: usize, d: usize) -> usize {
     result
 }
 
+/// Compute the precondition shut reason bitmask for `open()` (`0` means all preconditions pass).
+const fn open_precondition_mask(
+    already_open: bool,
+    bg_active: bool,
+    bg_healthy: bool,
+    on_move: bool,
+    is_step_frame: bool,
+    bg_pending: bool,
+) -> u64 {
+    let mut mask = 0u64;
+    if already_open {
+        mask |= SHUT_OPEN;
+    }
+    if !bg_active {
+        mask |= SHUT_INACTIVE;
+    }
+    if !bg_healthy {
+        mask |= SHUT_UNHEALTHY;
+    }
+    if !on_move {
+        mask |= SHUT_NOT_MOVE;
+    }
+    if !is_step_frame {
+        mask |= SHUT_NOT_STEP;
+    }
+    if bg_pending {
+        mask |= SHUT_PENDING;
+    }
+    mask
+}
+
 /// Launch the step's job when every condition holds; otherwise the step keeps slot 10's own picture.
 fn open() {
-    if OPEN.load(Relaxed)
-        || !super::active()
-        || !super::healthy()
-        || !ui_thread::on_move_thread()
-        || !render_display::step_frame()
-        || PENDING.get().is_some()
-        || !picture::wait::window_input()
-    {
+    let pre = open_precondition_mask(
+        OPEN.load(Relaxed),
+        super::active(),
+        super::healthy(),
+        ui_thread::on_move_thread(),
+        render_display::step_frame(),
+        PENDING.get().is_some(),
+    );
+    if pre != 0 {
+        SHUT_MASK.fetch_or(pre, Relaxed);
+        SHUT.fetch_add(1, Relaxed);
+        return;
+    }
+    if pipe_hud::holds_picture() {
+        SHUT_MASK.fetch_or(SHUT_HUD, Relaxed);
+        SHUT.fetch_add(1, Relaxed);
+        return;
+    }
+    if let Err(reason) = picture::wait::window_input_checked() {
+        SHUT_MASK.fetch_or(SHUT_INPUT | reason, Relaxed);
         SHUT.fetch_add(1, Relaxed);
         return;
     }
@@ -483,6 +548,7 @@ fn close(keep: bool, at: &AtomicU64) {
     }
     let keep = keep && step && tick == gate::tick();
     if keep {
+        pipe_hud::choice::window_joined(waited.saturating_sub(OPEN_AT.load(Relaxed)));
         FENCE_NS.fetch_add(now.saturating_sub(waited), Relaxed);
         at.fetch_add(1, Relaxed);
     } else {
@@ -510,8 +576,9 @@ pub(crate) fn before_sample() {
     }
 }
 
-/// Client 2 VBI slot 9 (`pres_sound_move`), before `pres_enter()`: join any open window (keeping its receipt for
-/// slot 10) so Slot 9's `pres_enter`/`pres_leave` never mutates `VIEW_CACHE`/`pilot_eye` under the helper.
+/// VBI slot 9, before X4's sound update: join any open window (keeping its receipt for slot 10). Clients 2 and up
+/// (`pres_sound_move`): `pres_enter`/`pres_leave` never mutate `VIEW_CACHE`/`pilot_eye` under the helper. Client 1's
+/// update runs beside the window (`perf::camera_guard`).
 pub(crate) fn before_sound() {
     close(true, &AT_SAMPLE);
 }
@@ -526,6 +593,7 @@ pub(crate) fn render_frame_drawn() {
 /// X4's UI move (frame thread), before own_predict_hud's display scope: closes the window in modes 1..=2
 /// and before Client 2's frame-thread `pres_enter()` (keeping its receipt for slot 10).
 pub(crate) fn ui_entry() {
+    crate::perf::v3_faction_picture::maps::ui_ran();
     if !shared() || crate::presentation::render::render_rng::early::presenting_other() {
         close(true, &AT_UI);
     }
@@ -595,7 +663,8 @@ pub(super) fn owned() -> bool {
 pub(super) fn restore() -> bool {
     PRES_PINNED_TID.store(0, Relaxed);
     close_dropping();
-    !SITE.installed() || SITE.restore()
+    let sound = sound_entry::restore();
+    (!SITE.installed() || SITE.restore()) && sound
 }
 
 /// The window's row fields (only once requested).
@@ -610,7 +679,12 @@ pub(super) fn fields(row: &mut Row<'_>) {
     row.u64("win_dropped", DROPPED.load(Relaxed));
     row.u64("win_not_step", NOT_STEP.load(Relaxed));
     row.u64("win_fence_ns", FENCE_NS.load(Relaxed));
-    row.u64("win_shut", SHUT.load(Relaxed));
+    row.u64("win_sound_ns", sound_entry::update_ns());
+    let shut = SHUT.load(Relaxed);
+    row.u64("win_shut", shut);
+    if shut != 0 {
+        row.u64("win_shut_mask", SHUT_MASK.load(Relaxed));
+    }
     row.u64("win_fault", FAULTS.load(Relaxed));
     row.u64("win_refused", REFUSED.load(Relaxed));
     row.u64("win_hold_ms", u64::from(hold_ms()));
@@ -661,7 +735,7 @@ pub(super) fn selftest() -> bool {
         && switch_value(1, b'5') == 5
         && switch_value(1, b'6') == 6
         && switch_value(1, b'7') == 0
-        && !switch_on(0, 0)
+        && switch_value(0, 0) == 5
         && !switch_on(1, b'0')
         && !switch_on(2, b'1')
         && mode_shared(6)
@@ -766,5 +840,34 @@ mod tests {
         assert!(!scope_give(&scope, JOB));
         assert!(scope_give(&scope, UI_HELPER));
         assert_eq!(scope.load(Relaxed), FREE);
+    }
+
+    /// Precondition shut-mask cleanly attributes every gate and stays 0 when all conditions hold.
+    #[test]
+    fn open_precondition_mask_attributes_every_gate() {
+        assert_eq!(open_precondition_mask(false, true, true, true, true, false), 0);
+        assert_eq!(open_precondition_mask(true, true, true, true, true, false), SHUT_OPEN);
+        assert_eq!(open_precondition_mask(false, false, true, true, true, false), SHUT_INACTIVE);
+        assert_eq!(open_precondition_mask(false, true, false, true, true, false), SHUT_UNHEALTHY);
+        assert_eq!(open_precondition_mask(false, true, true, false, true, false), SHUT_NOT_MOVE);
+        assert_eq!(open_precondition_mask(false, true, true, true, false, false), SHUT_NOT_STEP);
+        assert_eq!(open_precondition_mask(false, true, true, true, true, true), SHUT_PENDING);
+    }
+
+    /// Both Slot 1 (mode 5 default and mode 6 with/without ui_thread) and Slots 2..N (PresContext + pose_guard)
+    /// open at the right step boundary and never defer past a missing UI tick.
+    #[test]
+    fn slot1_and_client2_window_open_and_guard_rules() {
+        let default_mode = switch_value(0, 0);
+        assert_eq!(default_mode, 5);
+        assert!(mode_shared(default_mode) && mode_guarded(default_mode) && mode_after_ui(default_mode));
+        // Tick 2 (first live window tick, before any prior UI_TICK): opens at publish for both Slot 1 and Slot 2+.
+        assert!(!should_defer_open(default_mode, 2, 0, false));
+        // Steady state (tick >= 3 after UI ran on tick-1): defers to ui_exit (after pres_leave on Client 2+).
+        assert!(should_defer_open(default_mode, 10, 9, false));
+        assert!(should_defer_open(default_mode, 10, 9, true));
+        // Mode 6 opens at slot 3 on Slot 1 when ui_thread offloads UI Move, and falls back to ui_exit on Client 2+.
+        assert!(!should_defer_open(6, 10, 9, true));
+        assert!(should_defer_open(6, 10, 9, false));
     }
 }

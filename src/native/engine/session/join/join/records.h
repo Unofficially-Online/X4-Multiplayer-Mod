@@ -475,7 +475,8 @@ enum {
 enum {
     JOIN_BULLET_NO_SHOOTER = 1u,
     JOIN_BULLET_NO_MACRO = 2u,
-    JOIN_BULLET_NO_MOTION = 4u
+    JOIN_BULLET_NO_MOTION = 4u,
+    JOIN_BULLET_BEAM = 8u /* motion +0x60.. holds the beam's own controller's words (join_bullet_beam) */
 };
 /* BULLET: a zone without a portable ID, keyed by its runtime ID. */
 #define JOIN_BULLET_ZONE_RUNTIME (1ull << 63)
@@ -687,7 +688,17 @@ typedef struct {
     uint32_t tol;
 } join_shoot_rec;
 /* ATTK: a destructible's attack throttle times at full precision, which the save keeps to four decimals.
- * Sorted by portable ID; not in the portable digest. */
+ * pad 0; with pad JOIN_ATTK_EVASION a ship's evasion instead, which the save leaves out: times[0] when it last
+ * ran down (double), times[1] its value (float), all else 0. The save leaves out two choices of a gun's
+ * controller too, one row for each such gun: with JOIN_ATTK_TARGET attacker is the target it chose last (0
+ * none), with JOIN_ATTK_AIM times[0..1] are the four floats of its aim point; all else 0. And it leaves out who
+ * shot at a player lately: with JOIN_ATTK_NOTICED portable is a shooter, attacker the player that has it in its
+ * list and times[0] until when (a game time, double), all else 0. Sorted by portable ID, then pad (of the last
+ * kind there may be one row for each player: then attacker); not in the portable digest. */
+#define JOIN_ATTK_EVASION 1u
+#define JOIN_ATTK_TARGET 2u
+#define JOIN_ATTK_AIM 3u
+#define JOIN_ATTK_NOTICED 4u
 typedef struct {
     uint64_t portable, attacker, times[3];
     uint32_t method, pad;
@@ -782,6 +793,8 @@ typedef struct {
 /* Package flag bit 3 (native_gate_join_storage_ticks): ANIT storage payloads name their ship and storage by
  * 1-based positions in the session's IDS table. */
 #define JOIN_FLAG_STORAGE_TICKS 8u
+/* Package flag bits 24 to 31: the SETA votes that are on after T (seta_book, session/seta; sector loading on). */
+#define JOIN_FLAG_SETA_SHIFT 24u
 /* AGCB: a pilot slot ship's Agent's command and probe block, raw, by portable ID. */
 #define JOIN_AGCB_AT 0x6e0u
 #define JOIN_AGCB_BYTES 0x400u

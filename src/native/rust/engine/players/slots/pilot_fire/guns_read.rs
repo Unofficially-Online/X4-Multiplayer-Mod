@@ -5,7 +5,8 @@ use x4::{Address, image};
 use super::c_api::PILOT_SLOTS;
 use super::object_find::{find, is_class, under};
 use super::state::STATE;
-use super::types::{GROUP_ID_BYTES, GUNS, GunValue};
+use super::trigger_compute::both;
+use super::types::{GROUP_ID_BYTES, GUNS, GunValue, PRIMARY, SECONDARY};
 
 /// Bytes of one weapon group (a vector of runtime IDs).
 const GROUP_BYTES: usize = ship::proposed::WEAPON_GROUP_SIZE as usize;
@@ -61,14 +62,37 @@ pub fn collect_in(ship: Address, groups_at: usize, active_at: usize, vtable: u32
     found
 }
 
-/// The guns of the ship's active primary group (pfire_collect).
-pub fn collect(ship: Address) -> Found {
-    collect_in(
+/// The weapons of that class in the ship's active primary group, in group order, then those only in the active
+/// secondary one; `groups` says which. Without both triggers: the primary group's (pfire_collect_both).
+pub fn collect_both(ship: Address, vtable: u32) -> Found {
+    let mut found =
+        collect_in(ship, ship::proposed::PRIMARY_WEAPON_GROUPS, defensible::ACTIVE_WEAPON_GROUPS, vtable);
+    for gun in &mut found.guns[..found.count] {
+        gun.groups = PRIMARY;
+    }
+    if !both() {
+        return found;
+    }
+    let second = collect_in(
         ship,
-        ship::proposed::PRIMARY_WEAPON_GROUPS,
-        defensible::ACTIVE_WEAPON_GROUPS,
-        weapon::global::VTABLE.rva,
-    )
+        ship::proposed::SECONDARY_WEAPON_GROUPS,
+        ship::proposed::SECONDARY_ACTIVE_GROUP,
+        vtable,
+    );
+    for gun in &second.guns[..second.count] {
+        if let Some(at) = found.guns[..found.count].iter().position(|g| g.runtime == gun.runtime) {
+            found.guns[at].groups |= SECONDARY;
+        } else if found.count < GUNS {
+            found.guns[found.count] = GunValue { groups: SECONDARY, ..*gun };
+            found.count += 1;
+        }
+    }
+    found
+}
+
+/// The guns the slot's triggers fire (pfire_collect).
+pub fn collect(ship: Address) -> Found {
+    collect_both(ship, weapon::global::VTABLE.rva)
 }
 
 /// Records why slot `slot` (1-based) had no gun: groups, active group, its IDs, the first ID's object's vtable,

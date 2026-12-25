@@ -89,6 +89,63 @@ static int join_grav_put(unsigned char *at, const uint64_t *data, uint32_t n, in
     }
     return grew ? 2 : 1;
 }
+/* The session's choice into the joiner's gun: the target its controller chose last, with a reference as X4 takes
+ * one, or its aim point. */
+static void join_admit_gun(const join_attk_rec *r, unsigned char *weapon, const join_tables *mine) {
+    join_attk_rec own;
+    unsigned char *slot = NULL, *target = NULL;
+    const int chosen = r->pad == JOIN_ATTK_TARGET;
+    if (!join_gun_read(weapon, &own, &slot) || own.pad != r->pad ||
+        (chosen && r->attacker && !(target = join_object(join_runtime_of(mine, r->attacker))))) {
+        join_gun_target_missing += (unsigned)chosen;
+        join_gun_aim_missing += (unsigned)!chosen;
+    } else if (chosen) {
+        join_gun_target += (unsigned)join_view_parent_set(slot, target);
+    } else {
+        join_gun_aim += (unsigned)join_poke((uintptr_t)slot, r->times, 16);
+    }
+}
+/* The joiner's own lists of who shot at a player lately start over: a time that is past counts as no entry (X4
+ * takes such nodes out itself). */
+static void join_noticed_forget(const join_tables *mine) {
+    const double past = -1.0;
+    for (uint32_t i = 0; i < mine->nids; i++) {
+        uint64_t count;
+        unsigned char *node = join_noticed_first(join_noticed_map(join_object(mine->ids[i].runtime)), &count);
+        for (; count && node; count--, node = join_evq_next(node)) {
+            (void)join_poke((uintptr_t)(node + JOIN_NOTICED_KEY + 8), &past, 8);
+        }
+    }
+}
+/* A shooter of the session's list into the same player's here. */
+static void join_admit_noticed(const join_attk_rec *r, const join_tables *mine) {
+    const uint64_t shooter = join_runtime_of(mine, r->portable);
+    unsigned char *map = join_noticed_map(join_object(join_runtime_of(mine, r->attacker))), *node = NULL;
+    uint64_t key = 0;
+    if (!map || !shooter || !join_read(map + 8, &node, 8)) {
+        ++join_noticed_missing;
+        return;
+    }
+    for (unsigned guard = 0;
+         guard < 64u && node && join_read(node + JOIN_NOTICED_KEY, &key, 8) && key != shooter; guard++) {
+        if (!join_read(node + (shooter < key ? 8u : 0x10u), &node, 8)) {
+            ++join_noticed_missing;
+            return;
+        }
+    }
+    if (node && key == shooter) {
+        (void)join_poke((uintptr_t)(node + JOIN_NOTICED_KEY + 8), &r->times[0], 8);
+    } else {
+        join_noticed_add(map, shooter, r->times[0]);
+    }
+    /* A player on foot whose list was never cleaned loses it at its next Move (0x7113e0): past counts as cleaned. */
+    double cleaned = 0.0;
+    if (join_read(map + JOIN_NOTICED_CLEANED, &cleaned, 8) && cleaned < 0.0) {
+        const double start = 0.0;
+        (void)join_poke((uintptr_t)(map + JOIN_NOTICED_CLEANED), &start, 8);
+    }
+    ++join_noticed_written;
+}
 /* GRAV and the later sections of the radar's pass into the joiner, in the order the comments inside name. */
 static int join_admit_grav(const join_tables *s, const join_tables *mine) {
     unsigned rows = 0;
@@ -339,23 +396,23 @@ static int join_admit_grav(const join_tables *s, const join_tables *mine) {
                     ++hi;
                 }
                 /* GRAVN extra: the joiner's groups of this sector the session has no record of, with their
-                 * own neighbour lists */
+                 * own neighbour lists. A zone without a key is one of them: the session has it too, without a
+                 * record (a region cell's zone, see created_session_unkeyed). */
                 static uint64_t xidx[JOIN_GRAVN_EXTRA_MAX], xlist[JOIN_GRAVN_EXTRA_MAX][64];
                 static uint32_t xn[JOIN_GRAVN_EXTRA_MAX];
                 uint32_t nx = 0;
                 for (uint64_t i = 0; join_gravn_extra_on && i < n && nx < JOIN_GRAVN_EXTRA_MAX; i++) {
                     unsigned char *zone = NULL;
-                    uint64_t zkey;
                     uintptr_t nb[3];
-                    if (!join_read((void *)(begin + i * JOIN_GRAVN_GROUP), &zone, 8) ||
-                        !(zkey = join_gravn_key(zone))) {
+                    if (!join_read((void *)(begin + i * JOIN_GRAVN_GROUP), &zone, 8) || !zone) {
                         continue;
                     }
+                    const uint64_t zkey = join_gravn_key(zone);
                     uint32_t a = lo;
                     while (a < hi && s->gravn[a].zone < zkey) {
                         ++a;
                     }
-                    if (a < hi && s->gravn[a].zone == zkey) {
+                    if (zkey && a < hi && s->gravn[a].zone == zkey) {
                         continue;
                     }
                     if (!join_read((void *)(begin + i * JOIN_GRAVN_GROUP + 0x38), nb, 24) || nb[1] < nb[0] ||
@@ -498,6 +555,11 @@ static int join_admit_grav(const join_tables *s, const join_tables *mine) {
         join_admit_viewm(s, mine); /* VIEWM: the published motion beside those poses */
     }
     join_shoot_far_written = 0;
+    join_gun_target = join_gun_target_missing = join_gun_aim = join_gun_aim_missing = 0;
+    join_noticed_written = join_noticed_missing = 0;
+    if (s->version >= 13) {
+        join_noticed_forget(mine);
+    }
     /* version 13: the weapons' shot state and their controllers' */
     for (uint32_t i = 0; s->version >= 13 && i < s->nshoot; i++) {
         const join_shoot_rec *r = &s->shoot[i];
@@ -669,7 +731,27 @@ static int join_admit_grav(const join_tables *s, const join_tables *mine) {
     for (uint32_t i = 0; s->version >= 13 && i < s->nattk; i++) {
         const join_attk_rec *r = &s->attk[i];
         join_attk_rec own;
+        if (r->pad == JOIN_ATTK_NOTICED) {
+            join_admit_noticed(r, mine);
+            continue;
+        }
         unsigned char *object = join_object(join_runtime_of(mine, r->portable));
+        if (r->pad == JOIN_ATTK_EVASION) { /* the guns' aim at a ship under fire follows it */
+            const uint32_t value = (uint32_t)r->times[1];
+            if (!join_evade_read(object, &own)) {
+                ++join_rx.attk_missing;
+            } else if (join_poke((uintptr_t)(object + JOIN_EVADE_AT), &r->times[0], 8) |
+                       join_poke((uintptr_t)(object + JOIN_EVADE_VALUE), &value, 4)) {
+                ++join_rx.attk_written;
+            } else {
+                ++join_rx.attk_equal;
+            }
+            continue;
+        }
+        if (r->pad == JOIN_ATTK_TARGET || r->pad == JOIN_ATTK_AIM) {
+            join_admit_gun(r, object, mine);
+            continue;
+        }
         if (!join_attk_read(object, &own)) {
             ++join_rx.attk_missing;
             continue;

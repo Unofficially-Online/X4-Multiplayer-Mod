@@ -13,10 +13,11 @@ use x4::image;
 
 use super::agent_state::CONTROLLER;
 use super::c_api::{self, Tables};
-use super::events_capture::class_of;
+use super::events_capture::{class_of, evq_next};
 use super::health_read::{NAV_VTABLE, read_in_place};
 use super::radar_capture::{VIEW_SLOTS, grav_vector, view_index};
 use super::records::*;
+use super::x4_needs::COMPONENT_ID;
 
 /// A view's flags in its view cache block (C's JOIN_VIEW_FLAGS) ...
 pub const VIEW_FLAGS: usize = 0x3c;
@@ -48,6 +49,45 @@ pub const ATTK_ATTACKER: usize = 0x298;
 pub const ATTK_METHOD: usize = 0x2a8;
 /// ... and its three attack times (C's JOIN_ATTK_TIMES).
 pub const ATTK_TIMES: usize = 0x2b0;
+/// The kind of an ATTK row that holds a ship's evasion: its time and value in the first two times (C's
+/// JOIN_ATTK_EVASION). Kind 0 is a destructible's attack times.
+pub const ATTK_EVASION: u32 = 1;
+/// The kind of an ATTK row that holds the target a gun's controller chose last, as the attacker (C's
+/// JOIN_ATTK_TARGET) ...
+pub const ATTK_TARGET: u32 = 2;
+/// ... and the kind that holds a gun's aim point on its target, four floats in the first two times (C's
+/// JOIN_ATTK_AIM).
+pub const ATTK_AIM: u32 = 3;
+/// The kind that holds a shooter in a player's list, the player as the attacker (C's JOIN_ATTK_NOTICED).
+pub const ATTK_NOTICED: u32 = 4;
+/// U::Player (C's JOIN_PLAYER_VT) ...
+pub const PLAYER_VT: u32 = x4::data::player::global::VTABLE.rva;
+/// ... its list of who shot at its ship lately, an XLib map (C's JOIN_NOTICED) ...
+pub const NOTICED: usize = 0x73c0;
+/// ... the map's root ...
+pub const NOTICED_ROOT: usize = 0x8;
+/// ... its first node ...
+pub const NOTICED_FIRST: usize = 0x20;
+/// ... and its count ...
+pub const NOTICED_COUNT: usize = 0x28;
+/// ... a node's shooter, a runtime ID (C's JOIN_NOTICED_KEY) ...
+pub const NOTICED_KEY: usize = 0x20;
+/// ... until when it does not count again, a game time (double) ...
+pub const NOTICED_UNTIL: usize = 0x28;
+/// ... when X4 last took the past ones out of the list, -1.0 in a new player (C's JOIN_NOTICED_CLEANED) ...
+pub const NOTICED_CLEANED: usize = 0x40;
+/// ... and the most nodes one walk takes (C's JOIN_NOTICED_MAX).
+pub const NOTICED_MAX: u64 = 4096;
+/// The target a controller of several targets chose last, a counted pointer (C's JOIN_GUN_CHOSEN) ...
+pub const GUN_CHOSEN: usize = 0xc0;
+/// ... and a large-target controller's aim point, four floats (C's JOIN_GUN_AIM).
+pub const GUN_AIM: usize = 0xa0;
+/// A ship's evasion, how far an aim at it is off (float; C's JOIN_EVADE_VALUE) ...
+pub const EVADE_VALUE: usize = 0xafc;
+/// ... and the game time it last ran down (double, -1 before the first aim; C's JOIN_EVADE_AT).
+pub const EVADE_AT: usize = 0xb00;
+/// The time of a ship nobody has aimed at, as a load leaves it.
+const EVADE_NEVER: f64 = -1.0;
 /// An object's live flags (C's JOIN_LIVEF_FLAGS).
 pub const LIVEF_FLAGS: usize = 0x1e4;
 /// A component's specification list (C's JOIN_SPEC_LIST) ...
@@ -62,8 +102,15 @@ const VIEW_STRIDE: usize = 0x80;
 const SAVE_TEXT: usize = 64;
 
 /// The shoot controller classes, by primary vtable RVA (C's join_shoot_ctl_vt).
-const SHOOT_CTL_VT: [u32; 5] = [0x2b7_fcc0, 0x2b7_d088, 0x2b7_cf68, 0x2b7_cdf8, 0x2b7_d1a8];
+const SHOOT_CTL_VT: [u32; 5] = [0x2b7_fcc0, SHOOT_LARGE, 0x2b7_cf68, SHOOT_MULTIPLE, 0x2b7_d1a8];
+/// U::LargeTargetShootController ...
+const SHOOT_LARGE: u32 = 0x2b7_d088;
+/// ... and U::MultipleShootController.
+const SHOOT_MULTIPLE: u32 = 0x2b7_cdf8;
 
+/// U::Ship and the six classes deriving from it, by primary vtable RVA, sorted (C's join_evade_vt).
+const EVADE_VT: [u32; 7] =
+    [0x2b7_89b0, 0x2b7_d738, 0x2b7_feb8, 0x2b8_2440, 0x2b8_4a98, 0x2b9_9a88, 0x2b9_bff8];
 /// U::Destructible and the 77 classes deriving from it, by primary vtable RVA, sorted (C's join_attk_vt).
 const ATTK_VT: [u32; 78] = [
     0x2a8_ce88, 0x2a8_f1f0, 0x2a9_32b8, 0x2a9_5528, 0x2a9_7908, 0x2a9_9cd0, 0x2a9_bff0, 0x2a9_e2f8,
@@ -363,6 +410,94 @@ pub fn attk_read(object: Address, r: &mut AttkRecord) -> bool {
     true
 }
 
+/// A ship's evasion into `r` as an ATTK row of its kind, the portable key left to the caller (zeroed first);
+/// false when it is no ship or unreadable (C's join_evade_read).
+pub fn evade_read(object: Address, r: &mut AttkRecord) -> bool {
+    let reader = c_api::reader();
+    *r = AttkRecord::default();
+    if object.is_null() {
+        return false;
+    }
+    let Some(vt) = reader.read::<usize>(object) else {
+        return false;
+    };
+    if !in_sorted(&EVADE_VT, class_of(vt)) {
+        return false;
+    }
+    let Some(at) = reader.read::<u64>(object.offset(EVADE_AT)) else {
+        return false;
+    };
+    let Some(value) = reader.read::<u32>(object.offset(EVADE_VALUE)) else {
+        return false;
+    };
+    r.times = [at, u64::from(value), 0];
+    r.pad = ATTK_EVASION;
+    true
+}
+
+/// Where a gun's controller keeps its choice, and whether that is a target without a key.
+pub struct GunChoice {
+    /// The counted pointer, or the four floats.
+    pub slot: Address,
+    /// A chosen target no key names.
+    pub unkeyed: bool,
+}
+
+/// What a gun's controller chose and no save holds, into `r` as an ATTK row of its kind (zeroed first, the gun's key
+/// left to the caller); None when the gun has no such controller (C's join_gun_read). A controller of several targets
+/// keeps the one it chose while it can be hit; a load forgets it, and the gun takes the first of its list. A
+/// large-target controller aims beside its target's middle; a load leaves the middle.
+pub fn gun_read(weapon: Address, r: &mut AttkRecord) -> Option<GunChoice> {
+    let reader = c_api::reader();
+    *r = AttkRecord::default();
+    if shoot_rva(weapon, &c_api::shoot_weapon_vt()) == 0 {
+        return None;
+    }
+    let ctl = reader.read::<Address>(weapon.offset(SHOOT_CTL)).filter(|c| !c.is_null())?;
+    match shoot_rva(ctl, &SHOOT_CTL_VT) {
+        SHOOT_MULTIPLE => {
+            let slot = ctl.offset(GUN_CHOSEN);
+            let chosen = reader.read::<Address>(slot)?;
+            let runtime = if chosen.is_null() { None } else { reader.read::<u64>(chosen.offset(COMPONENT_ID)) };
+            r.attacker = runtime.filter(|&id| id != 0).map_or(0, c_api::portable_key);
+            r.pad = ATTK_TARGET;
+            Some(GunChoice { slot, unkeyed: !chosen.is_null() && r.attacker == 0 })
+        }
+        SHOOT_LARGE => {
+            let slot = ctl.offset(GUN_AIM);
+            let low = reader.read::<u64>(slot)?;
+            r.times = [low, reader.read::<u64>(slot.offset(size_of::<u64>()))?, 0];
+            r.pad = ATTK_AIM;
+            Some(GunChoice { slot, unkeyed: false })
+        }
+        _ => None,
+    }
+}
+
+/// The list of a player's object, None when it is no player (C's join_noticed_map).
+pub fn noticed_map(object: Address) -> Option<Address> {
+    let vt = if object.is_null() { None } else { c_api::reader().read::<usize>(object) };
+    (vt? == image::address(PLAYER_VT).value()).then(|| object.offset(NOTICED))
+}
+
+/// Every node of the list of `object`, in order, as far as `see` says yes (C's join_noticed_first and its walks);
+/// nothing when it is no player.
+pub fn each_noticed(object: Address, mut see: impl FnMut(Address) -> bool) {
+    let reader = c_api::reader();
+    let Some(map) = noticed_map(object) else { return };
+    let count = reader.read::<u64>(map.offset(NOTICED_COUNT)).unwrap_or(0);
+    if count == 0 {
+        return;
+    }
+    let mut node = reader.read::<Address>(map.offset(NOTICED_FIRST)).unwrap_or(Address::NULL);
+    for _ in 0..count.min(NOTICED_MAX) {
+        if node.is_null() || !see(node) {
+            return;
+        }
+        node = evq_next(node);
+    }
+}
+
 /// The live bit as the object's setup would compute it now into `fresh`, its live flags into `live`; false
 /// when it is none of the classes or unreadable (C's join_livef_read).
 pub fn livef_read(object: Address, fresh: &mut u32, live: &mut u32) -> bool {
@@ -542,26 +677,67 @@ pub fn capture_navc(t: Tables) {
     }
 }
 
-/// ATTK records' order: by portable key (C's join_attk_cmp).
+/// ATTK records' order: by portable key, then kind, then attacker (C's join_attk_cmp).
 pub fn attk_order(a: &AttkRecord, b: &AttkRecord) -> i32 {
-    a.portable.cmp(&b.portable) as i32
+    (a.portable, a.pad, a.attacker).cmp(&(b.portable, b.pad, b.attacker)) as i32
 }
 
-/// ATTK: every keyed destructible with an attack time the save cannot write exactly, sorted by C's qsort
-/// (C's join_capture_attk).
+/// The shooters in the list of the player `object`, one row each; false: no memory (C's join_capture_noticed).
+fn capture_noticed(t: Tables, cap: &mut u32, player: u64, object: Address) -> bool {
+    let mut room = true;
+    each_noticed(object, |node| {
+        let Some([shooter, until]) = c_api::reader().read::<[u64; 2]>(node.offset(NOTICED_KEY)) else {
+            return false;
+        };
+        let portable = if shooter == 0 { 0 } else { c_api::portable_key(shooter) };
+        if portable == 0 || until == 0 {
+            c_api::noticed_unkeyed.set(c_api::noticed_unkeyed.get() + 1);
+            return true;
+        }
+        let r = AttkRecord { portable, attacker: player, times: [until, 0, 0], method: 0, pad: ATTK_NOTICED };
+        room = t.push_attk(cap, &r);
+        room
+    });
+    room
+}
+
+/// ATTK: every keyed destructible with an attack time the save cannot write exactly, and what the save has nothing
+/// of: the evasion of every keyed ship somebody has aimed at, every keyed gun's choice and who shot at a player
+/// lately; sorted by C's qsort (C's join_capture_attk).
 pub fn capture_attk(t: Tables) {
     let mut cap = 0u32;
+    c_api::gun_unkeyed.set(0);
+    c_api::noticed_unkeyed.set(0);
     for i in 0..t.id_count() {
         let (runtime, portable) = t.id(i);
-        let mut r = AttkRecord::default();
-        if portable == 0
-            || !attk_read(c_api::object(runtime), &mut r)
-            || r.times.iter().all(|&time| save_exact(time))
-        {
+        if portable == 0 {
             continue;
         }
-        r.portable = portable;
-        if !t.push_attk(&mut cap, &r) {
+        let object = c_api::object(runtime);
+        let mut r = AttkRecord::default();
+        if attk_read(object, &mut r) && !r.times.iter().all(|&time| save_exact(time)) {
+            r.portable = portable;
+            if !t.push_attk(&mut cap, &r) {
+                return;
+            }
+        }
+        if evade_read(object, &mut r) && r.times[0] != EVADE_NEVER.to_bits() {
+            r.portable = portable;
+            if !t.push_attk(&mut cap, &r) {
+                return;
+            }
+        }
+        match gun_read(object, &mut r) {
+            Some(gun) if gun.unkeyed => c_api::gun_unkeyed.set(c_api::gun_unkeyed.get() + 1),
+            Some(_) => {
+                r.portable = portable;
+                if !t.push_attk(&mut cap, &r) {
+                    return;
+                }
+            }
+            None => {}
+        }
+        if !capture_noticed(t, &mut cap, portable, object) {
             return;
         }
     }

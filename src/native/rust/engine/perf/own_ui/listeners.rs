@@ -1,9 +1,10 @@
-//! X4MP_OWN_UI=2 listener-table guard: X4's listener tables (per-type listener vectors, script multimap,
-//! back-reference bits, deferred command queue) are mutated without a lock. With UI Move on the helper
-//! (`X4MP_UI_THREAD=4..=6`), UI Lua adds and removes listeners while MoveWorker posts, delivers and tears down.
-//! Each of the seven routines below runs under the shared UI/picture event lock (`ui_thread::events::guarded`)
-//! while a job is in flight; outside a job the hooks test one atomic flag. Fails closed if any RVA is unmapped
-//! on the running build or any entry's bytes do not match its digest (all 7 sites or none).
+//! X4's listener tables (per-type listener vectors, script multimap, back-references) are changed without a lock.
+//! X4 changes them from the picture too: an open map adds listeners in GameRender::Move (13,503 lookups and appends
+//! in 6,000 steps, measured), and with the picture or the UI on a helper that meets the MoveWorker's own posts,
+//! deliveries and removals. The six routines below run under the event lock (`picture/events_lock`) while such a
+//! job is in flight; outside a job each hook tests one atomic word. The seventh routine that changes the tables,
+//! FlushCommandQueue, belongs to `zone_pending/event_guard`, which takes the same lock.
+//! All six or none: a site of another build or in other hands refuses the job, and the picture stays serial.
 use core::sync::atomic::{
     AtomicU32, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
@@ -14,7 +15,8 @@ use x4::hook::Code;
 use x4::patch::{self, CodePage};
 use x4::{Address, Cell, Row, image, mem};
 
-use crate::presentation::ui::replay::ui_replay::ui_thread::{self, events};
+use crate::perf::picture::events_lock;
+use crate::presentation::ui::replay::ui_replay::ui_thread;
 
 /// Integer registers passed through unchanged; every routine here takes at most four integer arguments.
 type Raw = extern "C" fn(usize, usize, usize, usize) -> usize;
@@ -27,7 +29,7 @@ const STRIDE: u32 = 64;
 /// Distance from the wrapper jump to the trampoline.
 const BACK: u32 = 16;
 /// Number of sites.
-const SITES: usize = 7;
+const SITES: usize = 6;
 
 /// One site as studied on 9.00 (entry 16-byte digest; the stolen instructions carry no relative operand).
 struct Spec {
@@ -41,7 +43,7 @@ struct Spec {
     digest: &'static core::ffi::CStr,
 }
 
-/// The seven listener-table routines (9.00 RVAs; mapped through build_table.h on 634655).
+/// The six listener-table routines (9.00 RVAs; mapped through build_table.h on 634655).
 const SPECS: [Spec; SITES] = [
     // GetListenersForType (source, type, create): mov [rsp+8], rbx
     Spec {
@@ -85,13 +87,6 @@ const SPECS: [Spec; SITES] = [
         len: 6,
         digest: c"493674b4fce18e62301e2d99cfe45c09d4c242ee475664b78aec959a49e60de1",
     },
-    // FlushCommandQueue (the deferred adds, including the keyed add): mov rax, rsp; push rbp; push rbx
-    Spec {
-        rva: 0x99abe0,
-        offset: 0,
-        len: 5,
-        digest: c"fde6f3cb4e048dc491cd59585d5e025498f3857f9ed37c430758455d85f80879",
-    },
 ];
 
 /// Live and saved bytes of one site.
@@ -124,7 +119,7 @@ static HOOKS: Cell<Option<Hooks>> = Cell::new(None);
 static INSTALLED: AtomicU32 = AtomicU32::new(0);
 /// Calls made under the lock, per site.
 static LOCKED: [AtomicU64; SITES] = [const { AtomicU64::new(0) }; SITES];
-/// Of those, made on the UI helper.
+/// Of those, made off the MoveWorker (the picture or the UI helper).
 static HELPER: AtomicU64 = AtomicU64::new(0);
 /// Refused installations.
 static REFUSED: AtomicU64 = AtomicU64::new(0);
@@ -210,11 +205,15 @@ fn remove_all(hooks: Hooks) -> bool {
     hooks.sites.iter().enumerate().rev().fold(true, |ok, (i, site)| exchange(*site, 1 << i, false) && ok)
 }
 
-/// Install all seven or none. Called on the frame thread once tick > 0 (no UI job in flight).
-pub(super) fn install() -> bool {
+/// All six in place, or none. Called on the MoveWorker before a guarded launch: no job is in flight, and the checks
+/// of these bytes at the arming are done (a job starts after the first step). A refusal stands for the run.
+pub(crate) fn ready() -> bool {
     let all = (1u32 << SITES) - 1;
     if INSTALLED.load(Acquire) == all {
         return true;
+    }
+    if REFUSED.load(Relaxed) != 0 {
+        return false;
     }
     let hooks = match HOOKS.get() {
         Some(hooks) => hooks,
@@ -244,8 +243,9 @@ pub(super) fn install() -> bool {
     ok
 }
 
-/// At the run's end (no UI job in flight).
-pub(super) fn remove() -> bool {
+/// At the run's end (no job in flight).
+pub(crate) fn remove() -> bool {
+    REFUSED.store(0, Relaxed);
     if INSTALLED.load(Acquire) == 0 {
         return true;
     }
@@ -269,10 +269,10 @@ fn original(i: usize) -> Raw {
 /// Every wrapper: X4's routine, under the event lock while a UI or picture job is in flight.
 fn through(i: usize, a: usize, b: usize, c: usize, d: usize) -> usize {
     let routine = original(i);
-    let (value, locked) = events::guarded(|| routine(a, b, c, d));
+    let (value, locked) = events_lock::guarded(|| routine(a, b, c, d));
     if locked {
         LOCKED[i].fetch_add(1, Relaxed);
-        if ui_thread::on_helper() {
+        if !ui_thread::on_move_thread() {
             HELPER.fetch_add(1, Relaxed);
         }
     }
@@ -302,11 +302,10 @@ wrappers! {
     drop_hook = 3;
     script_add_hook = 4;
     unregister_all_hook = 5;
-    flush_hook = 6;
 }
 
-/// Appended to the OWN-UI fields in the status row.
-pub(super) fn fields(row: &mut Row<'_>) {
+/// Appended to the event lock's fields in the status row.
+pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("oui_lst_mask", u64::from(INSTALLED.load(Relaxed)));
     row.u64("oui_lst_refused", REFUSED.load(Relaxed));
     row.u64("oui_lst_locked", LOCKED.iter().map(|n| n.load(Relaxed)).sum());
@@ -327,6 +326,7 @@ mod tests {
             assert!((spec.offset as usize) + spec.len <= 16, "spec {i} crosses 16-byte block");
             assert_eq!((spec.rva + spec.offset) & !15, spec.rva, "spec {i} block base must match entry");
             assert!(wrapper(i).is_some(), "spec {i} missing wrapper");
+            assert_ne!(spec.rva, 0x99abe0, "the flush is event_guard's: one owner per entry");
         }
         assert!(wrapper(SITES).is_none());
     }

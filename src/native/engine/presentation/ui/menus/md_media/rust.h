@@ -20,6 +20,8 @@ unsigned char **x4mdv_state_mdv_base(void);
 #define mdv_base (*x4mdv_state_mdv_base())
 mdv_t (*x4mdv_state_mdv(void))[16];
 #define mdv (*x4mdv_state_mdv())
+unsigned *x4mdv_state_mdv_seq(void);
+#define mdv_seq (*x4mdv_state_mdv_seq())
 int *x4mdv_state_mdv_armed(void);
 #define mdv_armed (*x4mdv_state_mdv_armed())
 int *x4mdv_state_mdv_slot_installed(void);
@@ -52,6 +54,10 @@ volatile int64_t *x4mdv_state_mdv_started(void);
 #define mdv_started (*x4mdv_state_mdv_started())
 volatile int64_t *x4mdv_state_mdv_replaced(void);
 #define mdv_replaced (*x4mdv_state_mdv_replaced())
+volatile int64_t *x4mdv_state_mdv_same_key(void);
+#define mdv_same_key (*x4mdv_state_mdv_same_key())
+volatile int64_t *x4mdv_state_mdv_same_key_menu(void);
+#define mdv_same_key_menu (*x4mdv_state_mdv_same_key_menu())
 volatile int64_t *x4mdv_state_mdv_failed(void);
 #define mdv_failed (*x4mdv_state_mdv_failed())
 volatile int64_t *x4mdv_state_mdv_interactive(void);

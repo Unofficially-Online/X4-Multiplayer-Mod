@@ -82,6 +82,11 @@ pub fn set_body_npc(npc: u64) {
     set_body_npc_c(npc);
 }
 
+/// The game time of the step that runs now (core/tick.h: gate_step_dt).
+pub fn step_dt() -> f64 {
+    step_dt_c()
+}
+
 /// That body's runtime key (C's bclk_alt; 0: none).
 pub fn body_alt() -> u64 {
     body_alt_c()
@@ -150,6 +155,8 @@ x4::c_api! {
         bclk_refined: Volatile<i64> = STATE.clock.refined;
         bclk_runtime_plays: Volatile<i64> = STATE.clock.runtime_plays;
         bclk_rekeyed: Volatile<i64> = STATE.clock.rekeyed;
+        bclk_carried_left: c_int = STATE.clock.carried_left;
+        bclk_carried_taken: Volatile<i64> = STATE.clock.carried_taken;
         bclk_pending_taken: Volatile<i64> = STATE.clock.pending_taken;
         bclk_pending_expired: Volatile<i64> = STATE.clock.pending_expired;
         bclk_installed: c_int = STATE.clock.installed;
@@ -237,6 +244,7 @@ x4::c_api! {
             "script_rng_slot_swap(rva, expected, value)";
         fn people_refresh_c() = "pfppl_refresh()";
         fn accept_ui_c() -> c_int = "accept_ui()";
+        fn step_dt_c() -> f64 = "gate_step_dt()";
         fn body_npc_c() -> u64 = "bclk_npc";
         fn set_body_npc_c(npc: u64) = "(void)(bclk_npc = npc)";
         fn body_alt_c() -> u64 = "bclk_alt";
@@ -269,7 +277,7 @@ x4::c_api! {
     layouts {
         type bclk_entry_t = Entry {
             id: id, over_tick: over_tick, motion: motion, used: used, start: start, whole: whole,
-            observed: observed, seen: seen
+            observed: observed, carried: carried, seen: seen
         };
         type bclk_char_t = CharacterBody { character: character, used: used, npc: npc };
         type bclk_pending_t = Pending {

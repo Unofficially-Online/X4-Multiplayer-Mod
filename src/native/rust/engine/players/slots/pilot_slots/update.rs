@@ -11,7 +11,7 @@ use x4::{Address, CText};
 use super::c_api::{self, PslotSlot};
 use super::construct::controller_has;
 use super::types::PLAYER_SLOTS;
-use super::{scope, scope_store};
+use super::{far_upkeep, scope, scope_store};
 
 /// The hull pilot_death counts as zero (C's PDEATH_HULL_EPSILON: X4's own test for a hull at zero).
 const HULL_ZERO: f64 = 1e-7;
@@ -41,8 +41,10 @@ pub fn ship_dying(s: *const PslotSlot) -> bool {
 }
 
 /// Every seated slot's update in its own scope, slots 2..N in order (C's pslot_update_slots); a scope that
-/// does not open or close stops the slots (the async stop) and ends the round.
+/// does not open or close stops the slots (the async stop) and ends the round. Before them, sector loading on, the
+/// Moves of the players whose body is not in the tree (player_timer).
 pub fn update_slots(now: f64) {
+    c_api::parked_moves();
     for k in 2..=PLAYER_SLOTS {
         let s = c_api::slot_record(k).cast_const();
         let controller = c_api::record_controller(s);
@@ -69,7 +71,13 @@ pub fn update_slots(now: f64) {
         c_api::slot_updates_add(k);
         let mut left = false;
         // C's __try { update } __finally { leave }: the scope closes also when X4's update throws.
-        guard::finally(|| c_api::fn_update(controller, now), || left = scope::leave(k));
+        guard::finally(
+            || {
+                far_upkeep::run_missing(k, controller, now);
+                c_api::fn_update(controller, now);
+            },
+            || left = scope::leave(k),
+        );
         if !left {
             scope::async_fail(CText::of(c"update_leave"));
             return;
@@ -80,6 +88,9 @@ pub fn update_slots(now: f64) {
 /// The re-pointed update call: the canonical update, then every seated slot's in its scope, only on the frame
 /// thread outside every scope (else the async stop) (C's pslot_update).
 pub fn update(controller: Address, now: f64) {
+    if scope_store::frame_thread() && c_api::scope_slot() == 0 {
+        far_upkeep::run_missing(1, controller, now);
+    }
     c_api::fn_update(controller, now);
     c_api::hook_now_set(now.to_bits());
     c_api::hook_calls_add();

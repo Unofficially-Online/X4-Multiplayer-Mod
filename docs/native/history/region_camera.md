@@ -232,7 +232,7 @@ The XS group in a stock session (the virtual players' per-slot view, pilot_stock
 (`0x7e5346` -> `0x9fcd70`, the ship moved into rcx by its stub) answers the ship when it is some slot's soft target
 (portable IDs; a part of the ship as target does not match), the external view answers whether any slot is in external
 view, and the distance is to the nearest such slot's ship in the ship's sector. The player terms (`0x3e1d00`,
-`0x55aeb0`) stay the canonical player's.
+`0x55aeb0`) stayed the canonical player's until 24 Dec (below).
 
 ## 2026-10-29: the Crystal pass, and Zone::vfunc921 is the HUD's
 
@@ -589,3 +589,29 @@ skips X4's placement: its place in the cell's own axes is position + drift * age
 record's axes with two trigonometric calls and, for another zone, composes through the view caches; 0.25 ms of a busy
 step, 3,000 records). 0.2% of the squared radius is kept as a margin, metres against rounding of centimetres. Every
 256th answer is compared with X4's; a difference ends the shortcut and X4 places them all (status `far_bad`).
+
+## 2026-12-24: XS ships' bodies: how far the player is
+
+Two reports of one round (0.28.15): the check parted at step 421 in the numbers alone. Player 1 had gone to the outside
+view, and in step 419 his PC took the bodies of the seven XS ships beside his ship away and made them anew a step later
+(two numbers each); the other PC had kept them. Measured with this row's own counters: his PC asked "is the outside
+view on" for those seven in every step from then on (`xs=` 161, 641, 1069..), the other PC not once in 620 steps, so the
+question before it had two answers. That question is X4's player within 2 km (`0x7e5391` -> `0x3e1d00`, then `0x7e5404`
+from the ship he steers from elsewhere), and `0x3e1d00` with its last argument 1 measures in the picture's copies
+(`+0xe0`, `0x80` apart), which each PC's camera writes. That the outside view is what moved the copy is inferred.
+
+Both calls now answer the squared distance to the nearest view point latched in the ship's sector, where the simulation
+has them (none, or a ship in no sector: 3e38); before the first latch X4's. So the XS ships beside every player have
+bodies on every PC, in the cockpit too, not only beside player 1 (`xs_player=` calls, calls, near).
+
+## 2026-12-24: repair drones: where on the ship the damage is
+
+Two of three games of one line parted in the step in which a freighter's repair drones were made: their lane ended at one
+of two places at the freighter's stern, 17 m apart, always the same one on the PC that drew the ship and the other one on
+the PC that did not. Everything before it was equal, the freighter too. X4 seeks that end in the ship's own path tree,
+inside a box: when the repair begins, the drones' behaviour (`0x8985b0`) lays the box of each part to be mended into the
+ship's frame and keeps it. It asked the part's place with `0x3dde10` (`0x8987a0`), which answers from the picture's copy;
+it was the one such call of the mass traffic without a rule of ours. It now gives the answer calls 75 to 90 give, from
+the simulation's transforms. Read, not proven to be the cause: the path tree is the other thing the two PCs can have
+apart. `repair_box=` parts asked / X4's place elsewhere, the sum of X4's answers and of ours: X4's sum apart between two
+PCs with ours equal proves it. Policy rows 0x123 (X4's place) and 0x124 (ours).

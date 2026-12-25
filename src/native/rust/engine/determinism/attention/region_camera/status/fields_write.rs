@@ -10,7 +10,7 @@ use super::super::standin_answers_get::{CONTEXT_CALL, two_sectors};
 use super::super::state::{PARTS, STATE};
 use super::super::types::{
     HWROW_CALL, SHAPE_INTERVAL_CALL, SHAPE_UPDATE_CALL, SOUND_CALL, XS_DISTANCE_CALL, XS_EXTERNAL_CALL,
-    XS_TARGET_CALL,
+    XS_PLAYER_CALL, XS_TARGET_CALL,
 };
 use super::super::world_watch::standin;
 
@@ -82,6 +82,13 @@ pub fn shape(row: &mut Row<'_>) {
     next(row, STATE.xs_far.load(Relaxed) as u64);
     row.key("xs_target").append_u64(stub_calls(XS_TARGET_CALL));
     next(row, STATE.xs_targets.load(Relaxed) as u64);
+    row.key("xs_player").append_u64(stub_calls(XS_PLAYER_CALL));
+    next(row, stub_calls(XS_PLAYER_CALL + 1));
+    next(row, STATE.xs_players.load(Relaxed) as u64);
+    row.key("repair_box").append_u64(STATE.repair_boxes.load(Relaxed) as u64);
+    next(row, STATE.repair_apart.load(Relaxed) as u64);
+    row.append_text(",x4:").append_hex64(STATE.repair_x4.load(Relaxed) as u64);
+    row.append_text(",ours:").append_hex64(STATE.repair_ours.load(Relaxed) as u64);
 }
 
 /// The two booster probes contribute one combined count per thread class.

@@ -3,14 +3,15 @@
 use x4::lua::Lua;
 use x4::{Cell, Row, float, math};
 
-use super::c_api::{self, EVENT_MAX, OP_CONVERSATION, PLAYER_SLOTS};
+use super::c_api::{self, EVENT_MAX, OP_CONVERSATION, OP_SIGNAL, PLAYER_SLOTS};
 use super::events_verify::verify_event;
 use super::managers_read::read_raw_offers;
 use super::missions_apply::apply_mission;
 use super::missions_arm;
-use super::references_encode::encode_reference;
+use super::references_encode::{encode_own, encode_reference};
 use super::references_resolve::{Resolved, resolve_reference};
 use super::rows_write::write_rows_text;
+use super::sends_push;
 use super::state::STATE;
 use super::status_write::{write_frame_text, write_state, write_status};
 use super::types::{C_START, RAW_OFFERS_MAX, REF};
@@ -20,7 +21,7 @@ const FRAME_BYTES: usize = 96;
 /// gate.ui_missions_state's buffer (C's `char out[128]`).
 const STATE_BYTES: usize = 128;
 /// gate.ui_missions_status's buffer (C's `char out[512]`).
-const STATUS_BYTES: usize = 512;
+const STATUS_BYTES: usize = 768;
 /// gate.ui_missions_rows's buffer (C's `char out[2048]`).
 const ROWS_BYTES: usize = 2048;
 /// gate.ui_missions_run's answer text (C's `char what[128]`).
@@ -43,8 +44,14 @@ pub fn ui_missions(lua: &mut Lua) -> i32 {
 
 /// gate.ui_missions_push(op, hex): a conversation call the Lua core captured, pushed as an event; 1 or 0.
 /// Slot 1's always; another slot's start, and its owner's other calls, with conversation owners armed.
+/// The third argument: the reference in hex of the mission or offer the call names, or nil. With dynamic sector loading
+/// such a call goes out after the question who has it. The events family's calls (SignalObject 'accept') that name one
+/// come here too.
 pub fn ui_missions_push(lua: &mut Lua) -> i32 {
     let op = lua.number(1);
+    if op == f64::from(OP_SIGNAL) {
+        return push_signal(lua);
+    }
     let text = lua.text(2);
     let mut data = [0u8; EVENT_MAX];
     let mut n = 0u32;
@@ -72,11 +79,39 @@ pub fn ui_missions_push(lua: &mut Lua) -> i32 {
         lua.push_number(0.0);
         return 1;
     }
-    lua.push_number(f64::from(c_api::push(OP_CONVERSATION, &data[..n as usize])));
+    let sent = sends_push::send(OP_CONVERSATION, &data[..n as usize], named_reference(lua).as_ref());
+    lua.push_flag(sent);
     1
 }
 
-/// gate.ui_missions_run(slot, hex): one mission event in the probe's frame, on every PC. 1 and X4's answer, or
+/// ui_missions_push's third argument, None without one.
+fn named_reference(lua: &Lua) -> Option<[u8; REF]> {
+    let (mut reference, mut length) = ([0u8; REF], 0u32);
+    let named = lua.text(3);
+    (named.is_some() && c_api::unhex(named, &mut reference, &mut length) && length as usize == REF)
+        .then_some(reference)
+}
+
+/// The events family's call with a mission's or offer's reference (ui_missions_push's third argument): 1 or 0.
+/// Any slot's with missions per player, else slot 1's (gate.ui_replay_push's rule for the family).
+fn push_signal(lua: &mut Lua) -> i32 {
+    let text = lua.text(2);
+    let (mut data, mut n) = ([0u8; EVENT_MAX], 0u32);
+    let named = named_reference(lua);
+    let sent = c_api::accept_ui() != 0
+        && c_api::replay_armed() != 0
+        && STATE.armed.is_set()
+        && (c_api::capture_slot() == 1 || c_api::missions_per_player() != 0)
+        && text.is_some_and(|text| text.len() <= 2 * EVENT_MAX)
+        && c_api::unhex(text, &mut data, &mut n)
+        && named.is_some()
+        && sends_push::send(OP_SIGNAL, &data[..n as usize], named.as_ref());
+    lua.push_flag(sent);
+    1
+}
+
+/// gate.ui_missions_run(slot, hex, person): one mission event in the probe's frame, on every PC (person 1: the offer a
+/// question names has its person here). 1 and X4's answer, or
 /// 0 and why nothing ran. A reference that differs, or a bad decode, stops.
 pub fn ui_missions_run(lua: &mut Lua) -> i32 {
     let slot = lua.number(1);
@@ -97,6 +132,7 @@ pub fn ui_missions_run(lua: &mut Lua) -> i32 {
         && text.is_some()
         && c_api::unhex(text, &mut data, &mut n)
     {
+        STATE.offer_person.set(lua.number(3) == 1.0);
         r = apply_mission(float::to_u32_c(slot), &data[..n as usize], &mut what);
     }
     let length = what.iter().position(|&b| b == 0).unwrap_or(WHAT_BYTES);
@@ -109,19 +145,23 @@ pub fn ui_missions_run(lua: &mut Lua) -> i32 {
     2
 }
 
-/// gate.ui_missions_cue_ref(decimal ID): an MD cue's reference in hex, nil when the ID names no cue.
+/// gate.ui_missions_cue_ref(decimal ID[, own]): an MD cue's reference in hex, nil when the ID names no cue. `own` 1: the
+/// ID's own form, for this PC alone (is the cue still there); with dynamic sector loading only offers and missions have
+/// the other, a name.
 pub fn ui_missions_cue_ref(lua: &mut Lua) -> i32 {
+    let own = lua.number(2) == 1.0;
     let text = lua.text(1);
     let id = match text {
         Some(text) if !text.is_empty() && text.len() <= DECIMAL_MAX => c_api::parse_decimal(text),
         _ => 0,
     };
     let mut reference = [0u8; REF];
+    let encode = if own { encode_own } else { encode_reference };
     if c_api::accept_ui() == 0
         || c_api::replay_armed() == 0
         || !STATE.armed.is_set()
         || id == 0
-        || !encode_reference(&mut reference, id)
+        || !encode(&mut reference, id)
     {
         lua.push_nil();
         return 1;
@@ -213,7 +253,11 @@ pub fn ui_missions_status(lua: &mut Lua) -> i32 {
 /// gate.ui_missions_rows(): what the guard's hook captured since the last call, nil when nothing.
 pub fn ui_missions_rows(lua: &mut Lua) -> i32 {
     let mut out = [0u8; ROWS_BYTES];
-    let n = if c_api::accept_ui() != 0 && STATE.armed.is_set() { write_rows_text(&mut out) } else { 0 };
+    let armed = c_api::accept_ui() != 0 && STATE.armed.is_set();
+    if armed {
+        sends_push::step(); // the probe asks for the rows once a step
+    }
+    let n = if armed { write_rows_text(&mut out) } else { 0 };
     push_text_or_nil(lua, &out, n)
 }
 
@@ -224,7 +268,7 @@ static RAW_OFFERS_BUF: Cell<[u64; RAW_OFFERS_MAX]> = Cell::new([0; RAW_OFFERS_MA
 /// UIMIS_MISSION_MANAGER + UIMIS_OFFERS (unfiltered by player/scope/discovery); nil when unreadable.
 pub fn raw_mission_offers(lua: &mut Lua) -> i32 {
     let n = if c_api::accept_ui() != 0 && Lua::has_set_index() {
-        RAW_OFFERS_BUF.with_mut(|ids| read_raw_offers(ids))
+        RAW_OFFERS_BUF.with_mut(read_raw_offers)
     } else {
         -1
     };

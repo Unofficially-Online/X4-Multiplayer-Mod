@@ -17,13 +17,14 @@ use super::hook_install::install;
 use super::hook_restore::restore;
 use super::job_count::count_job;
 use super::job_filter::{arm_delay, hold_job, run_route, run_steer, wait_delay};
+use super::obstacle_order::sort_obstacles;
 use super::phase_arm::arm_phase;
 use super::queue_apply::apply_drain;
 use super::site_verify::{check, entries_state, entry_state, owned, pins_ok, route_loop_ok, steer_loop_ok};
 use super::state::STATE;
 use super::status_write::write_status;
-use super::types::{CODE, DELAY_MAX_MS, DRAIN_MS, ENTRIES, PAGE, PHASE_WAIT_MS};
-use super::types::{STEER_STUB, STEER_TRAMP, STOP_REASON, STUB, TRAMP};
+use super::types::{CODE, DELAY_MAX_MS, DRAIN_MS, ENTRIES, OBSTACLES_INSERTION, OBSTACLES_MAX};
+use super::types::{OBSTACLES_STACK, PAGE, PHASE_WAIT_MS, STEER_STUB, STEER_TRAMP, STOP_REASON, STUB, TRAMP};
 
 /// X4's route request job (C's scw_fn): request and three words passed on.
 pub type RouteFn = extern "C" fn(*mut c_void, *mut c_void, *mut c_void, *mut c_void) -> u64;
@@ -134,6 +135,13 @@ pub fn switch_to_thread() {
     switch_c();
 }
 
+/// Portable key and key class of a runtime ID (`world_identity_key`).
+pub fn identity_key(runtime: u64) -> (u64, u32) {
+    let mut klass: c_uint = 0;
+    let key = world_identity_key_c(runtime, &mut klass);
+    (key, klass)
+}
+
 /// Our hook for the steering entry (`steer`) or the route entry, as C names it.
 pub fn hook_code(steer: bool) -> Code {
     if steer {
@@ -198,6 +206,8 @@ x4::c_api! {
         scw_calls: Volatile<i64> = STATE.watch.calls;
         scw_in_frame_calls: Volatile<i64> = STATE.watch.in_frame_calls;
         scw_failures: Volatile<i64> = STATE.watch.failures;
+        scw_obs_sorted: Volatile<i64> = STATE.obs.sorted;
+        scw_obs_reordered: Volatile<i64> = STATE.obs.reordered;
         scw_stage: *const c_char = STATE.watch.stage;
         scw_route_us_sum: Volatile<i64> = STATE.drain.route_us_sum;
         scw_steer_us_sum: Volatile<i64> = STATE.drain.steer_us_sum;
@@ -214,8 +224,9 @@ x4::c_api! {
         fn scw_phase_hold() = hold_job();
         fn scw_delay_arm(ms: f64) -> c_int = flag(arm_delay(ms));
         fn scw_delay_wait() = wait_delay();
+        fn scw_sort_obstacles(request: *mut c_void) -> c_int = flag(sort_obstacles(at(request)));
         #[hook] fn scw_hook(request: *mut c_void, a2: *mut c_void, a3: *mut c_void, a4: *mut c_void) -> u64 =
-            run_route(|| route_trampoline(request, a2, a3, a4));
+            run_route(at(request), || route_trampoline(request, a2, a3, a4));
         #[hook] fn scw_steer_hook(job: *mut c_void) = run_steer(|| steer_trampoline(job));
         fn scw_entry_state(i: c_uint) -> c_int = entry_state(i as usize);
         fn scw_state() -> c_int = entries_state();
@@ -248,6 +259,7 @@ x4::c_api! {
         fn window_clear_c() -> c_int = "scw_window_clear()";
         fn cas_c(rva: c_uint, expected: *const u8, value: *const u8, n: c_uint) -> c_int = "view_cas_bytes(rva, expected, value, n)";
         fn switch_c() -> c_int = "SwitchToThread()";
+        fn world_identity_key_c(runtime: u64, klass: &mut c_uint) -> u64 = "world_identity_key(runtime, klass)";
     }
     constants {
         SCW_DELAY_MAX_MS = DELAY_MAX_MS;
@@ -260,6 +272,9 @@ x4::c_api! {
         SCW_PHASE_WAIT_MS = PHASE_WAIT_MS;
         SCW_DRAIN_MS = DRAIN_MS;
         SCW_ENTRIES = ENTRIES;
+        SCW_OBSTACLES_MAX = OBSTACLES_MAX;
+        SCW_OBSTACLES_STACK = OBSTACLES_STACK;
+        SCW_OBSTACLES_INSERTION = OBSTACLES_INSERTION;
     }
     c_includes {
         "determinism/flight/spline_phase/c_kept.h";

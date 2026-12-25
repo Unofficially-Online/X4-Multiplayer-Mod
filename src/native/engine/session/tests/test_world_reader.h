@@ -241,6 +241,10 @@ static void test_world_reader_equivalence(void) {
     for (unsigned i = 0; i < world_hash_count; i++) {
         world_hash_items[i] = (world_hash_item){.runtime = 2000 + i, .saved = 0x500 + i * 0x11};
     }
+#ifdef X4MP_RUST_WORLD_HASH /* the module's own streams (x4::crypto), not BCrypt's handles */
+    extern int x4whash_sha_open_c(void);
+    assert(x4whash_sha_open_c());
+#else
     assert(BCryptOpenAlgorithmProvider(&world_sha_algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0) >= 0 &&
            BCryptCreateHash(world_sha_algorithm, &world_sha_row, NULL, 0, NULL, 0,
                             BCRYPT_HASH_REUSABLE_FLAG) >= 0);
@@ -248,6 +252,7 @@ static void test_world_reader_equivalence(void) {
         assert(BCryptCreateHash(world_sha_algorithm, &world_sha_roots[d], NULL, 0, NULL, 0,
                                 BCRYPT_HASH_REUSABLE_FLAG) >= 0);
     }
+#endif
     world_hash_watch_count = 0;
     assert(world_hash_watch_add("0000000000000511", 16) && world_hash_watch_add("0000000000000533", 16));
     unsigned char *noaccess = VirtualAlloc(NULL, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_NOACCESS);
@@ -324,11 +329,16 @@ static void test_world_reader_equivalence(void) {
                world_view_left == left + 4);
         assert(!world_view_anchor);
     }
+#ifdef X4MP_RUST_WORLD_HASH
+    extern void x4whash_sha_close_c(void);
+    x4whash_sha_close_c();
+#else
     for (unsigned d = 0; d < WORLD_HASH_DOMAINS; d++) {
         BCryptDestroyHash(world_sha_roots[d]);
     }
     BCryptDestroyHash(world_sha_row);
     BCryptCloseAlgorithmProvider(world_sha_algorithm, 0);
+#endif
     world_sha_row = NULL;
     world_sha_algorithm = NULL;
     memset(world_sha_roots, 0, sizeof(world_sha_roots));

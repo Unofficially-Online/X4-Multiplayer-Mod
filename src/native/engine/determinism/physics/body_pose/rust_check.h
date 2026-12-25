@@ -69,6 +69,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(bpose_ring), bpose_row_t 
 _Static_assert(_Generic(&(bpose_ring), bpose_row_t *volatile *: 1, default: 0) == 0, "c_api.rs state bpose_ring: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(bpose_on), int (void)), "c_api.rs function bpose_on: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(bpose_departing), int (uint64_t id, uint64_t tick, int undock)), "c_api.rs function bpose_departing: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(bpose_departed_at), unsigned (uint64_t tick, uint64_t *ids, unsigned capacity)), "c_api.rs function bpose_departed_at: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(bpose_arm), int (int mode)), "c_api.rs function bpose_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(bpose_restore), void (void)), "c_api.rs function bpose_restore: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(bpose_check), int (void)), "c_api.rs function bpose_check: not the C prototype");

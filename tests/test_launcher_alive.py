@@ -238,7 +238,32 @@ class AliveTests(unittest.TestCase):
         m = session.PROBE_REFUSED.search(line)
         self.assertIsNotNone(m)
         self.assertEqual(m.group(1), 'ui trade refused: pins_ui_trade:288080')
+        self.refused_before_the_load(line, 'ui trade refused: pins_ui_trade:288080')
 
+    def test_a_refusal_of_the_runtime_ids_after_the_armed_row_is_told_too(self):
+        """24 Dec, game c1igate-3-01: the runtime IDs are asked right before the load, after NATIVE_GATE ARMED. The
+        launcher took that X4 for an armed one: no word, nothing told, the others waited for it."""
+        why = 'runtime ids refused mode=off base=0 stage=again_foreign_used head_before=1729730'
+        armed = '[=ERROR=] 40.45 [X4LAN] NATIVE_GATE ARMED slot=p2 hash_scope=battle wire=3 clients=2\n'
+        self.refused_before_the_load(armed + '[=ERROR=] 40.48 [X4LAN] NATIVE_GATE ERROR ./extensions/x4_lan_lab/ui/'
+                                     'native_gate_probe.lua:13705: ' + why, why)
+
+        # At a player's (ended_waits: the ended page waits for its player) such a round ends by itself only where the
+        # launcher then starts X4 again into the same round (refused_ends); else, and for any other refusal, the page waits.
+        both = armed + '[=ERROR=] 40.48 [X4LAN] NATIVE_GATE ERROR ./extensions/x4_lan_lab/ui/native_gate_probe.lua:13705: '
+        other = 'ui trade refused: pins_ui_trade:288080'
+        for text, ends, closed, waits in ((why, True, None, True), (why, False, 0, True), (other, True, 0, True),
+                                          (why, True, None, False), (why, False, 0, False)):   # last two: started by the page
+            with self.subTest(text=text, ends=ends, waits=waits):
+                self.refused_before_the_load(both.replace(armed, armed if text == why else '') + text, text, closed=closed,
+                                             close_when_over=waits, ended_waits=waits, refused_ends=ends)
+
+        # closed by its player at that moment: nobody starts it again, so the others hear it at once
+        self.refused_before_the_load(both + why, why, at_once=True, refused_ends=True, ended_waits=True, close_when_over=True)
+
+    def refused_before_the_load(self, line, why, closed=0, at_once=False, **options):
+        """monitor_play over X4's rows: the refusal and the session's end. closed: the X4's exit code when the round
+        ends (None: it still runs, the round ended without its player); at_once: X4 is closed as it refuses."""
         class Proc:
             pid, returncode = 12, None
 
@@ -255,11 +280,14 @@ class AliveTests(unittest.TestCase):
             lines, mid_gone = [], []
             script = [
                 lambda: relay.take(),
-                lambda: log.write_text(line + '\n[=ERROR=] 655.24 [X4LAN] NATIVE_GATE SESSION_ENDED slot=p1 cause=error reason=0 tick=0 text=...\n'),
+                lambda: (setattr(proc, 'returncode', 0 if at_once else None),
+                         log.write_text(line + '\n[=ERROR=] 655.24 [X4LAN] NATIVE_GATE SESSION_ENDED slot=p1 cause=error reason=0 tick=0 text=...\n')),
                 lambda: mid_gone.extend(x for x in relay.take() if x.endswith('|0')),
                 lambda: setattr(proc, 'returncode', 0),
                 lambda: None,
             ]
+            if closed is None:   # over at the look that read the rows
+                script[2:] = []
 
             def sleep(_):
                 self.assertTrue(script, 'monitor_play ran past the end')
@@ -269,14 +297,19 @@ class AliveTests(unittest.TestCase):
             session.time.sleep, profile.documents = sleep, (lambda: docs)
             try:
                 o = session.Options(clients=2, overlay=Path(tmp), tick_hz=30, play=True,
-                                    alive_to=('127.0.0.1', relay.port, TOKEN, {1: 1}))
+                                    alive_to=('127.0.0.1', relay.port, TOKEN, {1: 1}), **options)
                 res = session.monitor_play(o, run_dir, None, [(1, profile.PROFILES[0], proc)], lines.append)
             finally:
                 session.time.sleep, profile.documents = keep
+            self.assertEqual((proc.returncode, res['exited']), (closed, {} if closed is None else {'client1': 0}))
+            if closed is None or at_once:
+                mid_gone.extend(x for x in relay.take() if x.endswith('|0'))
+            self.assertEqual(res['refused_why'], {'client1': why})
+            comes = bool(options.get('refused_ends')) and session.IDS_REFUSED in why   # its X4 starts again: not gone
             # Sent BEFORE X4 even exited (while proc.returncode was still None)
-            self.assertEqual(mid_gone, [f'NGALIVE|5|{TOKEN}|1|0'] * 3)
-            self.assertEqual(res['refused_why'], {'client1': 'ui trade refused: pins_ui_trade:288080'})
-            self.assertTrue(any('will not wait for the load timeout' in x for x in lines))
+            self.assertEqual(mid_gone, [] if comes and not at_once else [f'NGALIVE|5|{TOKEN}|1|0'] * 3)
+            self.assertEqual(any('will not wait for the load timeout' in x for x in lines), not comes)
+            self.assertEqual(any('wait for it at the load' in x for x in lines), comes)
 
 
 if __name__ == '__main__':

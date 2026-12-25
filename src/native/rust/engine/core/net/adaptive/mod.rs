@@ -17,6 +17,7 @@ mod haves_answer;
 mod heads_encode;
 mod hellos_write;
 mod lua_export;
+mod parts_join;
 mod paths_punch;
 mod permits_apply;
 mod permits_decode;
@@ -33,6 +34,11 @@ use c_api::{completed_tick, mark_send_time, seal_report, send_new_report, set_so
 pub(crate) use c_api::wire_send;
 use state::STATE;
 use types::{Copies, Entry, FWD_TOP_FIRST, Permit, Run, STOP_OWN_PROPOSAL};
+
+/// This session replays a recorded journal (test only: X4LAN_REPLAY_INPUTS=1); false in every played game.
+pub(crate) fn replays() -> bool {
+    c_api::replay_on()
+}
 
 /// Empties the schedule, the permits and the forwarding rings at the gate start (C's adapt_reset, UI thread). The
 /// arming (protocol 5, kmax, forwarding, replay) and the parse scratch stay; the socket counts as empty from now.
@@ -68,6 +74,12 @@ pub fn reset() {
     STATE.copy_duplicates.set(0);
     STATE.copies_stale.set(0);
     STATE.hellos.set(0);
+    STATE.parts_hellos.set(0);
+    STATE.parts_received.set(0);
+    STATE.parts_joined.set(0);
+    STATE.lost_asked.set(0);
+    STATE.ring_waits.set(0);
+    parts_join::reset();
     paths_punch::reset();
 }
 
@@ -86,6 +98,9 @@ pub fn frame(packet: Option<&[u8]>, reply: &mut [u8]) -> u32 {
     paths_punch::send_copies(completed_tick(), x4::net::tick_count_ms()); // peer-to-peer paths: the same bytes direct
     if completed_tick() == 0 {
         hellos_write::send_hellos();
+    }
+    if STATE.parts_hellos.get() == 0 {
+        hellos_write::send_parts_hello(); // with this client's first report, a joiner's too
     }
     datagrams_read::wait(reply)
 }

@@ -486,6 +486,24 @@ The input delay may follow the rate (relay --adaptive-delay with --adaptive-earl
 Then every schedule entry's pilot delay is its lag, and an entry may change both, also while the clients forward; its first
 changed tick lies 20 steps past the newest permit (players/input/pilot_early.h, "follows").
 
+A PERMIT IN PARTS (24 DECEMBER 2026)
+A permit holds every slot's inputs; above 1,200 bytes it goes in parts, since a path that drops fragments loses it for good.
+  NGPARTON|5|<token>|<slot>|1  client -> relay after its first report and with every resend: it joins parts. Kept by address.
+  NGPART|5|<token>|<slot>|<T>|<part>|<parts>|<bytes>|<crc32>|<text>   relay -> such a client, instead of the NGGO for T:
+        <text> is the permit's own bytes from <part>*1024 on, 1024 of them (the last part: the rest); <part> counts from 0,
+        <parts> = <bytes>/1024 rounded up, at most 4; <crc32> (zlib, 8 lowercase hex digits) is the whole permit's.
+Client: parts are kept by T; other <bytes> or <crc32> for the same T start it anew; with the last missing part the text is
+checked against <crc32> and read as an NGGO that came whole, with every check of one. Malformed parts are ignored; a lost
+one comes again with the report's resend. A relay or client of an older release knows neither word: permits come whole.
+
+A SLOT ON A NEW PORT (24 DECEMBER 2026)
+The relay ties a slot to the address of its first report. A report of that slot from another port of the same IP address, with
+the token, that is the slot's own line (a step the relay has from it, equal bit for bit, or a later one), while the old
+address has been silent for 1 s (no report, no pong), is answered with NGPING|5|<token>|<slot>|<random nonce>, to the new port
+alone, again every 0.25 s. The NGPONG with that nonce from there moves the slot: its permits, pings and parts go to the new port
+(row PORT_MOVED). Anything else is ignored (row PORT_REFUSED why=other_address, other_report or old_port_heard). No new word:
+clients of every protocol 5 release answer a ping.
+
 P2P: EXTENSION 3 OVER PROTOCOL 5 (18 DECEMBER 2026, OPT-IN: native_gate_p2p, relay --adaptive-p2p, X4LS_P2P=1)
 Why: with forwarding a step waits for the slowest other player's proposal through the relay, so the delay covers the
 slowest pair's path i -> relay -> j: two joiners of a game whose relay runs on the host's PC pay both their legs.

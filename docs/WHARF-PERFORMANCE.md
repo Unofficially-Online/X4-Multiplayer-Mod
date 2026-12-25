@@ -243,14 +243,24 @@ The fixes (both on by default):
   the step gap between the clients (c1 - c2, both under the same load of the PC) 2.2 -> 7.3 ms; in sync at all 8,005
   ticks with four whole-world captures equal.
 - The chat box (native_gate_chat.lua): a line shows 8 s and fades 2 s (was 12 + 3), and the input delay's lines go to
-  the open box only (`M.QUIET`). A line still costs its client 4.7-5 ms a step while it is up.
+  the open box only (`M.QUIET`). A line still cost its client 4.7-5 ms a step while it was up, until 23 December:
+
+The chat lines without a frame (23 and 24 December, `own_lines`, on by default):
+- Why any frame costs that much: X4's widget panel keeps two pools of ready-made elements and walks the whole pool that
+  is on, in every step. The small one (2 tables of 2 rows) is on while the view holds one menu that asks for no more, as
+  X4's top bar in flight; a second menu turns on the full one (170 rows of 13 cells and all the rest), whatever it holds.
+  So the mini widget system did not help the chat box: it stood beside the top bar.
+- Now the lines are seven cells cloned from the small pool's own, placed where the frame's rows are and written only when
+  something changes. While the full pool is on anyway (a menu, a help box, the edit box) they are the frame, as before.
+- On foot no menu is open and X4 does not draw the panel at all; the old box asked for the small pool there with its
+  lines in row 7 of 2, so no chat line ever showed on foot. An empty frame of one row now holds the panel open while
+  lines are up. The frame itself always asks for the full pool.
+- Measured (busy save, two players, 60 steps a second, 15 pairs of 120 steps in one game, a line up all the time): the
+  frame costs X4's HUD work 3.97 +-0.28 ms (client 1) and 4.18 +-0.33 (client 2) a step more than the own lines, the
+  whole step 3.9 +-1.3 and 4.6 +-1.3. Against no line the own lines cost under 0.1 ms in flight, 0.3 on foot (the frame
+  there 3.5). In sync in both games. `native_gate_chat={own_lines=false}` or the test op `chat_way` brings the frame back.
 
 Later (measured, not built):
-- A chat display outside X4's widget system. Inside it a shown line costs 4.7-5.0 ms a step on the second test PC, one
-  line or seven, a row per line or one cell in the mini widget system alike (7.99 against 7.92 ms with the line up, 2.2-2.9
-  without). X4's own HUD scenes that are not widget frames cost a tenth of that: the monitors' scene (monitors.bgf, the
-  target and message monitors) 0.16-0.23 ms a step, the crosshair 0.2, all of the target system 0.3-1.0. Lines drawn
-  into such a scene would bring a chat line under 1 ms.
 - Any shown widget frame costs the client that shows it, per step: the player's own map +7.7 ms (pc1), a help box or a
   menu 4.7-5.0, and the step's UI part runs inside the step. In lockstep the slowest client sets the step rate, so a
   frame open on the slower PC lowers the rate for every player (on a PC whose steps take 30 ms, +5 ms is one step in six
@@ -286,5 +296,5 @@ Nothing more is realistic on X4's side: its save call walks the live world on th
 snapshot to run it from beside the next step; a save on fewer PCs does not help in lockstep, where every other PC waits
 at the next step's barrier for the saver's inputs (only a peer that plays no slot, a headless server able to catch up
 faster than real time, could save alone). What is in instead (`native_gate_save_notice`, on by default): every client
-says "Autosaving in 5 s." in its chat box before a timed save and "Autosaved in 2.8 s." after it, each line up only until
-the save or for 4 s (the box is a widget frame: 4.7-5 ms of X4's UI a step while it shows).
+says "Autosaving in 5 s." before a timed save and "Autosaved in 2.8 s." after it, in the log and the open chat box (since
+23 Dec 2026 not on the HUD).

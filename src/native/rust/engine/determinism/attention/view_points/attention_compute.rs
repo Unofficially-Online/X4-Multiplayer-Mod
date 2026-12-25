@@ -2,6 +2,7 @@
 //! point while our shadow universe, whose player is that view point and which has no cameras, is shown to X4's
 //! code; the highest level wins, as X4's own rules combine viewers.
 use x4::c::c_int;
+use x4::own_trim::{self, WALKS};
 use x4::patch::Word;
 use x4::{Address, Component, Ordering};
 
@@ -41,11 +42,22 @@ pub fn attention_answer(rule: AttentionRule, object: Option<Component>) -> c_int
     frame_counts_start();
     STATE.counts.calls.bump();
     STATE.counts.frame_calls.bump();
-    if STATE.rows_armed.is_set() {
-        changes_log::caller_log();
+    let filtered = STATE.trigger_mode.get() != FilterMode::OFF;
+    let rows = STATE.rows_armed.is_set();
+    // One short walk answers the row and the filter; else each walks the stack for itself.
+    let asker =
+        ((filtered || rows) && own_trim::on(WALKS) && !x4::gate::loading()).then(changes_log::asker_read);
+    match asker {
+        Some((trigger, caller)) if rows => changes_log::callers_count(trigger, caller),
+        None if rows => changes_log::caller_log(),
+        _ => {}
     }
-    if STATE.trigger_mode.get() != FilterMode::OFF && !x4::gate::loading() {
-        let trigger = objects_filter::trigger_find(changes_log::trigger_get());
+    if filtered && !x4::gate::loading() {
+        let asked = asker.map_or_else(changes_log::trigger_get, |(trigger, _)| trigger);
+        if own_trim::compares(WALKS) {
+            own_trim::compared(WALKS, changes_log::asker_read().0 == asked);
+        }
+        let trigger = objects_filter::trigger_find(asked);
         if let Some(kept) = objects_filter::trigger_filter(object, trigger) {
             return kept;
         }

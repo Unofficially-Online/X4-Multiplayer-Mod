@@ -6,13 +6,13 @@
 
 /* ---- Stock piloting ---- */
 
-/* gate.pilot_stock(capture[, slots]): stock piloting of the slots in the bit mask slots (default 1 = slot 1
+/* gate.pilot_stock(capture[, slots[, own[, closed]]]): stock piloting of the slots in the bit mask slots (default 1 = slot 1
  * only; slots 2..N fly in slot scopes, players/slots/pilot_slots.h). Call after gate.pilot_inputs
  * and before the first admitted tick. Use capture 1 for a local slot in the mask (X4's own input)
  * and 0 for other slots. An identical call after a reload returns 1. A refusal returns 0 and the
  * reason (a stage, pin tables with the RVA). own 1 (native_gate_pilot_aim_own_options, with
  * pilot_aim): the aim assist and "shoot at the cursor" options are each player's own
- * (pstk_own_option); nil reads 0. */
+ * (pstk_own_option); nil reads 0. closed: the keys this session closes (pstk_keys_close); nil: none. */
 static int lua_pilot_stock(lua_State *L) {
     double capture = p_lua_tonumber(L, 1), slots = p_lua_tonumber(L, 2); /* nil reads 0: slot 1 only */
     const double own = p_lua_tonumber(L, 3);
@@ -25,6 +25,9 @@ static int lua_pilot_stock(lua_State *L) {
     if (ok && (ok = pnat_arm_stock((int)capture, (unsigned)slots)) != 0) {
         pstk_own_options = own == 1;
         pstk_settings_hold(pnat_base);
+        if (!pstk_keys_close(p_lua_tolstring(L, 4, NULL))) {
+            ok = pstk_arm_refuse("closed_keys");
+        }
     }
     p_lua_pushnumber(L, ok);
     if (ok) {

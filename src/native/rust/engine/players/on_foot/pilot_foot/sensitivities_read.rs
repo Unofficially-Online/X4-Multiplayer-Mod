@@ -10,8 +10,11 @@ use x4::data::{input, input_sensitivity_map, input_sensitivity_node};
 use super::{input_object, read_pointer};
 use super::types::SENSITIVITY_STEPS;
 
+/// The two ranges on foot: turn, look up and down.
 const FP_SENS_RANGES: [i32; 2] = [input::proposed::RANGE_FP_YAW as i32, input::proposed::RANGE_FP_PITCH as i32];
+/// Whether the player's own value of each is kept.
 static FP_SENS_SAVED: [AtomicBool; 2] = [AtomicBool::new(false), AtomicBool::new(false)];
+/// The player's own values, as bits.
 static FP_SENS_ORIG: [AtomicU32; 2] = [AtomicU32::new(0), AtomicU32::new(0)];
 
 /// The address of the float sensitivity field (`node + 0x20`) for `range`, or None when absent/unreadable.

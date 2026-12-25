@@ -23,12 +23,16 @@ int *x4oc_state_oc_restored(void);
 #define oc_restored (*x4oc_state_oc_restored())
 unsigned *x4oc_state_oc_done(void);
 #define oc_done (*x4oc_state_oc_done())
+unsigned *x4oc_state_oc_orgsub_done(void);
+#define oc_orgsub_done (*x4oc_state_oc_orgsub_done())
 oc_row_t **x4oc_state_oc_ring(void);
 #define oc_ring (*x4oc_state_oc_ring())
 volatile int64_t *x4oc_state_oc_rows(void);
 #define oc_rows (*x4oc_state_oc_rows())
 volatile int64_t *x4oc_state_oc_failures(void);
 #define oc_failures (*x4oc_state_oc_failures())
+volatile int64_t *x4oc_state_oc_orgsub_calls(void);
+#define oc_orgsub_calls (*x4oc_state_oc_orgsub_calls())
 uint64_t *x4oc_state_oc_from(void);
 #define oc_from (*x4oc_state_oc_from())
 uint64_t *x4oc_state_oc_to(void);

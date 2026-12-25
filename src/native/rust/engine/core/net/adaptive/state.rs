@@ -57,6 +57,16 @@ pub struct State {
     pub copies_stale: Cell<u64>,
     /// Forwarding hellos sent (send_hellos).
     pub hellos: Cell<u64>,
+    /// Hellos sent that say this client joins permits in parts (send_parts_hello).
+    pub parts_hellos: Cell<u64>,
+    /// Parts of permits kept (receive_part).
+    pub parts_received: Cell<u64>,
+    /// Permits joined from their parts (receive_part).
+    pub parts_joined: Cell<u64>,
+    /// Reports sent again for a lost permit while this client ran on (ask_lost).
+    pub lost_asked: Cell<u64>,
+    /// How often a tick waited so that the report of F-k stays in the ring (in_ring).
+    pub ring_waits: Cell<u64>,
     /// Pings answered (read_datagram).
     pub pings: Cell<u64>,
     /// Gap permits taken (take).
@@ -148,6 +158,11 @@ pub static STATE: State = State {
     copy_duplicates: Cell::new(0),
     copies_stale: Cell::new(0),
     hellos: Cell::new(0),
+    parts_hellos: Cell::new(0),
+    parts_received: Cell::new(0),
+    parts_joined: Cell::new(0),
+    lost_asked: Cell::new(0),
+    ring_waits: Cell::new(0),
     pings: Cell::new(0),
     gaps: Cell::new(0),
     idle: Cell::new(0),

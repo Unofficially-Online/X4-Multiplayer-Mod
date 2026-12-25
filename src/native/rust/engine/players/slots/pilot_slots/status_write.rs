@@ -5,7 +5,7 @@
 use x4::{CText, Row};
 
 use super::types::{HUD_RECENT, PLAYER_SLOTS, VT_SLOTS};
-use super::{c_api, scope_store, wrapped_calls};
+use super::{c_api, far_upkeep, scope_store, wrapped_calls};
 
 /// The FNV-1a 32 of slot k's first store (0 without one), as C hashes `first[0..first_length]`.
 fn first_hash(k: u32) -> u32 {
@@ -145,7 +145,8 @@ fn hud_last(row: &mut Row<'_>) {
     }
 }
 
-/// Failed leaves / the last check / its slot / the parent's ID and the seat's; seats that kept P_k's parent.
+/// Failed leaves / the last check / its slot / the parent's ID and the seat's; seats that kept P_k's parent;
+/// leaves of a player without a seat.
 fn leaves(row: &mut Row<'_>) {
     row.append_text(" leave=").append_i64(c_api::leave_fails()).append_text("/");
     or(c_api::leave_last(), "-", row);
@@ -155,6 +156,7 @@ fn leaves(row: &mut Row<'_>) {
         .append_text("/")
         .append_hex_u64(c_api::leave_at_id());
     row.append_text(" unseat_kept=").append_i64(c_api::unseat_kept());
+    row.append_text(" leave_seatless=").append_i64(c_api::leave_seatless());
 }
 
 /// One getters' list (" getters_out=i:n,..."; " getters_render=" when `render`), the slots called only.
@@ -179,6 +181,7 @@ pub fn status(row: &mut Row<'_>) {
             slot(k, row);
         }
     }
+    far_upkeep::field(row);
     sites(row);
     hud_last(row);
     leaves(row);

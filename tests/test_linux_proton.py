@@ -573,7 +573,9 @@ class Scripts(unittest.TestCase):
         out = self.run_script(data / 'uninstall.sh', check=0)
         self.assertFalse((self.home / '.local/bin/x4-online').exists())
         self.assertFalse((self.home / '.local/share/applications/x4-online.desktop').exists())
-        self.assertEqual(sorted(p.name for p in data.iterdir()), ['logs'])
+        self.assertEqual(sorted(p.name for p in data.iterdir()), ['kept-saves', 'logs'])
+        self.assertEqual((data / 'kept-saves/0.26.6/launcher-settings.json').read_text(), '{}')
+        self.assertIn('kept-saves/0.26.6', out.stdout)
         self.assertTrue((self.home / '.local/share/Steam/steamapps/common/X4 Foundations/X4.exe').is_file())
 
     def test_steam_entry_and_purge(self):
@@ -662,6 +664,271 @@ class NumaPinning(unittest.TestCase):
         self.assertEqual(linuxplat.numa_prefix(environ={}, sys_node=sym, which=lambda n: '/usr/bin/numactl'), [])
         single = self._make_nodes({0: ('0-15', 32768000)})
         self.assertEqual(linuxplat.dram_local_numa_nodes(single), ((), ''))
+
+
+def find_posix_sh():
+    """Return (sh_path, extra_path_dir) for running tools/linux/*.sh on both Linux and Windows (Git Bash)."""
+    if POSIX:
+        sh = shutil.which('sh')
+        return (sh, None) if sh else (None, None)
+    for candidate in (
+        Path(r'C:\Program Files\Git\usr\bin\sh.exe'),
+        Path(r'C:\Program Files (x86)\Git\usr\bin\sh.exe'),
+    ):
+        if candidate.is_file():
+            return str(candidate), str(candidate.parent)
+    return None, None
+
+
+def to_sh_path(path):
+    """Convert a host path to a POSIX path understood by /bin/sh or Git Bash MSYS2."""
+    p = str(Path(path).resolve())
+    if POSIX:
+        return p
+    if len(p) >= 2 and p[1] == ':':
+        return '/' + p[0].lower() + p[2:].replace('\\', '/')
+    return p.replace('\\', '/')
+
+
+class UninstallKeepSaves(unittest.TestCase):
+    """End-to-end tests for install.sh / uninstall.sh save preservation (runs on Linux and Windows Git Bash)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.sh, cls.sh_bin = find_posix_sh()
+        if not cls.sh or (POSIX and hasattr(os, 'geteuid') and os.geteuid() == 0):
+            cls._cls_tmp = None
+            return
+        cls._cls_tmp = Path(tempfile.mkdtemp())
+        kit = fake_kit(cls._cls_tmp / 'kit')
+        release = make_linux_package.check_kit(kit)
+        dest = cls._cls_tmp / 'pkg-base'
+        with tarfile.open(fileobj=io.BytesIO(make_linux_package.build_tar(kit, '0.29.0', release))) as tar:
+            tar.extractall(dest, filter='tar') if hasattr(tarfile, 'data_filter') else tar.extractall(dest)
+        cls._base_pkg = dest / 'X4-Online-0.29.0-linux-proton'
+
+    @classmethod
+    def tearDownClass(cls):
+        if getattr(cls, '_cls_tmp', None):
+            shutil.rmtree(cls._cls_tmp, True)
+
+    def setUp(self):
+        if not self.sh:
+            self.skipTest('no POSIX sh or Git Bash available')
+        if POSIX and hasattr(os, 'geteuid') and os.geteuid() == 0:
+            self.skipTest('install.sh refuses root')
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.home = self.tmp / 'home'
+        self.home.mkdir()
+        fake_steam(self.home)
+        self.data = self.tmp / 'x4-online-data'
+
+    def unpack_version(self, version):
+        pkg = self.tmp / f'X4-Online-{version}-linux-proton'
+        if pkg.exists():
+            shutil.rmtree(pkg)
+        shutil.copytree(self._base_pkg, pkg)
+        (pkg / 'VERSION').write_bytes(f'{version}\n'.encode('utf-8'))
+        return pkg
+
+    def make_env(self, extra_path=None):
+        env = os.environ.copy()
+        path_parts = []
+        if extra_path:
+            path_parts.append(str(extra_path))
+        if self.sh_bin:
+            path_parts.append(self.sh_bin)
+        if env.get('PATH'):
+            path_parts.append(env['PATH'])
+        env['PATH'] = os.pathsep.join(path_parts)
+        env['HOME'] = to_sh_path(self.home)
+        env['USERPROFILE'] = str(self.home)
+        env['XDG_DATA_HOME'] = to_sh_path(self.home / '.local/share')
+        env['XDG_BIN_HOME'] = to_sh_path(self.home / '.local/bin')
+        env['X4ONLINE_PYTHON'] = to_sh_path(sys.executable)
+        env['X4ONLINE_NO_INSTALL_DEPS'] = '1'
+        if not POSIX:
+            env['MSYS'] = 'winsymlinks:lnk'
+        return env
+
+    def run_sh(self, script, *args, env=None, check=None):
+        cmd = [self.sh, to_sh_path(script), *args]
+        out = subprocess.run(cmd, capture_output=True, text=True, env=env or self.make_env(), cwd=self.tmp)
+        if check is not None:
+            self.assertEqual(out.returncode, check, out.stdout + out.stderr)
+        return out
+
+    def seed_saves(self, version, save_bytes=b'\x1f\x8bSAVE-DATA-V1\x00\xff', settings='{"nick":"pilot1"}\n'):
+        local = self.data / version / 'kit/repo/.local'
+        save = local / 'runs/session-42/save_001.xml.gz'
+        save.parent.mkdir(parents=True, exist_ok=True)
+        save.write_bytes(save_bytes)
+        (local / 'launcher-settings.json').write_text(settings, encoding='utf-8')
+        return save_bytes, settings
+
+    def test_saves_survive_uninstall_and_collision_never_clobbers(self):
+        pkg = self.unpack_version('0.29.0')
+        self.run_sh(pkg / 'install.sh', '--no-install-deps', '--data', to_sh_path(self.data), check=0)
+        save_bytes, settings = self.seed_saves('0.29.0')
+
+        out = self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data), check=0)
+        self.assertIn('Multiplayer saves and settings kept in:', out.stdout)
+        self.assertIn('kept-saves/0.29.0', out.stdout)
+        self.assertFalse((self.data / '0.29.0').exists())
+        kept = self.data / 'kept-saves/0.29.0'
+        self.assertEqual((kept / 'runs/session-42/save_001.xml.gz').read_bytes(), save_bytes)
+        self.assertEqual((kept / 'launcher-settings.json').read_text(encoding='utf-8'), settings)
+
+        # Collision: if kept-saves/0.29.0 already exists, a second uninstall of 0.29.0 must NOT clobber it.
+        # Put an active install back with fresh saves (via in-place install, seeding a new save directly).
+        pkg2 = self.unpack_version('0.29.0')
+        # Keep the old backup in place by creating an active .local first or reinstalling and replacing kept-saves/0.29.0
+        self.run_sh(pkg2 / 'install.sh', '--no-install-deps', '--data', to_sh_path(self.data), check=0)
+        # Re-create an older kept-saves/0.29.0 to simulate a pre-existing backup collision
+        write(self.data / 'kept-saves/0.29.0/launcher-settings.json', '{"old":"backup"}\n')
+        new_bytes = b'SECOND-SAVE-BYTES'
+        self.seed_saves('0.29.0', save_bytes=new_bytes, settings='{"nick":"pilot2"}\n')
+        out2 = self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data), check=0)
+        self.assertEqual((self.data / 'kept-saves/0.29.0/launcher-settings.json').read_text(encoding='utf-8'), '{"old":"backup"}\n')
+        backups = sorted(p.name for p in (self.data / 'kept-saves').iterdir() if p.is_dir())
+        self.assertEqual(len(backups), 2, backups)
+        stamped = [b for b in backups if b.startswith('0.29.0-')][0]
+        self.assertIn(f'kept-saves/{stamped}', out2.stdout)
+        self.assertEqual((self.data / 'kept-saves' / stamped / 'runs/session-42/save_001.xml.gz').read_bytes(), new_bytes)
+
+    def test_saves_survive_uninstall_and_reinstall_picks_newest(self):
+        pkg_old = self.unpack_version('0.29.0')
+        self.run_sh(pkg_old / 'install.sh', '--no-install-deps', '--data', to_sh_path(self.data), check=0)
+        save_bytes, settings = self.seed_saves('0.29.0', save_bytes=b'\x00\x01\x02BYTES-029\xff', settings='{"v":"0.29.0"}\n')
+        self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data), check=0)
+        self.assertFalse((self.data / '0.29.0').exists())
+
+        # Reinstall newer version: saves automatically restored byte-for-byte, empty kept-saves removed
+        pkg_new = self.unpack_version('0.30.0')
+        reinstall = self.run_sh(pkg_new / 'install.sh', '--no-install-deps', '--data', to_sh_path(self.data), check=0)
+        self.assertIn('Restored multiplayer saves and settings from:', reinstall.stdout)
+        restored = self.data / '0.30.0/kit/repo/.local'
+        self.assertEqual((restored / 'runs/session-42/save_001.xml.gz').read_bytes(), save_bytes)
+        self.assertEqual((restored / 'launcher-settings.json').read_text(encoding='utf-8'), settings)
+        self.assertFalse((self.data / 'kept-saves').exists())
+
+        # Multiple kept folders: picks newest by mtime and reports older remaining folders
+        self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data), check=0)
+        older = self.data / 'kept-saves/0.28.0'
+        write(older / 'launcher-settings.json', '{"v":"0.28.0"}\n')
+        os.utime(older, (1700000000, 1700000000))
+        newer = self.data / 'kept-saves/0.30.0'
+        os.utime(newer, (1750000000, 1750000000))
+
+        pkg_next = self.unpack_version('0.30.1')
+        out_multi = self.run_sh(pkg_next / 'install.sh', '--no-install-deps', '--data', to_sh_path(self.data), check=0)
+        self.assertIn('kept-saves/0.30.0', out_multi.stdout)
+        self.assertIn('Older kept saves remain in', out_multi.stdout)
+        self.assertIn('0.28.0', out_multi.stdout)
+        self.assertEqual((self.data / '0.30.1/kit/repo/.local/launcher-settings.json').read_text(encoding='utf-8'), settings)
+        self.assertEqual((self.data / 'kept-saves/0.28.0/launcher-settings.json').read_text(encoding='utf-8'), '{"v":"0.28.0"}\n')
+
+    def test_purge_removes_versions_and_kept_saves(self):
+        pkg = self.unpack_version('0.30.0')
+        self.run_sh(pkg / 'install.sh', '--no-install-deps', '--data', to_sh_path(self.data), check=0)
+        self.seed_saves('0.30.0')
+        write(self.data / 'kept-saves/0.28.0/launcher-settings.json', '{"old":true}\n')
+        write(self.data / 'logs/x4-online.log', 'log line\n')
+
+        out = self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data), '--purge', check=0)
+        self.assertIn('--purge', out.stdout)
+        self.assertIn('kept-saves', out.stdout)
+        self.assertFalse(self.data.exists())
+
+    def test_move_failure_aborts_and_deletes_nothing(self):
+        pkg = self.unpack_version('0.30.0')
+        self.run_sh(pkg / 'install.sh', '--no-install-deps', '--data', to_sh_path(self.data), check=0)
+        save_bytes, settings = self.seed_saves('0.30.0')
+        desktop = self.home / '.local/share/applications/x4-online.desktop'
+        self.assertTrue(desktop.is_file())
+
+        # Case 1: failing `mv` command -> uninstall exits non-zero and deletes NOTHING
+        fake_bin = self.tmp / 'fake-bin'
+        fake_bin.mkdir()
+        mv_shim = fake_bin / 'mv'
+        mv_shim.write_text('#!/bin/sh\necho "simulated mv failure" >&2\nexit 1\n', encoding='utf-8')
+        mv_shim.chmod(0o755)
+        out = self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data), env=self.make_env(extra_path=fake_bin))
+        self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn('nothing was deleted', out.stderr)
+        self.assertEqual((self.data / '0.30.0/kit/repo/.local/runs/session-42/save_001.xml.gz').read_bytes(), save_bytes)
+        self.assertEqual((self.data / '0.30.0/kit/repo/.local/launcher-settings.json').read_text(encoding='utf-8'), settings)
+        self.assertTrue((self.data / '0.30.0/kit/release.json').is_file())
+        self.assertTrue((self.data / 'installed.txt').is_file())
+        self.assertTrue((self.data / 'uninstall.sh').is_file())
+        self.assertTrue(desktop.is_file())
+
+        # Case 2: kept-saves is a regular file blocking mkdir -p -> exits non-zero and deletes NOTHING
+        if (self.data / 'kept-saves').is_dir():
+            shutil.rmtree(self.data / 'kept-saves')
+        (self.data / 'kept-saves').write_text('blocking file', encoding='utf-8')
+        out2 = self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data))
+        self.assertNotEqual(out2.returncode, 0, out2.stdout + out2.stderr)
+        self.assertIn('nothing was deleted', out2.stderr)
+        self.assertEqual((self.data / '0.30.0/kit/repo/.local/runs/session-42/save_001.xml.gz').read_bytes(), save_bytes)
+        self.assertTrue((self.data / '0.30.0/kit/release.json').is_file())
+        self.assertTrue((self.data / 'installed.txt').is_file())
+        self.assertTrue(desktop.is_file())
+
+    def test_move_failure_preserves_steam_entry(self):
+        pkg = self.unpack_version('0.30.0')
+        out_inst = self.run_sh(pkg / 'install.sh', '--steam-entry', '--no-install-deps', '--data', to_sh_path(self.data), check=0)
+        self.assertIn('added', out_inst.stdout)
+        vdf = next(self.home.rglob('shortcuts.vdf'))
+        self.assertIn(b'X4 Online', vdf.read_bytes())
+
+        # Seed two version folders: 0.29.0 succeeds and 0.30.0 fails mv -> Steam entry must still be intact.
+        write(self.data / '0.29.0/kit/release.json', '{"version":"0.29.0"}\n')
+        save_old, _ = self.seed_saves('0.29.0', save_bytes=b'OLD-VER-SAVE', settings='{"v":"0.29.0"}\n')
+        save_new, settings_new = self.seed_saves('0.30.0', save_bytes=b'NEW-VER-SAVE', settings='{"v":"0.30.0"}\n')
+
+        real_mv = shutil.which('mv', path=self.sh_bin) if self.sh_bin else shutil.which('mv')
+        real_mv_sh = to_sh_path(real_mv) if real_mv else '/bin/mv'
+        fake_bin = self.tmp / 'fake-bin-steam'
+        fake_bin.mkdir()
+        mv_shim = fake_bin / 'mv'
+        mv_shim.write_text(
+            '#!/bin/sh\n'
+            'for a in "$@"; do\n'
+            '  case "$a" in\n'
+            '    */0.30.0/*) echo "simulated second-version mv failure" >&2; exit 1 ;;\n'
+            '  esac\n'
+            'done\n'
+            f'exec "{real_mv_sh}" "$@"\n',
+            encoding='utf-8',
+        )
+        mv_shim.chmod(0o755)
+
+        out = self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data),
+                          env=self.make_env(extra_path=fake_bin))
+        self.assertNotEqual(out.returncode, 0, out.stdout + out.stderr)
+        self.assertIn('nothing was deleted', out.stderr)
+        # Steam library entry must NOT have been removed when saving .local failed
+        self.assertIn(b'X4 Online', vdf.read_bytes())
+        self.assertTrue((self.data / 'installed.txt').is_file())
+        self.assertTrue((self.data / '0.30.0/kit/release.json').is_file())
+        self.assertEqual((self.data / '0.30.0/kit/repo/.local/runs/session-42/save_001.xml.gz').read_bytes(), save_new)
+        self.assertEqual((self.data / '0.30.0/kit/repo/.local/launcher-settings.json').read_text(encoding='utf-8'), settings_new)
+        self.assertEqual((self.data / 'kept-saves/0.29.0/runs/session-42/save_001.xml.gz').read_bytes(), save_old)
+
+        # Now run uninstall without the failing shim: succeeds, keeps 0.30.0 saves, and removes the Steam entry.
+        out_ok = self.run_sh(self.data / 'uninstall.sh', '--data', to_sh_path(self.data), check=0)
+        self.assertIn('kept-saves/0.30.0', out_ok.stdout)
+        self.assertNotIn(b'X4 Online', vdf.read_bytes())
+        self.assertEqual((self.data / 'kept-saves/0.30.0/runs/session-42/save_001.xml.gz').read_bytes(), save_new)
+        self.assertEqual((self.data / 'kept-saves/0.29.0/runs/session-42/save_001.xml.gz').read_bytes(), save_old)
+
+    def test_syntax_check_sh(self):
+        for name in ('install.sh', 'uninstall.sh', 'x4-online'):
+            out = subprocess.run([self.sh, '-n', to_sh_path(ROOT / 'tools/linux' / name)],
+                                 capture_output=True, text=True, env=self.make_env())
+            self.assertEqual(out.returncode, 0, f'{name}: {out.stderr}')
 
 
 if __name__ == '__main__':

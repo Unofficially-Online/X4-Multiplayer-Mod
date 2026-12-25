@@ -19,6 +19,8 @@ pub fn arm_using() -> bool {
         return refuse(CText::of(c"helm_functions"));
     }
     slots_clear();
+    STATE.told.store(0, Ordering::SeqCst);
+    STATE.apart.store(0, Ordering::SeqCst);
     STATE.digest.set(DIGEST_DOMAIN);
     STATE.hold.set(false);
     c_api::set_board(0);

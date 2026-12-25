@@ -1,0 +1,11 @@
+# The orders of a player's ship about trades (players/slots/ship_hold).
+
+class order
+field trade  0x60  status=proposed  -- the number of the trade the order is about, 0: about none
+
+class trade
+field ware  0x28  status=proposed  -- the ware's address, hidden by the trade's own; it hides the numbers behind it
+field amount  0x40  status=proposed  -- how much is to be moved (4 bytes), hidden by the low 31 bits of the hidden ware
+
+class order_queue
+function drop_trade  0x10808e0  status=proposed  -- (a controllable's orders, a trade's number): takes the order about that trade out, ends its script and the trade

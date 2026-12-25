@@ -13,8 +13,18 @@
  *   cvo_check(), cvo_frame(tick)  gate.conversation_owner_frame: once per tick in the probe's frame.
  *                                 A dispatch slot no longer ours stops the probe (cvo_why slot_changed).
  *   cvo_take_for(slot, tick, g)   gate.conversation_owner_take: the apply of a replayed start or answer
+ *   cvo_click(slot, tick)         gate.conversation_owner_take(slot, 2): slot's click names a person this PC
+ *                                 does not have
+ *   cvo_free(), cvo_clicked_since(tick), cvo_next_alone(slot), cvo_alone(slot)
+ *                                 players/missions/ui_missions sends_push: the question before a click for the
+ *                                 conversation, with dynamic sector loading
  *   cvo_may(slot)                 gate.conversation_owner_may at the apply; at the capture,
  *                                 players/missions/ui_missions.h and ui_missions/ui_missions_lua.h
+ *   cvo_blocks_stand(slot)        players/on_foot/pilot_foot_slots and players/slots/pilot_teleport, slot 1's
+ *                                 GetUpEvent: a player's key to get up or to go to its ship, carried out
+ *   cvo_key_kept(slot, id)        players/input/pilot_stock and pilot_foot_guard.h, before they record that
+ *                                 key, with dynamic sector loading
+ *   cvo_talk_aside(), _back()     players/input/pilot_stock: around X4's own key handler for slot 1
  *   cvo_owner_now()               presentation/ui/menus/md_media.h and md_presentation.h,
  *                                 players/slots/pilot_death.h, presentation/ui/replay/conversation_cancel.h
  *   cvo_join_state(), _restore()  gate.conversation_owner_state, _restore: hot join
@@ -39,6 +49,11 @@ static int cvo_armed, cvo_installed;
 static unsigned cvo_owner;
 static uint64_t cvo_owner_tick;
 static unsigned cvo_owner_grace = CVO_GRACE; /* the owner's hold while the manager stays idle */
+/* The slot whose click for the conversation was applied last, and its tick. */
+static unsigned cvo_click_slot;
+static uint64_t cvo_click_tick;
+static unsigned cvo_alone_slot; /* the slot whose next click names a person whom not every PC has, 0 none */
+static int cvo_talk_alone; /* the owner's talk is with such a person */
 static struct {
     volatile LONG64 again, taken;
     volatile LONG64 queued;
@@ -107,13 +122,50 @@ static unsigned cvo_frame(uint64_t tick) {
     }
     return cvo_owner;
 }
+/* The answer to a question for the conversation, on this PC: nobody has it, a script neither. With dynamic sector
+ * loading a talk with a person whom only one PC has runs there alone, so a click asks every PC first
+ * (players/missions/ui_missions asks_run). Stricter than cvo_take_for: between a take and X4's start a PC that took
+ * nothing would say yes, so the one that took says no, its own slot asking or another. */
+static __attribute__((unused)) int cvo_free(void) {
+    return cvo_armed && !cvo_owner && cvo_idle();
+}
+/* The slot whose click for the conversation was applied after `tick`, whatever became of it; 0 nobody's. */
+static __attribute__((unused)) unsigned cvo_clicked_since(uint64_t tick) {
+    return cvo_armed && cvo_click_tick > tick ? cvo_click_slot : 0;
+}
+/* The apply of slot's click for the conversation: with a person this PC does not have (gone) nothing more.
+ * 1 when the answers said that not every PC has the person. */
+static int cvo_click(unsigned slot, uint64_t tick) {
+    const int alone = cvo_alone_slot == slot;
+    cvo_click_slot = slot;
+    cvo_click_tick = tick;
+    cvo_alone_slot = 0;
+    return alone;
+}
+/* The answers to slot's question said that not every PC has the person of the talk that begins next; 0: a new
+ * question. */
+static __attribute__((unused)) void cvo_next_alone(unsigned slot) {
+    cvo_alone_slot = slot;
+}
+/* The conversation is slot's, with a person whom not every PC has: it changes nothing all of them share. */
+static __attribute__((unused)) int cvo_alone(unsigned slot) {
+    return cvo_armed && cvo_owner == slot && cvo_talk_alone;
+}
+/* Arming: a new session has seen no click and no talk. */
+static void cvo_clicks_reset(void) {
+    cvo_click_slot = cvo_alone_slot = 0;
+    cvo_click_tick = 0;
+    cvo_talk_alone = 0;
+}
 /* The apply of slot's replayed start (grace CVO_GRACE) or answer (CVO_ANSWER_GRACE).
  * 1 the conversation is slot's, 0 busy: the same on every client. */
 static int cvo_take_for(unsigned slot, uint64_t tick, unsigned grace) {
     if (!cvo_armed || slot < 1 || slot > PILOT_SLOTS) {
         return 0;
     }
+    const int alone = cvo_click(slot, tick);
     if (cvo_owner == slot && !cvo_owner_left_idle && cvo_idle()) { /* its own again: nothing started yet */
+        cvo_talk_alone = alone;
         cvo_owner_tick = tick;
         cvo_owner_grace = grace;
         InterlockedIncrement64(&cvo_again);
@@ -124,6 +176,7 @@ static int cvo_take_for(unsigned slot, uint64_t tick, unsigned grace) {
         return 0;
     }
     cvo_owner = slot;
+    cvo_talk_alone = alone;
     cvo_owner_tick = tick;
     cvo_owner_left_idle = 0;
     cvo_owner_grace = grace;
@@ -153,19 +206,10 @@ static int cvo_other_speaking(unsigned slot) {
     return slot && cvo_armed && cvo_owner && cvo_owner != slot && cvo_state && cvo_state(&state, &current) &&
            current && state >= 3 && state <= 5;
 }
-/* Whether an active or suspended conversation blocks `slot` from standing up or teleporting to its ship.
- * Idle or unreadable manager never blocks; another slot's owned conversation (including state 6 menus)
- * does not block `slot`. */
+/* Whether a conversation blocks `slot` from standing up or teleporting to its ship when its key is carried out, on
+ * every PC. With sector loading on no PC asks its own conversation then: the presser's PC did (c_kept_stand.h). */
 static int cvo_blocks_stand(unsigned slot) {
-    int state = CVO_IDLE, current = 0;
-    const int ok = cvo_state ? cvo_state(&state, &current) : uimis_conv_state(&state, &current);
-    if (!ok || state == CVO_IDLE) {
-        return 0;
-    }
-    if (cvo_armed && slot && cvo_owner && cvo_owner != slot) {
-        return 0;
-    }
-    return 1;
+    return !cvo_talk_local() && cvo_talk_keeps(slot);
 }
 static unsigned cvo_event_slot;
 static unsigned cvo_event_slot_now(void) {
@@ -204,6 +248,7 @@ static void cvo_md_take(unsigned i) {
         cvo_owner_tick = stats.issued;
         cvo_owner_left_idle = 0;
         cvo_owner_grace = CVO_GRACE;
+        cvo_talk_alone = 0;
         cvo_md_pending = 0;
         InterlockedIncrement64(&cvo_md_taken);
     }
@@ -408,6 +453,7 @@ static int cvo_arm(void) {
     cvo_owner_tick = 0;
     cvo_owner_left_idle = 0;
     cvo_owner_grace = CVO_GRACE;
+    cvo_clicks_reset();
     cvo_again = 0;
     cvo_md_taken = 0;
     cvo_manager = cvo_manager_native;

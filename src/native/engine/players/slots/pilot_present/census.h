@@ -2,7 +2,12 @@
  * scope swaps while client k's render call (VBI slot 10) runs in the scope on the frame thread. Step one of the
  * picture window for clients 2+: the window may draw on a helper only from a twin of exactly these bytes.
  * Switch: environment X4MP_PRES_CENSUS = 1 | 2 | 3 (the field set below) or 4 (the three in turn, PCEN_TURN calls
- * each), read at the first scoped render call.
+ * each), read at the first scoped render call. X4MP_PRES_CENSUS_AT = mid watches the slots between the UI move and the
+ * render (7..9) instead: what the frame thread touches there while a UI move on a helper would hold the scope
+ * (X4MP_PIPE_HUD).
+ * Mode 5, on its own with X4MP_V3_FACTION_PICTURE = 1: what the company scope swaps (X4's player faction, player 1's
+ * owner and cover, the company's id hash), watched from before the HUD's boxes to the render call's end, off while X4
+ * draws a map scene (pcen_watch). No hit = everything but the map scenes draws without the company.
  * The frame thread's four debug registers watch the set's four 8-byte fields (read or write) from just before
  * X4's render call to just after it; they are loaded and cleared by a raised code, as join_watch/refwatch.h does.
  * A hit is a trap: the instruction after the access is kept by module (x = X4's image, g = the gate) and offset,
@@ -16,12 +21,17 @@
 #define PCEN_SITES 512u
 #define PCEN_SHOWN 48u
 #define PCEN_TURN 1800u /* mode 4: render calls a set (about 30 s at 60 frames a second) */
+#define PCEN_COMPANY 4u /* the field set of mode 5 */
+#define PCEN_PLAYER_FACTION 0x38f4bd0u /* X4's player faction */
+#define PCEN_FACTION_HASH 0x8u /* Faction: its id's hash (faction_present/types.h FPRES_F_HASH) */
 typedef struct {
     uint64_t key; /* offset << 8 | module << 4 | (set - 1) << 2 | field; 0 empty */
     uint32_t count;
 } pcen_site;
-static int pcen_mode = -1; /* -1 not read, 0 off, 1..3 the field set, 4 the three in turn */
-static unsigned pcen_set; /* the armed call's set, 1..3 */
+static int pcen_mode = -1; /* -1 not read, 0 off, 1..3 the field set, 4 the three in turn, 5 the company's */
+static unsigned pcen_set; /* the armed call's set, 1..4 */
+static int pcen_mid;      /* X4MP_PRES_CENSUS_AT = mid: slots 7..9, else the render call */
+static int pcen_open;     /* between pcen_arm and pcen_disarm, also while pcen_watch(0) holds the watch off */
 static volatile LONG pcen_on;
 static DWORD pcen_thread;
 static uintptr_t pcen_addr[4];
@@ -131,10 +141,11 @@ static int pcen_fields(void) {
     static const struct {
         unsigned char image;
         uint32_t offset;
-    } sets[3][4] = {
+    } sets[4][4] = {
             {{0, PRES_PARENT}, {0, PRES_VECTOR}, {0, PRES_POSITION}, {1, 0x6b661e8u}},
             {{0, PRES_TARGET}, {0, 0x6aa8u}, {1, 0x2f4b750u}, {1, 0x31be630u}},
             {{1, 0x38f0728u}, {1, 0x2f4b7d0u}, {1, 0x2f4b828u}, {0, 0x6c00u}},
+            {{1, PCEN_PLAYER_FACTION}, {0, 0x2c0u}, {0, 0x2c8u}, {1, PCEN_PLAYER_FACTION}}, /* the last: its hash */
     };
     unsigned char *p1 = pslot_p1;
     if (!p1 || !pnat_base) {
@@ -146,29 +157,58 @@ static int pcen_fields(void) {
                                     : (uintptr_t)(p1 + sets[pcen_set - 1u][i].offset);
         pcen_addr[i] = a & ~(uintptr_t)7u; /* an 8-byte watch starts 8-aligned */
     }
+    if (pcen_set == PCEN_COMPANY) { /* in the scope X4's word names the company */
+        uintptr_t company = 0;
+        if (!read_local((const void *)pcen_addr[3], &company, 8) || !company) {
+            return 0;
+        }
+        pcen_addr[3] = company + PCEN_FACTION_HASH;
+    }
     return 1;
 }
-/* Just before X4's render call, in the scope, on the frame thread. */
-static void pcen_arm(void) {
-    if (pcen_mode < 0) {
-        char value[8];
-        pcen_mode = GetEnvironmentVariableA("X4MP_PRES_CENSUS", value, sizeof(value)) == 1 &&
-                                    value[0] >= '1' && value[0] <= '4'
-                            ? value[0] - '0'
-                            : 0;
-        if (pcen_mode) {
-            HMODULE gate = NULL;
-            pcen_module(0, GetModuleHandleW(NULL));
-            if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                   (LPCWSTR)(const void *)&pcen_mode, &gate)) {
-                pcen_module(1, gate);
-            }
-            pcen_veh_handle = AddVectoredExceptionHandler(1, pcen_veh);
-        }
+/* The mode, read once. */
+static void pcen_start(void) {
+    char value[8];
+    if (pcen_mode >= 0) {
+        return;
+    }
+    pcen_mode = GetEnvironmentVariableA("X4MP_PRES_CENSUS", value, sizeof(value)) == 1 && value[0] >= '1' &&
+                                value[0] <= '4'
+                        ? value[0] - '0'
+                        : 0;
+    pcen_mid = GetEnvironmentVariableA("X4MP_PRES_CENSUS_AT", value, sizeof(value)) == 3 &&
+               !memcmp(value, "mid", 3);
+    if (!pcen_mode && GetEnvironmentVariableA("X4MP_V3_FACTION_PICTURE", value, sizeof(value)) == 1 &&
+        value[0] == '1') {
+        pcen_mode = 5;
+        pcen_mid = 0;
     }
     if (pcen_mode) {
-        pcen_set = pcen_mode < 4 ? (unsigned)pcen_mode : 1u + (unsigned)(pcen_calls / PCEN_TURN) % 3u;
+        HMODULE gate = NULL;
+        pcen_module(0, GetModuleHandleW(NULL));
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                       GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               (LPCWSTR)(const void *)&pcen_mode, &gate)) {
+            pcen_module(1, gate);
+        }
+        pcen_veh_handle = AddVectoredExceptionHandler(1, pcen_veh);
+    }
+}
+/* Mode 5: the watch starts before the HUD's boxes, which a helper's picture projects without the company too. */
+static int pcen_early(void) {
+    pcen_start();
+    return pcen_mode == 5;
+}
+/* Just before X4's render call, in the scope (`mid` 0), or as the UI move's scope closes (1); on the frame thread. */
+static void pcen_arm(int mid) {
+    pcen_start();
+    if (mid != pcen_mid) {
+        return;
+    }
+    if (pcen_mode) {
+        pcen_set = pcen_mode == 5 ? PCEN_COMPANY
+                 : pcen_mode < 4  ? (unsigned)pcen_mode
+                                  : 1u + (unsigned)(pcen_calls / PCEN_TURN) % 3u;
     }
     if (!pcen_mode || !pcen_veh_handle || !pcen_fields()) {
         if (pcen_mode) {
@@ -178,16 +218,30 @@ static void pcen_arm(void) {
     }
     pcen_thread = GetCurrentThreadId();
     pcen_call_hits = 0;
+    pcen_open = 1;
     InterlockedIncrement64(&pcen_calls);
     InterlockedExchange(&pcen_on, 1);
     RaiseException(PCEN_SET, 0, 0, NULL);
 }
-/* Just after X4's render call (or its fault): the registers cleared. */
+/* Just after X4's render call (or its fault), or just before it (mid): the registers cleared. */
 static void pcen_disarm(void) {
+    pcen_open = 0;
     if (!pcen_on || GetCurrentThreadId() != pcen_thread) {
         return;
     }
     InterlockedExchange(&pcen_on, 0);
+    RaiseException(PCEN_SET, 0, 0, NULL);
+}
+/* Mode 5: this thread draws a watched picture, outside a map scene. */
+static __attribute__((unused)) int pcen_watching(void) {
+    return pcen_mode == 5 && pcen_on && GetCurrentThreadId() == pcen_thread;
+}
+/* Mode 5: the watch off in front of a map scene, on again after it; the call's hits stay. */
+static __attribute__((unused)) void pcen_watch(int on) {
+    if (pcen_mode != 5 || !pcen_open || GetCurrentThreadId() != pcen_thread) {
+        return;
+    }
+    InterlockedExchange(&pcen_on, on != 0 && pcen_call_hits < PCEN_CALL_CAP);
     RaiseException(PCEN_SET, 0, 0, NULL);
 }
 /* pres_status's tail: off = nothing; else the counters and the sites by count, cut at a whole site. Never fails. */
@@ -230,6 +284,9 @@ static int pcen_text(char *out, size_t capacity) {
     return n;
 }
 #else
-#define pcen_arm() ((void)0)
+#define pcen_arm(mid) ((void)0)
 #define pcen_disarm() ((void)0)
+#define pcen_early() 0
+#define pcen_watching() 0
+#define pcen_watch(on) ((void)(on))
 #endif

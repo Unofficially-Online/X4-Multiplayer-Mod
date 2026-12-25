@@ -193,6 +193,7 @@ static void test_nav_octree(void) {
     CloseHandle(test_noct_wake);
     DeleteCriticalSection(&test_noct_queue_lock);
     /* Arming refusals on the zero image; sites are calls (and two tail jumps) to their targets. */
+    assert(NOCT_JOIN_MS == 180000u);
     noct_installed = 0;
     noct_mode = NOCT_OFF;
     noct_rows = 0;
@@ -369,6 +370,22 @@ static uint8_t test_nd_builder(uint64_t id, uint32_t flag) {
     LeaveCriticalSection(&noct_lock);
     return noct_build_with(test_nd_build, test_nd_cache, id, flag);
 }
+/* A build during which the game asks for its octree (once more) and for another one; with test_nd_drop the object
+ * is invalidated between the build's start and the requests. */
+static test_nd_object *test_nd_drop;
+static uint8_t test_nd_build_asked(void *cache, uint64_t id, uint32_t flag) {
+    const unsigned before = test_nd_requests;
+    if (test_nd_drop) {
+        noct_invalidate_with(test_nd_invalidate, 4, test_nd_drop);
+        test_nd_busy_count = 0;
+    }
+    noct_request_with(test_nd_request, cache, id, flag);
+    assert(test_nd_requests == before + (test_nd_drop ? 1 : 0));
+    noct_request_with(test_nd_request, cache, id, flag ^ 1u);
+    assert(test_nd_requests == before + (test_nd_drop ? 2 : 1) &&
+           test_nd_last_request == id * 2 + (flag ^ 1u));
+    return test_nd_build(cache, id, flag);
+}
 static void test_nav_octree_deadline(void) {
     uint64_t saved_issued = stats.issued;
     uint32_t saved_active = stats.active;
@@ -392,6 +409,12 @@ static void test_nav_octree_deadline(void) {
     noct_stage = "armed";
     static test_nd_object a = {NULL, 0x500}, b = {NULL, 0x600}, c = {NULL, 0x700}, d = {NULL, 0x800},
                           e = {NULL, 0x900};
+    /* This PC's own HUD looks at a station nobody has asked for: it reads 'none' and asks for nothing. */
+    stats.issued = 9;
+    uirep_ui_depth = 1;
+    assert(!test_nd_lookup(&a, 1, 1) && !test_nd_requests && !noct_requested && !noct_live && noct_view_asks == 1);
+    assert(!test_nd_lookup(&a, 1, 0) && noct_view_asks == 1);
+    uirep_ui_depth = 0;
     /* A request at tick 10 is due at 40: built at 12, hidden until the join of 40. */
     stats.issued = 10;
     noct_request_with(test_nd_request, test_nd_cache, 0x500, 1);
@@ -403,9 +426,12 @@ static void test_nav_octree_deadline(void) {
     test_nd_octree *p1 = *test_nd_slot(0x500 * 2 + 1);
     assert(p1->refs == 1);
     stats.issued = 20;
-    assert(!test_nd_lookup(&a, 1, 1) && p1->refs == 1 && noct_hides == 1 && noct_rerequests == 1 &&
-           test_nd_requests == 3);
-    assert(!test_nd_lookup(&a, 1, 0) && test_nd_requests == 3); /* no build asked for: none made */
+    /* Finished and hidden: X4 is not asked to build the same octree again, however often it is looked up. */
+    for (unsigned i = 0; i < 5; i++) {
+        assert(!test_nd_lookup(&a, 1, 1) && p1->refs == 1 && noct_hides == i + 1 && !noct_rerequests &&
+               test_nd_requests == 2);
+    }
+    assert(!test_nd_lookup(&a, 1, 0) && test_nd_requests == 2); /* no build asked for: none made */
     assert(noct_join_with(test_nd_cache, test_nd_build, 20, 1000) && noct_drained &&
            noct_joins == 1); /* first join: nothing pending */
     assert(noct_join_with(test_nd_cache, test_nd_build, 39, 1000) && !noct_published &&
@@ -486,14 +512,41 @@ static void test_nav_octree_deadline(void) {
     assert(!noct_live); /* shown: the record stays */
     assert(test_nd_builder(0x500, 1) && test_nd_lookup(&a, 1, 0) == *test_nd_slot(0x500 * 2 + 1) &&
            test_nd_lookup(&a, 1, 0) != p1);
+    /* While an octree is built, a request for it does not reach X4 (it would build it a second time); one for
+     * another octree does. After the build the finished octree is hidden until its due tick, as ever. */
+    {
+        static test_nd_object f = {NULL, 0xb00}, g = {NULL, 0xc00};
+        const uint64_t requested = noct_requested, stale = noct_stale;
+        stats.issued = 134;
+        noct_request_with(test_nd_request, test_nd_cache, 0xb00, 0);
+        assert(noct_build_with(test_nd_build_asked, test_nd_cache, 0xb00, 0) && !noct_building);
+        assert(noct_requested == requested + 2 && noct_hidden_count == 1 && !test_nd_lookup(&f, 0, 1));
+        assert(noct_join_with(test_nd_cache, test_nd_build, 164, 1000) && !noct_live && !noct_hidden_count &&
+               test_nd_lookup(&f, 0, 0) && test_nd_lookup(&f, 1, 0));
+        /* Its object invalidated during the build: the next request reaches X4, and the build before it is
+         * stale and never shows. */
+        test_nd_drop = &g;
+        stats.issued = 165;
+        noct_request_with(test_nd_request, test_nd_cache, 0xc00, 0);
+        EnterCriticalSection(&noct_lock);
+        noct_ctx.pop_serial = noct_serial;
+        LeaveCriticalSection(&noct_lock);
+        assert(noct_build_with(test_nd_build_asked, test_nd_cache, 0xc00, 0) && noct_stale == stale + 1);
+        test_nd_drop = NULL;
+        const unsigned before = test_nd_requests;
+        assert(!test_nd_lookup(&g, 0, 1) && test_nd_requests == before + 1); /* not finished: asked for */
+        assert(test_nd_builder(0xc00, 0) && !test_nd_lookup(&g, 0, 1) && test_nd_requests == before + 1);
+        assert(noct_join_with(test_nd_cache, test_nd_build, 195, 1000) && !noct_live && !noct_hidden_count &&
+               test_nd_lookup(&g, 0, 0));
+    }
     /* Stop shows everything; the status names the hitch. */
     stats.issued = 140;
     noct_request_with(test_nd_request, test_nd_cache, 0x600, 1);
     assert(test_nd_builder(0x600, 1) && noct_hidden_count == 1);
     char status[1536];
     assert(noct_status(status, sizeof(status)) && strstr(status, "mode=deadline installed=1 ") &&
-           strstr(status, " delay=30 ") && strstr(status, " published=4 ") && strstr(status, " live=1 ") &&
-           strstr(status, " inline=4 ") && strstr(status, " postponed=2 ") && strstr(status, " stale=1 ") &&
+           strstr(status, " delay=30 ") && strstr(status, " published=8 ") && strstr(status, " live=1 ") &&
+           strstr(status, " inline=6 ") && strstr(status, " postponed=2 ") && strstr(status, " stale=2 ") &&
            strstr(status, " max_join_us=") && strstr(status, " hides="));
     noct_open_builds();
     assert(!noct_hidden_count && test_nd_lookup(&b, 1, 0));
@@ -693,7 +746,7 @@ static void test_nav_octree_agreed(void) {
     assert(noct_status(status, sizeof(status)) && strstr(status, "mode=agreed installed=1 ") &&
            strstr(status, " assigned=5 shown=5 agreed=5 waiting=0 local=1 ") &&
            strstr(status, " reports=12 ") && strstr(status, " max_wait=3 silent=0 unheard=0 ") &&
-           strstr(status, " published=4 ") && strstr(status, " view_ask=0"));
+           strstr(status, " published=4 ") && strstr(status, " view_ask=0 display_asks=0"));
     /* Silent slots (25 Nov): a slot whose blob is the relay's stand-in (dropped, --solo's
      * other slots, absent before its handover) is not waited for; before, one such slot held
      * every later octree hidden for good. */
@@ -874,6 +927,71 @@ static void test_nav_octree_agreed(void) {
     stats.issued = 0;
     assert(noct_join_with(test_nd_cache, test_nd_build, 0, 1000) && noct_next_index == 2);
     assert(noct_entry(0)->key == 0xb02 * 2 && noct_entry(1)->key == 0xb01 * 2); /* saved 0x600 before 0x700 */
+    /* The players part (sector loading): "apart" ends the agreement. What is finished shows at the next join, the rest
+     * at the join after its build, however late; no join builds, nobody reports, and a hot joiner is told. */
+    memset(set, 0, 0x30);
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    test_nd_map_count = test_nd_busy_count = 0;
+    {
+        const unsigned builds = test_nd_builds;
+        char row[2048];
+        stats.issued = 50;
+        noct_request_with(test_nd_request, test_nd_cache, 0xa01, 0);
+        noct_request_with(test_nd_request, test_nd_cache, 0xa02, 1);
+        assert(noct_join_with(test_nd_cache, test_nd_build, 50, 1000) && noct_next_index == 2 &&
+               test_nd_builder(0xa01, 0) && *test_na_report_now());
+        assert(noct_status(row, sizeof(row)) && !strstr(row, " apart="));
+        assert(noct_agree_text(51, 3, "apart", 0, receipt, sizeof(receipt)) == 11 &&
+               !strcmp(receipt, "OCT_1|apart") && !*test_na_report_now());
+        stats.issued = 51;
+        assert(!test_nd_lookup(&a1, 0, 0) && noct_join_with(test_nd_cache, test_nd_build, 51, 1000) &&
+               noct_published == 1 && test_nd_lookup(&a1, 0, 0) == *test_nd_slot(0xa01 * 2));
+        /* The other PC would have waited for this one: 500 steps without a build are no reason to stand still. */
+        stats.issued = 551;
+        assert(noct_join_with(test_nd_cache, test_nd_build, 551, 1000) && noct_published == 1 &&
+               test_nd_builds == builds + 1 && !test_nd_lookup(&a2, 1, 0));
+        assert(test_nd_builder(0xa02, 1) && !test_nd_lookup(&a2, 1, 0) &&
+               noct_join_with(test_nd_cache, test_nd_build, 552, 1000) &&
+               test_nd_lookup(&a2, 1, 0) == *test_nd_slot(0xa02 * 2 + 1));
+        /* Asked for after the split: not numbered. */
+        stats.issued = 553;
+        noct_request_with(test_nd_request, test_nd_cache, 0xa03, 0);
+        assert(noct_join_with(test_nd_cache, test_nd_build, 553, 1000) && noct_next_index == 2 &&
+               !noct_fresh_count && !test_nd_lookup(&a3, 0, 0));
+        assert(noct_agree_text(554, 3, "apart", 0, receipt, sizeof(receipt)) && test_nd_builder(0xa03, 0) &&
+               noct_join_with(test_nd_cache, test_nd_build, 554, 1000) && test_nd_lookup(&a3, 0, 0));
+        /* An object that changed is built anew, and that octree shows. */
+        noct_invalidate_with(test_nd_invalidate, 4, &a3);
+        test_nd_busy_count = 0;
+        noct_request_with(test_nd_request, test_nd_cache, 0xa03, 0);
+        assert(!test_nd_lookup(&a3, 0, 0) && test_nd_builder(0xa03, 0) &&
+               noct_join_with(test_nd_cache, test_nd_build, 555, 1000) &&
+               test_nd_lookup(&a3, 0, 0) == *test_nd_slot(0xa03 * 2));
+        /* More builds between two joins than the list of finished keys holds. */
+        noct_request_with(test_nd_request, test_nd_cache, 0xa05, 0);
+        for (unsigned i = 0; i < 1100; i++) {
+            assert(noct_build_with(test_na_noop_build, test_nd_cache, 0xa06, 0));
+        }
+        assert(test_nd_builder(0xa05, 0) && noct_join_with(test_nd_cache, test_nd_build, 556, 1000) &&
+               test_nd_lookup(&a5, 0, 0) == *test_nd_slot(0xa05 * 2));
+        assert(!noct_live && !noct_inline && test_nd_builds == builds + 5 && noct_published == 5);
+        uint64_t head[4];
+        noct_join_entry *entries = NULL;
+        noct_join_hide *hidden = NULL, *shown = NULL;
+        uint32_t n_entries = 9, n_hidden = 9, n_shown = 9;
+        assert(noct_join_export(head, &entries, &n_entries, &hidden, &n_hidden) && !n_entries && !n_hidden &&
+               head[0] == 2 && head[1] == 2 && head[2] >> 63 == 1);
+        assert(!noct_join_export_shown(&shown, &n_shown) && !shown && !n_shown);
+        free(entries);
+        free(hidden);
+        assert(noct_status(row, sizeof(row)) && strstr(row, " apart=1"));
+        EnterCriticalSection(&noct_lock);
+        noct_reset_counters(); /* a new session agrees again */
+        LeaveCriticalSection(&noct_lock);
+        assert(noct_status(row, sizeof(row)) && !strstr(row, " apart="));
+    }
     EnterCriticalSection(&noct_lock);
     noct_reset_counters();
     LeaveCriticalSection(&noct_lock);
@@ -1010,6 +1128,17 @@ static DWORD WINAPI test_ns_builder_thread(LPVOID unused) {
     InterlockedExchange(&test_ns_waiting_done, 1 + noct_tls_snapshot);
     return 0;
 }
+static DWORD WINAPI test_ns_drain_builder(LPVOID unused) {
+    (void)unused;
+    Sleep(15);
+    noct_request_with(test_ns_request, NULL, 0x702, 0);
+    noct_slot1_with(test_ns_slot1, test_ns_append, test_ns_waiting.b);
+    InterlockedExchange(&test_ns_waiting_done, 1 + noct_tls_snapshot);
+    EnterCriticalSection(&noct_lock);
+    noct_busy = 0;
+    LeaveCriticalSection(&noct_lock);
+    return 0;
+}
 /* Hot join, the joiner's own load requests (jsn15, 25 Nov): records without an index, not held hidden by the
  * session, show when built (one built shows at once); the first join waits until X4's cache holds the rest
  * (test lookup: the key as the object). */
@@ -1119,6 +1248,120 @@ static void test_nav_octree_join_native(void) {
     noct_reset_counters();
     LeaveCriticalSection(&noct_lock);
     printf("nav octree hot join: the joiner's own load requests show when built, the first join waits for them\n");
+}
+/* X4 keeps one octree for all objects of a model. Whichever of them its thread takes, the parts are the same object's:
+ * of the first ones captured together, the one with the lowest portable key. */
+typedef struct {
+    test_ns_object ns;
+    unsigned char pad[X4_OFF_COMPONENT_MACRO - sizeof(test_ns_object)];
+    void *macro;
+} test_nm_object;
+static test_nm_object test_nm_objects[4];
+static __attribute__((aligned(16))) unsigned char test_nm_first[0x200], test_nm_variant[2][0x200];
+static test_ns_builder test_nm_out;
+static void *test_nm_there; /* the model's octree, once X4 has it */
+static int test_nm_station; /* an object with an octree of its own: X4 does not look for a model's */
+static void **test_nm_lookup(void **out, uint64_t id) {
+    test_ns_object *o = id >= 0x711 && id <= 0x714 ? &test_nm_objects[id - 0x711].ns : NULL;
+    *out = o && o->alive == 2 ? o : NULL;
+    if (*out) {
+        InterlockedIncrement(&o->refs);
+    }
+    return out;
+}
+static void **test_nm_existing(void *cache, void **out, void *root, uint32_t flag) {
+    (void)cache;
+    (void)flag;
+    assert(root == test_nm_first);
+    *out = test_nm_there;
+    return out;
+}
+static uint8_t test_nm_build(void *cache, uint64_t id, uint32_t flag) {
+    if (!test_nm_station) {
+        void *there = NULL;
+        noct_existing_with(test_nm_existing, cache, &there, test_nm_first, flag);
+        if (there) {
+            return 1;
+        }
+    }
+    test_ns_free(&test_nm_out);
+    test_ns_make(&test_nm_out, &test_nm_objects[id - 0x711].ns, flag);
+    noct_slot1_with(test_ns_slot1, test_ns_append, test_nm_out.b);
+    return 1;
+}
+/* The thread takes this object: whose parts does its octree get? The first bound names the live state, the count the
+ * parts. */
+static void test_nm_takes(uint64_t id, unsigned live, uint32_t parts) {
+    noct_mode = NOCT_DEADLINE; /* only then a build remembers its request */
+    noct_build_with(test_nm_build, NULL, id, 0);
+    noct_mode = NOCT_OBSERVE;
+    assert(test_ns_count(&test_nm_out) == parts && test_nm_out.b[0x20] == live);
+}
+static void test_nav_octree_model(void) {
+    world_identity_entry *prior_identities = world_identities;
+    LONG64 prior_count = world_identity_count;
+    LONG prior_sealed = world_identity_sealed;
+    world_identities = VirtualAlloc(NULL, sizeof(*world_identities) * WORLD_IDENTITY_CAPACITY,
+                                    MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    assert(world_identities);
+    world_identity_count = 0;
+    world_identity_sealed = 0;
+    assert(world_identity_record(0x711, 0x900) && world_identity_record(0x712, 0x300) &&
+           world_identity_record(0x713, 0x100) && world_identity_record(0x714, 0x050));
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = NOCT_OBSERVE;
+    noct_lookup_original = test_nm_lookup;
+    void *first = test_nm_first;
+    for (unsigned i = 0; i < 4; i++) {
+        test_ns_init(&test_nm_objects[i].ns, 0x711 + i, 30 + 10 * i, 2 + i);
+        /* two variants and the first macro itself */
+        test_nm_objects[i].macro = i < 2 ? test_nm_variant[i] : test_nm_first;
+    }
+    memcpy(test_nm_variant[0] + X4_OFF_MACRO_BASE, &first, 8);
+    memcpy(test_nm_variant[1] + X4_OFF_MACRO_BASE, &first, 8);
+    char status[1536];
+    assert(noct_status(status, sizeof(status)) && !strstr(status, " models="));
+    /* Two ships of the model ask in one step; the thread takes the one with the higher key on this PC and the other
+     * one on the next PC: 0x712's parts both times. */
+    stats.issued = 50;
+    noct_request_with(test_ns_request, NULL, 0x711, 0);
+    noct_request_with(test_ns_request, NULL, 0x712, 0);
+    assert(noct_join_with(NULL, NULL, 50, 1000) && noct_snap_captured == 2);
+    test_nm_takes(0x711, 40, 3);
+    test_nm_takes(0x712, 40, 3);
+    /* It changes its parts, then it is gone: the octree is still what it was at that join. */
+    test_nm_objects[1].ns.live = 99;
+    test_nm_objects[1].ns.parts = 7;
+    test_nm_takes(0x711, 40, 3);
+    test_nm_objects[1].ns.alive = 3;
+    test_nm_takes(0x712, 40, 3);
+    /* A lower key that asks later changes nothing. */
+    stats.issued = 51;
+    noct_request_with(test_ns_request, NULL, 0x713, 0);
+    assert(noct_join_with(NULL, NULL, 51, 1000) && noct_snap_captured == 3);
+    test_nm_takes(0x713, 40, 3);
+    /* An object with an octree of its own has its own parts. */
+    noct_request_with(test_ns_request, NULL, 0x714, 0);
+    assert(noct_join_with(NULL, NULL, 52, 1000) && noct_snap_captured == 4);
+    test_nm_station = 1;
+    test_nm_takes(0x714, 60, 5);
+    test_nm_station = 0;
+    /* One model, five octrees from its parts, three of them asked for by another object, none from an object's own. */
+    assert(noct_status(status, sizeof(status)) && strstr(status, " models=1/5/3/0 trees="));
+    test_ns_free(&test_nm_out);
+    memset(&test_nm_out, 0, sizeof(test_nm_out));
+    /* A moving part is taken at rest. */
+    unsigned char part[0x130] = {0};
+    part[0xe8] = 0x30;
+    assert(noct_part_pose(NULL, part) == part + 0xf0);
+    VirtualFree(world_identities, 0, MEM_RELEASE);
+    world_identities = prior_identities;
+    world_identity_count = prior_count;
+    world_identity_sealed = prior_sealed;
+    noct_lookup_original = test_ns_lookup;
+    printf("nav octree one object's parts for a model tests PASS\n");
 }
 static void test_nav_octree_snapshot(void) {
     uint64_t saved_issued = stats.issued;
@@ -1270,6 +1513,20 @@ static void test_nav_octree_snapshot(void) {
     noct_rows = 1;
     char row[256];
     assert(noct_row_text(0, row, sizeof(row)) && strstr(row, " snapshot=1"));
+    /* A request queued while a deadline tick-0 drain waits is captured by the drain instead of deadlocking. */
+    memset(test_nd_cache, 0, sizeof(test_nd_cache));
+    noct_mode = NOCT_DEADLINE;
+    noct_drained = 0;
+    noct_busy = 1;
+    test_ns_free(&test_ns_waiting);
+    test_ns_make(&test_ns_waiting, &test_ns_b, 0);
+    test_ns_waiting_done = 0;
+    builder = CreateThread(NULL, 0, test_ns_drain_builder, NULL, 0, NULL);
+    assert(builder);
+    assert(noct_join_with(test_nd_cache, test_nd_build, 42, 2000) && noct_drained == 1 && !noct_failures);
+    WaitForSingleObject(builder, 2000);
+    CloseHandle(builder);
+    assert(test_ns_waiting_done == 2 && noct_snap_find(0x702 * 2)->state == NOCT_S_CAPTURED);
     test_ns_free(&test_ns_waiting);
     test_ns_free(&again);
     test_ns_free(&live);
@@ -1277,6 +1534,7 @@ static void test_nav_octree_snapshot(void) {
     test_ns_free(&gone);
     test_ns_free(&mainb);
     free(room);
+    test_nav_octree_model();
     EnterCriticalSection(&noct_lock);
     noct_reset_counters();
     LeaveCriticalSection(&noct_lock);

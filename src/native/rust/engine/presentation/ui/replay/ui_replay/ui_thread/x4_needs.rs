@@ -5,9 +5,9 @@ use x4::{Address, float, gate, guard, image, tls};
 use crate::perf::background::window;
 use x4::perf_hooks;
 
-/// Thread-local inputs to the complete UI call. The helper uses its own RNG storage.
+/// Thread-local inputs to the complete UI call (or to a part of `perf::pipe_line`). The helper uses its own RNG storage.
 #[derive(Clone, Copy)]
-pub(super) struct Context {
+pub(crate) struct Context {
     /// Current engine time, copied bit for bit.
     now: u64,
     /// Previous engine time.
@@ -22,7 +22,7 @@ pub(super) struct Context {
 
 impl Context {
     /// Read only the fields this call borrows.
-    fn read(block: Address) -> Self {
+    pub(crate) fn read(block: Address) -> Self {
         Self {
             now: block.offset(thread_state::GAME_TIME).load_plain(),
             previous: block.offset(thread_state::PREVIOUS_TIME).load_plain(),
@@ -33,7 +33,7 @@ impl Context {
     }
 
     /// Install or put back the helper's local values.
-    fn write(self, block: Address) {
+    pub(crate) fn write(self, block: Address) {
         block.offset(thread_state::GAME_TIME).store_plain(self.now);
         block.offset(thread_state::PREVIOUS_TIME).store_plain(self.previous);
         block.offset(thread_state::VIEW_SELECTOR).store_plain(self.view);
@@ -48,10 +48,17 @@ impl Context {
         let held = window::ui_helper_scope_take();
         guard::finally(
             || {
+                if gate::on_hud_thread() {
+                    super::super::c_api::ui_depth_enter(); // this thread's own depth; move_body gives it back
+                }
+                if crate::perf::pipe_hud::requested() {
+                    crate::perf::pipe_hud::view_blocks::begin();
+                }
                 super::super::calls_capture::move_body(object, true);
                 if hud && gate::active() && !gate::loading() {
                     crate::presentation::ui::hud_boxes::frame();
                 }
+                crate::perf::pipe_sound::run(); // the step's sound update, when slot 9 kept it
                 if perf_hooks::pres_mode_raw() != 0 {
                     perf_hooks::pres_record_ui_frame();
                 }
@@ -78,7 +85,7 @@ pub(super) struct Picture {
 }
 
 /// Refuse masked, loading, unmapped or substituted slots. The existing gate owns both pins.
-pub(super) fn capture(object: Address, picture: Picture) -> Option<Context> {
+pub(super) fn capture(object: Address, picture: Picture, same_step: bool) -> Option<Context> {
     if !image::mapped(vbi_table::global::INSTANCE.rva)
         || !image::mapped(game_render::proposed::site::VTABLE_MOVE_SITE.rva)
         || !image::mapped(ui_controller::global::VBI_HANDLER_VTABLE.rva)
@@ -86,7 +93,8 @@ pub(super) fn capture(object: Address, picture: Picture) -> Option<Context> {
         return None;
     }
     let block = tls::x4_block();
-    if block.is_null() || object.is_null() || picture.tick.checked_add(1)? != gate::tick() {
+    if block.is_null() || object.is_null() || picture.tick.checked_add(u64::from(!same_step))? != gate::tick()
+    {
         return None;
     }
     let context = Context::read(block);

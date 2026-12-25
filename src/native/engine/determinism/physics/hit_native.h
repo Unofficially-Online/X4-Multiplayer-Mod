@@ -3,6 +3,7 @@
  * on every client. The ship's owner casts again from what its player sees and proposes the hit as a claim.
  * The agreed claims (hit_claims.h) run X4's own hit handler on every client, in the same order.
  * On in every session: native_gate_hit_claims = 'victim'. Hits on other ships stay X4's own.
+ * X4MP_HIT_THROUGH=2: behind a blanked hit the ray looks on, so another ship there is hit on every client alike.
  * History: docs/native/history/hit_native.md */
 
 #ifndef X4MP_RUST_HIT_NATIVE /* the C module; Rust: src/native/rust/engine */
@@ -21,6 +22,7 @@
 
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_hit_claims   'victim' (default) | 'shooter' (also true) | 'first'; 'carry': Lua test carrier
+ *   X4MP_HIT_THROUGH         0 (default) | 1 verify | 2 on (through.h); the same on every client
  * Needs native_gate_pilot_inputs with native_gate_pilot_source = 'wire', native_gate_world_identities and
  * native_gate_bullet_cadence = 'every'. Refused while the combat DLL is loaded.
  * Stop 111 (HITN_STOP_REASON): the call block, the stub or its handler changed, or an injection unwound. */
@@ -29,10 +31,13 @@
  *   determinism/physics/hit_native/access.h      X4 reads: bullets, ships, their read banks, the game clock
  *   determinism/physics/hit_native/identities.h  projectile keys, the same on every client
  *   determinism/physics/hit_native/owner.h       the owner's view of its ship, claim geometry, claim queue
+ *   determinism/physics/hit_native/through.h     X4MP_HIT_THROUGH: what is behind a player's ship on the ray
+ *   determinism/physics/hit_native/hit_log.h     X4MP_HIT_LOG=1: a row per ray at a player's ship (diagnostic)
  *   determinism/physics/hit_native/cast.h        the cast wrapper: blanking and the owner's extra casts
  *   determinism/physics/hit_native/site.h        the patched call: pins, stub, install, check, restore, arm
  *   determinism/physics/hit_native/resolve.h     proposal, admission, the world for validation, resolution
  *   determinism/physics/hit_native/status.h      the HIT_CLAIMS status row
+ *   determinism/physics/hit_native/forget.h      every client forgets the shots' names (a round's start, a join)
  * The Lua methods are determinism/physics/hit_native/hit_native_lua.h, which core/gate.c includes later. */
 
 #include "determinism/physics/hit_native/types.h"
@@ -41,10 +46,13 @@
 #include "determinism/physics/hit_native/access.h"
 #include "determinism/physics/hit_native/identities.h"
 #include "determinism/physics/hit_native/owner.h"
+#include "determinism/physics/hit_native/through.h"
+#include "determinism/physics/hit_native/hit_log.h"
 #include "determinism/physics/hit_native/cast.h"
 #include "determinism/physics/hit_native/site.h"
 #include "determinism/physics/hit_native/resolve.h"
 #include "determinism/physics/hit_native/status.h"
+#include "determinism/physics/hit_native/forget.h"
 #else
 #include "determinism/physics/hit_native/rust.h"
 #endif

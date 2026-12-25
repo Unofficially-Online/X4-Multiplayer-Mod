@@ -3,7 +3,9 @@ use x4::Address;
 
 use super::c_api::{self as c, Array, Get};
 use super::types::{Assignment, BUILT, JoinKey, NEVER, Order, REQUESTED, Record, VISIBLE};
-use super::{join_export, join_wait, order_compute, records_apply, snapshots_track, visibility_apply};
+use super::{
+    apart_track, join_export, join_wait, order_compute, records_apply, snapshots_track, visibility_apply,
+};
 
 /// The global cache is read through read_local only after the mode checks.
 pub fn cache() -> Option<Address> {
@@ -106,7 +108,7 @@ impl Admission {
     fn install(&self, entries: Array<Address>, hidden: Array<Address>) {
         c::next_index.set(self.head.get(0));
         c::set_shown_index(self.head.get(1));
-        c::agreed_total.set(self.head.get(2));
+        c::agreed_total.set(self.head.get(2) & !apart_track::HEAD);
         c::keys_hash.set(self.head.get(3));
         c::local_w.set(c::shown_index());
         c::set_enumerated(1);
@@ -129,7 +131,11 @@ impl Admission {
             });
         }
         adopt_hidden(self.hidden, hidden, self.counts);
-        join_wait::native(self.hidden);
+        if self.head.get(2) & apart_track::HEAD == 0 {
+            join_wait::native(self.hidden);
+        } else {
+            apart_track::begin();
+        }
     }
 
     /// Request missing live results while every successful lookup still holds its reference.

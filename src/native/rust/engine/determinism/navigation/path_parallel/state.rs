@@ -155,6 +155,10 @@ pub struct Counters {
     pub fast_cheap_hits: AtomicI64,
     /// Cheap updates that fell back to X4's `navigation_agent.update`.
     pub fast_cheap_fallbacks: AtomicI64,
+    /// Cheap formation updates handled via verified `UpdateFormationState` fast path.
+    pub fast_cheap_form_hits: AtomicI64,
+    /// Per-guard fallback counts (`fix:dock:mdl:frm:aux:fbk:f34:wp:ctx`).
+    pub fast_cheap_fb: [AtomicI64; 9],
 }
 
 /// The pathing thread's counters and timings, after each pass.
@@ -307,6 +311,8 @@ pub static STATE: State = State {
         hints: AtomicI64::new(0),
         fast_cheap_hits: AtomicI64::new(0),
         fast_cheap_fallbacks: AtomicI64::new(0),
+        fast_cheap_form_hits: AtomicI64::new(0),
+        fast_cheap_fb: [const { AtomicI64::new(0) }; 9],
     },
     timings: Timings {
         passes: Cell::new(0),
@@ -368,3 +374,15 @@ const _: () = assert!(core::mem::offset_of!(State, payload) % 16 == 0);
 pub fn stage_set(stage: &'static core::ffi::CStr) {
     STATE.stage.set(CText::of(stage));
 }
+
+#[cfg(test)]
+mod test_lock {
+    extern crate std;
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    pub(in super::super) fn lock_state() -> std::sync::MutexGuard<'static, ()> {
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+#[cfg(test)]
+pub(super) use test_lock::lock_state;

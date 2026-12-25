@@ -9,9 +9,13 @@ use super::state::STATE;
 use super::timer_apply::Original;
 use super::types::ACTOR_SLOTS;
 use super::{failure_count, fixture_apply, objects_apply};
+use crate::perf::fight_move::later::{Kind, later};
 
 /// X4 calls this for `object` through thunk slot 576 (attention_refresh), on any thread.
 pub fn refresh(object: Address) {
+    if later(Kind::Attention, object.value(), 0) {
+        return;
+    }
     let original = Original::Thunk;
     let admitted = gate::active() && gate::boot_phase() == 3 && gate::on_frame_thread();
     let actor = if admitted { fixture_actor_find(object) } else { 0 };

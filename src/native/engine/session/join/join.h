@@ -73,8 +73,15 @@
  *   modules_cues.h     the MODULES section (which armed module the package carries); CUEI: the save's
  *                      cue ordinals, read at the table's clear
  *   shape_hold.h       shape refresh and hold around T
+ *   contacts.h         what the solver remembers of bodies that touch, forgotten at T
+ *   sensors.h          the hits of areas that hurt, waiting at T, dropped by every client
+ *   moved.h            how every body moved in step T+1, for the log
  *   (session/join/deflate.h is included here)
  *   writer.h           the package build, write and hash on a worker thread, the raw save's gzip and delete
+ *   walkers.h          the people who walk at T
+ *   path_questions.h   a ship's route question still open at T, or a walker: the save asked for again
+ *   pool_hold.h        the asteroids X4 keeps for later use, gone before the save
+ *   mesh_requests.h    the nav meshes of rooms: which the joiner builds, which of its builds count
  *   saver.h            arm, the capture of every table, the busy test, the boundary
  *   joiner_import.h    the joiner's ID map, the import observer, its refusals
  *   jobs.h             JobEngine::Init without its spawns, JOBS and JOBG
@@ -88,6 +95,7 @@
 #else
 #include "session/join/join/rust.h"
 #endif
+#include "session/join/move_worker.h" /* the admission with the MoveWorker's thread identity */
 #include "session/join/join_parts.h"
 #ifndef X4MP_RUST_JOIN
 

@@ -7,6 +7,7 @@
 typedef struct {
     unsigned char *component;
     float position[3];
+    float fraction; /* 0: 0.5 */
 } test_hitn_body;
 static test_hitn_body test_hitn_bodies[8];
 static unsigned test_hitn_body_count, test_hitn_casts, test_hitn_onhits, test_hitn_cancels, test_hitn_kills,
@@ -22,14 +23,34 @@ static unsigned char test_hitn_defaults[0x500];
 static struct {
     uint64_t runtime;
     void *object;
-} test_hitn_objects[32];
+} test_hitn_objects[HITN_PROBES + 16];
 static unsigned test_hitn_object_count;
 /* The stack slots a5..a15 the caller passes (UpdateFlight's shape: an object,
  * 0, 0, byte 0, an unset slot, a qword, byte 1, dword, 7, dword, byte 1). Every
  * call - the original and the owner's extra casts - must see all of them. */
 static uintptr_t test_hitn_tail[11];
 static unsigned test_hitn_tail_checked;
-/* The fake ray cast: hit the first body within 30 m of the origin, 5 m short of it. */
+/* X4's nearest-hit collector as the cast uses it: a hit replaces the result only when it is nearer. */
+typedef struct {
+    void *table;
+    unsigned char unused[0x28];
+    unsigned char *result;
+} test_hitn_collector;
+_Static_assert(offsetof(test_hitn_collector, result) == 0x30, "where X4's collector keeps its result");
+static void test_hitn_nearest(unsigned char *collector, const void *hit) {
+    const test_hitn_body *b = hit;
+    unsigned char *result = ((test_hitn_collector *)(void *)collector)->result;
+    const float point[4] = {b->position[0], b->position[1], b->position[2] - 5.0f, 0}, normal[4] = {0, 0, -1, 0},
+                fraction = b->fraction > 0 ? b->fraction : 0.5f, held = *(float *)(result + 0x20);
+    if (held < 0 || fraction < held) {
+        memcpy(result, point, 16);
+        memcpy(result + 0x10, normal, 16);
+        memcpy(result + 0x20, &fraction, 4);
+        memcpy(result + 0x28, &b->component, 8);
+    }
+}
+/* The fake ray cast: every body within 30 m of the origin is a hit, 5 m short of it, handed to the collector through its
+ * table's slot; the nearest stays, of equal ones the first. */
 static uintptr_t test_hitn_cast(void *system, unsigned char *result, const float *origin, const float *ray,
                                 uintptr_t a5, uintptr_t a6, uintptr_t a7, uintptr_t a8, uintptr_t a9,
                                 uintptr_t a10, uintptr_t a11, uintptr_t a12, uintptr_t a13, uintptr_t a14,
@@ -39,6 +60,7 @@ static uintptr_t test_hitn_cast(void *system, unsigned char *result, const float
     ++test_hitn_tail_checked;
     ++test_hitn_casts;
     memcpy(test_hitn_last_origin, origin, 16);
+    test_hitn_collector collector = {.result = result};
     for (unsigned i = 0; i < test_hitn_body_count; i++) {
         const test_hitn_body *b = &test_hitn_bodies[i];
         float d2 = 0;
@@ -47,16 +69,12 @@ static uintptr_t test_hitn_cast(void *system, unsigned char *result, const float
             d2 += d * d;
         }
         if (d2 < 30.0f * 30.0f) {
-            float point[4] = {b->position[0], b->position[1], b->position[2] - 5.0f, 0},
-                  normal[4] = {0, 0, -1, 0}, fraction = 0.5f;
-            memcpy(result, point, 16);
-            memcpy(result + 0x10, normal, 16);
-            memcpy(result + 0x20, &fraction, 4);
-            memcpy(result + 0x28, &b->component, 8);
-            return 1;
+            hitn_nearest_fn take;
+            memcpy(&take, X4P(HITN_THROUGH_SLOT), 8);
+            take((unsigned char *)&collector, b);
         }
     }
-    return 0;
+    return *(float *)(result + 0x20) >= 0.0f;
 }
 static unsigned test_hitn_apply_seen, test_hitn_local_seen;
 static void test_hitn_onhit(void *bullet, void *target, const float *info, const float *normal, double time) {
@@ -97,6 +115,19 @@ static void *test_hitn_find(void *map, uint64_t runtime, unsigned flags) {
         }
     }
     return NULL;
+}
+static void test_hitn_fly(uint64_t runtime, unsigned char *object) { /* the registry knows it */
+    assert(test_hitn_object_count < sizeof(test_hitn_objects) / sizeof(*test_hitn_objects));
+    test_hitn_objects[test_hitn_object_count].runtime = runtime;
+    test_hitn_objects[test_hitn_object_count++].object = object;
+}
+static void test_hitn_leave(uint64_t runtime) { /* the registry no longer knows it */
+    unsigned i = 0;
+    while (i < test_hitn_object_count && test_hitn_objects[i].runtime != runtime) {
+        i++;
+    }
+    assert(i < test_hitn_object_count);
+    test_hitn_objects[i].runtime = 0;
 }
 typedef struct {
     unsigned char object[0x300], controller[0x100], slots[2 * 0x1a0];
@@ -238,9 +269,139 @@ static void test_hitn_native_image(const char *path) {
     uint64_t kill;
     memcpy(&kill, bytes, 8);
     assert(kill == nt.OptionalHeader.ImageBase + x4_rva(HITN_KILL));
+    uint64_t nearest;
+    TEST_HITN_READ(HITN_THROUGH_SLOT, 8);
+    memcpy(&nearest, bytes, 8);
+    assert(nearest == nt.OptionalHeader.ImageBase + x4_rva(HITN_NEAREST));
 #undef TEST_HITN_READ
     fclose(f);
     puts("pinned native image hit claims: cast/OnHit/cancel/Kill/defaults/Find pins, call block, R14 setup and Kill slot verified");
+}
+/* X4MP_HIT_LOG on a ship with a body of two parts: a pass is a row with the helper's view of the same ray in it, and
+ * another pose or another place of a part is another hash. */
+static void test_hitn_log_body(unsigned char *ship, const hitn_projectile *e, const float *origin, const float *ray) {
+    static unsigned char record[0x30], xbody[0x10], scene[0x28], system[0x1c0], iface[0x10], manager[0x18],
+            body[0x80], shape[0x70], parts[2 * 0x28], miss[0x40];
+    static unsigned char *bodies[1];
+    static char text[8192];
+    const struct {
+        unsigned char *at;
+        const void *value;
+    } links[] = {{record + 0x10, xbody}, {record + 0x18, scene},  {scene + 0x20, system}, {system + 0x1b8, iface},
+                 {iface + 8, manager},   {manager + 0x10, bodies}, {body + 0x40, shape},   {shape + 0x60, parts}};
+    for (unsigned i = 0; i < sizeof(links) / sizeof(links[0]); i++) {
+        memcpy(links[i].at, &links[i].value, 8);
+    }
+    const uint64_t one = 1, two = 2, none = 0;
+    const float pose[8] = {1, 2, 3, 0, 0, 0, 0, 1}, box[8] = {-4, -4, -4, 0, 4, 4, 4, 0}, moved = 1.5f;
+    unsigned char *const own_record = record;
+    hitn_cast_tail tail;
+    memcpy(tail.a, test_hitn_tail, sizeof(tail.a));
+    hitn_log_body first, second;
+    bodies[0] = body;
+    memcpy(manager, &one, 8);
+    memcpy(body, pose, sizeof(pose));
+    memcpy(body + 0x20, box, sizeof(box));
+    shape[0x18] = 1;
+    memcpy(shape + 0x50, &two, 8);
+    hitn_log_read(ship, 0, &first);
+    assert(!first.read);
+    memcpy(ship + 0x260, &own_record, 8);
+    hitn_log_read(ship, 0, &first);
+    assert(first.read && first.parts == 2 && first.pose[0] == 0x3f800000u && first.half > 6.9f && first.half < 7.0f);
+    const float miss_fraction = -1.0f;
+    memcpy(miss + 0x20, &miss_fraction, 4);
+    hitn_log_helper(origin, ray, miss, 0);
+    assert(hitn_log_next == 1 && hitn_log_casts[0].body[0] == first.pose_hash && !hitn_log_casts[0].hit);
+    static unsigned char child[0x38], node[0xf0];
+    const unsigned char *const child_at = child, *const node_at = node;
+    const uint64_t gun = 0x77;
+    memcpy(parts + 0x28, &child_at, 8);
+    memcpy(child + 0x28, &gun, 8);
+    memcpy(child + 0x30, &node_at, 8);
+    node[0xe8] = 0x10;
+    memcpy(parts + 0x28 + 8, &moved, 4);
+    hitn_log_read(ship, 0, &second);
+    assert(second.pose_hash == first.pose_hash && second.parts_hash != first.parts_hash);
+    memcpy(body, &moved, 4);
+    hitn_log_read(ship, 0, &second);
+    assert(second.pose_hash != first.pose_hash);
+    hitn_log_cast_done((hitn_cast_fn)(void *)test_hitn_cast, (void *)0x5157, e, e->object, origin, ray, &tail, -1.0f, NULL, stats.issued);
+    assert(hitn_log_text(text, sizeof(text)) && !strncmp(text, "pass step=10 key=", 17) &&
+           strstr(text, " slot=1 comp=0 frac=bf800000 ") && strstr(text, " helper=miss:bf800000/") &&
+           strstr(text, " again=3f000000:1 behind=00000000:0\n") && /* cast once more: the ship is there */
+           strstr(text, " m0=1a77:") && strstr(text, " m1=- ")); /* the second part: a gun's, animated */
+    const float aside[4] = {0, 300, 20, 1};
+    hitn_log_cast_done((hitn_cast_fn)(void *)test_hitn_cast, (void *)0x5157, e, e->object, aside, ray, &tail, -1.0f, NULL, stats.issued);
+    assert(!hitn_log_count); /* far from every player's ship: no row */
+    memcpy(ship + 0x260, &none, 8);
+    hitn_log_next = 0;
+}
+/* X4MP_HIT_THROUGH: a bullet meets the own ship with an NPC ship close behind it. Off: a miss. Verify: still a miss, and
+ * a hit on the NPC ship alone is the same hit without the players' ships. On: the hit is the NPC ship's, bit for bit what
+ * a client gets whose ray does not meet the player's ship; the owner's claim is made as before. */
+static void test_hitn_through(void *zone, void *weapon, unsigned char *own, unsigned char *npc, unsigned char *stub) {
+    static test_hitn_bullet bullets[6];
+    static unsigned char results[6][0x40] __attribute__((aligned(16)));
+    static const char *const modes[6] = {NULL, "1", "1", "2", "2", "2"};
+    const float at[3] = {0, 0, 20};
+    float origin[4] = {0, 0, 20, 1}, ray[4] = {0, 0, -25, 0};
+    const uintptr_t x4 = (uintptr_t)(X4P(HITN_NEAREST));
+    uintptr_t slot;
+    const uint64_t blanked = hitn_suppressed_in;
+    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){npc, {0, 0, -5}, 0.75f};
+    stats.issued = 40;
+    for (unsigned i = 0; i < 6; i++) {
+        /* 2 and 4: the client whose ray misses the player's ship; 5: nothing stands behind it. */
+        test_hitn_bodies[0].component = i == 2 || i == 4 ? NULL : own;
+        test_hitn_bodies[0].position[0] = i == 2 || i == 4 ? 9000.0f : 0.0f;
+        test_hitn_bodies[test_hitn_body_count - 1].position[0] = i == 5 ? 9000.0f : 0.0f;
+        SetEnvironmentVariableA("X4MP_HIT_THROUGH", modes[i]);
+        assert(hitn_through_install() && hitn_through_owned() && hitn_check());
+        memcpy(&slot, X4P(HITN_THROUGH_SLOT), 8);
+        assert(slot == (i ? (uintptr_t)hitn_through_hit : x4));
+        test_hitn_bullet_make(&bullets[i], 0xb100 + i, zone, weapon, at, -1200.0f, hitn_now_override);
+        *(float *)(results[i] + 0x20) = -1.0f;
+        const uint64_t claims = hitn_claims_in;
+        test_hitn_caller(X4P(0x1000), bullets[i].object, zone, stub)((void *)0x5157, results[i], origin, ray);
+        assert(!hitn_through_open && hitn_claims_in - claims <= 1);
+        assert(i == 2 || i == 4 || hitn_by_key(hit_projectile_key(40, 0x7001, 0, i))->flags & HITN_CLAIMED);
+    }
+    for (unsigned i = 0; i < 6; i++) {
+        const int hit = i == 2 || i == 3 || i == 4;
+        assert(*(float *)(results[i] + 0x20) == (hit ? 0.75f : -1.0f) &&
+               *(void **)(results[i] + 0x28) == (hit ? npc : NULL));
+    }
+    assert(!memcmp(results[3], results[4], HITN_RESULT)); /* both clients hit the same */
+    assert(hitn_suppressed_in == blanked + 4 && hitn_through_looked == 3 && hitn_through_behind == 2 &&
+           hitn_through_left_out == 3 && hitn_through_same == 1 && !hitn_through_differ);
+    /* Only the UI thread's own second cast leaves anything out. */
+    test_hitn_collector collector = {.result = results[0]};
+    const test_hitn_body ship = {own, {0, 0, 0}, 0.25f};
+    const DWORD ui = ui_thread;
+    ui_thread = ui + 1;
+    hitn_through_open = 1;
+    hitn_through_hit((unsigned char *)&collector, &ship);
+    hitn_through_open = 0;
+    ui_thread = ui;
+    assert(*(void **)(results[0] + 0x28) == own && hitn_through_left_out == 3);
+    /* A value someone else wrote stops the gate and is left alone; ours goes back to X4's. */
+    const uintptr_t foreign = 0x1234;
+    const uintptr_t ours = (uintptr_t)hitn_through_hit;
+    char status[2048];
+    assert(hitn_status(status, sizeof(status)) && strstr(status, " through=2 through_looked=3 through_behind=2 "));
+    memcpy(X4P(HITN_THROUGH_SLOT), &foreign, 8);
+    assert(!hitn_check() && !hitn_through_restore());
+    memcpy(X4P(HITN_THROUGH_SLOT), &ours, 8);
+    hitn_failures = 0;
+    assert(hitn_check() && hitn_through_restore());
+    memcpy(&slot, X4P(HITN_THROUGH_SLOT), 8);
+    assert(slot == x4 && hitn_through_owned());
+    SetEnvironmentVariableA("X4MP_HIT_THROUGH", NULL);
+    hitn_through_mode = 0;
+    hitn_through_looked = hitn_through_behind = hitn_through_left_out = hitn_through_same = 0;
+    test_hitn_bodies[0] = (test_hitn_body){own, {0, 0, 0}, 0};
+    --test_hitn_body_count;
 }
 static void test_hit_native(void) {
     /* Fake engine entry points (absolute jumps on executable fake-image bytes). */
@@ -248,6 +409,7 @@ static void test_hit_native(void) {
         unsigned rva;
         void *target;
     } entries[] = {{HITN_CAST, (void *)test_hitn_cast},
+                   {HITN_NEAREST, (void *)test_hitn_nearest},
                    {HITN_ONHIT, (void *)test_hitn_onhit},
                    {HITN_CANCEL, (void *)test_hitn_cancel},
                    {HITN_KILL, (void *)test_hitn_kill},
@@ -261,6 +423,9 @@ static void test_hit_native(void) {
     memcpy(X4P(HITN_BLOCK), hitn_block_original, 16);
     uintptr_t kill = (uintptr_t)(X4P(HITN_KILL));
     memcpy(X4P(HITN_BULLET_VTABLE) + HITN_KILL_SLOT, &kill, 8);
+    const uintptr_t nearest = (uintptr_t)(X4P(HITN_NEAREST));
+    memcpy(X4P(HITN_THROUGH_SLOT), &nearest, 8);
+    SetEnvironmentVariableA("X4MP_HIT_THROUGH", NULL);
     memset(test_hitn_defaults, 0, sizeof(test_hitn_defaults));
     unsigned limit = 1;
     memcpy(test_hitn_defaults + 0x354, &limit, 4);
@@ -284,7 +449,7 @@ static void test_hit_native(void) {
                                         MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     }
     /* Zone, three ships (own = slot 1, slot 2, an NPC), two weapons, a station part. */
-    static unsigned char zone[0x100], weapon_npc[0x100], weapon_own[0x100], station[0x300];
+    static unsigned char zone[0x100], weapon_npc[0x400], weapon_own[0x100], station[0x300];
     static test_hitn_ship own, other, npc;
     test_hitn_object_count = 0;
     test_hitn_ship_make(&own, 0xa001, zone, 0, 0);
@@ -295,6 +460,8 @@ static void test_hit_native(void) {
     memcpy(weapon_npc + 0x70, &npc_object, 8);
     memcpy(weapon_own + 8, &(uint64_t){0xc002}, 8);
     memcpy(weapon_own + 0x70, &own_object, 8);
+    test_hitn_fly(0xc001, weapon_npc);
+    test_hitn_fly(0xc002, weapon_own);
     memcpy(station + 8, &(uint64_t){0xd001}, 8);
     memcpy(station + 0x70, &zone_, 8);
     assert(world_identity_record(0xa001, 0x5001) && world_identity_record(0xa002, 0x5002) &&
@@ -308,10 +475,10 @@ static void test_hit_native(void) {
     pilot_slots[0] = (pilot_slot){.saved = 0x5001, .runtime = 0xa001, .object = own.object, .resolved = 1};
     pilot_slots[1] = (pilot_slot){.saved = 0x5002, .runtime = 0xa002, .object = other.object, .resolved = 1};
     test_hitn_body_count = 0;
-    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){own.object, {0, 0, 0}};
-    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){npc.object, {0, 0, 1000}};
-    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){station, {2000, 0, 0}};
-    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){other.object, {500, 0, 0}};
+    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){own.object, {0, 0, 0}, 0};
+    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){npc.object, {0, 0, 1000}, 0};
+    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){station, {2000, 0, 0}, 0};
+    test_hitn_bodies[test_hitn_body_count++] = (test_hitn_body){other.object, {500, 0, 0}, 0};
     /* Arming: refused without the pins (fake image), then armed with the seam. */
     hitn_pins_checked = 0;
     assert(!hitn_arm(HIT_POLICY_SHOOTER) && hitn_pins_checked == -1 && !hitn_installed);
@@ -338,8 +505,51 @@ static void test_hit_native(void) {
     memset(result, 0, sizeof(result));
     *(float *)(result + 0x20) = -1.0f;
     test_hitn_caller_fn call = test_hitn_caller(X4P(0x1000), b1.object, zone, stub_target);
-    unsigned casts = test_hitn_casts, tails = test_hitn_tail_checked;
+    /* A ray before the first step (the end of the load) is counted apart: its number is this PC's own. */
+    stats.issued = 0;
+    call = test_hitn_caller(X4P(0x1000), NULL, zone, stub_target);
     call((void *)0x5157, result, origin, ray);
+    assert(!hitn_casts && hitn_casts_early == 1);
+    stats.issued = 10;
+    memset(result, 0, sizeof(result));
+    *(float *)(result + 0x20) = -1.0f;
+    call = test_hitn_caller(X4P(0x1000), b1.object, zone, stub_target);
+    unsigned casts = test_hitn_casts, tails = test_hitn_tail_checked;
+    static char log_text[16384];
+    hitn_log_state = 2; /* X4MP_HIT_LOG=2 for this call; the gun aims at the own ship, whose speed it saw at 7.5 s */
+    static unsigned char aim[0x100];
+    unsigned char *const aim_at = aim;
+    memcpy(aim + 0x18, &(uint64_t){0xa001}, 8);
+    memcpy(aim + 0x50, &(double){7.5}, 8);
+    memcpy(aim + 0x60, (const float[3]){1, 2, 3}, 12);
+    memcpy(weapon_npc + 0x318, &aim_at, 8);
+    const uint64_t rays = hitn_log_rays, rays_digest = hitn_log_rays_digest;
+    call((void *)0x5157, result, origin, ray);
+    /* One row for the blanked hit; the ship here has no body, so its poses read 0; no helper cast it. */
+    int log_bytes = hitn_log_text(log_text, sizeof(log_text));
+    /* Before it, the shot's own row; every ray counts in the digest. */
+    memset(weapon_npc + 0x318, 0, 8);
+    assert(log_bytes > 0 && !strncmp(log_text, "shot step=10 key=", 17) && strstr(log_text, " gun=c001 ") &&
+           strstr(log_text, " at=a001 kept=401e000000000000:0000000000000000:3f800000,40000000,40400000:") &&
+           strstr(log_text, " sv=") && strstr(log_text, " tv=") &&
+           hitn_log_rays == rays + 1 && hitn_log_rays_digest != rays_digest && !hitn_log_shot_count);
+    assert(strstr(log_text, "\nhit step=10 key=") && strstr(log_text, " bullet=b001 ") &&
+           strstr(log_text, " from=0 slot=1 comp=a001 ") && strstr(log_text, " helper=none again=00000000:0 behind=00000000:0\n") &&
+           log_text[log_bytes - 1] == '\n' && !hitn_log_text(log_text, sizeof(log_text)) && !hitn_log_lost);
+    /* A gun under an attack order: its controller holds the target itself and no ID. */
+    {
+        void *const basic = X4P(0x2b7fcc0u), *const at = own.object;
+        hitn_log_shot aimed;
+        memset(&aimed, 0, sizeof(aimed));
+        memcpy(aim, &basic, 8);
+        memcpy(aim + 0x10, &at, 8);
+        memset(aim + 0x18, 0, 8);
+        memcpy(weapon_npc + 0x318, &aim_at, 8);
+        hitn_log_aim(weapon_npc, &aimed);
+        assert(aimed.target == 0xa001);
+        memset(weapon_npc + 0x318, 0, 8);
+    }
+    hitn_log_state = 0;
     assert(test_hitn_casts == casts + 2 && *(float *)(result + 0x20) == -1.0f &&
            !*(void **)(result + 0x28)); /* native + owner evaluation */
     /* Both saw all fifteen arguments unchanged (the H1 crash: only eight were forwarded). */
@@ -351,6 +561,7 @@ static void test_hit_native(void) {
            p1->key == hit_projectile_key(10, 0x7001, 0, 0));
     assert(hitn_queue[0].claim.kind == HIT_INCOMING && hitn_queue[0].claim.target == 0x5001 &&
            hitn_queue[0].claim.point[2] == -40 && !hitn_queue[0].claim.point[0]); /* 5 m in front, 1/8 m */
+    test_hitn_log_body(own.object, p1, origin, ray);
     /* A second bullet of the same weapon in the same tick: ordinal 1. An NPC bullet hitting the NPC ship is not touched. */
     test_hitn_bullet_make(&b2, 0xb002, zone, weapon_npc, (const float[3]){0, 0, 1010}, -1200.0f, 100.0);
     float origin2[4] = {0, 0, 1010, 1};
@@ -361,6 +572,20 @@ static void test_hit_native(void) {
     assert(*(float *)(result + 0x20) == 0.5f && *(void **)(result + 0x28) == npc.object &&
            hitn_suppressed_in == 1);
     assert(hitn_by_key(hit_projectile_key(10, 0x7001, 0, 1))->object == b2.object);
+#ifndef X4MP_RUST_HIT_NATIVE /* the Rust half exports no identify */
+    /* A shot whose gun has left the game gets no name. */
+    {
+        static test_hitn_bullet orphan;
+        static unsigned char weapon_gone[0x100];
+        const uint64_t unkeyed = hitn_unkeyed;
+        memcpy(weapon_gone + 8, &(uint64_t){0xc001}, 8);
+        memcpy(weapon_gone + 0x70, &npc_object, 8);
+        test_hitn_bullet_make(&orphan, 0xb0ff, zone, weapon_gone, (const float[3]){0, 0, 1010}, -1200.0f, 100.0);
+        const hitn_projectile *e = hitn_identify(orphan.object, stats.issued);
+        assert(e && !e->key && !e->shooter && !e->shooter_slot && (e->flags & HITN_UNMAPPED));
+        hitn_unkeyed = unkeyed;
+    }
+#endif
     /* The claimed bullet is cast again later in the tick: suppressed again, never claimed twice. */
     memset(result, 0, sizeof(result));
     *(float *)(result + 0x20) = -1.0f;
@@ -432,6 +657,29 @@ static void test_hit_native(void) {
     assert(hitn_proposal(19, small, sizeof(small), &length) && !length && !hitn_queue_count &&
            hitn_queue_expired == 1); /* 10+8 < 19 */
     assert(hitn_claims_in == 3);
+    /* A burst of 60 hits in one tick: nothing is dropped, and all 60 leave within the window, the oldest first. The
+     * payload here is all theirs; in a game the player's own record comes first and leaves room for 6 or 7 a tick. */
+    for (unsigned i = 0; i < 60; i++) {
+        hitn_candidate_add(HIT_INCOMING, b1.object, 0xa001 + i, 0x5001, q, 20);
+    }
+    assert(hitn_queue_count == 60 && hitn_queue_max == 60 && !hitn_candidates_dropped);
+    for (unsigned t = 20, sent = 0; t <= 20 + HIT_WINDOW; t++) {
+        unsigned char burst[1 + HIT_CLAIMS_MAX * HIT_CLAIM_BYTES];
+        const unsigned due = 60 - sent < HIT_CLAIMS_MAX ? 60 - sent : HIT_CLAIMS_MAX;
+        assert(hitn_proposal(t, burst, sizeof(burst), &length) && length == (due ? 1 + due * HIT_CLAIM_BYTES : 0));
+        if (due) {
+            assert(burst[0] == due && hit_claim_decode(burst + 1, &first) && first.projectile == 0xa001 + sent);
+        }
+        sent += due;
+    }
+    assert(!hitn_queue_count && hitn_queue_expired == 1);
+    /* More than the list holds is counted, never written past its end. */
+    for (unsigned i = 0; i < HITN_QUEUE + 3; i++) {
+        hitn_candidate_add(HIT_INCOMING, b1.object, 0xb001 + i, 0x5001, q, 30);
+    }
+    assert(hitn_queue_count == HITN_QUEUE && hitn_queue_max == HITN_QUEUE && hitn_candidates_dropped == 3);
+    hitn_queue_count = hitn_queue_max = 0;
+    hitn_candidates_dropped = 0;
     hitn_claims_in = 1; /* the two queued by hand */
     hitn_proposal(10, payload, sizeof(payload), &length);
     length = 1 + 2 * HIT_CLAIM_BYTES;
@@ -485,7 +733,7 @@ static void test_hit_native(void) {
     hit_claim stale = decoded[0];
     stale.observe16 = 14;
     stale.projectile = hit_projectile_key(10, 0x7001, 0, 1);
-    test_hitn_objects[4].runtime = 0; /* b2 gone */
+    test_hitn_leave(0xb002); /* b2 */
     unsigned char single[1 + HIT_CLAIM_BYTES];
     assert(hit_payload_encode(&stale, 1, single, sizeof(single)));
     stats.issued = 15;
@@ -528,6 +776,8 @@ static void test_hit_native(void) {
         memcpy(weapon3 + 0x70, &o3, 8);
         memcpy(weapon8 + 8, &(uint64_t){0xc018}, 8);
         memcpy(weapon8 + 0x70, &o8, 8);
+        test_hitn_fly(0xc013, weapon3);
+        test_hitn_fly(0xc018, weapon8);
         pilot_slot_count = 8;
         pilot_slots[2] = (pilot_slot){.saved = 0x5013, .runtime = 0xa013, .object = s3.object, .resolved = 1};
         pilot_slots[7] = (pilot_slot){.saved = 0x5018, .runtime = 0xa018, .object = s8.object, .resolved = 1};
@@ -586,6 +836,7 @@ static void test_hit_native(void) {
     assert(caught && test_hitn_word == 0x77 && hitn_failures == 1 && !hitn_check() && !hitn_apply_depth);
     hitn_failures = 0;
     assert(hitn_check());
+    test_hitn_through(zone, weapon_npc, own.object, npc.object, stub_target);
     /* A changed call block or handler stops the gate; restore puts the bytes back. */
     char status[2048];
     assert(hitn_status(status, sizeof(status)) && strstr(status, "armed=1 installed=1") &&
@@ -610,7 +861,7 @@ static void test_hit_native(void) {
     hit_reset();
     memset(hitn_table, 0, sizeof(hitn_table));
     hitn_casts = hitn_foreign = hitn_keyed = hitn_unkeyed = hitn_full = hitn_suppressed_in = hitn_native_out =
-            hitn_eval_in = hitn_eval_out = 0;
+            hitn_eval_in = hitn_eval_out = hitn_casts_early = hitn_unkeyed_early = 0;
     hitn_claims_in = hitn_claims_out = hitn_candidates_dropped = hitn_proposals = hitn_admitted =
             hitn_admit_refused = hitn_resolved = hitn_applied = 0;
     hitn_frames = hitn_receipt = hitn_last_tick = hitn_queue_expired = 0;
@@ -622,6 +873,7 @@ static void test_hit_native(void) {
     pilot_slot_count = pilot_source = pilot_delay = 0;
     pilot_armed = 0;
     memset(X4P(HITN_BLOCK), 0, 16);
+    memset(X4P(HITN_THROUGH_SLOT), 0, 8);
     for (unsigned i = 0; i < sizeof(entries) / sizeof(*entries); i++) {
         memset(X4P(entries[i].rva), 0, 16);
     }
@@ -639,18 +891,75 @@ static void test_hit_native(void) {
     printf("hit claims native: call-site stub with R14, keys, suppression, owner evaluation (incoming/predicted/outgoing), "
            "proposal/admission/resolution, keyed injection, unwind, stop check and restore tests PASS\n");
 }
+#ifndef X4MP_RUST_HIT_NATIVE /* the C module's index; the Rust twin walks the table */
+/* hitn_by_key through its index gives what the walk of the whole table gives: known keys, unknown ones, replaced
+ * entries, and keys pushed out of a full bucket. */
+static hitn_projectile *test_hitn_walk(uint64_t key) {
+    for (unsigned i = 0; key && i < HITN_TABLE; i++) {
+        if (hitn_table[i].object && hitn_table[i].key == key) {
+            return &hitn_table[i];
+        }
+    }
+    return NULL;
+}
+static uint64_t test_hitn_key_put(unsigned char *object, uint64_t runtime, uint64_t key, uint64_t tick) {
+    hitn_projectile *e = hitn_lookup(object, runtime, 1, tick);
+    assert(e);
+    e->key = key;
+    hitn_key_note(e);
+    return key;
+}
+static void test_hit_native_key_index(void) {
+    enum {
+        N = 6000 /* the busy save keyed 5,866 in 2,420 steps */
+    };
+    static unsigned char objects[N][8];
+    static uint64_t keys[N];
+    hitn_table_clear();
+    for (unsigned i = 0; i < N; i++) {
+        keys[i] = test_hitn_key_put(objects[i], 0x1000 + i, hit_projectile_key(10 + i / 8, 0x7001, 0, i % 8), 10);
+    }
+    for (unsigned i = 0; i < N; i++) {
+        hitn_projectile *e = hitn_by_key(keys[i]);
+        assert(e && e->runtime == 0x1000 + i && e == test_hitn_walk(keys[i]));
+        assert(!hitn_by_key(keys[i] ^ 1) && !test_hitn_walk(keys[i] ^ 1));
+    }
+    assert(!hitn_by_key(0));
+    /* An entry reused for another projectile: its old key is gone from both. */
+    hitn_projectile *reused = hitn_by_key(keys[7]);
+    memset(reused, 0, sizeof(*reused));
+    assert(!hitn_by_key(keys[7]) && !test_hitn_walk(keys[7]));
+    /* Six live keys of one bucket: two are pushed out, and the walk finds them. */
+    hitn_table_clear();
+    for (unsigned i = 0; i < HITN_KEY_WAYS + 2; i++) {
+        keys[i] = test_hitn_key_put(objects[i], 0x2000 + i, (UINT64_C(5) << 50) + 1 + i, 10);
+        assert((hitn_key_lost != 0) == (i >= HITN_KEY_WAYS));
+    }
+    for (unsigned i = 0; i < HITN_KEY_WAYS + 2; i++) {
+        assert(hitn_by_key(keys[i]) && hitn_by_key(keys[i]) == test_hitn_walk(keys[i]));
+    }
+    hitn_table_clear();
+    assert(!hitn_key_lost && !hitn_by_key(keys[0]));
+    printf("hit claims native: a projectile by key (index and walk agree, reuse, full bucket) PASS\n");
+}
+#endif
+static uint64_t test_hitn_gone_from, test_hitn_gone_to; /* these runtime IDs have left the game */
+static void *test_hitn_flying(void *map, uint64_t runtime, unsigned flags) { /* test_hit_native_places' shots */
+    assert(!map && flags == 4);
+    return runtime >= test_hitn_gone_from && runtime < test_hitn_gone_to ? NULL : (void *)(uintptr_t)(16u * runtime);
+}
 /* The projectile table's layout follows the runtime IDs, never the addresses (each client's heap): two clients with
- * the same projectiles at other addresses give them the same entries, refuse the same ones when a window is full and
- * replace the same one by age; an address that comes back with another runtime ID replaces nothing (26 Nov: the
+ * the same projectiles at other addresses give them the same entries, also beyond a full window, and
+ * replace the same one once it has left the game, however old the others; an address that comes back with another runtime ID replaces nothing (26 Nov: the
  * showcase's 22-against-22 battle keyed other projectiles on each client once the table filled, and split). */
 static void test_hit_native_layout(void) {
     enum {
         N = HITN_PROBES + 6
     };
     static unsigned char objects[2][N][32];
-    static uint64_t runtimes[N];
+    static uint64_t runtimes[N + 3];
     unsigned home = UINT32_MAX, found = 0;
-    for (uint64_t r = 1; found < N; r++) { /* runtime IDs that share one home */
+    for (uint64_t r = 1; found < N + 3; r++) { /* runtime IDs that share one home */
         const unsigned h = (unsigned)lockstep_mix(r) & (HITN_TABLE - 1);
         if (home == UINT32_MAX) {
             home = h;
@@ -662,31 +971,79 @@ static void test_hit_native_layout(void) {
     long where[2][N];
     for (unsigned c = 0; c < 2; c++) {
         memset(hitn_table, 0, sizeof(hitn_table));
+        hitn_far = 0;
+        test_hitn_object_count = 0;
+        hitn_find_override = test_hitn_find;
         for (unsigned i = 0; i < N; i++) {
             unsigned char *object =
                     objects[c][c ? N - 1 - i : i]; /* the other client: other addresses, in another order */
             hitn_projectile *e = hitn_lookup(object, runtimes[i], 1, 100);
+            test_hitn_fly(runtimes[i], object);
             where[c][i] = e ? (long)(e - hitn_table) : -1;
-            assert(i < HITN_PROBES ? e != NULL && where[c][i] == (long)((home + i) & (HITN_TABLE - 1))
-                                   : e == NULL); /* a full window: none */
-            if (e) {
-                assert(hitn_lookup(object, runtimes[i], 0, 100) == e);
-            }
+            assert(e && where[c][i] == (long)((home + i) & (HITN_TABLE - 1)));
+            assert(hitn_far == (i < HITN_PROBES ? 0 : i + 1 - HITN_PROBES)); /* a full window: further on */
+            assert(hitn_lookup(object, runtimes[i], 0, 100) == e);
         }
         /* the first entry's address back with another runtime ID: no entry is replaced for it */
         {
-            const uint64_t again = runtimes[N - 1];
-            assert(!hitn_lookup(objects[c][c ? N - 1 : 0], again, 1, 101) &&
+            test_hitn_fly(runtimes[N], objects[c][c ? N - 1 : 0]);
+            hitn_projectile *e = hitn_lookup(objects[c][c ? N - 1 : 0], runtimes[N], 1, 101);
+            assert(e && e - hitn_table == (long)((home + N) & (HITN_TABLE - 1)) &&
                    hitn_table[home].runtime == runtimes[0]);
         }
-        /* by age: the first entry of the window makes room, on every client alike */
+        /* all in flight: none makes room, however old; then the one that has left the game does */
         {
-            hitn_projectile *e =
-                    hitn_lookup(objects[c][c ? 0 : N - 1], runtimes[N - 1], 1, 100 + HITN_EVICT_TICKS + 1);
-            assert(e && e - hitn_table == (long)home && e->runtime == runtimes[N - 1]);
+            unsigned char *object = objects[c][c ? 0 : N - 1];
+            test_hitn_fly(runtimes[N + 1], object);
+            hitn_projectile *e = hitn_lookup(object, runtimes[N + 1], 1, 100 + HITN_EVICT_TICKS + 1);
+            assert(e && e - hitn_table == (long)((home + N + 1) & (HITN_TABLE - 1)));
+            test_hitn_objects[2].runtime = 0;
+            e = hitn_lookup(object, runtimes[N + 2], 1, 101);
+            assert(e && e - hitn_table == (long)((home + 2) & (HITN_TABLE - 1)) && e->runtime == runtimes[N + 2]);
         }
     }
+    test_hitn_object_count = 0;
+    hitn_find_override = NULL;
     assert(!memcmp(where[0], where[1], sizeof(where[0])));
     memset(hitn_table, 0, sizeof(hitn_table));
-    printf("hit claims native: the projectile table by runtime ID (same entries, refusals and replacements at any address) PASS\n");
+    hitn_far = 0;
+    printf("hit claims native: the projectile table by runtime ID (same entries and replacements at any address) PASS\n");
+}
+/* Whether a shot gets an entry depends on how many shots are in flight, never on their runtime IDs, which are each
+ * client's own: two clients with other IDs keep all of 40,000 shots in 30 s (the battle of 24 Dec had 24,046, and some
+ * of them went without an entry in the old table, other ones on each PC), then a table full of shots in flight, refuse
+ * the same next one however old the others are, and take it as soon as one has left the game, however young. */
+static void test_hit_native_places(void) {
+    enum {
+        SHOTS = 40000
+    };
+    for (unsigned c = 0; c < 2; c++) {
+        memset(hitn_table, 0, sizeof(hitn_table));
+        hitn_far = 0;
+#define TEST_ID(i) (uint64_t)(c ? 6600u + 3u * (i) : 1u + (i))
+#define TEST_SHOT(i) (unsigned char *)(uintptr_t)(16u * TEST_ID(i)), TEST_ID(i)
+        hitn_find_override = test_hitn_flying;
+        test_hitn_gone_from = test_hitn_gone_to = 0;
+        for (unsigned i = 0; i < HITN_TABLE; i++) {
+            const uint64_t tick = i < SHOTS ? 100 + (uint64_t)i * HITN_EVICT_TICKS / SHOTS : 100 + HITN_EVICT_TICKS;
+            assert(hitn_lookup(TEST_SHOT(i), 1, tick));
+        }
+        for (unsigned i = 0; i < SHOTS; i++) {
+            hitn_projectile *e = hitn_lookup(TEST_SHOT(i), 0, 100 + HITN_EVICT_TICKS);
+            assert(e && e->object == (unsigned char *)(uintptr_t)(16u * TEST_ID(i)));
+        }
+        const uint64_t late = 100 + 3 * HITN_EVICT_TICKS;
+        assert(!hitn_lookup(TEST_SHOT(HITN_TABLE), 1, 101) && !hitn_lookup(TEST_SHOT(HITN_TABLE), 1, late));
+        test_hitn_gone_from = TEST_ID(HITN_TABLE - 1); /* the youngest */
+        test_hitn_gone_to = test_hitn_gone_from + 1;
+        hitn_projectile *e = hitn_lookup(TEST_SHOT(HITN_TABLE), 1, 101);
+        assert(e && hitn_lookup(TEST_SHOT(HITN_TABLE), 0, 101) == e);
+        assert(!hitn_lookup(TEST_SHOT(HITN_TABLE - 1), 0, 101) && !hitn_lookup(TEST_SHOT(HITN_TABLE + 1), 1, late));
+#undef TEST_SHOT
+#undef TEST_ID
+    }
+    hitn_find_override = NULL;
+    memset(hitn_table, 0, sizeof(hitn_table));
+    hitn_far = 0;
+    printf("hit claims native: a place for a shot by the number of shots in flight, at any runtime IDs PASS\n");
 }

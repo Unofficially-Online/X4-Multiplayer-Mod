@@ -8,6 +8,7 @@ use x4::data::{
     component, component_lifecycle, destructible, navigation_controller, pathing_state, positional, sector,
     shield_group,
 };
+use x4::float::{to_i32_c, to_u32_c};
 use x4::{Address, image};
 
 /// Four-byte ASCII magic header matching `perf_engine::split_attention::puppet::PUPPET_MAGIC`.
@@ -162,7 +163,7 @@ pub(super) fn pack_quat(q: [f32; 4]) -> u32 {
         }
         let clamped = (val / INV_SQRT2).clamp(-1.0, 1.0);
         let scaled = clamped * (QUAT_QUANT_MAX as f32);
-        let rounded = if scaled >= 0.0 { (scaled + 0.5) as i32 } else { (scaled - 0.5) as i32 };
+        let rounded = if scaled >= 0.0 { to_i32_c(f64::from(scaled + 0.5)) } else { to_i32_c(f64::from(scaled - 0.5)) };
         let biased = (rounded.clamp(-QUAT_QUANT_MAX, QUAT_QUANT_MAX) + QUAT_QUANT_MAX) as u32;
         packed |= (biased & 0x3ff) << shift;
         shift = shift.saturating_sub(10);
@@ -428,7 +429,7 @@ fn to_pct(value: f64, maximum: f64) -> u8 {
         return 100;
     }
     let scaled = ((value / maximum).clamp(0.0, 1.0) * 100.0) + 0.5;
-    (scaled as u32).min(100) as u8
+    to_u32_c(scaled).min(100) as u8
 }
 
 /// Map X4's `pathing_state::FLIGHT_BEHAVIOUR` code to compact `X4SA` order tags.

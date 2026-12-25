@@ -38,6 +38,13 @@ pub fn export(name: &CStr) -> Option<crate::Address> {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LuaState(*mut c_void);
 
+impl LuaState {
+    /// True when the raw `lua_State *` pointer is null (e.g. C unit tests invoking `lua_poll(NULL)`).
+    pub fn is_null(self) -> bool {
+        self.0.is_null()
+    }
+}
+
 /// One call of a Lua method: X4's `lua_State`.
 pub struct Lua {
     state: *mut c_void,

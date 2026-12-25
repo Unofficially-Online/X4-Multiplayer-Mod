@@ -31,6 +31,10 @@ static int pfoot_claim_decide(unsigned index, const uint64_t *frame, uint64_t *r
     if (!pfoot_armed || index != pfoot_getup_index) {
         return 0;
     }
+    /* Sector loading on: this PC's conversation keeps the player seated, as it keeps the key. */
+    if (pnat_is_live() && pstk_capturing && cvo_key_kept(pstk_capture_slot, PFOOT_GET_UP)) {
+        return 1;
+    }
     /* Slot 1 sitting, in this client's local phase: the click becomes this tick's GET_UP key. */
     if (pnat_is_live() && pstk_capturing && pstk_capture_slot == 1 &&
         (pfoot_state == PFOOT_SEATED || pfoot_state == PFOOT_DOCKED || pfoot_state == PFOOT_POST) &&

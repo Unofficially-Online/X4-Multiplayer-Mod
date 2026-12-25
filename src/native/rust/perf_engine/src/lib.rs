@@ -110,9 +110,7 @@ pub fn write_rows(row: &mut Row<'_>) {
     if pres_context::mode_raw() != 0 {
         append_if_room(row, pres_context::fields);
     }
-    if affinity_pages::mode() != 0 {
-        append_if_room(row, affinity_pages::fields);
-    }
+    append_if_room(row, affinity_pages::fields); // off, it says so where it left the PC alone by itself
     if own_events::mode() != 0 {
         append_if_room(row, own_events::fields);
     }
@@ -214,14 +212,39 @@ pub fn affinity_init_from_host() -> bool {
     affinity_pages::init_from_host().is_assigned()
 }
 
-/// Pin the calling thread to the cached simulation lane; returns `false` when isolation is off.
+/// Pin the calling thread (`MoveWorker`) to the cached simulation lane; returns `false` when isolation is off.
 pub fn affinity_pin_sim_thread() -> bool {
     affinity_pages::pin_sim_thread()
+}
+
+/// Pin a parallel simulation helper thread (`PATH_PARALLEL` `JobThread`) strictly to `SIM_MASK` P-cores.
+pub fn affinity_pin_sim_worker_thread() -> bool {
+    affinity_pages::pin_sim_worker_thread()
 }
 
 /// Pin the calling thread to the cached presentation lane; returns `false` when isolation is off.
 pub fn affinity_pin_pres_thread() -> bool {
     affinity_pages::pin_pres_thread()
+}
+
+/// Pin a background worker thread to the cached background lane (E-cores on hybrid CPUs).
+pub fn affinity_pin_bg_thread() -> bool {
+    affinity_pages::pin_bg_thread()
+}
+
+/// Return the number of dedicated physical simulation worker cores (`SIM_MASK.count_ones()`) when active.
+pub fn affinity_sim_worker_core_count() -> u32 {
+    affinity_pages::sim_worker_core_count()
+}
+
+/// Return cached `X4MP_OWN_WAKEWHEEL` mode (`0` off default, `1` verify, `2` replace).
+pub fn owake_mode() -> u32 {
+    u32::from(own_wakewheel::mode())
+}
+
+/// Observe one live X4 `WakeTreeInsert` OOS wake into the O(1) hierarchical timing wheel when enabled.
+pub fn owake_observe_live(entity_key: u64, wake_tick: u64, kind: u16) -> bool {
+    own_wakewheel::observe_live_wake(entity_key, wake_tick, kind)
 }
 
 /// Return cached `X4MP_OWN_PATH` mode (`0` off default, `1` verify, `2` replace).

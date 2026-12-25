@@ -250,12 +250,18 @@ X4SA_MAX_SHARDS = 16
 
 
 def split_attention_enabled(environ=None):
-    """Whether opt-in X4LS_SPLIT_ATTENTION (or X4MP_SPLIT_ATTENTION=2) is enabled (default OFF)."""
+    """Whether the relay hands the split-attention frames on: only when asked (X4LS_SPLIT_ATTENTION=1 or X4MP_SPLIT_ATTENTION=2).
+
+    Dynamic Sector Loading does not depend on it: the gate has it on by default and sends none of these frames then (only
+    X4MP_BUBBLE_REMERGE=1, the comparing mode, does). Releases since 0.28.9 write such a frame into their world."""
     environ = os.environ if environ is None else environ
     raw = str(environ.get(SPLIT_ATTENTION_SWITCH, '')).strip().lower()
     if raw:
         return raw in ('1', 'true', 'yes', 'on')
-    return str(environ.get('X4MP_SPLIT_ATTENTION', '')).strip() == '2'
+    satt = str(environ.get('X4MP_SPLIT_ATTENTION', '')).strip()
+    if satt:
+        return satt == '2'
+    return False
 
 
 def parse_cpu_weights_env(text):
@@ -896,7 +902,6 @@ class Barrier:
         # remote: the caller already restricts sources (--allow-from); state reports may then
         # come from non-loopback addresses. Peers are still pinned per slot and authenticated.
         self.remote = remote
-        self.rate_120hz = (_tick_rate().rate_120hz_enabled() or tick_hz > 60) if rate_120hz is None else bool(rate_120hz)
         valid_rates = TICK_RATES
         if len(token) != 32 or any(c not in '0123456789abcdef' for c in token):
             raise ValueError('invalid token')
@@ -908,6 +913,7 @@ class Barrier:
             raise ValueError('live inputs carry protocol 2 commands; lookahead needs protocol 4')
         if tick_hz not in valid_rates:
             raise ValueError(f'tick rate must be a whole number from 20 to {valid_rates[-1]}')
+        self.rate_120hz = (_tick_rate().rate_120hz_enabled() or tick_hz > 60) if rate_120hz is None else bool(rate_120hz)
         if peer_window is not None and (type(peer_window) is not int or not lookahead or not 0 <= peer_window <= LOOKAHEAD_MAX-lookahead):
             raise ValueError('peer window needs lookahead k >= 1 and 0 <= window <= 8-k')
         # native_gate_tick_hz of every client: each tick advances game and real time by 1/hz.
@@ -1067,6 +1073,9 @@ class Barrier:
                 or not all(canonical(v) for v in f[3:])):
             return []
         slot, tick, ms = int(f[3]), int(f[4]), int(f[5])
+        join = getattr(self, 'join', None)
+        if join is not None:
+            join.busy_note(slot, address, now)
         if slot in self.slots and slot not in self.left and self.peers.get(slot) == address and not self.failed and not self.done:
             if self.busy.get(slot, (0, -1, 0))[1] != tick:
                 self.notices.append(f'NATIVE_GATE BUSY slot={slot} tick={tick} ms={ms} at={self.wall_at()}')
@@ -2428,6 +2437,12 @@ def main():
     p.add_argument('--permit-copies', type=int, default=1, metavar='N',
                    help='every permit is sent N times (1..4; default 1): a lost permit costs nothing while one copy arrives '
                    '(the clients drop the duplicates)')
+    p.add_argument('--permit-part-bytes', type=int, default=None, metavar='BYTES',
+                   help='with --adaptive: a permit larger than this goes in parts to every client that can join them (default 1200; '
+                        '0: always whole, as X4MP_PERMIT_PARTS=0 in the environment; test only: a small number, then nearly every '
+                        'permit is a part of its own)')
+    p.add_argument('--drop-over', type=int, default=0, metavar='BYTES',
+                   help='test only: every datagram to a client larger than this is lost, as on a path that drops fragments (1472)')
     p.add_argument('--latency-spike', type=str, default='', metavar='PERIOD_S,DURATION_MS,EXTRA_MS',
                    help='test only: every PERIOD_S seconds from the start, for DURATION_MS, the round trip grows by EXTRA_MS')
     p.add_argument('--latency-seed', type=int, default=None, help='test only: seed of the jitter draws')
@@ -2658,6 +2673,11 @@ def main():
     if not 0 <= args.latency_jitter_ms <= 2000: p.error('--latency-jitter-ms must be 0..2000')
     if not 0 <= args.latency_loss <= 50: p.error('--latency-loss must be 0..50 (percent)')
     if not 1 <= args.permit_copies <= 4: p.error('--permit-copies must be 1..4')
+    if args.permit_part_bytes is not None and not (args.permit_part_bytes == 0 or 100 <= args.permit_part_bytes <= 1472):
+        p.error('--permit-part-bytes must be 0 or 100..1472')
+    if args.permit_part_bytes is None and os.environ.get('X4MP_PERMIT_PARTS', '').strip() == '0':
+        args.permit_part_bytes = 0     # one word for the PC whose relay runs the session
+    if args.drop_over < 0: p.error('--drop-over must not be negative')
     try: spike = parse_spike(args.latency_spike) if args.latency_spike else None
     except ValueError as error: p.error(f'--latency-spike: {error}')
     if args.wire_crypto and args.live_inputs: p.error('--wire-crypto covers protocols 3 and 4; --live-inputs carries protocol 2 commands')
@@ -2996,6 +3016,11 @@ def main():
         print(f'NATIVE_GATE RELAY JITTER jitter_ms={args.latency_jitter_ms:g} spike={args.latency_spike or "none"}', flush=True)
     if args.latency_loss: print(f'NATIVE_GATE RELAY LOSS percent={args.latency_loss:g}', flush=True)
     if args.permit_copies > 1: print(f'NATIVE_GATE RELAY PERMIT_COPIES copies={args.permit_copies}', flush=True)
+    if args.permit_part_bytes is not None:
+        barrier.part_over = args.permit_part_bytes
+        print(f'NATIVE_GATE RELAY PERMIT_PART_BYTES over={args.permit_part_bytes}', flush=True)
+    if args.drop_over: print(f'NATIVE_GATE RELAY DROP_OVER bytes={args.drop_over}', flush=True)
+    dropped_over = 0                   # test only (--drop-over)
     if args.merkle_resync or merkle_resync_enabled():
         if not getattr(barrier, 'merkle_resync', None):
             barrier.merkle_resync = MerkleResyncForwarder(barrier)
@@ -3050,7 +3075,13 @@ def main():
         return out
 
     def deliver(packet, dest):
-        nonlocal order
+        nonlocal order, dropped_over
+        if args.drop_over and len(packet) > args.drop_over:
+            dropped_over += 1
+            if dropped_over == 1 or dropped_over % 1000 == 0:
+                print(f'NATIVE_GATE RELAY DROPPED_OVER n={dropped_over} bytes={len(packet)} kind={packet[:6]!r} '
+                      f'slot={slot_of(dest)} tick={barrier.released}', flush=True)
+            return
         if not delay:
             sends.send(packet, dest, barrier.released)
             return
@@ -3205,8 +3236,10 @@ def main():
                 # A departed peer must not prevent the other peer's STOP or retry (deliver
                 # ignores its reset). Missing reports still cannot advance the gate.
                 # --permit-copies: a permit goes out N times (the gate counts and drops duplicates).
+                parts = barrier.datagrams(dest, packet) if is_permit(packet) and hasattr(barrier, 'datagrams') else (packet,)
                 for _ in range(args.permit_copies if is_permit(packet) else 1):
-                    deliver(packet, dest)
+                    for part in parts:
+                        deliver(part, dest)
             status = (barrier.released, barrier.failed, barrier.done)
             if status != last:
                 last = status

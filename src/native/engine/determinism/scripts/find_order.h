@@ -70,7 +70,16 @@ static int find_order_entry_less(const find_order_entry *a, const find_order_ent
     if (a->klass != WORLD_KEY_NONE && a->saved != b->saved) {
         return a->saved < b->saved;
     }
-    return a->index < b->index; /* unmapped: native relative order */
+    if (a->klass == WORLD_KEY_NONE && a->runtime != b->runtime) {
+        if (!a->runtime) {
+            return 0;
+        }
+        if (!b->runtime) {
+            return 1;
+        }
+        return a->runtime < b->runtime; /* unmapped: shared runtime ID order */
+    }
+    return a->index < b->index;
 }
 static int find_order_compare(const void *x, const void *y) {
     const find_order_entry *a = x, *b = y;
@@ -188,6 +197,7 @@ static int find_order_measure(uint32_t raw, int (*reader)(const void *, void *, 
         }
         find_order_entry *e = &find_order_work[count];
         e->saved = saved;
+        e->runtime = runtime;
         e->pointer = p;
         e->index = count;
         e->klass = klass;

@@ -6,6 +6,7 @@ use x4::{CText, Row};
 use super::c_api::{self, FAMILY_CONVERSATION, FAMILY_MISSIONS, GROUP_CONVERSATION, GROUP_MISSIONS};
 use super::kinds_find::{find_conversation_kind, find_mission_kind};
 use super::pins_verify::verify_pins;
+use super::sends_push;
 use super::state::STATE;
 use super::types::{ABORT, KINDS, LuaNumberFn};
 
@@ -108,5 +109,6 @@ pub fn arm(number: Option<LuaNumberFn>) -> bool {
     }
     STATE.row_tail.set(0);
     STATE.row_head.set(0);
+    sends_push::forget();
     true
 }

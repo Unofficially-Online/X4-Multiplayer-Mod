@@ -342,32 +342,91 @@ static int lx_pdeath_pass(uint64_t tick) {
 static uint64_t lx_pilot_handover_tick[LX_PILOT_SLOTS];
 static uint64_t lx_pilot_abort_tick[LX_PILOT_SLOTS];
 static uint64_t lx_pilot_drop_tick[LX_PILOT_SLOTS];
+static uint64_t lx_pilot_enroll_tick[LX_PILOT_SLOTS];
 
+/* Canonical cross-OS wire format (matches Windows players/input/pilot_inputs/presence.h & handover_apply.rs):
+ * "1|<hex open_mask>|<from>,<until>,<enroll>|..." for slots 2..LX_PILOT_SLOTS (-1 for none). */
 static int lx_pilot_absent_state_text(char *out, size_t cap) {
-    size_t pos = 0;
-    int n = snprintf(out, cap, "v1|%u|%u", lx_pilot_absent_mask, lx_pilot_rejoin_mask);
-    if (n <= 0 || (size_t)n >= cap) {
-        return 0;
-    }
-    pos = (size_t)n;
-    for (unsigned k = 2u; k <= LX_PILOT_SLOTS; k++) {
-        unsigned bit = 1u << (k - 1u);
-        if ((lx_pilot_absent_mask | lx_pilot_rejoin_mask) & bit) {
-            n = snprintf(out + pos, cap - pos, "|%u:%llu:%llu:%llu", k,
-                         (unsigned long long)lx_pilot_handover_tick[k - 1u],
-                         (unsigned long long)lx_pilot_abort_tick[k - 1u],
-                         (unsigned long long)lx_pilot_drop_tick[k - 1u]);
-            if (n <= 0 || pos + (size_t)n >= cap) {
-                return 0;
+    unsigned open = lx_pilot_open_mask ? lx_pilot_open_mask : (lx_pilot_absent_mask | lx_pilot_rejoin_mask);
+    int n = snprintf(out, cap, "1|%x", open);
+    for (unsigned i = 1u; n > 0 && (size_t)n < cap && i < LX_PILOT_SLOTS; i++) {
+        unsigned bit = 1u << i;
+        long long a = -1LL, b = -1LL, c = -1LL;
+        if (open & bit) {
+            if (lx_pilot_handover_tick[i]) {
+                a = (long long)lx_pilot_handover_tick[i];
+                c = (long long)(lx_pilot_enroll_tick[i] ? lx_pilot_enroll_tick[i] : lx_pilot_handover_tick[i]);
+            } else if (lx_pilot_rejoin_mask & bit) {
+                a = 0LL;
+                c = 0LL;
             }
-            pos += (size_t)n;
+            if (lx_pilot_abort_tick[i]) {
+                b = (long long)lx_pilot_abort_tick[i];
+            } else if (lx_pilot_drop_tick[i]) {
+                b = (long long)lx_pilot_drop_tick[i];
+            }
         }
+        n += snprintf(out + n, cap - (size_t)n, "|%lld,%lld,%lld", a, b, c);
     }
-    return (int)pos;
+    return n > 0 && (size_t)n < cap ? n : 0;
 }
 
 static int lx_pilot_absent_restore_text(const char *text) {
-    if (!text || strncmp(text, "v1|", 3) != 0) {
+    if (!text) {
+        return 0;
+    }
+    if (strncmp(text, "1|", 2) == 0) {
+        unsigned mask = 0;
+        int used = 0;
+        if (sscanf(text, "1|%x%n", &mask, &used) != 1 || mask == 0 || (mask & 1u) ||
+            mask >= (1u << LX_PILOT_SLOTS)) {
+            return 0;
+        }
+        const char *p = text + used;
+        long long v[LX_PILOT_SLOTS][3];
+        for (unsigned i = 1u; i < LX_PILOT_SLOTS; i++) {
+            long long a = 0, b = 0, c = 0;
+            used = 0;
+            if (sscanf(p, "|%lld,%lld,%lld%n", &a, &b, &c, &used) != 3 || a < -1 || b < -1 || c < -1) {
+                return 0;
+            }
+            if (!(mask & (1u << i)) && (a >= 0 || b >= 0 || c >= 0)) {
+                return 0;
+            }
+            v[i][0] = a;
+            v[i][1] = b;
+            v[i][2] = c;
+            p += used;
+        }
+        if (*p != 0) {
+            return 0;
+        }
+        lx_pilot_open_mask = mask;
+        lx_pilot_absent_mask = mask;
+        lx_pilot_rejoin_mask = 0;
+        memset(lx_pilot_handover_tick, 0, sizeof(lx_pilot_handover_tick));
+        memset(lx_pilot_abort_tick, 0, sizeof(lx_pilot_abort_tick));
+        memset(lx_pilot_drop_tick, 0, sizeof(lx_pilot_drop_tick));
+        memset(lx_pilot_enroll_tick, 0, sizeof(lx_pilot_enroll_tick));
+        for (unsigned i = 1u; i < LX_PILOT_SLOTS; i++) {
+            if (!(mask & (1u << i))) {
+                continue;
+            }
+            if (v[i][0] == 0 && v[i][2] == 0) {
+                lx_pilot_rejoin_mask |= 1u << i;
+            } else if (v[i][0] > 0) {
+                lx_pilot_handover_tick[i] = (uint64_t)v[i][0];
+                lx_pilot_enroll_tick[i] = v[i][2] > 0 ? (uint64_t)v[i][2] : (uint64_t)v[i][0];
+            }
+            if (v[i][1] >= 0) {
+                lx_pilot_abort_tick[i] = (uint64_t)v[i][1];
+            } else if (v[i][0] > 0) {
+                lx_pilot_absent_mask &= ~(1u << i);
+            }
+        }
+        return 1;
+    }
+    if (strncmp(text, "v1|", 3) != 0) {
         return 0;
     }
     unsigned a = 0, r = 0;
@@ -384,11 +443,13 @@ static int lx_pilot_absent_restore_text(const char *text) {
         return 0;
     }
     r = (unsigned)v2;
+    lx_pilot_open_mask = a | r;
     lx_pilot_absent_mask = a;
     lx_pilot_rejoin_mask = r;
     memset(lx_pilot_handover_tick, 0, sizeof(lx_pilot_handover_tick));
     memset(lx_pilot_abort_tick, 0, sizeof(lx_pilot_abort_tick));
     memset(lx_pilot_drop_tick, 0, sizeof(lx_pilot_drop_tick));
+    memset(lx_pilot_enroll_tick, 0, sizeof(lx_pilot_enroll_tick));
     p = end;
     while (*p == '|') {
         ++p;
@@ -402,6 +463,7 @@ static int lx_pilot_absent_restore_text(const char *text) {
         lx_pilot_handover_tick[k - 1u] = h;
         lx_pilot_abort_tick[k - 1u] = ab;
         lx_pilot_drop_tick[k - 1u] = dr;
+        lx_pilot_enroll_tick[k - 1u] = h;
         p += consumed;
     }
     return *p == 0;
@@ -725,10 +787,15 @@ static int lua_pilot_handover(lua_State *L) {
              slot <= (double)LX_PILOT_SLOTS && isfinite(tick) && floor(tick) == tick && tick > 0.0;
     if (ok) {
         unsigned k = (unsigned)slot, bit = 1u << (k - 1u);
-        if (!((lx_pilot_absent_mask | lx_pilot_rejoin_mask) & bit)) {
+        if (!((lx_pilot_open_mask | lx_pilot_absent_mask | lx_pilot_rejoin_mask) & bit)) {
             ok = 0;
         } else {
             lx_pilot_handover_tick[k - 1u] = (uint64_t)tick;
+            lx_pilot_abort_tick[k - 1u] = 0;
+            lx_pilot_drop_tick[k - 1u] = 0;
+            if (!lx_pilot_enroll_tick[k - 1u]) {
+                lx_pilot_enroll_tick[k - 1u] = (uint64_t)tick;
+            }
             lx_pilot_absent_mask &= ~bit;
         }
     }
@@ -742,7 +809,7 @@ static int lua_pilot_abort(lua_State *L) {
              slot <= (double)LX_PILOT_SLOTS;
     if (ok) {
         unsigned k = (unsigned)slot, bit = 1u << (k - 1u);
-        if (!((lx_pilot_absent_mask | lx_pilot_rejoin_mask) & bit)) {
+        if (!((lx_pilot_open_mask | lx_pilot_absent_mask | lx_pilot_rejoin_mask) & bit)) {
             ok = 0;
         } else {
             lx_pilot_abort_tick[k - 1u] = stats.issued;
@@ -755,7 +822,7 @@ static int lua_pilot_abort(lua_State *L) {
 
 static int lua_pilot_absent_state(lua_State *L) {
     char out[512];
-    int n = accept_ui() && (lx_pilot_absent_mask | lx_pilot_rejoin_mask)
+    int n = accept_ui() && (lx_pilot_open_mask | lx_pilot_absent_mask | lx_pilot_rejoin_mask)
                     ? lx_pilot_absent_state_text(out, sizeof(out))
                     : 0;
     if (n > 0) {

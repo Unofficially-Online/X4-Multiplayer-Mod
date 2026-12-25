@@ -24,6 +24,8 @@ gate=setmetatable({
   report=function(tick) reports=reports+1;state.report_tick=tick;return 1 end,
   stop=function() state.active=0;return 1 end,
   sha256=function(s) return X4LAN_SHA256.digest(s) end,
+  -- the two whose 1 means another frame than the probe's own step: with it the frame handler returns before the arming
+  step_driver=function() return 0 end, ui_frames_extra=function() return 0 end,
 }, {__index=function(_, name)
   if name:match('_status$') then return function() return 'fake' end end
   if name:match('_row$') then return function() return nil end end
@@ -82,6 +84,9 @@ def main(argv=None):
         print('REFUSED:', errors[0])
         return 1
     armed = [line for line in lua.globals().logs.values() if line.endswith('_ARMED') or '_ARMED ' in line or ' ARMED ' in line]
+    if not armed:
+        print("NOTHING ARMED: the probe's step never ran here, so no option was checked (a fake above answers wrongly?)")
+        return 1
     print(f'preflight passed: {len(armed)} ARMED lines, load requested={bool(lua.globals().loads)}')
     return 0
 

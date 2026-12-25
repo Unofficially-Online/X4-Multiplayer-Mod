@@ -521,6 +521,28 @@ fn switch_off_zero_bytes_and_active_telemetry_budget() {
     });
 }
 
+/// A ship's state from another PC never reaches the world in a normal game: the frame is not even kept. It would come
+/// at another step on every PC, and the PC that sent it keeps its own values. Only the comparing mode keeps it.
+#[test]
+fn ship_frames_of_other_players_are_not_taken_into_the_world() {
+    use core::sync::atomic::Ordering::Acquire;
+
+    with_state_lock(|| {
+        let ship = PuppetEntityDelta { rid: 0x1_4001, sector_id: 14, ..PuppetEntityDelta::EMPTY };
+        let mut wire = [0u8; 68];
+        let len = encode_x4sa_frame(400, 2, 2, 0, &[ship], &mut wire).expect("one ship fits");
+        let kept = |mode| {
+            assert!(restore());
+            set_mode(mode);
+            super::on_x4sa_datagram(&wire[..len]);
+            super::INBOX_COUNT.load(Acquire)
+        };
+        assert_eq!(kept(MODE_ACTIVE), 0, "a normal game takes nothing from the frame");
+        assert_eq!(kept(MODE_OBSERVE), 1, "the comparing mode keeps it to compare");
+        assert!(restore());
+    });
+}
+
 /// Prove unresolved boot sectors (`0` / `-1` at `tick = 2`, as seen on `save_009`) never trigger false splits.
 #[test]
 fn boot_guard_blocks_unresolved_sector_t2_false_split() {

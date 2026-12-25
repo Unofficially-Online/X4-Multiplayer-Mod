@@ -24,6 +24,10 @@ int *x4phelm_state_phelm_hold(void);
 #define phelm_hold (*x4phelm_state_phelm_hold())
 uint64_t *x4phelm_state_phelm_digest(void);
 #define phelm_digest (*x4phelm_state_phelm_digest())
+volatile int64_t *x4phelm_state_phelm_told(void);
+#define phelm_told (*x4phelm_state_phelm_told())
+volatile int64_t *x4phelm_state_phelm_apart(void);
+#define phelm_apart (*x4phelm_state_phelm_apart())
 const char **x4phelm_state_phelm_stage(void);
 #define phelm_stage (*x4phelm_state_phelm_stage())
 const char **x4phelm_state_phelm_why(void);
@@ -39,9 +43,13 @@ void x4phelm_phelm_seat(unsigned k);
 static inline void phelm_seat(unsigned k) {
     x4phelm_phelm_seat(k);
 }
-int x4phelm_phelm_sit(unsigned k);
-static inline int phelm_sit(unsigned k) {
-    return x4phelm_phelm_sit(k);
+int x4phelm_phelm_sit(unsigned k, int told);
+static inline int phelm_sit(unsigned k, int told) {
+    return x4phelm_phelm_sit(k, told);
+}
+int x4phelm_phelm_ask(uint8_t *ship, uint8_t *room);
+static inline int phelm_ask(uint8_t *ship, uint8_t *room) {
+    return x4phelm_phelm_ask(ship, room);
 }
 void x4phelm_phelm_stand(unsigned k);
 static inline void phelm_stand(unsigned k) {

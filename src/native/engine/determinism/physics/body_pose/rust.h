@@ -91,6 +91,10 @@ int x4bpose_bpose_departing(uint64_t id, uint64_t tick, int undock);
 static inline int bpose_departing(uint64_t id, uint64_t tick, int undock) {
     return x4bpose_bpose_departing(id, tick, undock);
 }
+unsigned x4bpose_bpose_departed_at(uint64_t tick, uint64_t *ids, unsigned capacity);
+static inline unsigned bpose_departed_at(uint64_t tick, uint64_t *ids, unsigned capacity) {
+    return x4bpose_bpose_departed_at(tick, ids, capacity);
+}
 int x4bpose_bpose_arm(int mode);
 static inline int bpose_arm(int mode) {
     return x4bpose_bpose_arm(mode);

@@ -4,7 +4,7 @@ use core::fmt::{self, Write};
 use x4::CText;
 
 use super::types::{CLIENTS, GATE_CLIENTS_MAX, REPORT_BITS, REPORT_BYTES, Report};
-use super::{c_api as c, order_compute, report_encode};
+use super::{apart_track, c_api as c, order_compute, report_encode};
 
 /// A missing report leaves the slot's previous completion set intact.
 type Admission = [Option<Report>; GATE_CLIENTS_MAX];
@@ -117,15 +117,9 @@ impl Write for Receipt<'_> {
     }
 }
 
-/// Write the agreed state under the lock, including a terminating zero whenever there is room.
-fn receipt(tick: u64, out: &mut [u8]) -> i32 {
-    let shown = c::shown_index();
-    let total = c::agreed_total.get();
-    let next = c::next_index.get();
-    let hash = c::keys_hash.get();
-    let mut text = Receipt { out, len: 0 };
-    let _ = write!(text, "OCT_1|{tick}|{shown}|{total}|{next}|{hash:016x}");
-    let len = text.len;
+/// End the text with a zero whenever there is room. A text that does not fit whole counts as none.
+fn finish(text: Receipt<'_>) -> i32 {
+    let Receipt { out, len } = text;
     if out.is_empty() {
         return 0;
     }
@@ -134,10 +128,32 @@ fn receipt(tick: u64, out: &mut [u8]) -> i32 {
     if end == len { len as i32 } else { 0 }
 }
 
+/// Write the agreed state under the lock.
+fn receipt(tick: u64, out: &mut [u8]) -> i32 {
+    let shown = c::shown_index();
+    let total = c::agreed_total.get();
+    let next = c::next_index.get();
+    let hash = c::keys_hash.get();
+    let mut text = Receipt { out, len: 0 };
+    let _ = write!(text, "OCT_1|{tick}|{shown}|{total}|{next}|{hash:016x}");
+    finish(text)
+}
+
+/// The players are in different sectors: the agreement ends here.
+fn part(out: &mut [u8]) -> i32 {
+    c::locked(apart_track::begin);
+    let mut text = Receipt { out, len: 0 };
+    let _ = text.write_str("OCT_1|apart");
+    finish(text)
+}
+
 /// Apply an admission even when the caller's receipt buffer turns out to be too small.
 pub fn agree(tick: u64, clients: u32, payloads: CText, silent: u32, out: &mut [u8]) -> i32 {
     if !report_encode::enabled() || payloads.is_null() || !(1..=CLIENTS).contains(&clients) {
         return 0;
+    }
+    if payloads.bytes() == Some(b"apart".as_slice()) {
+        return part(out);
     }
     let mask = (1 << clients) - 1;
     let silent = silent & mask;

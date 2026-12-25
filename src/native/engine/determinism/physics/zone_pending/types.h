@@ -8,5 +8,5 @@
 #define ZPEND_STUB 0x700u
 #define ZPEND_FRAME_CALL 0x9fe427u /* UniverseFrameUpdate: call 0x83e960 */
 #define ZPEND_FRAME_RETURN 0x9fe42cu
-#define ZPEND_WAIT_MS 250u
+#define ZPEND_WAIT_MS 5000u
 #define ZPEND_SITES 2u

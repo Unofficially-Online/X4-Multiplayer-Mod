@@ -1,10 +1,11 @@
 //! Hold route and steering jobs until the main thread opens the phase, then time their execution.
 use x4::os::performance_counter;
 use x4::thread::sleep;
-use x4::{CText, Ordering};
+use x4::{Address, CText, Ordering};
 
 use super::c_api;
 use super::job_count::count_job;
+use super::obstacle_order::sort_obstacles;
 use super::state::STATE;
 use super::types::{DELAY_MAX_MS, WAIT_OBJECT_0};
 
@@ -48,10 +49,11 @@ fn frame_open() -> bool {
     STATE.frame_open.load(Ordering::SeqCst) != 0
 }
 
-/// The route request's entry: delay, hold, X4's job (`run`), its time and rows; X4's answer.
-pub fn run_route(run: impl FnOnce() -> u64) -> u64 {
+/// The route request's entry: delay, hold, obstacle canonicalization, X4's job (`run`), its time; X4's answer.
+pub fn run_route(request: Address, run: impl FnOnce() -> u64) -> u64 {
     wait_delay();
     hold_job();
+    sort_obstacles(request);
     let w = &STATE.watch;
     w.calls.fetch_add(1, Ordering::SeqCst);
     let open_in = frame_open();

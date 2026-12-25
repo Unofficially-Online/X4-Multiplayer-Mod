@@ -582,6 +582,7 @@ x4::c_api! {
         lua_pilot_death_range = lua_export::pilot_death_range;
         lua_pilot_death_out = lua_export::pilot_death_out;
         lua_pilot_death_in_suit = lua_export::pilot_death_in_suit;
+        lua_pilot_slot_dead = lua_export::pilot_slot_dead;
         lua_pilot_death_suit_die = lua_export::pilot_death_suit_die;
         lua_pilot_death_respawn = lua_export::pilot_death_respawn;
         lua_pilot_suit_wares = lua_export::pilot_suit_wares;
@@ -600,6 +601,7 @@ x4::c_api! {
         fn released() -> c_uint = "pdeath_released";
         fn retired() -> c_uint = "pdeath_retired";
         fn slot_count() -> c_uint = "pilot_slot_count";
+        fn slot_dead(k: c_uint) -> c_int = "pilot_slots[k - 1].dead != 0";
         // Slot k's death record (pdeath_slots[k - 1]).
         fn slot_state(k: c_uint) -> c_uint = "pdeath_slots[k - 1].state";
         fn slot_deaths(k: c_uint) -> c_uint = "pdeath_slots[k - 1].deaths";

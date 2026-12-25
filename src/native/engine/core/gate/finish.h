@@ -4,6 +4,7 @@ static int psave_quit(int held, uint64_t completed); /* session/periodic_save.h 
 /* X4's bytes back, module by module in a fixed order; stats.restored is 0 when any did not come back.
  * With the portable wire or the GetUp transport a second stop returns at once: the first owns the restore. */
 static void finish(unsigned reason) {
+    ppar_pipe_stop(); /* X4MP_PIPE_PATH: a pass still running beside Move is joined before anything goes back */
     pin_stride_close(); /* a stop inside the frame's checks: every later pin call is full */
     check_split_stop(); /* cut 4's verify: a stop on a step whose checks N would have strided out */
     leave_tell(reason); /* first: the connection and the active flag are still there */
@@ -135,6 +136,7 @@ static void finish(unsigned reason) {
     join_jobinit_restore();
     join_bootev_restore();
     join_pcf_restore();
+    join_crowd_restore();
     join_fmt_restore();
     join_parse_restore();
     join_sref_restore();

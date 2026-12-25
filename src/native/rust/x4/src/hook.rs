@@ -147,6 +147,8 @@ targets!(A, B, C, D, E, F, G, H, I, J, K, L, M);
 targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N);
 targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O);
 targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P);
+targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q);
+targets!(A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, S, T, U, V);
 
 /// Change memory protection on the page-aligned span covering `[address, address + size)` via Linux `mprotect(2)`.
 /// Used by native ELF64 trampoline/hook writers to toggle RW <-> RX without requiring the Windows C bridge.

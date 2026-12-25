@@ -16,6 +16,8 @@ pub fn overlaps(source: Address, bytes: usize) -> bool {
         }
     }
     (0..c_api::PATCHERS).any(|module| c_api::patcher_overlaps(module, source, bytes))
+        || crate::perf::camera_guard::overlaps(source, bytes)
+        || crate::perf::pipe_events::overlaps(source, bytes)
 }
 
 /// C's fp_view_span: X4's executable span, read once per image and published after its bounds.
@@ -43,4 +45,6 @@ pub fn patch_view(source: Address, copy: &mut [u8]) {
     for module in 0..c_api::PATCHERS {
         c_api::patcher_unpatch(module, source, copy);
     }
+    crate::perf::camera_guard::unpatch_copy(source, copy);
+    crate::perf::pipe_events::unpatch_copy(source, copy);
 }

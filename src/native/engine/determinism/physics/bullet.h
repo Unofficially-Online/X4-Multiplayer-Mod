@@ -28,6 +28,7 @@
 /* Pointers and runtime IDs are guards only; a bullet's identity is its gun's actor, slot and spawn. */
 #include "determinism/physics/bullet/types.h"
 #include "determinism/physics/bullet/c_shared.h"
+#include "determinism/physics/bullet/start_note.h"
 /* ---- The identity table ---- */
 
 static uint64_t bullet_mix(uint64_t x) {
@@ -143,6 +144,9 @@ static void bullet_move(void *self) {
         InterlockedIncrement64(&bullet_held);
         return;
     }
+    if (fight_guns.bullet && fight_guns.bullet(self)) {
+        return; /* flown after the walk (core/gate/fight_guns.h) */
+    }
     if (!stats.active || boot_phase != 3 || GetCurrentThreadId() != ui_thread) {
         original(self);
         return;
@@ -156,6 +160,7 @@ static void bullet_move(void *self) {
         ++bullet_unknown;
         original(self);
         bullet_cadence_leave(self, &cadence, 1);
+        bullet_start_note(self, &cadence);
         return;
     }
     if (s->tick != stats.issued) {

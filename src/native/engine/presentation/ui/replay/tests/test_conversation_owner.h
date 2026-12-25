@@ -431,6 +431,8 @@ static void tcvo_stand_up_stub(void *self, unsigned char a, unsigned char b) {
     tcvo_stand_up_b = b;
 }
 static void tcvo_stand_hook_test(unsigned char *region) {
+    const int talk_was = cvo_talk_local_test;
+    cvo_talk_local_test = 0; /* sector loading off, but where a test below says so */
     const int armed_was = cvo_armed;
     const unsigned owner_was = cvo_owner;
     const int state_was = tcvo_state_value, cur_was = tcvo_current_value;
@@ -469,7 +471,8 @@ static void tcvo_stand_hook_test(unsigned char *region) {
     tcvo_current_value = 0;
     assert(!cvo_blocks_stand(1) && !cvo_blocks_stand(2));
     cvo_get_up_event(p1, p1);
-    assert(tcvo_stand_up_calls == 1 && tcvo_stand_up_self == p1 && tcvo_stand_up_a == 1 && tcvo_stand_up_b == 0);
+    assert(tcvo_stand_up_calls == 1 && tcvo_stand_up_self == p1 && tcvo_stand_up_a == 1 &&
+           tcvo_stand_up_b == 0);
 
     /* Slot 2 owns conversation (state 4 speech and state 6 suspended Faction Rep menu):
      * Slot 1 is NOT blocked; Slot 2 IS blocked. */
@@ -494,13 +497,46 @@ static void tcvo_stand_hook_test(unsigned char *region) {
     cvo_get_up_event(p1, p1);
     assert(tcvo_stand_up_calls == 3);
 
+    /* A remark a person makes by itself has no owner. Every PC hears it: it keeps every player, when the key is carried
+     * out. Sector loading on, one PC hears it: carried out, the key stands the player up on both; the PC of the player
+     * who presses asks before it records the key. */
+    {
+        const LONG64 kept = cvo_keys_kept;
+        cvo_owner = 0;
+        tcvo_state_value = 4;
+        cvo_talk_local_test = 0;
+        assert(cvo_blocks_stand(1) && cvo_blocks_stand(2) && !cvo_key_kept(1, PFOOT_GET_UP));
+        cvo_get_up_event(p1, p1);
+        assert(tcvo_stand_up_calls == 3);
+        cvo_talk_local_test = 1;
+        assert(!cvo_blocks_stand(1) && !cvo_blocks_stand(2));
+        cvo_get_up_event(p1, p1);
+        assert(tcvo_stand_up_calls == 4);
+        assert(cvo_key_kept(1, PFOOT_GET_UP) && cvo_key_kept(2, PFOOT_GET_UP) && !cvo_key_kept(1, 0xd3u) &&
+               cvo_keys_kept == kept + 2);
+        const unsigned foot_was = pfoot_state; /* on foot the undock key, the way to the ship, too */
+        const int foot_armed_was = pfoot_armed;
+        pfoot_armed = 1;
+        pfoot_state = PFOOT_DOCKED; /* in its docked ship's seat it is the ship's key */
+        assert(!cvo_key_kept(1, 0xd3u));
+        pfoot_state = PFOOT_WALKING;
+        assert(cvo_key_kept(1, 0xd3u) && cvo_keys_kept == kept + 3);
+        pfoot_state = foot_was;
+        pfoot_armed = foot_armed_was;
+        cvo_owner = 2; /* a conversation of player 2's keeps player 2 only */
+        assert(!cvo_key_kept(1, PFOOT_GET_UP) && cvo_key_kept(2, PFOOT_GET_UP));
+        tcvo_state_value = CVO_IDLE;
+        assert(!cvo_key_kept(2, PFOOT_GET_UP) && cvo_keys_kept == kept + 4);
+        cvo_talk_local_test = 0;
+    }
+
     /* source != self and may_stand == 0 both prevent stand_up even when idle. */
     tcvo_state_value = CVO_IDLE;
     cvo_get_up_event(p1, other);
-    assert(tcvo_stand_up_calls == 3);
+    assert(tcvo_stand_up_calls == 4);
     tcvo_stand_may_val = 0;
     cvo_get_up_event(p1, p1);
-    assert(tcvo_stand_up_calls == 3);
+    assert(tcvo_stand_up_calls == 4);
 
     /* Restore cleanly puts original pointer back into vtable slot 537. */
     cvo_stand_original = (cvo_get_up_fn)orig_ptr;
@@ -509,11 +545,52 @@ static void tcvo_stand_hook_test(unsigned char *region) {
     cvo_stand_may_fn = NULL;
     cvo_stand_up_fn_ptr = NULL;
     cvo_stand_original = NULL;
+    cvo_talk_local_test = talk_was;
     cvo_armed = armed_was;
     cvo_owner = owner_was;
     cvo_state = reader_was;
     tcvo_state_value = state_was;
     tcvo_current_value = cur_was;
+}
+/* The question before a click for the conversation, and a talk with a person whom not every PC has. Armed, the manager
+ * idle, nobody the owner; left like that. */
+static void tcvo_clicks(void) {
+    const LONG64 taken = cvo_taken, busy = cvo_busy, again = cvo_again;
+    cvo_clicks_reset();
+    cvo_armed = 0;
+    assert(!cvo_free() && !cvo_alone(0) && !cvo_clicked_since(0));
+    cvo_armed = 1;
+    assert(cvo_free() && !cvo_clicked_since(0));
+    /* marked by the answers: the next take is a talk of one PC, once; no question is free until X4 has started it */
+    cvo_next_alone(2);
+    assert(cvo_take(2, 100) && cvo_alone(2) && !cvo_alone(3) && !cvo_free());
+    assert(cvo_clicked_since(99) == 2 && !cvo_clicked_since(100));
+    assert(cvo_take(2, 101) && !cvo_alone(2));
+    /* a busy take counts as the click, and takes the mark with it */
+    cvo_next_alone(3);
+    assert(!cvo_take(3, 102) && cvo_clicked_since(101) == 3 && !cvo_alone_slot && !cvo_alone(2));
+    /* another slot's mark is not this one's */
+    cvo_owner = 0;
+    cvo_next_alone(3);
+    assert(cvo_take(2, 103) && !cvo_alone(2) && !cvo_alone_slot);
+    /* the person is not here: the click counts, nothing is taken */
+    cvo_owner = 0;
+    cvo_next_alone(2);
+    assert(cvo_click(2, 104) && !cvo_click(2, 105) && !cvo_owner && cvo_free() &&
+           cvo_clicked_since(104) == 2);
+    /* a conversation a script holds */
+    tcvo_current_value = 1;
+    assert(!cvo_free());
+    tcvo_current_value = 0;
+    /* a new session in a running X4 has seen no click, however late the last one's was */
+    cvo_next_alone(2);
+    assert(cvo_take(2, 20000) && cvo_alone(2));
+    cvo_owner = 0;
+    cvo_clicks_reset();
+    assert(!cvo_clicked_since(0) && !cvo_talk_alone && !cvo_alone_slot);
+    cvo_taken = taken;
+    cvo_busy = busy;
+    cvo_again = again;
 }
 static void test_conversation_owner(void) {
     const int armed = cvo_armed, installed = cvo_installed, mpp = mpp_armed;
@@ -560,6 +637,7 @@ static void test_conversation_owner(void) {
         cvo_md_pending = pending;
         cvo_md_pending_tick = queued;
     }
+    tcvo_clicks();
     /* nobody owns it: slot 1 as before, the others not */
     assert(cvo_may(1) && !cvo_may(2) && cvo_refused == 1);
     /* a take: idle and free only */
@@ -579,8 +657,8 @@ static void test_conversation_owner(void) {
     tcvo_current_value = 1;
     assert(cvo_frame(102) == 2 && cvo_owner_left_idle &&
            cvo_frame(500) == 2); /* a long conversation stays its owner's */
-    assert(!cvo_own_choices(2) && cvo_own_speaking(2) && !cvo_own_speaking(1) &&
-           cvo_other_speaking(1) && !cvo_other_speaking(2));
+    assert(!cvo_own_choices(2) && cvo_own_speaking(2) && !cvo_own_speaking(1) && cvo_other_speaking(1) &&
+           !cvo_other_speaking(2));
     tcvo_state_value = 3;
     assert(cvo_own_speaking(2) && !cvo_own_speaking(1) && cvo_other_speaking(3) && !cvo_other_speaking(2));
     tcvo_state_value = 1;

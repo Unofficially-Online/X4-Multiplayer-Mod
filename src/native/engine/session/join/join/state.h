@@ -61,7 +61,8 @@ static struct {
 /* ---- The joiner's state: the UI thread at the load, the main thread at the admission ---- */
 
 #define JOIN_ROWS 40u /* unpaired samples kept at the admission (gate.join_unpaired; the probe reads 40) */
-#define JOIN_UNMAPPED_SET 4096u /* runtime IDs of imported objects the package names no portable ID for */
+/* runtime IDs of imported objects the package names no portable ID for: 5,000 to 7,000 in a busy save */
+#define JOIN_UNMAPPED_SET 65536u
 #define JOIN_ROW_SIDE 4u /* per kind (md, ctx) and side (session, joiner) */
 static struct {
     int loaded, admitted, based, mode, skip_dt;
@@ -171,6 +172,13 @@ static struct {
     /* evq_*: the census at the admission, of the joiner's own load */
     volatile LONG64 unmapped_ids[JOIN_UNMAPPED_SET];
     volatile LONG64 unmapped_set_full;
+    /* Of those, the sources the package names by the session's runtime ID (EVQT RUNTIME, due at T): the
+     * joiner's runtime ID and, in the same slot, the session's (join_named_note). */
+    volatile LONG64 named_ids[JOIN_UNMAPPED_SET];
+    uint64_t named_saved[JOIN_UNMAPPED_SET];
+    /* status bootev_named: the session's due events of such sources, sources found, events posted back */
+    uint32_t named_due, named_back;
+    volatile LONG64 named_found;
     char rows[JOIN_ROWS][400];
     unsigned nrows;
 } join_rx;

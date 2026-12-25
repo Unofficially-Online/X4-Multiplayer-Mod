@@ -200,3 +200,34 @@ static uint64_t nmesh_post(void *object, void *event, double time) {
     }
     return r;
 }
+/* A plan the session had at the join and this joiner built again in its catch-up; never one of an object without a
+ * portable key, since all of those share one term. */
+static int nmesh_slots_known(uint64_t id) {
+    if (!nmesh_nskip || nmesh_join_tick > nmesh_skip_until) {
+        return 0;
+    }
+    unsigned klass = WORLD_KEY_NONE;
+    const uint64_t key = world_identity_key(id, &klass);
+    if (klass == WORLD_KEY_NONE) {
+        return 0;
+    }
+    const int64_t k = nmesh_term_find(
+            nmesh_skip, nmesh_nskip,
+            nmesh_fnv(nmesh_fnv(nmesh_fnv(0xcbf29ce484222325ull, key), klass), NMESH_K_GENERATE));
+    return k >= 0 && nmesh_skip_used[k] == NMESH_SKIP_BUILT;
+}
+/* Sites 11 to 14: the interior tells the scripts that its floor plan is there, and X4's mission script puts people on it.
+ * In the session that was long ago and nothing comes now, so a joiner's catch-up sends none either. Only scripts listen:
+ * the interior's own update (0x6b8850) follows the posts as before. */
+static uint64_t nmesh_slots_post(void *object, void *event, double time, unsigned char at_once) {
+    uint64_t id = 0;
+    if (event && nmesh_nskip && !((unsigned char *)event)[NMESH_SLOTS_AGAIN]) {
+        memcpy(&id, (unsigned char *)event + NMESH_SLOTS_OWNER, 8);
+    }
+    if (id && nmesh_slots_known(id)) {
+        ++nmesh_slots_quiet;
+        (**(void *(***)(void *, unsigned))event)(event, 1); /* its deleting destructor, as X4 frees one */
+        return 0;
+    }
+    return nmesh_slots_post_call(object, event, time, at_once);
+}

@@ -535,6 +535,7 @@ static int world_nav_live_prefixes(void) {
 /* ---- The relay link's end, and the sites the gate owns ---- */
 
 #include "core/gate/owned.h"
+#include "core/gate/owned_turns.h"
 
 /* ---- The stop ---- */
 
@@ -544,6 +545,7 @@ static void join_bootev_restore(void); /* session/join/join.h: a version 13 join
 static void
 join_pcf_restore(void); /* session/join/join.h: the keep-stamps hold's PropagateCacheFlags sites */
 #endif
+static void join_crowd_restore(void); /* session/join/join/crowd_hold.h: X4's lookup of a room's helper */
 static void join_fmt_restore(void); /* session/join/join_precise.h: the full-precision join save */
 static void join_parse_restore(void);
 static void join_sref_restore(void); /* session/join/join_sref.h: the <ref> writers' and readers' calls */
@@ -857,6 +859,7 @@ static int lua_fast_reads(lua_State *L) {
 #include "presentation/render/lua/pose_local_lua.h"
 #include "determinism/scripts/radar/lua/radar_walk_lua.h"
 #include "diagnostics/lua/damage_ring_lua.h"
+#include "diagnostics/desync_timers.h"
 #include "diagnostics/lua/desync_rings_lua.h"
 #include "determinism/physics/lua/physics_calls_lua.h"
 #include "determinism/threads/lua/traffic_signal_lua.h"
@@ -1402,12 +1405,14 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     extern int x4gate_lua_split_attention_state(lua_State *L);
     p_lua_pushcclosure(L, x4gate_lua_split_attention_state, 0);
     p_lua_setfield(L, -2, "split_attention_state");
-#endif
-#ifdef X4MP_RUST_UI_REPLAY
-    /* Only Rust UI replay can service a deferred step. Keep this out of the shared method list. */
+    /* The step driver is Rust's; the C and the Rust UI replay both make its calls (uirep_ui_move). */
     extern int x4step_lua_step_driver(lua_State * L);
     p_lua_pushcclosure(L, x4step_lua_step_driver, 0);
     p_lua_setfield(L, -2, "step_driver");
+    /* The host's switches for an X4 that runs already (perf/stations.rs; the probe calls it first). */
+    extern int x4station_lua_host_switch(lua_State * L);
+    p_lua_pushcclosure(L, x4station_lua_host_switch, 0);
+    p_lua_setfield(L, -2, "host_switch");
 #endif
 #ifdef _WIN32
     x4mp_virtual_desktop_maybe_start();
@@ -1415,11 +1420,20 @@ GATE_EXPORT int luaopen_x4lan_gate(lua_State *L) {
     return 1;
 }
 
-/* ---- The process's exit ---- */
+/* ---- The DLL's load and the process's exit ---- */
 
-/* The process's end (ExitProcess: reserved is set; not a FreeLibrary): the crash note's EXIT_NOTE only. */
+#ifdef X4_RUST_BRIDGE
+extern void x4station_values(void); /* perf/stations.rs: a combined build's switches, for the keys nobody set */
+#endif
+/* The load: the stations' values, before anything reads a switch. The process's end (ExitProcess: reserved is set; not
+ * a FreeLibrary): the crash note's EXIT_NOTE only. */
 BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID reserved) {
     (void)instance;
+#ifdef X4_RUST_BRIDGE
+    if (reason == DLL_PROCESS_ATTACH) {
+        x4station_values();
+    }
+#endif
 #ifndef X4MP_RUST_GATE
     if (reason == DLL_PROCESS_DETACH && reserved) {
         crash_note_process_exit();

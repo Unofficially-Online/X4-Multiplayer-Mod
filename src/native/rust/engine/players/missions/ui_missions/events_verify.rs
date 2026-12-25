@@ -2,10 +2,13 @@
 use core::ffi::CStr;
 
 use super::c_api::{self, FAMILY_CONVERSATION, FAMILY_MISSIONS, OP_CONVERSATION, OP_MISSION};
+use super::names_find;
 use super::types::{
-    BRIEFING_START, BRIEFING_STOP, C_ANSWER, C_HIRE_MONEY, C_OFFER, C_SKIPLINE, CONV_GLOBALS, KINDS, REF,
-    TEXTURE_MAX,
+    ALONE, ASK, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BRIEFING_START, BRIEFING_STOP, C_ANSWER,
+    C_HIRE_MONEY, C_OFFER, C_SKIPLINE, CONV_GLOBALS, HAVE, KINDS, OBJECTS, REF, TEXTURE_MAX, is_question,
 };
+use crate::players::factions::players_property;
+use crate::players::slots::{pilot_places, ship_fittings, ship_health, ship_hold, ship_lost};
 
 /// A mission event's length from its kind and arguments, 0 when it cannot be one (uimis_mission_length).
 pub fn verify_mission_length(data: &[u8]) -> u32 {
@@ -33,11 +36,44 @@ pub fn offer_shape(data: &[u8]) -> bool {
     data.len() == 1 + REF && data[0] == C_OFFER
 }
 
+/// A question who has a mission, or an answer to one (asks_run): the exact shape.
+fn question_shape(data: &[u8]) -> bool {
+    match data.first() {
+        Some(&(ASK | ASK_TALK | ASK_PERSON | ASK_OFFER)) => data.len() == 2 + REF,
+        Some(&ASK_HANDOVER) => (1..=OBJECTS).any(|n| data.len() == 2 + REF + n * REF),
+        Some(&HAVE) => {
+            data.len() == 4 && (1..=c_api::PLAYER_SLOTS).contains(&u32::from(data[1])) && data[3] <= ALONE
+        }
+        _ => false,
+    }
+}
+
 /// Ok when `slot` may send this event of op 0x48 or 0x49 as it is; else the reason (uimis_event_ok).
 /// Slots 2+ send conversation events, an offer's interaction among them, only with conversation owners.
 pub fn verify_event(slot: u32, op: u32, data: &[u8]) -> Result<(), &'static CStr> {
     let families = c_api::families();
     let n = data.len();
+    if op == OP_MISSION && names_find::on() && is_question(data) {
+        return if question_shape(data) { Ok(()) } else { Err(c"ui_missions") };
+    }
+    if op == OP_MISSION && players_property::is_ours(data) {
+        return if players_property::is_valid(slot, data) { Ok(()) } else { Err(c"players_property") };
+    }
+    if op == OP_MISSION && pilot_places::is_ours(data) {
+        return if pilot_places::is_valid(slot, data) { Ok(()) } else { Err(c"pilot_places") };
+    }
+    if op == OP_MISSION && ship_health::is_ours(data) {
+        return if ship_health::is_valid(slot, data) { Ok(()) } else { Err(c"ship_health") };
+    }
+    if op == OP_MISSION && ship_hold::is_ours(data) {
+        return if ship_hold::is_valid(slot, data) { Ok(()) } else { Err(c"ship_hold") };
+    }
+    if op == OP_MISSION && ship_fittings::is_ours(data) {
+        return if ship_fittings::is_valid(slot, data) { Ok(()) } else { Err(c"ship_fittings") };
+    }
+    if op == OP_MISSION && ship_lost::is_ours(data) {
+        return if ship_lost::is_valid(slot, data) { Ok(()) } else { Err(c"ship_lost") };
+    }
     if op == OP_MISSION {
         if families & FAMILY_MISSIONS == 0
             || (slot != 1 && c_api::missions_per_player() == 0)
@@ -67,4 +103,34 @@ pub fn verify_event(slot: u32, op: u32, data: &[u8]) -> Result<(), &'static CStr
         return Ok(());
     }
     Err(c"ui_op")
+}
+
+#[cfg(test)]
+mod question_tests {
+    use super::super::asks_run::answer;
+    use super::super::types::YES;
+    use super::{ALONE, ASK, ASK_OFFER, ASK_PERSON, ASK_TALK, REF, question_shape, verify_mission_length};
+
+    /// A question and an answer pass in their exact shape only, and neither is ever taken for a mission call.
+    #[test]
+    fn a_question_has_one_shape() {
+        let mut ask = [0u8; 2 + REF];
+        ask[0] = ASK;
+        assert!(question_shape(&ask));
+        assert!(!question_shape(&ask[..1 + REF]));
+        assert_eq!(verify_mission_length(&ask), 0);
+        ask[0] = ASK_TALK;
+        assert!(question_shape(&ask) && verify_mission_length(&ask) == 0);
+        for kind in [ASK_PERSON, ASK_OFFER] {
+            ask[0] = kind;
+            assert!(question_shape(&ask) && verify_mission_length(&ask) == 0);
+        }
+        let mut have = answer(2, 9, YES);
+        assert!(question_shape(&have));
+        assert_eq!(verify_mission_length(&have), 0);
+        assert!(question_shape(&answer(2, 9, ALONE)) && !question_shape(&answer(2, 9, ALONE + 1)));
+        have[1] = 9;
+        assert!(!question_shape(&have));
+        assert!(!question_shape(&[]));
+    }
 }

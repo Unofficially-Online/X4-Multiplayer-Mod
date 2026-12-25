@@ -65,6 +65,10 @@ volatile int64_t *x4mrng_state_bclk_runtime_plays(void);
 #define bclk_runtime_plays (*x4mrng_state_bclk_runtime_plays())
 volatile int64_t *x4mrng_state_bclk_rekeyed(void);
 #define bclk_rekeyed (*x4mrng_state_bclk_rekeyed())
+int *x4mrng_state_bclk_carried_left(void);
+#define bclk_carried_left (*x4mrng_state_bclk_carried_left())
+volatile int64_t *x4mrng_state_bclk_carried_taken(void);
+#define bclk_carried_taken (*x4mrng_state_bclk_carried_taken())
 volatile int64_t *x4mrng_state_bclk_pending_taken(void);
 #define bclk_pending_taken (*x4mrng_state_bclk_pending_taken())
 volatile int64_t *x4mrng_state_bclk_pending_expired(void);

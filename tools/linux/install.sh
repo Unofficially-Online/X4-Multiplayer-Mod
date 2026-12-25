@@ -200,6 +200,57 @@ mv "$tmp" "$data/$version"
 trap - EXIT
 ln -sfn "$version" "$data/current"
 
+# Fresh install after a previous uninstall: when no active kit/repo/.local was migrated above,
+# restore the newest kept saves/settings folder from <data>/kept-saves/.
+kept_root="$data/kept-saves"
+if [ ! -e "$data/$version/kit/repo/.local" ] && [ -d "$kept_root" ]; then
+  kept_pick=$("$PYTHON" - "$kept_root" <<'PY'
+import os, sys
+root = sys.argv[1]
+dirs = []
+try:
+    with os.scandir(root) as it:
+        for entry in it:
+            if entry.is_dir(follow_symlinks=False):
+                try:
+                    mtime = entry.stat(follow_symlinks=False).st_mtime_ns
+                except OSError:
+                    mtime = 0
+                dirs.append((mtime, entry.name))
+except OSError:
+    sys.exit(0)
+if dirs:
+    dirs.sort(reverse=True)
+    sys.stdout.write(dirs[0][1])
+PY
+)
+  kept_pick=$(printf '%s' "$kept_pick" | tr -d '\r')
+  if [ -n "$kept_pick" ] && [ -d "$kept_root/$kept_pick" ]; then
+    kept_src="$kept_root/$kept_pick"
+    if mv -- "$kept_src" "$data/$version/kit/repo/.local"; then
+      say "Restored multiplayer saves and settings from: $kept_src"
+      rmdir "$kept_root" 2>/dev/null || true
+      if [ -d "$kept_root" ]; then
+        remaining=$("$PYTHON" - "$kept_root" <<'PY'
+import os, sys
+try:
+    names = sorted(e.name for e in os.scandir(sys.argv[1]) if e.is_dir(follow_symlinks=False))
+except OSError:
+    names = []
+sys.stdout.write(', '.join(names))
+PY
+)
+        remaining=$(printf '%s' "$remaining" | tr -d '\r')
+        if [ -n "$remaining" ]; then
+          say "Older kept saves remain in $kept_root: $remaining"
+        fi
+      fi
+    else
+      say "Warning: could not restore multiplayer saves and settings from $kept_src (they remain safely in $kept_src)."
+    fi
+  fi
+fi
+
 # the command and the menu entry
 bin=${XDG_BIN_HOME:-$HOME/.local/bin}
 apps=${XDG_DATA_HOME:-$HOME/.local/share}/applications

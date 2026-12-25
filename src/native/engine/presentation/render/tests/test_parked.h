@@ -73,24 +73,34 @@ static void test_park(void) {
 }
 #include "x4/tests/graphics/minimize.h"
 static void test_minimize_native_image(void) {
-    unsigned char *site = minimize_site(), *pause = test_minimize_pause();
-    unsigned char size_before[30], pause_before[25];
+    unsigned char *site = minimize_site(), *pause = test_minimize_pause(), *leave = leave_site();
+    unsigned char size_before[30], pause_before[25], leave_before[60];
     memcpy(size_before, site - 20, sizeof(size_before));
+    memcpy(leave_before, leave - 33, sizeof(leave_before));
     memcpy(pause_before, pause, sizeof(pause_before));
     assert(!minimize_installed && minimize_owned() && minimize_pins());
     test_minimize_sites(site, pause);
+    test_leave_sites(leave);
     assert(minimize_pins() && minimize_arm() && minimize_installed && minimize_owned() && minimize_arm());
     test_minimize_destination(site, pause);
     assert(!memcmp(site - 20, size_before, 20) && !memcmp(site + 5, size_before + 25, 5));
     assert(!memcmp(pause, pause_before,
                    sizeof(pause_before))); /* other suspension paths still use both stores */
+    /* Full screen left: X4 writes 0 into its suspend flag, the rest of the branch (screen mode, minimize) is X4's. */
+    assert(leave[0] == 0 && !memcmp(leave - 33, leave_before, 33) &&
+           !memcmp(leave + 1, leave_before + 34, sizeof(leave_before) - 34));
     site[1] ^= 1;
     assert(!minimize_owned() && !minimize_restore() && minimize_installed);
     assert(site[1] == (minimize_joined[1] ^ 1));
     site[1] ^= 1;
+    leave[0] = 2;
+    assert(!minimize_owned() && !minimize_restore() && minimize_installed);
+    assert(leave[0] == 2 && !memcmp(site, minimize_joined, sizeof(minimize_joined)));
+    leave[0] = 0;
     assert(minimize_restore() && !minimize_installed && minimize_restore() && minimize_pins());
     assert(!memcmp(site - 20, size_before, sizeof(size_before)));
-    printf("minimized multiplayer: WM_SIZE branch, suspend stores preserved, "
+    assert(!memcmp(leave - 33, leave_before, sizeof(leave_before)));
+    printf("minimized or left in full screen: WM_SIZE branch, WM_ACTIVATEAPP store, other suspend stores preserved, "
            "refusal, ownership and restore PASS\n");
 }
 #include "presentation/render/tests/test_streamline.h"

@@ -7,6 +7,7 @@ mod c_api;
 mod cancels_apply;
 mod conditions_read;
 mod lua_export;
+mod own_tell;
 mod session_arm;
 mod slots_find;
 mod speed_compute;

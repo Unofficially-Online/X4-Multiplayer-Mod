@@ -4,7 +4,7 @@
 use x4::{AtomicI64, CText, Cell};
 
 use super::c_api::{FindFn, PILOT_SLOTS, ShootAtFn};
-use super::types::{FireSlot, MissileSlot, WhyEntry, mode};
+use super::types::{FireSlot, MissileSlot, SecondCounts, WhyEntry, mode};
 
 /// The step's counters (MoveWorker); `cleared` at the stop, the receipt's fields on the UI thread (slot 6).
 #[repr(C)]
@@ -90,6 +90,10 @@ pub struct State {
     pub missiles: [MissileSlot; PILOT_SLOTS],
     /// Why each slot's last lease found no gun (MoveWorker).
     pub why: [WhyEntry; PILOT_SLOTS],
+    /// What each player's secondary trigger did (MoveWorker; the status reads it).
+    pub second: [SecondCounts; PILOT_SLOTS],
+    /// Both triggers fire as in X4 (gate.pilot_fire's third argument).
+    pub both_on: Cell<i32>,
     /// mode::OFF, RECORD or SCRIPT (arm).
     pub mode: Cell<i32>,
 
@@ -120,6 +124,8 @@ pub static STATE: State = State {
     slots: [const { FireSlot::zero() }; PILOT_SLOTS],
     missiles: [const { MissileSlot::zero() }; PILOT_SLOTS],
     why: [const { WhyEntry::zero() }; PILOT_SLOTS],
+    second: [const { SecondCounts::zero() }; PILOT_SLOTS],
+    both_on: Cell::new(0),
     mode: Cell::new(mode::OFF),
     pins_checked: Cell::new(0),
     released: Cell::new(0),

@@ -76,6 +76,32 @@ uint64_t *x4seta_state_seta_cause_tick(void);
 #define seta_cause_tick (*x4seta_state_seta_cause_tick())
 uint64_t *x4seta_state_seta_clears(void);
 #define seta_clears (*x4seta_state_seta_clears())
+int *x4seta_state_seta_loading_test(void);
+#define seta_loading_test (*x4seta_state_seta_loading_test())
+volatile long *x4seta_state_seta_told_ends(void);
+#define seta_told_ends (*x4seta_state_seta_told_ends())
+unsigned *x4seta_state_seta_book(void);
+#define seta_book (*x4seta_state_seta_book())
+int *x4seta_state_seta_own_held(void);
+#define seta_own_held (*x4seta_state_seta_own_held())
+uint64_t *x4seta_state_seta_own_votes(void);
+#define seta_own_votes (*x4seta_state_seta_own_votes())
+int *x4seta_state_seta_own_reason(void);
+#define seta_own_reason (*x4seta_state_seta_own_reason())
+int *x4seta_state_seta_own_wanted(void);
+#define seta_own_wanted (*x4seta_state_seta_own_wanted())
+uint64_t *x4seta_state_seta_own_asked(void);
+#define seta_own_asked (*x4seta_state_seta_own_asked())
+uint64_t *x4seta_state_seta_own_asks(void);
+#define seta_own_asks (*x4seta_state_seta_own_asks())
+uint64_t *x4seta_state_seta_own_told(void);
+#define seta_own_told (*x4seta_state_seta_own_told())
+uint64_t *x4seta_state_seta_own_stale(void);
+#define seta_own_stale (*x4seta_state_seta_own_stale())
+uint64_t *x4seta_state_seta_own_kept(void);
+#define seta_own_kept (*x4seta_state_seta_own_kept())
+uint64_t *x4seta_state_seta_own_ended(void);
+#define seta_own_ended (*x4seta_state_seta_own_ended())
 volatile int64_t *x4seta_state_seta_interrupts(void);
 #define seta_interrupts (*x4seta_state_seta_interrupts())
 volatile int64_t *x4seta_state_seta_x4_cancels(void);
@@ -126,6 +152,22 @@ static inline int seta_at_rest(void) {
 int x4seta_seta_may_start(const uint8_t *player);
 static inline int seta_may_start(const uint8_t *player) {
     return x4seta_seta_may_start(player);
+}
+unsigned x4seta_seta_take(void);
+static inline unsigned seta_take(void) {
+    return x4seta_seta_take();
+}
+void x4seta_seta_told(unsigned k, int reason);
+static inline void seta_told(unsigned k, int reason) {
+    x4seta_seta_told(k, reason);
+}
+void x4seta_seta_end_votes(void);
+static inline void seta_end_votes(void) {
+    x4seta_seta_end_votes();
+}
+int x4seta_seta_start_kept(void);
+static inline int seta_start_kept(void) {
+    return x4seta_seta_start_kept();
 }
 int x4seta_seta_frame_text(char *out, size_t capacity);
 static inline int seta_frame_text(char *out, size_t capacity) {

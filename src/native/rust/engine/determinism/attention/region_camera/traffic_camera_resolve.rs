@@ -282,7 +282,7 @@ fn wp_sift(base: Address, mut root: usize, n: usize) {
 pub fn sort_waypoints(wp_vec: Address) {
     let begin = wp_vec.load_plain::<usize>();
     let end = wp_vec.offset(8).load_plain::<usize>();
-    if begin == 0 || end <= begin || ((end - begin) % WP_SIZE) != 0 {
+    if begin == 0 || end <= begin || !(end - begin).is_multiple_of(WP_SIZE) {
         return;
     }
     let n = (end - begin) / WP_SIZE;

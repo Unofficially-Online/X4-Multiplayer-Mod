@@ -1,6 +1,7 @@
 //! Diagnostic rows (native_gate_view_rows, off by default): one row each time an object's level changes, with
 //! who asked; and a table of every evaluation's caller. Compare two clients' rows to find a level that differs.
 use x4::data::component;
+use x4::own_trim::{self, WALKS};
 use x4::{Component, Ordering, Row};
 
 use super::c_api;
@@ -46,6 +47,28 @@ pub fn trigger_read(mut chain: Option<&mut [u32]>) -> u32 {
         }
     }
     trigger
+}
+
+/// Frames of the short walk: the gate's own between the evaluation and SetAttention, SetAttention's, and the next two.
+const NEAR_STACK: usize = 14;
+
+/// The first two of `frames` outside SetAttention, innermost first; None when the window ends before the second.
+fn first_two(frames: &[u32]) -> Option<(u32, u32)> {
+    let mut outside = frames.iter().copied().filter(|&rva| !component::range::SET_ATTENTION.holds(rva));
+    Some((outside.next()?, outside.next()?))
+}
+
+/// The trigger and its own caller (`trigger_read`'s answer and the first of its chain) from one short walk; the long
+/// one when the short one does not reach them (X4MP_OWN_TRIM part 2).
+pub fn asker_read() -> (u32, u32) {
+    let mut near = [0u32; NEAR_STACK];
+    let found = x4::stack::capture_rvas(1, &mut near);
+    if let Some(asker) = first_two(&near[..found]) {
+        return asker;
+    }
+    own_trim::left(WALKS);
+    let mut chain = [0u32; 1];
+    (trigger_read(Some(&mut chain)), chain[0])
 }
 
 /// The trigger alone (C's view_row_trigger).
@@ -187,6 +210,9 @@ pub fn caller_log() {
     }
     let mut chain = [0u32; 4];
     let trigger = trigger_read(Some(&mut chain));
+    if own_trim::compares(WALKS) {
+        own_trim::compared(WALKS, asker_read() == (trigger, chain[0]));
+    }
     callers_count(trigger, chain[0]);
 }
 
@@ -234,6 +260,20 @@ pub fn rows_arm() -> bool {
         STATE.rows_armed.set(true);
     }
     true
+}
+
+#[cfg(test)]
+mod asker_tests {
+    use super::{component, first_two};
+
+    /// SetAttention's own frames do not count, wherever they are; a window that ends too early has no answer.
+    #[test]
+    fn the_first_two_frames_outside_set_attention() {
+        let own = component::function::SET_ATTENTION.rva;
+        assert_eq!(first_two(&[own, 0x10, own + 1, 0x20, 0x30]), Some((0x10, 0x20)));
+        assert_eq!(first_two(&[0x10, 0x20]), Some((0x10, 0x20)));
+        assert_eq!((first_two(&[]), first_two(&[own, 0x10]), first_two(&[own, own])), (None, None, None));
+    }
 }
 
 #[cfg(test)]

@@ -111,3 +111,118 @@ so R1 seats a slot at its post untaken and an absent slot keeps its pending post
 at its post as take+1 does.
 
 6 Dec (m5 version 3): what a continued session's slots still start at (pilot_start) is carried too.
+
+24 Dec: the pilots' ledger (pe). Each input record carries its sender's running hash over what every step applied
+(players/input/pilot_early.h), and it runs from the session's first step. The package did not carry it: a joiner began
+its own at T+1, and the first record it checked (captured at T+1, applied one delay later) ended the join with stop 155
+early_ledger, whatever the world was. It lay hidden behind joins that parted earlier: the first quiet join into a busy
+save whose 728,344 objects were equal at T+1 stopped at T+7, with the same pilot receipts on both clients. Now pe=
+carries T and the ledger through T while pilot early is on; the joiner goes on from it before its first pilot pass. A
+package without it for a joiner with pilot early (or the other way round) is refused as state_ledger, and a saver whose
+ledger is not T's writes no package. The count that shows it: PILOT_EARLY checked= above 0 on a joiner.
+The same search found a second sum that runs from the first step and is compared: the hash of the faction records run
+(ui_faction, ;h of the receipt), 0 until a player changes a faction setting. A join after that would have parted at
+T+1. uf= carries it, with the table of X4's IDs for the tokens a create answered, which a later record may name.
+Two numbers more, not compared but named by later records (cs): the number of the last call or notice started, by which
+an answer finds its call (a joiner counted from 0, so an answer after a join met another call or none on the other
+clients), and each slot's long-range scan being charged at T, which a joiner started uncharged and so sent at another
+step. A call still open at T is not carried; the save waits for it (join.md).
+Two gaps in the faction records, found by the reader of uf: a record comes in up to 24 parts, one a step, and a joiner
+whose T fell between two of them dropped the rest and stood with another hash; uxK= carries the parts that had come.
+And a player who comes back into a slot numbered its new rules from 1 again, while the table answers with the first rule
+kept under a number: every client would have changed the old rule. The joiner's numbers now begin behind the highest of
+its own slot in the table.
+The ships that left a dock exactly in T (bd): they keep the dock's speed limit in T+1 by a list of ours
+(body_pose/departures.rs), which a joiner had empty, so such a ship could fly faster there. About nine ships in 6,500
+steps needed the list, so one join in some hundred could meet it. Found by a reader, not seen.
+The Rust text of this module (not shipped: rust/modules.txt says c) has no pe, uf, cs, uxK, bd, b1 and tg yet.
+
+## 24 Dec 2026: the ship's own speeds
+
+The words `+0xa0..+0xbf` and `+0x140..+0x17f` were added to the carried list, for every slot (102 words before, 114
+now). Why: docs/native/history/join_pctl.md, 24 Dec.
+
+## 24 Dec 2026: what player 1's hands hold
+
+The first quiet join with player 1 flying by hand over T, on a build with the ship's own speeds, parted at T+1: place,
+speeds and every object of the world equal, player 1's ship turned otherwise by 6e-9 rad in pitch and 7e-10 in yaw.
+MEASURED in the package: both axes of the stick were held at T (0.2 and -0.6), and the solver travelled whole.
+READING: X4 keeps the stick, the keys, the throttle and their timers in a bank of globals (0x2f4b720 on) and writes an
+axis only when it moves. Slots 2..8 have that bank in a store of ours that travels (store<k>); player 1's lies in the
+globals, and a load starts it at zero, so on the joiner the stick was let go until each axis moved again. The timers too:
+X4 drops an axis' inputs for a moment after its controls start, on the joiner after its own load only.
+
+b1 carries that bank for player 1: the regions of virtual_players that are the simulation's or a device's, as in a slot's
+store. Not the zone's address, nor this PC's menu locks, settings and saved mouse steering. With it go player 1's walking bank when it walks at
+T, its flight assist's four flags, and every word of its controller that is no address and that no named reason leaves
+out (hands.h pjoin_b1_left). That is a rule in place of a list: four joins in a row had each found the next missing word.
+The test compares the whole controller, 0x19520 bytes, with the solver as PCSV carries it.
+The log's row JOIN_HANDS says on both PCs what went over and how much of it differed on the joiner.
+NOT PLAYED when written.
+
+## 24 Dec 2026: what each player has selected
+
+READING, not seen in a game: X4's save holds a player's activity (`+0x6ab4`) but not its target (`+0x6dd0`): nothing in
+the player's import writes it, and only 0x3e73f0, 0x3e7560 and 0xaecb60 set the holder at `+0x6dc0`. So a load leaves
+every player without a target, while the session's target counts in every receipt (PUIREP_1): a join while any player
+had something selected would part at T+1. MEASURED: in none of the 26 late joins whose logs were kept was anything
+selected at T, so no game could have shown it.
+
+tg carries, for every player, the holder's words from `+0x6dc8` to `+0x6e40` (its ID, the place on it, the shot-at flag);
+an address on either side stays the joiner's own. Nothing is announced on the joiner: the session's scripts heard of the
+target when it was chosen, and X4's own setter would post that event once more, with a shared ID.
+The log's row JOIN_TARGETS names each player's target on both PCs.
+NOT PLAYED when written.
+
+## 24 Dec 2026: the number of the next rule, and the own settings of players 2 to 8
+
+READING, not seen in a game; found by going through everything a step compares and asking how a joiner gets it.
+
+1. The three rule managers (blacklists, fight rules, trade rules) number their rules with a counter. X4's import sets
+   it to the highest rule in the save. A session in which the newest rule was deleted stands higher; the receipt
+   (UIFAC_1) compares the three counters at every step, and the next rule would get another number on the joiner.
+2. `presentation/ui/menus/player_settings` keeps the own paint and clothing theme, loadout level, waits, illegal wares and
+   reservation of slots 2 to 8 in a table of ours. It is filled once, when the slot's faction is first known, from
+   player 1's settings of that moment. A joiner filled it from player 1's settings at T: apart (part ;P) as soon as
+   player 1 or the player concerned had changed one since the start.
+
+st carries the three counters and the tables. A theme goes over by the key of its node in X4's list, a ware by X4's hash
+of its ID; the joiner looks both up in its own lists. The list of themes has no address the build table knows, so the
+look-up starts at a theme player 1 has and goes up the tree. A slot the session has not filled is not filled on the
+joiner either: the next pass fills it on every PC alike. What could not be looked up stays the joiner's own and is
+counted (`lost=`). The log's row JOIN_SETTINGS says on both PCs what went over.
+NOT PLAYED when written.
+
+## 24 Dec 2026: the frame a ship is held in at a dock
+
+MEASURED in one late join (c1kev-ma-01, T 3,822): the two worlds were equal at T+1, but player 1's ship had another speed
+and turn after the joiner's first step, and the join failed there. Of the 320 words of its controller that both PCs wrote
+to the log one differed: `+0x19390`, an address on the host's PC and 0 on the joiner's. In two earlier joins it was 0 on
+both, and the ship moved alike.
+
+READING: `+0x19390` is the object in whose frame the ship is held while it comes in to a dock. X4's setter (0xd9b3a0)
+turns the controller's place, speed and turn into numbers relative to it, sets the flag `+0x19400` and tells the path side
+(the agent's `+0xf50`, which a ship's route carries). b1 and the words of every slot's controller carry the relative
+numbers, but no address, so the joiner took them for absolute ones.
+
+fr carries for every player the object's runtime ID, its place and motion (`+0x193a0` to `+0x19400`) and the flag. The
+joiner takes the object with a count, as X4 does, and gives its own back. A joiner that has no such object refuses the join
+before anything is built (stop 91, `frame_object`). The log's row JOIN_FRAMES names each player's object on both PCs.
+NOT PLAYED when written.
+
+## 24 Dec 2026: under Wine an address looks like a number
+
+MEASURED in two late joins of a new game under Proton with player 1 flying by hand (c1m2): step T+1 crashed in one and
+never ended in the other, both in X4's read of the ship's speed (0xd8b3e0), which walks a list in the controller at
+`+0x2e0`. The joiner's log holds the controller twice: before the pilot's restore the list's pool (`+0x318`) is the
+joiner's own; after it the same word is the address the host has. Joins on Windows with the same build went past T+1.
+
+b1 left out the two containers as `+0x2a0` to `+0x318`, but the second one ends at `+0x320` and its last word is that
+pool. On Windows the rule "a word above 4 GB that is a multiple of 8 is an address" kept it back. Under Wine the heap
+lies below 4 GB too, the word passed for a number and went over. By the same way the object a ship is held in at a dock
+(`+0x19390`) and the link of a player's target (`+0x6dc8`) would have gone over.
+
+These three are named now and stay the joiner's own whatever they look like. The rule by size stays for words nobody has
+named. The solver's own rule for low addresses (session/join/join_world/solver.h) is not used here: it takes one number
+in eight for an address where the memory behind it exists, and a ship's place is such a number.
+NOT PLAYED when written.

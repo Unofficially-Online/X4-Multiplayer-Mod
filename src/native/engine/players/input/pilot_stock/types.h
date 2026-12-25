@@ -142,6 +142,9 @@ typedef struct {
 #define PSTK_REPLAY_RANGES ((size_t)7)
 #define PSTK_HANDLERS ((size_t)6)
 
+/* X4's SETA key; with a value its player's own PC ends the SETA (session/seta.h) */
+#define PSTK_ACTION_SETA 0xe1u
+#define PSTK_SETA_REASONS 31 /* that value: X4's reason, 1 to this */
 #define PSTK_ACTION_STOP 0x7bu /* X4's STOP action: a released slot's last event (held.h) */
 
 /* the held control settings (settings.h): options, input fields, configuration fields; asserted there */

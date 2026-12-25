@@ -3,6 +3,7 @@ use x4::guard::{self, Filter};
 use x4::{Address, Ordering, data, image};
 
 use super::c_api;
+use super::own_tell;
 use super::state::STATE;
 use super::types::Rule;
 
@@ -47,7 +48,9 @@ pub fn may_start(player: Address) -> bool {
         STATE.calls.refused.fetch_add(1, Ordering::SeqCst);
         return false;
     }
-    if conditions(player) != 0 {
+    let reason = conditions(player);
+    // sector loading on: the player's own PC judged the world around it before it sent the start (own_tell)
+    if reason != 0 && !(own_tell::is_loading() && own_tell::is_of_world(reason)) {
         STATE.calls.refused.fetch_add(1, Ordering::SeqCst);
         return false;
     }
@@ -64,5 +67,8 @@ pub fn md_available(player: Address) -> i32 {
         return 1;
     }
     let reason = conditions(player);
+    if own_tell::is_loading() && own_tell::is_of_world(reason) {
+        return 0; // judged by the player's own PC (own_tell)
+    }
     if reason < 0 { 1 } else { reason }
 }

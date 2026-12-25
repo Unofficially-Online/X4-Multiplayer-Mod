@@ -391,6 +391,7 @@ site exact_reciprocal_window_10970db_site  0x10970db  status=proposed  -- rsqrts
 class space
 rva is_known_to  0x7ed7c0  status=proposed  -- comment only: Space vfunc755
 function get_spoken_name  0x7edc60  pin=0  status=verified  -- comment only: Space::GetSpokenName (or Unknown Sector) (our name was spoken_name)
+function add_child  0x83a8e0  pin=0xf7  status=proposed  -- Space::AddChild(space, child, transform or NULL): the re-parent OnWarpEvent ends in (its first 0xf7 bytes)
 global vtable  0x2b7afe8  status=verified  -- vtable of U::Space
 
 class space_suit
@@ -570,6 +571,7 @@ slot physics_scene  943  status=verified  -- Zone vfunc 943 (+0x1d78): its physi
 field reservations  0x3b0  status=verified  -- reservation tree header
 field reservations_leftmost  0x3d0  status=proposed  -- leftmost node
 field reservations_count  0x3d8  status=proposed  -- node count
+field traffic_container  0x4f0  status=proposed  -- the zone's traffic container, 0: none (Zone's save 0x832c50 hands it to the container's 0x830bb0)
 const flag_removed  0x20000  status=proposed  -- zone flag: the cell zone is not filled
 site move_traffic_try_enter_call  0x834c6e  in=move  status=proposed  -- U::Zone::Move: call [TryEnterCriticalSection] (g_MassTrafficLock)
 site move_traffic_update_a_site  0x834c95  in=move  kind=call  target=0x82d680  status=proposed  -- call 44: e8 call of x4_mass_traffic_zone_update_a (0x82d680), group traffic_rows

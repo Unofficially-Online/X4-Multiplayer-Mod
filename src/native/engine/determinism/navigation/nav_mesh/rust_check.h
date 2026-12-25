@@ -32,6 +32,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_tile_rebuild), void
 _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_mark_ready), void (void)), "c_api.rs function nmesh_mark_ready: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_publish), uint64_t (void *cache, uint64_t id, void *record)), "c_api.rs function nmesh_publish: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_post), uint64_t (void *object, void *event, double time)), "c_api.rs function nmesh_post: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_slots_post), uint64_t (void *object, void *event, double time, uint8_t at_once)), "c_api.rs function nmesh_slots_post: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_snap_hash), uint64_t (const uint8_t *list, const uint8_t *bounds, const uint8_t *obstacles)), "c_api.rs function nmesh_snap_hash: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_watch_count), uint32_t (void)), "c_api.rs function nmesh_watch_count: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_watch_here), int (void)), "c_api.rs function nmesh_watch_here: not the C prototype");

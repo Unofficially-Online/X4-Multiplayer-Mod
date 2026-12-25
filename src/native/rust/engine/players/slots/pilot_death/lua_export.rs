@@ -5,13 +5,14 @@
 use core::ptr;
 
 use x4::CText;
-use x4::float::{to_i32_c, to_u32_c};
+use x4::float::{to_i32_c, to_u32_c, to_u64_c};
 use x4::lua::Lua;
 use x4::math::floor;
 
 use super::status_write::status;
 use super::types::{PLAYER_SLOTS, STATUS_BYTES, SUIT_ID, SUIT_TEXT_BYTES, TICK_MAX};
 use super::{arm, c_api, cause_note};
+use crate::players::slots::ship_lost;
 
 /// Runtime IDs from 2^53 on are no exact Lua number.
 const EXACT_IDS: u64 = 1 << 53;
@@ -223,12 +224,12 @@ pub fn pilot_death_out(lua: &mut Lua) -> i32 {
 /// Whole number tick in 1..=2^53-1 (exact Lua integer).
 fn tick_of(value: f64) -> Option<u64> {
     let ok = value.is_finite() && floor(value) == value && value >= 1.0 && value < EXACT_IDS as f64;
-    ok.then_some(value as u64)
+    ok.then(|| to_u64_c(value))
 }
 
 /// Whole number kill method in 0..=255.
 fn method_of(value: f64) -> Option<u32> {
-    let ok = value.is_finite() && floor(value) == value && value >= 0.0 && value <= 255.0;
+    let ok = value.is_finite() && floor(value) == value && (0.0..=255.0).contains(&value);
     ok.then_some(to_u32_c(value))
 }
 
@@ -240,14 +241,25 @@ pub fn pilot_death_in_suit(lua: &mut Lua) -> i32 {
     1
 }
 
+/// gate.pilot_slot_dead(slot): 1 from player 2..N's death to their respawn, else 0: the same on every PC in a step.
+pub fn pilot_slot_dead(lua: &mut Lua) -> i32 {
+    let ok = c_api::accept_ui() != 0
+        && slot_of(lua.number(1), 2.0).is_some_and(|slot| c_api::slot_dead(slot) != 0);
+    lua.push_flag(ok);
+    1
+}
+
 /// gate.pilot_death_suit_die(slot, due_tick, method): schedule a spacesuit death (oxygen / hull floor) for
-/// slot 1..N at `due_tick` with kill method `method` (15 = suffocated; 0 = default). 1 accepted, 0 refused.
+/// slot 1..N at `due_tick` with kill method `method` (15 = suffocated; 0 = default). 1 accepted, 0 refused. With
+/// dynamic sector loading and other players there the slot's own PC tells it, and every PC schedules it then.
 pub fn pilot_death_suit_die(lua: &mut Lua) -> i32 {
     let ok = c_api::accept_ui() != 0
-        && slot_of(lua.number(1), 1.0)
-            .zip(tick_of(lua.number(2)))
-            .zip(method_of(lua.number(3)))
-            .is_some_and(|((slot, due), method)| arm::suit_die(slot, due, method, false));
+        && slot_of(lua.number(1), 1.0).zip(tick_of(lua.number(2))).zip(method_of(lua.number(3))).is_some_and(
+            |((slot, due), method)| {
+                ship_lost::suit_ends(slot, due, method, c_api::issued())
+                    .unwrap_or_else(|| arm::suit_die(slot, due, method, false))
+            },
+        );
     lua.push_flag(ok);
     1
 }

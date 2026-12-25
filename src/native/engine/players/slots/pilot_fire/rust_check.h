@@ -7,6 +7,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_missiles), pfire_mi
 _Static_assert(_Generic(&(pfire_missiles), volatile pfire_missile_slot (*)[PILOT_SLOTS]: 1, default: 0) == 0, "c_api.rs state pfire_missiles: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_why), pfire_why_entry[PILOT_SLOTS]), "c_api.rs state pfire_why: not the C type");
 _Static_assert(_Generic(&(pfire_why), volatile pfire_why_entry (*)[PILOT_SLOTS]: 1, default: 0) == 0, "c_api.rs state pfire_why: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfire_second), pfire_second_counts[PILOT_SLOTS]), "c_api.rs state pfire_second: not the C type");
+_Static_assert(_Generic(&(pfire_second), volatile pfire_second_counts (*)[PILOT_SLOTS]: 1, default: 0) == 0, "c_api.rs state pfire_second: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfire_both_on), int), "c_api.rs state pfire_both_on: not the C type");
+_Static_assert(_Generic(&(pfire_both_on), volatile int *: 1, default: 0) == 0, "c_api.rs state pfire_both_on: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_mode), int), "c_api.rs state pfire_mode: not the C type");
 _Static_assert(_Generic(&(pfire_mode), volatile int *: 1, default: 0) == 0, "c_api.rs state pfire_mode: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_pins_checked), int), "c_api.rs state pfire_pins_checked: not the C type");

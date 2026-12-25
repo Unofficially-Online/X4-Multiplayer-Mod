@@ -1,9 +1,10 @@
 //! X4's mission and conversation managers, read only: the manager a global points to, a vector's entry count,
 //! the conversation's state.
+use x4::data::conversation_option::proposed as option;
 use x4::{Address, data, image};
 
 use super::c_api;
-use super::types::RAW_OFFERS_MAX;
+use super::types::{RAW_OFFERS_MAX, SECTION_MAX};
 
 /// The manager the image global at `rva` points to, NULL when unreadable (uimis_manager).
 pub fn read_manager(rva: u32) -> Address {
@@ -19,10 +20,24 @@ pub fn read_count(manager: Address, at: usize, size: u32) -> i32 {
     }
     let [begin, end] = bounds;
     let size = size as usize;
-    if end < begin || (end - begin) % size != 0 {
+    if end < begin || !(end - begin).is_multiple_of(size) {
         return -1;
     }
     ((end - begin) / size) as i32
+}
+
+/// The IDs of the `size`-byte entries of the vector at `manager` + `at` into `out`, a missing one as 0: how many, None
+/// when the list is unreadable or longer than `out`.
+pub fn read_list(manager: Address, at: usize, size: u32, out: &mut [u64]) -> Option<usize> {
+    let count = usize::try_from(read_count(manager, at, size)).ok().filter(|&n| n <= out.len())?;
+    if count == 0 {
+        return Some(0);
+    }
+    let begin = manager.offset(at).read::<Address>()?;
+    for (i, id) in out[..count].iter_mut().enumerate() {
+        *id = begin.offset(i * size as usize).read::<u64>()?;
+    }
+    Some(count)
 }
 
 /// The conversation manager's state into `state` (-1 when unreadable) and whether it holds a conversation into
@@ -58,7 +73,7 @@ fn read_raw_offers_with(manager: usize, out: &mut [u64], read_u64: impl Fn(usize
     let begin = begin as usize;
     let end = end as usize;
     let size = data::mission_offer::proposed::SIZE as usize;
-    if end < begin || (end - begin) % size != 0 {
+    if end < begin || !(end - begin).is_multiple_of(size) {
         return -1;
     }
     let n = (end - begin) / size;
@@ -136,4 +151,36 @@ mod tests {
         assert_eq!(read_raw_offers_with(MGR, &mut out, read_mem(&mem)), -1);
         assert_eq!(read_raw_offers_with(0, &mut out, read_mem(&mem)), -1);
     }
+}
+
+/// The section the running conversation's choice at `place` leads to, into `out`: its length, None when there is no
+/// such choice, it is unreadable or longer. The place as X4's own selection finds it: a choice without one has its
+/// number in the list.
+pub fn read_section(place: i32, out: &mut [u8; SECTION_MAX]) -> Option<usize> {
+    let manager = read_manager(data::conversation_manager::global::INSTANCE.rva);
+    if manager.is_null() {
+        return None;
+    }
+    let conversation = manager.offset(data::conversation_manager::CURRENT).read::<Address>()?;
+    let count = read_count(conversation, data::conversation::proposed::OPTIONS, option::SIZE);
+    let begin = conversation.offset(data::conversation::proposed::OPTIONS).read::<Address>()?;
+    for i in 0..count {
+        let choice = begin.offset(i as usize * option::SIZE as usize);
+        let own = choice.offset(option::PLACE).read::<i32>()?;
+        if (if own == 0 { i + 1 } else { own }) == place {
+            return read_text(choice.offset(option::SECTION), out);
+        }
+    }
+    None
+}
+
+/// The C++ string at `at` into `out`: up to 15 characters stand in the object itself.
+fn read_text(at: Address, out: &mut [u8; SECTION_MAX]) -> Option<usize> {
+    let mut words = [0usize; 4];
+    if !at.read_slice(&mut words) {
+        return None;
+    }
+    let [first, _, length, capacity] = words;
+    let from = if capacity > 15 { Address::new(first) } else { at };
+    (length <= out.len() && from.read_into(&mut out[..length])).then_some(length)
 }

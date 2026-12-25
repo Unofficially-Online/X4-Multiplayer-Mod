@@ -63,6 +63,10 @@ x4::c_api! {
         cvo_event_slot: c_uint = STATE.event_slot;
         cvo_owner_tick: u64 = STATE.owner_tick;
         cvo_owner_grace: c_uint = STATE.owner_grace;
+        cvo_click_slot: c_uint = STATE.click;
+        cvo_click_tick: u64 = STATE.click_tick;
+        cvo_alone_slot: c_uint = STATE.next_alone;
+        cvo_talk_alone: c_int = STATE.alone;
         cvo_again: Volatile<i64> = STATE.again;
         cvo_md_taken: Volatile<i64> = STATE.md_taken;
         cvo_md_queued: Volatile<i64> = STATE.md_queued;
@@ -103,6 +107,12 @@ x4::c_api! {
         fn cvo_frame(tick: u64) -> c_uint = owner_take::frame(tick);
         fn cvo_take_for(slot: c_uint, tick: u64, grace: c_uint) -> c_int = flag(owner_take::take_for(slot, tick, grace));
         fn cvo_take(slot: c_uint, tick: u64) -> c_int = flag(owner_take::take_for(slot, tick, GRACE));
+        fn cvo_free() -> c_int = flag(owner_take::free());
+        fn cvo_clicked_since(tick: u64) -> c_uint = owner_take::clicked_since(tick);
+        fn cvo_click(slot: c_uint, tick: u64) -> c_int = flag(owner_take::click(slot, tick));
+        fn cvo_next_alone(slot: c_uint) = owner_take::next_alone(slot);
+        fn cvo_alone(slot: c_uint) -> c_int = flag(owner_take::alone(slot));
+        fn cvo_clicks_reset() = owner_take::clicks_reset();
         fn cvo_owner_now() -> c_uint = owner_take::owner_now();
         fn cvo_own_choices(slot: c_uint) -> c_int = flag(owner_take::own_choices(slot));
         fn cvo_own_speaking(slot: c_uint) -> c_int = flag(owner_take::own_speaking(slot));
@@ -161,6 +171,7 @@ x4::c_api! {
         fn scope_slot() -> c_uint = "pstk_scope_slot";
         fn conversation_family_c() -> c_int = "(uirep_families & UIREP_FAMILY_CONVERSATION) != 0";
         fn manager_state_reader() -> Option<extern "C" fn(&mut c_int, &mut c_int) -> c_int> = "uimis_conv_state";
+        fn talk_local() -> c_int = "cvo_talk_local()";
         fn conv_state(state: &mut c_int, current: &mut c_int) -> c_int = "uimis_conv_state(state, current)";
         fn stand_install_c() -> c_int = "cvo_stand_install_at(image)";
         fn stand_restore() = "cvo_stand_restore_at(image)";

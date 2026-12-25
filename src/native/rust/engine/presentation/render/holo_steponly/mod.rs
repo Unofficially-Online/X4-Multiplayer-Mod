@@ -15,3 +15,6 @@ mod state;
 mod status_write;
 mod types;
 mod x4_needs;
+
+pub(crate) use entry_swap::armed;
+pub(crate) use frame_skip::{draw_scene, forget_scene};

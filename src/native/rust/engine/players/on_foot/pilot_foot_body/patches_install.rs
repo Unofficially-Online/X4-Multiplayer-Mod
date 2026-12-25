@@ -4,8 +4,7 @@ use x4::CText;
 use x4::data::{entity, first_person_controller, player};
 
 use super::bodies_apply::disconnect_slot;
-use super::c_api;
-use super::kill_restore;
+use super::{c_api, kill_restore, parent_guard};
 use super::state::STATE;
 use super::types::LAST_SLOT;
 
@@ -42,6 +41,7 @@ fn room_install(on: bool) {
 
 /// The Move hooks, the room wrapper and the parts, all on or all off (pfbody_moves_install).
 pub fn moves_install(on: bool) {
+    parent_guard::install(on);
     c_api::set_move_hooks(i32::from(on));
     room_install(on);
     c_api::set_drive_hook(i32::from(on && STATE.room_installed.is_set()));

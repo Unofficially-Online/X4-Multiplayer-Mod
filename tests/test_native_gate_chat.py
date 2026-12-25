@@ -448,6 +448,39 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(any('chat' in mux_ref.decode(b) for tick in blobs for b in blobs[tick] if b))
 
 
+# X4's drawing functions as its Lua has them: elements by path, every write counted, the scene's slide as X4 sets it (the
+# small pool while the view holds one menu that asks for no more, the full one for more menus, none without a menu: X4 does
+# not draw the panel at all then, whatever slide a script asks of the scene: 23 Dec, seen in a game).
+ANARK = r'''
+writes, wrote_last, elements, slide_calls = 0, {}, {}, 0
+late_slides = 0             -- slides asked for while the pool is off: X4 leaves them out and logs an error for each
+local function element(path) elements[path] = elements[path] or {path = path, attributes = {}, slide = 'inactive'} return elements[path] end
+function getElement(path, parent) return element((parent and parent.path .. '.' or '') .. path) end
+function clone(master, name) local e = element(master.path .. '>' .. name) e.cloned = true return e end
+function setAttribute(e, name, value)
+  assert(type(e) == 'table' and value ~= nil, 'setAttribute ' .. tostring(name))
+  writes = writes + 1
+  e.attributes[name] = value
+end
+function x4_slide()
+  if #View.menus == 0 then return 'inactive' end
+  if stuck then return 'widgets' end
+  return #View.menus == 1 and View.menus[1].properties and View.menus[1].properties.useMiniWidgetSystem and 'miniwidgets' or 'widgets'
+end
+function SetDiffuseColor(e, r, g, b) writes = writes + 1 e.diffuse = r .. ',' .. g .. ',' .. b end
+function goToSlide(e, name)
+  slide_calls = slide_calls + 1
+  assert(e.path ~= 'Scene', 'the scene is X4\'s own')
+  if x4_slide() == 'miniwidgets' then e.slide = name else late_slides = late_slides + 1 end
+end
+function getCurrentSlide(e) return 1, x4_slide() .. '\0rest' end
+function top_bar(small) View.registerMenu('Helper2', 'Helper', nil, function() end, {[2] = true}, 'TopLevelMenu', {useMiniWidgetSystem = small}) end
+Helper.viewWidth, Helper.viewHeight, Helper.borderSize = 1920, 1080, 2
+function Helper.scaleX(x) return x end
+function Helper.scaleY(y) return y end
+'''
+
+
 class FakeX4:
     """X4's view helper and Helper's frame handles as far as the chat uses them (on top of tests/x4_widget_fake.py)."""
 
@@ -462,7 +495,7 @@ function View.registerMenu(id, kind, callback, clear, descriptors, name, propert
   local n = 0 for _ in pairs(descriptors) do n = n + 1 end
   for i, v in ipairs(View.menus) do if v.id == id then View.currentFrames = View.currentFrames - v.numframes table.remove(View.menus, i) break end end
   if n + View.currentFrames > View.maxFrames then return end
-  View.menus[#View.menus + 1] = {id = id, type = kind, name = name, numframes = n, clearCallback = clear}
+  View.menus[#View.menus + 1] = {id = id, type = kind, name = name, numframes = n, clearCallback = clear, properties = properties}
   View.currentFrames = View.currentFrames + n
   registered[#registered + 1] = id .. '/' .. tostring(kind) .. '/' .. tostring(name)
 end
@@ -477,7 +510,7 @@ function Helper.setEditBoxScript() end
 function Helper.createFrameHandle(menu, properties)
   local frame = new_frame(properties.width)
   frame.props, frame.properties, frame.updates = properties, properties, 0   -- as Helper: the properties display reads
-  function frame:setBackground(kind, p) frame.background = kind end
+  function frame:setBackground(kind, p) frame.background = kind frame.background_color = p and p.color or nil end
   function frame:update()
     frame.updates = frame.updates + 1
     for _, t in ipairs(frame.tables) do for _, row in ipairs(t.rows) do for i = 1, t.numcolumns do
@@ -592,6 +625,50 @@ class CompanyNameTests(unittest.TestCase):
         x.M.company_frame(90)
         self.assertEqual(list(items(x.g.events))[-1], 'X4LAN_Company/Name/3/x4lan_player3/Mara/MAR/x4lan_player3')
 
+    def test_a_joiner_does_not_give_the_names_again(self):
+        # A late join: the cue the name starts takes a runtime ID, so it runs on every client or on none.
+        session = self.client('factions')
+        self.assertEqual(session.M.company_state(), '-')
+        session.lines_from(3, 'name', 'Mara, 7=x %2C', 'Player 3', tick=10)
+        session.M.company_frame(30)
+        self.assertEqual(len(session.g.events), 2)
+        text, chat = session.M.company_state(), session.g.section.state_text()
+        self.assertNotIn('\n', text)
+
+        def joiner(names):
+            x = self.client('factions')
+            x.g.section.restore_text(chat)
+            if names:
+                x.M.company_restore(text)
+            return x
+        without, x = joiner(False), joiner(True)
+        without.M.company_frame(60)
+        self.assertEqual(len(without.g.events), 2)      # what the joiner did before: both cues, on its PC alone
+        x.M.company_frame(60)
+        self.assertEqual(len(x.g.events), 0)
+        self.assertEqual(x.M.company_state(), text)     # and it is a saver as good as the others
+        for client in (session, x):                     # a later rename: once on each, the same
+            client.lines_from(3, 'name', 'Nell', 'Mara', tick=70)
+            client.M.company_frame(90)
+        self.assertEqual(list(items(session.g.events))[-1], list(items(x.g.events))[-1])
+        self.assertEqual((len(session.g.events), len(x.g.events)), (3, 1))
+
+    def test_a_name_waits_while_a_join_save_is_due(self):
+        x = self.client('factions')
+        x.M.company_frame(30, True)
+        self.assertEqual((len(x.g.events), x.M.company_state()), (0, '-'))
+        x.M.company_frame(60, False)
+        self.assertEqual(len(x.g.events), 2)
+        self.assertIn('pcall(X4LAN_CHAT.company_frame,tick,ticklog.save_near(tick))', PROBE)
+
+    def test_the_join_package_carries_the_names(self):
+        x = self.client('factions')
+        x.run("""provided={};X4LAN_JOIN_CORE={provide=function(name,save,restore) provided[name]={save,restore} end}
+                 cfg.native_gate_join=true;section=X4LAN_CHAT.start{cfg=cfg,gate=gate,slot=2,clients=3}""")
+        x.M.company_frame(30)
+        x.run('text=provided.company_names[1]();provided.company_names[2]("1=A%20b");after=provided.company_names[1]()')
+        self.assertEqual((x.g.text, x.g.after), ('1=Player%201,2=Player%202,3=Player%203', '1=A%20b'))
+
     def test_coop_renames_nothing(self):
         x = self.client('coop')
         x.M.company_frame(30)
@@ -642,7 +719,7 @@ class HudTests(unittest.TestCase):
         self.assertEqual(x.lua.eval('unstuck_calls'), 1)
         self.assertEqual(x.lua.eval("table.concat(closed,',')"), 'MapMenu:close,DockedMenu:close')
         self.assertEqual(x.lua.eval('cancels'), 1)
-        self.assertIn('Controls reset. (closed MapMenu, DockedMenu; ended the conversation)', x.plain()[-1])
+        self.assertIn('Controls reset. (closed MapMenu, DockedMenu; ended the conversation)', ' '.join(r.strip() for r in x.plain()))
         self.assertTrue(any('UNSTUCK frame=' in line and 'closed=MapMenu,DockedMenu conversation=true slot=2 walks=1' in line for line in x.logs()))
         x.update()
         self.assertEqual(x.lua.eval('unstuck_calls'), 1)   # once
@@ -719,9 +796,12 @@ class HudTests(unittest.TestCase):
         f = x.frame()
         p = f.props
         self.assertEqual((p.layer, p.viewHelperType, p.playerControls, p.useMiniWidgetSystem, p.keepHUDVisible, p.enableDefaultInteractions),
-                         (3, 'Chat', True, True, True, False))
-        self.assertLess(p.x, 0.05 * 1920)
-        self.assertGreater(p.y, 0.4 * 1080)
+                         (3, 'Chat', True, False, True, False))   # the small pool has 2 rows: on foot a third line showed nowhere
+        self.assertLess(p.x, 0.03 * 1920)
+        self.assertEqual(p.y + p.height, 766)   # 0.71 of the view: above X4's ticker
+        self.assertLessEqual(p.x + p.width, 0.30 * 1920)
+        self.assertEqual(f.background, 'solid')
+        self.assertAlmostEqual(f.background_color.a, 100 * x.M.HUD_BG_ALPHA, places=3)
         self.assertEqual(x.plain()[-1], 'Vex: Hello there')
         self.assertEqual(items(x.g.widget_errors), [])
         self.assertIn('Helper3/Chat/X4LAN_ChatMenu', items(x.g.registered))
@@ -734,6 +814,191 @@ class HudTests(unittest.TestCase):
         x.update()
         self.assertIsNone(x.M.shown)
         self.assertEqual(items(x.g.cleared), [3])
+
+    def own(self, small=True, bar=True):
+        x = FakeX4(self)
+        x.run(ANARK)
+        if bar:
+            x.run(f"top_bar({'true' if small else 'false'})")
+        return x
+
+    def own_rows(self, x):
+        """What our cells show: the text without colours of every cell on its text slide, from the top."""
+        cells = items(x.M.own.cells) if x.g.x4_slide() == 'miniwidgets' else []
+        import re
+        return [re.sub(r'\x1b#[0-9a-f]{8}#|\x1bX', '', c.text.attributes.textstring) for c in cells if c.cell.slide == 'text']
+
+    def test_in_flight_the_lines_stand_without_a_frame_and_cost_nothing_while_they_stand(self):
+        x = self.own()
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update(3)
+        self.assertEqual((x.M.shown, x.M.way), ('hud', 'own'))
+        self.assertEqual((self.own_rows(x), x.frame()), (['Vex: Hello there'], None))
+        self.assertEqual(x.g.x4_slide(), 'miniwidgets')   # X4 stays on its small pool
+        self.assertTrue(any('CHAT_SHOWN mode=hud' in line and 'way=own' in line for line in x.logs()))
+        before = (x.g.writes, x.g.slide_calls)
+        x.at(4.0)
+        x.update(200)
+        self.assertEqual((x.g.writes, x.g.slide_calls), before)   # an unchanged line: nothing is written
+        x.at(9.0)
+        x.update()
+        cell = x.M.own.cells[1]
+        self.assertIn('\x1b#80bef500#Vex', cell.text.attributes.textstring)   # half way through the fade
+        x.at(10.1)
+        x.update()
+        self.assertEqual((x.M.shown, self.own_rows(x)), (None, []))
+        self.assertEqual(items(x.g.cleared), [])   # no frame was there to clear
+
+    def test_the_lines_stand_where_the_frames_rows_are(self):
+        x = self.own()
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update()
+        self.assertFalse(any('CHAT_OWN_LINES off' in line for line in x.logs()))
+        # The same line as the frame: the box and its rows must be in the same place, at one line and at four.
+        y = self.own()
+        y.M.own.no = True
+        y.lines_from(1, 'say', 'Vex', 'Hello there')
+        for step in range(2):
+            if step == 1:
+                for z in (x, y):
+                    for i in range(2, 5):
+                        z.lines_from(2, 'say', 'Lior', f'Line {i}', tick=20 + i, message_id=i)
+            for z in (x, y):
+                z.update(2)
+            self.assertEqual((x.M.way, y.M.way), ('own', 'frame'))
+            # The stand-in's table counts a border below its last row too; X4's Helper counts those between rows only.
+            y.run('X4LAN_CHAT.frame.props.y = X4LAN_CHAT.frame.props.y + Helper.borderSize; X4LAN_CHAT.frame.props.height = X4LAN_CHAT.frame.props.height - Helper.borderSize')
+            p, rows = y.frame().props, len(self.own_rows(x))
+            self.assertEqual((rows, len(items(items(y.frame().tables)[0].rows))), ((1, 1), (4, 4))[step])
+            for i, c in enumerate(items(x.M.own.cells)[:rows]):
+                cell, text = c.cell.attributes, c.text.attributes
+                self.assertEqual(1080 / 2 - cell['position.y'] - text['position.y'], p.y + 4 + 20 * i, (step, i))   # a row's upper edge
+                self.assertEqual(cell['position.x'] + text['position.x'] + 1920 / 2, p.x + 8 + 5)                   # the text's left
+            back, middle, paint = x.M.own.back, x.M.own.middle.attributes, x.M.own.paint
+            w, h = middle['scale.x'] * 100, middle['scale.y'] * 100
+            self.assertAlmostEqual(w, p.width)
+            self.assertAlmostEqual(h, p.height)
+            self.assertAlmostEqual(back.attributes['position.x'] + 1920 / 2 - w / 2, p.x)
+            self.assertAlmostEqual(1080 / 2 - back.attributes['position.y'] - h / 2, p.y)
+            color = y.frame().background_color
+            self.assertEqual((back.slide, paint.diffuse), ('background', f'{color.r},{color.g},{color.b}'))
+            self.assertAlmostEqual(paint.attributes.opacity, color.a)
+        text = x.M.own.cells[1].text.attributes
+        self.assertEqual((text.font, text.size, text.wordwrap), ('Zekton outlined', 10, False))
+
+    def test_the_box_behind_the_lines_goes_with_them(self):
+        x = self.own()
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update(2)
+        self.assertEqual(x.M.own.back.slide, 'background')
+        x.at(10.1)
+        x.update()
+        self.assertEqual((x.M.own.back.slide, x.M.own.paint.attributes.opacity), ('inactive', 0))
+        x.lines_from(1, 'say', 'Vex', 'Again', tick=30, message_id=9)   # a new line: the box is back, coloured again
+        x.update(2)
+        self.assertEqual((x.M.own.back.slide, self.own_rows(x)), ('background', ['Vex: Again']))
+        self.assertGreater(x.M.own.paint.attributes.opacity, 0)
+        x.run("View.registerMenu('Helper4','Helper',nil,function() end,{[4]=1},'MapMenu',{})")   # a menu: the frame's turn
+        x.update(2)
+        self.assertEqual((x.M.way, x.M.own.paint.attributes.opacity), ('frame', 0))   # X4 leaves the slide change out now
+        x.run("View.unregisterMenu('Helper4')")
+        x.update(3)
+        self.assertEqual((x.M.way, x.M.own.back.slide, len(self.own_rows(x))), ('own', 'background', 1))
+        self.assertGreater(x.M.own.paint.attributes.opacity, 0)
+        self.assertEqual(x.g.late_slides, 0)
+
+    def test_a_menu_takes_the_lines_into_the_frame_and_gives_them_back(self):
+        x = self.own()
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update(2)
+        x.run("View.registerMenu('Helper4','Helper',nil,function() end,{[4]=1},'MapMenu',{})")   # X4's full pool is on
+        x.update(2)
+        self.assertEqual((x.M.shown, x.M.way, x.plain()), ('hud', 'frame', ['Vex: Hello there']))
+        x.run("View.unregisterMenu('Helper4')")
+        x.update(3)
+        self.assertEqual((x.M.shown, x.M.way, self.own_rows(x)), ('hud', 'own', ['Vex: Hello there']))
+        self.assertEqual(x.g.x4_slide(), 'miniwidgets')
+        # The line's time runs out behind a menu: nothing of it is left when the small pool comes back.
+        x.run("View.registerMenu('Helper4','Helper',nil,function() end,{[4]=1},'MapMenu',{})")
+        x.update(2)
+        x.at(11.0)
+        x.update(2)
+        x.run("View.unregisterMenu('Helper4')")
+        x.update(3)
+        self.assertEqual([c.text.attributes.textstring for c in items(x.M.own.cells)], [''] * 7)
+
+    def test_the_open_box_is_the_frame_and_the_lines_come_back_after_it(self):
+        x = self.own()
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update()
+        x.M.open_input('test')
+        x.update(2)
+        self.assertEqual((x.M.shown, x.M.way), ('input', 'frame'))
+        self.assertEqual([c.text.attributes.textstring for c in items(x.M.own.cells)], [''] * 7)
+        x.M.close_input('esc')
+        x.update(2)
+        self.assertEqual((x.M.shown, x.M.way, self.own_rows(x)), ('hud', 'own', ['Vex: Hello there']))
+        self.assertEqual(items(x.g.cleared), [3])
+
+    def test_on_foot_an_empty_frame_holds_the_panel_open_for_the_lines_only(self):
+        x = self.own(bar=False)
+        x.update()
+        self.assertEqual((x.g.x4_slide(), len(items(x.g.View.menus))), ('inactive', 0))
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update(3)
+        self.assertEqual((x.M.way, x.g.x4_slide(), self.own_rows(x)), ('own', 'miniwidgets', ['Vex: Hello there']))
+        p = x.frame().props
+        self.assertEqual((p.playerControls, p.useMiniWidgetSystem, p.keepHUDVisible, p.enableDefaultInteractions), (True, True, True, False))
+        rows = [r for t in items(x.frame().tables) for r in items(t.rows)]
+        self.assertEqual((len(rows), rows[0][1].text), (1, ''))   # the small pool has 2 rows
+        frames, before = len(items(x.g.frames)), (x.g.writes, x.g.slide_calls)
+        x.at(4.0)
+        x.update(200)
+        self.assertEqual((len(items(x.g.frames)), (x.g.writes, x.g.slide_calls)), (frames, before))   # nothing while the line stands
+        x.at(10.1)
+        x.update()
+        self.assertEqual((x.M.shown, x.g.x4_slide(), len(items(x.g.View.menus))), (None, 'inactive', 0))
+        self.assertEqual(x.g.late_slides, 0)
+
+    def test_getting_up_and_sitting_down_with_a_line_up(self):
+        x = self.own()
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update(3)
+        x.run("View.unregisterMenu('Helper2')")   # up: X4's top bar closes
+        x.update(3)
+        self.assertEqual((x.M.way, self.own_rows(x), len(items(x.g.View.menus))), ('own', ['Vex: Hello there'], 1))
+        x.run("top_bar(true)")                    # back in the seat: our empty frame goes, or X4's full pool came on
+        x.update(3)
+        self.assertEqual((x.M.way, self.own_rows(x), x.g.x4_slide()), ('own', ['Vex: Hello there'], 'miniwidgets'))
+        self.assertEqual([m.name for m in items(x.g.View.menus)], ['TopLevelMenu'])
+        self.assertEqual(x.g.late_slides, 0)
+
+    def test_on_foot_a_view_that_does_not_take_the_empty_frame_is_asked_now_and_then(self):
+        x = self.own(bar=False)
+        x.run("local take=View.registerMenu asked=0 function View.registerMenu(...) asked=asked+1 end")
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update(x.M.CARRY_FRAMES * 2)
+        self.assertEqual((x.M.way, x.g.asked), ('own', 2))
+        x.update(x.M.OWN_MISSES)
+        self.assertEqual(sum('CHAT_OWN_LINES off' in line for line in x.logs()), 1)   # the frame's turn, with its own limit
+
+    def test_a_panel_that_is_not_as_expected_gets_the_frame(self):
+        x = self.own()
+        x.run('stuck=true')               # the view says small, the panel stays on the full pool
+        x.lines_from(1, 'say', 'Vex', 'Hello there')
+        x.update(x.M.OWN_MISSES + 3)
+        self.assertEqual((x.M.shown, x.M.way, x.plain()), ('hud', 'frame', ['Vex: Hello there']))
+        self.assertEqual(sum('CHAT_OWN_LINES off' in line for line in x.logs()), 1)
+        y = self.own()
+        y.run("function setAttribute() error('no such attribute') end")
+        y.lines_from(1, 'say', 'Vex', 'Hello there')
+        y.update(2)
+        self.assertEqual((y.M.shown, y.M.way, y.plain()), ('hud', 'frame', ['Vex: Hello there']))
+        z = self.own()
+        z.M.own.no = True                 # native_gate_chat={own_lines=false}, the test op chat_way
+        z.lines_from(1, 'say', 'Vex', 'Hello there')
+        z.update()
+        self.assertEqual((z.M.way, z.plain()), ('frame', ['Vex: Hello there']))
 
     def test_the_key_opens_the_box_enter_sends_esc_closes(self):
         x = FakeX4(self, slot=2)
@@ -868,7 +1133,7 @@ class HudTests(unittest.TestCase):
         x.run("rstate = {flagged = true, running = true, offer = {label = 'autosave', tick = 1800}}; X4LAN_CHAT.submit('/resync earlier')")
         x.update()
         self.assertEqual(list(x.g.calls.values()), ['start', 'start', 'offer'])
-        texts = ' '.join(x.plain())
+        texts = ' '.join(r.strip() for r in x.plain())
         self.assertNotIn('nothing to resync', texts)
         for said in ('Resync: the game is saved and restarted for everyone, about 3 minutes.',
                      'A resync is under way already.', 'No earlier save is offered now.',
@@ -1002,9 +1267,9 @@ class HudTests(unittest.TestCase):
         x.run("X4LAN_CHAT.submit('/resync')")                   # the second: under way already, start not called again
         x.update()
         self.assertEqual(list(x.g.calls.values()), ['start'])
-        texts = x.plain()
-        self.assertIn('Resync: the game is saved and restarted for everyone, about 3 minutes.', texts[-2])
-        self.assertIn('A resync is under way already.', texts[-1])
+        texts = ' '.join(r.strip() for r in x.plain())
+        self.assertIn('Resync: the game is saved and restarted for everyone, about 3 minutes.', texts)
+        self.assertIn('A resync is under way already.', x.plain()[-1])
         x = FakeX4(self, slot=1)
         x.run(stub + "; host = true; why = 'running'")          # the probe's own guard (a press just made)
         x.run("X4LAN_CHAT.submit('/resync')")
@@ -1152,13 +1417,13 @@ class HudTests(unittest.TestCase):
         self.assertEqual((x.M.shown, x.plain()), ('hud', ['Vex: hello']))   # a player's line shows, the quiet one stays out
         x.M.open_input('test')
         x.update()
-        self.assertEqual(x.plain(), ['Network: input delay 233 ms, planned for a ping up to 190 ms.', 'Vex: hello'])   # the open box
+        self.assertEqual(x.plain(), ['Network: input delay 233 ms, planned for a ping up to 190', '  ms.', 'Vex: hello'])   # the open box
 
     def test_a_notice_with_its_own_time_goes_after_it(self):
         x = FakeX4(self, cfg={'native_gate_chat': {'hint': False}})
-        x.run("X4LAN_CHAT.notice('Autosaving in 3 s.','text_lowlight','save',3)")
+        x.run("X4LAN_CHAT.notice('Resync in 3 s.','text_warning','resync',3)")
         x.update()
-        self.assertEqual(x.plain(), ['Autosaving in 3 s.'])
+        self.assertEqual(x.plain(), ['Resync in 3 s.'])
         x.at(5.1)   # 3 s, then the 2 s fade
         x.update()
         self.assertIsNone(x.M.shown)
@@ -1182,7 +1447,7 @@ class HudTests(unittest.TestCase):
           local s={} for _,p in ipairs(l.segments) do s[#s+1]=p[1] end o[#o+1]=table.concat(s) end return o end)()''')
         self.assertEqual(items(texts)[-5:], ['Vex: hi', 'Vex left the game.', 'Player 3 dropped out of the game.', 'Player 3 joined the game.',
                                              'The multiplayer session has ended. The connection to the other players was lost.'])
-        self.assertEqual(x.plain()[-2:], ['The multiplayer session has ended. The connection to the other players', '  was lost.'])
+        self.assertEqual(x.plain()[-2:], ['The multiplayer session has ended. The connection to the', '  other players was lost.'])
         self.assertTrue(any('CHAT_EVENT tick=600 kind=joined slot=3' in line for line in x.logs()))
         self.assertEqual(x.lua.eval("{X4LAN_CHAT.say('say','after')}")[1], False)   # after the end nobody receives it
         self.assertEqual(x.plain()[-1] if False else x.lua.eval("X4LAN_CHAT.lines[#X4LAN_CHAT.lines].segments[1][1]"),
@@ -1199,6 +1464,35 @@ class HudTests(unittest.TestCase):
           local s={} for _,p in ipairs(l.segments) do s[#s+1]=p[1] end o[#o+1]=table.concat(s) end return o end)()''')
         mine = [t for t in items(texts) if 'out of sync' in t]
         self.assertEqual(mine, ['Player 3 was out of sync at the join and did not join. The host can press Resync to bring them in.'])
+
+    def test_a_player_who_talks_is_told_once_that_a_friend_waits(self):
+        # X4 saves no game then (native_gate_join_core.lua cannot_save), and the relay asks every few seconds
+        x = FakeX4(self, slot=1, cfg={'native_gate_tick_hz': 30, 'lobby': {'session': True}, 'native_gate_chat': {'hint': False}})
+        for _ in range(3):
+            x.run("X4LAN_CHAT.join_cannot_save(3,true)")
+        x.run("X4LAN_CHAT.join_cannot_save(2,true)")      # within the minute: not shown, so not told yet
+        x.run("X4LAN_CHAT.joined(3,600)")
+        x.run("X4LAN_CHAT.urgent_at={}")                  # a minute later the same friend comes back while two others play
+        x.run("X4LAN_CHAT.join_cannot_save(3,false)")
+        x.run("X4LAN_CHAT.urgent_at={}; X4LAN_CHAT.join_cannot_save(2,true)")
+        x.update()
+        texts = x.lua.eval('''(function() local o={} for _,l in ipairs(X4LAN_CHAT.lines) do
+          local s={} for _,p in ipairs(l.segments) do s[#s+1]=p[1] end o[#o+1]=table.concat(s) end return o end)()''')
+        say = 'Player 3 wants to join. X4 cannot save while you talk, watch a call or sit down: finish that'
+        self.assertEqual([t for t in items(texts) if 'wants to join' in t],
+                         [say+' and they come in.', say+', then ask them to join again.',
+                          say.replace('Player 3', 'Player 2')+' and they come in.'])
+
+    def test_a_ship_that_is_elsewhere_here_is_one_line(self):
+        x = FakeX4(self, slot=1)
+        x.g.clock = 100
+        x.run('X4LAN_CHAT.ship_apart(2)')
+        x.run('X4LAN_CHAT.ship_apart(3)')   # another player's ship: a line of its own
+        x.g.clock = 130
+        x.run('X4LAN_CHAT.ship_apart(2)')   # it came right and went off again within the minute: the row alone
+        mine = [t for t in chat_texts(x) if 'not where they see it' in t]
+        self.assertEqual(mine, [f"Player {k}'s ship is not where they see it. The host can press Resync." for k in (2, 3)])
+        self.assertEqual(sum('CHAT_URGENT kind=ship_apart_2 shown=0' in line for line in x.logs()), 1)
 
     def test_the_key_through_the_gate(self):
         x = FakeX4(self)
@@ -1346,9 +1640,25 @@ class HudTests(unittest.TestCase):
         self.assertEqual(len(items(x.g.X4LAN_CHAT.lines)), 0)
         x.apply(1, ['', '', ''])
         x.update(3)
-        texts = x.plain()
-        self.assertEqual(len(texts), 1)
-        self.assertEqual(texts[0], 'Press /, \\ or F11 to chat with the other players.')   # no keyboard map: US labels
+        self.assertIsNone(x.M.shown)   # no banners (owner, 19 Dec): the log and the open box have it
+        self.assertTrue(any('CHAT_LOCAL kind=hint text=Press' in line for line in x.logs()))
+        x.M.open_input('test')
+        x.update()
+        self.assertEqual(x.plain(), ['Press /, \\ or F11 to chat with the other players.'])   # no keyboard map: US labels
+
+    def test_what_is_neither_urgent_nor_a_players_doing_raises_no_box(self):
+        x = FakeX4(self)
+        for kind in ('delay', 'save', 'hint', 'note'):
+            x.run(f"X4LAN_CHAT.notice('something','text_lowlight','{kind}')")
+            x.update()
+            self.assertIsNone(x.M.shown, kind)
+        x.run("X4LAN_CHAT.notice('OUT OF SYNC since step 305.','text_warning','resync')")
+        x.update()
+        self.assertEqual((x.M.shown, x.plain()), ('hud', ['OUT OF SYNC since step 305.']))
+        x.M.open_input('test')
+        x.update()
+        self.assertEqual(len(x.plain()), 5)   # the open box has them all
+
 
     def test_menus_that_need_the_whole_view_and_another_owner_of_the_layer(self):
         x = FakeX4(self)
@@ -1380,7 +1690,7 @@ class HudTests(unittest.TestCase):
         x.update()
         texts = x.plain()
         self.assertEqual(len([t for t in texts if t]), 7)
-        self.assertTrue(all(len(t) * 8 <= 614 - 2 * 5 - 8 for t in texts), texts)   # the box: 32 % of 1920 px
+        self.assertTrue(all(len(t) * 8 <= 499 - 2 * 8 - 2 * 5 - 8 for t in texts), texts)   # compact bottom-left ticker width (26% of 1920 px)
         self.assertTrue(texts[-1].startswith('  '))   # a continuation row
         x.at(100)
         x.update()
@@ -1388,6 +1698,153 @@ class HudTests(unittest.TestCase):
         x.M.open_input('test')
         x.update()
         self.assertEqual(len([t for t in x.plain() if t]), 12)   # every recent row again, faded or not
+
+    def test_the_box_stands_above_x4s_ticker_at_every_view_size(self):
+        """The box keeps its place at the left above X4's message ticker across 720p/1080p/1440p/4K,
+        ultrawide (21:9, 32:9), and 5:4 without clipping off-screen or colliding with the center-bottom cockpit HUD."""
+        cases = [
+            (1280, 720, 0.67),
+            (1280, 720, 1.0),
+            (1920, 1080, 1.0),
+            (1920, 1080, 1.2),
+            (2560, 1440, 1.0),
+            (2560, 1440, 1.333),
+            (3840, 2160, 2.0),
+            (2560, 1080, 1.0),
+            (3440, 1440, 1.0),
+            (3440, 1440, 1.333),
+            (5120, 1440, 1.0),
+            (1280, 1024, 1.0),
+        ]
+        for vw, vh, ui in cases:
+            with self.subTest(res=f'{vw}x{vh}', ui=ui):
+                x = FakeX4(self)
+                x.run(f'''
+                  Helper.viewWidth = {vw}
+                  Helper.viewHeight = {vh}
+                  Helper.uiScale = {ui}
+                  Helper.scaleX = function(v) return math.floor(v * {ui} + 0.5) end
+                  Helper.scaleY = function(v) return math.floor(v * {ui} + 0.5) end
+                ''')
+                x.lines_from(1, 'say', 'Vex', 'Bottom-left check')
+                x.update()
+                f = x.frame()
+                p = f.props
+                self.assertEqual(x.M.shown, 'hud')
+                self.assertEqual(f.background, 'solid')
+                self.assertGreaterEqual(p.x, 8)
+                self.assertLess(p.x, 0.03 * vw)
+                self.assertGreater(p.width, 0)
+                self.assertLessEqual(p.x + p.width, 0.34 * vw)   # clear of center-bottom radar/cockpit HUD
+                self.assertGreaterEqual(p.y, 0)
+                self.assertEqual(p.y + p.height, int(0.71 * vh))   # above X4's ticker, as 0.28 and 0.29.0 had it
+                self.assertEqual(len(items(items(f.tables)[0].rows)), 1)   # compact 1-row bar for 1 line
+                bottom_1 = p.y + p.height
+                # Adding more lines grows upward from the exact same bottom-left anchor.
+                for i in range(2, 5):
+                    x.lines_from(2, 'say', 'Lior', f'Line {i}', tick=20 + i, message_id=i)
+                x.update()
+                p2 = x.frame().props
+                self.assertEqual(p2.y + p2.height, bottom_1)
+                self.assertLess(p2.y, p.y)
+                self.assertEqual(len(items(items(x.frame().tables)[0].rows)), 4)
+                # Opening input box keeps the exact bottom-left anchor with full chat_background opacity.
+                x.M.open_input('test')
+                x.update()
+                fi = x.frame()
+                pi = fi.props
+                self.assertEqual(x.M.shown, 'input')
+                self.assertEqual(fi.background, 'solid')
+                self.assertEqual(fi.background_color.a, 100)
+                self.assertEqual(pi.x, p.x)
+                self.assertEqual(pi.width, p.width)
+                self.assertEqual(pi.y + pi.height, bottom_1)
+                self.assertGreaterEqual(pi.y, 0)
+                self.assertEqual(items(x.g.widget_errors), [])
+
+    def test_x4_is_never_asked_where_its_ticker_is(self):
+        """24 Dec (pb3): the resync's line stood in the chat while the continued game loaded in the same X4; the box asked X4
+        for its ticker's place, that anchor had no object yet, and every player's X4 closed with an access violation, which
+        a pcall does not hold. The box works its place out from the view's size, in a load and in the game."""
+        x = FakeX4(self)
+        x.run('''
+          asked = {}
+          X4LAN_CHAT.ffi = {new = function() return {} end, C = setmetatable({
+            IsHUDActive = function() return true end, IsStartmenu = function() return false end,
+            IsFullscreenCutsceneActive = function() return false end,
+          }, {__index = function(_, name) asked[#asked + 1] = name; return function() error('X4 closes here: ' .. name) end end})}
+          X4LAN_CHAT.notice('Back in sync', 'text_warning', 'resync')
+        ''')
+        for _ in range(3):   # the game loads, the line of the round before is up; then it is played
+            x.update()
+        x.lines_from(1, 'say', 'Vex', 'in the game')
+        x.update(3)
+        self.assertEqual(x.M.shown, 'hud')
+        self.assertEqual([name for name in items(x.g.asked) if 'Screen' in name or 'Monitor' in name], [])
+
+    def test_no_lua_of_ours_asks_x4_for_a_screen_position_without_a_guard(self):
+        """X4's functions that read an anchor's or an element's object without a check close X4 when it is not there. The
+        anchor's is used nowhere. The element's is only in the chunk the gate runs itself (X4LAN_BOXES, called by the gate
+        only for a target system that is there) and in the probe's counter around X4's own calls."""
+        def calls(name):
+            found = {}
+            for path in sorted((ROOT / 'tools').rglob('*.lua')):
+                lines = [line.split('--')[0] for line in path.read_text(encoding='utf-8', errors='replace').splitlines()]
+                n = sum(line.count(name) for line in lines)
+                if n:
+                    found[path.name] = n
+            return found
+        self.assertEqual(calls('GetUIAnchorScreenPosition'), {})
+        self.assertEqual(calls('GetUIElementScreenPosition'), {'native_gate_probe.lua': 3, 'native_gate_ui_replay_core.lua': 2})
+
+    def test_hides_cleanly_on_hud_hide_cutscene_and_start_menu(self):
+        """Passive HUD chat hides automatically when X4's HUD is hidden (Shift+H -> IsHUDActive()==false), during a
+        fullscreen cutscene, or in the start menu; stays visible over open menus (MapMenu); and still opens crisp
+        bottom-left typing input when the player presses their chat key."""
+        x = FakeX4(self)
+        x.run('''
+          hud_on = true; cutscene_on = false
+          X4LAN_CHAT.ffi = {C = {
+            IsHUDActive = function() return hud_on end,
+            IsFullscreenCutsceneActive = function() return cutscene_on end,
+            IsStartmenu = function() return in_menu == true end,
+          }}
+        ''')
+        x.lines_from(1, 'say', 'Vex', 'Visible in flight')
+        x.update()
+        self.assertEqual(x.M.shown, 'hud')
+        # HUD hidden in flight: passive HUD chat yields cleanly.
+        x.run('hud_on = false')
+        x.update()
+        self.assertIsNone(x.M.shown)
+        # Opening chat key while HUD is hidden still opens typing input crisply at bottom-left.
+        x.M.open_input('key')
+        x.update()
+        self.assertEqual(x.M.shown, 'input')
+        self.assertEqual(x.frame().props.y + x.frame().props.height, 766)   # 0.71 of the view: above X4's ticker
+        x.M.close_input('esc')
+        x.update()
+        self.assertIsNone(x.M.shown)
+        # MapMenu open (where X4 sets keepHUDVisible=false -> IsHUDActive()==false): chat stays visible over menus.
+        x.run("Menus = {{name = 'MapMenu', shown = true}}")
+        x.update()
+        self.assertEqual(x.M.shown, 'hud')
+        # Fullscreen cutscene hides passive HUD chat even if a menu table exists.
+        x.run('cutscene_on = true')
+        x.update()
+        self.assertIsNone(x.M.shown)
+        # Back to normal flight: reappears cleanly.
+        x.run('cutscene_on = false; hud_on = true; Menus = {}')
+        x.update()
+        self.assertEqual(x.M.shown, 'hud')
+        # Start menu hides chat and closes any open input box.
+        x.M.open_input('key')
+        x.update()
+        self.assertTrue(x.M.input)
+        x.run('in_menu = true')
+        x.update()
+        self.assertIsNone(x.M.shown)
+        self.assertFalse(x.M.input)
 
     def test_test_ops(self):
         x = FakeX4(self, slot=3)

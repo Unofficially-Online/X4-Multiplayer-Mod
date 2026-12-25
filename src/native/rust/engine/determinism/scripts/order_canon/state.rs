@@ -17,12 +17,16 @@ pub struct State {
     pub restored: Flag,
     /// Bit i: pick site i is ours; bit PICKS: the comparator (kept C arming and restore).
     pub done: Cell<u32>,
+    /// Non-zero while JobEngine::OrganiseSubordinates's map-loop detour is armed (kept C arming and restore).
+    pub orgsub_done: Cell<u32>,
     /// The ring of pick rows, allocated at the first arming (C tests put their own in).
     pub ring: Cell<Option<OwnCells<RowCells, RING>>>,
     /// Pick rows claimed (interlocked).
     pub rows: AtomicI64,
     /// Failures: an order that could not be set, a site or pin changed (interlocked).
     pub failures: AtomicI64,
+    /// Calls into JobEngine::OrganiseSubordinates map canonicalization while OC_CANONICAL (interlocked).
+    pub orgsub_calls: AtomicI64,
     /// First tick of the row window (UI thread before arming).
     pub window_from: Cell<u64>,
     /// Last tick of the row window, 0 none (UI thread before arming).
@@ -65,9 +69,11 @@ pub static STATE: State = State {
     installed: Flag::new(false),
     restored: Flag::new(false),
     done: Cell::new(0),
+    orgsub_done: Cell::new(0),
     ring: Cell::new(None),
     rows: AtomicI64::new(0),
     failures: AtomicI64::new(0),
+    orgsub_calls: AtomicI64::new(0),
     window_from: Cell::new(0),
     window_to: Cell::new(0),
     picks_seen: Cell::new(0),

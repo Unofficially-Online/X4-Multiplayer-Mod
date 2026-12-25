@@ -229,3 +229,16 @@ that has flown on (after an undocking), and saves it: a battle save had slot 2's
 a station's bay (`<connection connection="docking">`). Its first seat was the docked one, so it stood where it was for
 good, and a sit-down later in the game was docked again. Now the connection counts only with a docking bay (class 0x28)
 above the ship. Status `dock_left=`.
+
+## 24 Dec 2026: a player whose own ship is lost could take no other ship
+
+Players: both own two big ships claimed near each other, the host can fly them, player 2 cannot. Their log: 70 clicks of
+player 2 on the pilot's chair, each refused with `seat/owner`, a gunner's seat with `seat/post`. The rule compared the
+ship's owner with the owner of the slot's own ship. That ship was no longer working (its row says `dead`), so it did not
+belong to the company any more, and from then on no ship did. A ship sold at a yard and one taken by others end the same.
+
+Now the ship's owner is compared with the slot's company (`uitrade_slot_faction`: the own ship's owner, else the company
+it last had), as money and missions do. In a game of one company that is X4's player faction even when nothing is
+remembered (a game continued after the loss). With own companies and nothing remembered the seat stays refused: whose
+ship it is cannot be said. A slot without any ship may take the pilot's chair too; a secondary post still needs a ship of
+its own, because the seat it leaves is what the get-up goes back to.

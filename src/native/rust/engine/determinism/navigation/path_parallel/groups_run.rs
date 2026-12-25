@@ -4,6 +4,7 @@
 //! path_pass's own pass waits for the tail stage and does tail pieces; it lets its token go last.
 use core::ffi::c_void;
 use core::mem::offset_of;
+use core::sync::atomic::AtomicU32;
 
 use x4::data::{navigation_agent, thread_state};
 use x4::guard;
@@ -12,9 +13,13 @@ use x4::thread::{switch_to_thread, yield_processor};
 use x4::{Address, Ordering, gate, lockstep, os, perf_hooks};
 
 use super::c_api;
-use super::fast_cheap::{FastCheapCtx, try_fast_cheap_linear};
+use super::dock_group;
+use super::fast_cheap::{
+    ContextCache, FAST_CHEAP_GUARDS, FastCheapCtx, FastCheapOutcome, try_fast_cheap_linear,
+};
 use super::keyed_turns::by_key;
 use super::keys_stage::{keys_work, tail_work};
+use super::lists_walk::help_walk_lists;
 use super::state::STATE;
 use super::tables_make::{fail_at, tls_here, us};
 use super::types::{
@@ -22,6 +27,8 @@ use super::types::{
 };
 use super::update_replay::{help_walk_check, record_spliced};
 use super::walk_finish::help_hashes;
+use super::{leavers, posts_keep, writes_probe};
+use crate::perf::{pipe_far, v3_register};
 
 /// Spins before a waiting worker gives its time slice away (default mode).
 const SPINS_BEFORE_SWITCH: u32 = 256;
@@ -102,6 +109,8 @@ struct WorkCtx {
     lean: bool,
     /// Hoisted `dock_mode() != 0`.
     dock_on: bool,
+    /// Hoisted `dock_on && dock_group::last_pass_had_flagged()` (avoids per-task `dock_flag` FFI when 0 flagged).
+    dock_any: bool,
     /// Base of `ppar_tasks`.
     tasks: Address,
     /// Base of `ppar_ids`.
@@ -112,15 +121,25 @@ struct WorkCtx {
     batch_seeds: [u64; MAX_BATCHES],
     /// Hoisted pass-level state for the `cheap == 1` linear-model Rust fast path.
     fast_cheap: FastCheapCtx,
+    /// X4MP_PIPE_FAR=1: the updates it would leave out are compared.
+    compare: bool,
+    /// X4MP_V3_REGISTER's words of the formation places, by task (NULL: it is not in the pass).
+    places: Address,
+    /// X4MP_UNDOCK_LAST (`leavers::OFF` while the ships that waited are run).
+    undock_last: u32,
 }
 
 /// Worker-local fast-path hit/fallback counts flushed once at the end of `work()`.
 #[derive(Default)]
 struct WorkerStats {
-    /// Cheap linear-model updates completed by `try_fast_cheap_linear`.
+    /// Cheap linear-model updates completed by `try_fast_cheap_linear` (solo + formation).
     fast_hits: i64,
+    /// Subset of `fast_hits` handled via verified `UpdateFormationState` for formation leaders/members.
+    fast_form_hits: i64,
     /// Cheap updates that fell back to `(ctx.update)(...)`.
     fast_fallbacks: i64,
+    /// Per-guard fallback reasons (`FB_*`) flushed once per worker.
+    fast_fb: [i64; FAST_CHEAP_GUARDS],
 }
 
 impl WorkCtx {
@@ -137,6 +156,7 @@ impl WorkCtx {
             }
         }
         let tables = &STATE.tables;
+        let dock_on = c_api::dock_mode() != 0;
         Self {
             tls,
             update,
@@ -145,12 +165,16 @@ impl WorkCtx {
             now: STATE.now.get(),
             actor_all,
             lean: c_api::lean_mode() != 0,
-            dock_on: c_api::dock_mode() != 0,
+            dock_on,
+            dock_any: dock_on && dock_group::last_pass_had_flagged(),
             tasks: Address::new(tables.tasks.get() as usize),
             ids: Address::new(tables.ids.get() as usize),
             klass: Address::new(tables.klass.get() as usize),
             batch_seeds,
             fast_cheap: FastCheapCtx::capture(),
+            compare: pipe_far::pass_mode() == pipe_far::VERIFY,
+            places: v3_register::places(),
+            undock_last: leavers::mode(),
         }
     }
 
@@ -158,6 +182,15 @@ impl WorkCtx {
     #[inline]
     fn task_at(&self, i: u32) -> Address {
         self.tasks.offset(i as usize * size_of::<Task>())
+    }
+
+    /// The fast path updated task `i`, ship `agent` of a formation: counted, and its place known to the register.
+    #[inline]
+    fn formation_hit(&self, i: u32, agent: usize, stats: &mut WorkerStats) {
+        stats.fast_hits += 1;
+        stats.fast_form_hits += 1;
+        let agent = Address::new(agent);
+        v3_register::remember(self.places, i, agent, agent.offset(self.fast_cheap.write_fbank_off));
     }
 }
 
@@ -173,7 +206,7 @@ fn prefetch_agent(agent: usize, cheap_singleton: bool) {
     prefetch(a.offset(navigation_agent::STATE_BANKS));
     if cheap_singleton {
         prefetch(a.offset(navigation_agent::FORMATION_BANKS));
-        prefetch(a.offset(navigation_agent::COMPONENT));
+        prefetch(a.offset(navigation_agent::FLIGHT_MODEL));
     } else {
         prefetch(a.offset(navigation_agent::COMPONENT));
         prefetch(a.offset(navigation_agent::FORMATION));
@@ -224,6 +257,9 @@ fn agent_update() -> Option<AgentFn> {
 /// Execute one task `i` through X4's `(ctx.update)(...)` using hoisted `ctx`; returns 1 if path_lean hint was issued.
 #[inline]
 fn run_one_task_slow(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, cheap: u8) -> i64 {
+    if ctx.undock_last != leavers::OFF && leavers::waits(ctx.undock_last, i, agent) {
+        return 0; // `work_leavers` has it
+    }
     let batch = k_addr.offset(offset_of!(Task, batch)).load_plain::<u16>();
     let mapped = k_addr.offset(offset_of!(Task, mapped)).load_plain::<u8>();
     // Keyed: the agent keys the word itself. Unkeyed: its batch's word, held by this group only.
@@ -244,7 +280,12 @@ fn run_one_task_slow(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, cheap
     if ctx.dock_on {
         c_api::dock_enter(i, Address::new(agent));
     }
+    let probed = writes_probe::before(agent);
+    crate::perf::pipe_path::inputs_probe::before_update(i, agent);
+    posts_keep::enter(i);
     (ctx.update)(agent as *mut c_void, list.as_c().cast(), ctx.dt, ctx.time, cheap);
+    posts_keep::leave();
+    writes_probe::after(agent, probed);
     if ctx.dock_on {
         c_api::dock_leave(i, Address::new(agent));
     }
@@ -260,39 +301,92 @@ fn run_one_task_slow(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, cheap
     hinted
 }
 
+/// Execute one task `i` using hoisted `ctx`; one that X4MP_PIPE_FAR would leave out is compared in its verify mode.
+#[inline]
+fn run_one_task(
+    ctx: &WorkCtx,
+    ctx_cache: &mut ContextCache,
+    i: u32,
+    k_addr: Address,
+    agent: usize,
+    stats: &mut WorkerStats,
+) -> i64 {
+    let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
+    // (one that waits for the groups' end has not been worked out here: nothing to compare)
+    if ctx.compare && cheap != 0 && pipe_far::quiet::still(i) && !leavers::last(ctx.undock_last, agent) {
+        let commands = k_addr.offset(offset_of!(Task, list) + offset_of!(List, size));
+        return pipe_far::verify::run(agent, commands, || {
+            run_one_task_now(ctx, ctx_cache, i, k_addr, agent, cheap, stats)
+        });
+    }
+    run_one_task_now(ctx, ctx_cache, i, k_addr, agent, cheap, stats)
+}
+
 /// Execute one task `i` using hoisted `ctx` (fast-pathing `cheap == 1` linear-model ships when eligible).
 #[inline]
-fn run_one_task(ctx: &WorkCtx, i: u32, k_addr: Address, agent: usize, stats: &mut WorkerStats) -> i64 {
-    let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
+fn run_one_task_now(
+    ctx: &WorkCtx,
+    ctx_cache: &mut ContextCache,
+    i: u32,
+    k_addr: Address,
+    agent: usize,
+    cheap: u8,
+    stats: &mut WorkerStats,
+) -> i64 {
     if cheap != 0 && ctx.fast_cheap.enabled {
-        if try_fast_cheap_linear(&ctx.fast_cheap, ctx.time, || ctx.dock_on && c_api::dock_flag(i) != 0, agent) {
-            stats.fast_hits += 1;
-            return 0;
+        match try_fast_cheap_linear(
+            &ctx.fast_cheap,
+            ctx_cache,
+            ctx.time,
+            || ctx.dock_any && c_api::dock_flag(i) != 0,
+            agent,
+        ) {
+            FastCheapOutcome::HitSolo => {
+                stats.fast_hits += 1;
+                return 0;
+            }
+            FastCheapOutcome::HitFormation => {
+                ctx.formation_hit(i, agent, stats);
+                return 0;
+            }
+            FastCheapOutcome::Fallback(guard) => {
+                stats.fast_fallbacks += 1;
+                stats.fast_fb[guard] += 1;
+            }
         }
-        stats.fast_fallbacks += 1;
     }
     run_one_task_slow(ctx, i, k_addr, agent, cheap)
 }
 
 /// The tasks of one group updated in turn (keyed: in key order) using hoisted `ctx`; returns hints issued.
 #[inline]
-fn run_tasks(ctx: &WorkCtx, group: Group, stats: &mut WorkerStats) -> i64 {
-    if group.count <= 1 {
+fn run_tasks(ctx: &WorkCtx, ctx_cache: &mut ContextCache, group: Group, stats: &mut WorkerStats) -> i64 {
+    if group.count <= 1 && !ctx.compare {
         let i = group.first;
         let k_addr = ctx.task_at(i);
         let agent = k_addr.load_plain::<usize>();
         let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
         if cheap != 0 && ctx.fast_cheap.enabled {
-            if try_fast_cheap_linear(
+            match try_fast_cheap_linear(
                 &ctx.fast_cheap,
+                ctx_cache,
                 ctx.time,
-                || ctx.dock_on && c_api::dock_flag(i) != 0,
+                || ctx.dock_any && c_api::dock_flag(i) != 0,
                 agent,
             ) {
-                stats.fast_hits += 1;
-                return 0;
+                FastCheapOutcome::HitSolo => {
+                    stats.fast_hits += 1;
+                    return 0;
+                }
+                FastCheapOutcome::HitFormation => {
+                    ctx.formation_hit(i, agent, stats);
+                    return 0;
+                }
+                FastCheapOutcome::Fallback(guard) => {
+                    stats.fast_fallbacks += 1;
+                    stats.fast_fb[guard] += 1;
+                }
             }
-            stats.fast_fallbacks += 1;
         }
         ThreadContext::clear(ctx.tls);
         return run_one_task_slow(ctx, i, k_addr, agent, cheap);
@@ -309,7 +403,7 @@ fn run_tasks(ctx: &WorkCtx, group: Group, stats: &mut WorkerStats) -> i64 {
             prefetch(next_task);
             prefetch_agent(next_task.load_plain::<usize>(), false);
         }
-        hinted += run_one_task(ctx, i, k_addr, agent, stats);
+        hinted += run_one_task(ctx, ctx_cache, i, k_addr, agent, stats);
         i = next;
     }
     hinted
@@ -389,6 +483,7 @@ pub fn work(t: Address) -> u32 {
             let mut local_ran = 0u32;
             let mut local_hinted = 0i64;
             let mut local_stats = WorkerStats::default();
+            let mut ctx_cache = ContextCache::new();
             if coalesce {
                 let mut tier = ChunkTier::Multi;
                 let mut chunk = 1i32;
@@ -412,7 +507,7 @@ pub fn work(t: Address) -> u32 {
                         let g = schedule.offset(idx as usize * size_of::<u32>()).load_plain::<u32>();
                         let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
                         tier = advance_tier(tier, group);
-                        local_hinted += run_tasks(&ctx, group, &mut local_stats);
+                        local_hinted += run_tasks(&ctx, &mut ctx_cache, group, &mut local_stats);
                     }
                     local_ran += (end - start) as u32;
                     chunk = next_chunk_size(tier, total - end);
@@ -429,7 +524,7 @@ pub fn work(t: Address) -> u32 {
                     }
                     let g = schedule.offset(i as usize * size_of::<u32>()).load_plain::<u32>();
                     let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
-                    local_hinted += run_tasks(&ctx, group, &mut local_stats);
+                    local_hinted += run_tasks(&ctx, &mut ctx_cache, group, &mut local_stats);
                     local_ran += 1;
                     done_at.increment_i32();
                 }
@@ -440,17 +535,24 @@ pub fn work(t: Address) -> u32 {
             if ctx.lean {
                 c_api::hint_clear();
             }
+            posts_keep::leave();
             saved.restore(tls);
         },
     );
-    if hinted != 0 {
-        STATE.counters.hints.fetch_add(hinted, Ordering::SeqCst);
-    }
+    count_hints(hinted);
     if stats.fast_hits != 0 {
         STATE.counters.fast_cheap_hits.fetch_add(stats.fast_hits, Ordering::Relaxed);
     }
+    if stats.fast_form_hits != 0 {
+        STATE.counters.fast_cheap_form_hits.fetch_add(stats.fast_form_hits, Ordering::Relaxed);
+    }
     if stats.fast_fallbacks != 0 {
         STATE.counters.fast_cheap_fallbacks.fetch_add(stats.fast_fallbacks, Ordering::Relaxed);
+        for (idx, &count) in stats.fast_fb.iter().enumerate() {
+            if count != 0 {
+                STATE.counters.fast_cheap_fb[idx].fetch_add(count, Ordering::Relaxed);
+            }
+        }
     }
     let q1 = os::performance_counter();
     if ran != 0 {
@@ -459,9 +561,95 @@ pub fn work(t: Address) -> u32 {
     ran
 }
 
+/// path_lean's hints of one thread.
+fn count_hints(hinted: i64) {
+    if hinted != 0 {
+        STATE.counters.hints.fetch_add(hinted, Ordering::SeqCst);
+    }
+}
+
+/// X4MP_UNDOCK_LAST: the ships that waited, on the pathing thread, after every group of the pass is done.
+pub fn work_leavers() {
+    leavers::settle(|tasks| {
+        let q0 = os::performance_counter();
+        let tls = tls_here();
+        let Some(update) = agent_update().filter(|_| !tls.is_null()) else {
+            fail_at(c"undock_last");
+            return 0;
+        };
+        let mut ctx = WorkCtx::capture(tls, update);
+        ctx.undock_last = leavers::OFF;
+        let saved = ThreadContext::save(tls);
+        let hinted = guard::finally(
+            || {
+                let mut hinted = 0;
+                for &i in tasks {
+                    let k_addr = ctx.task_at(i);
+                    let agent = k_addr.load_plain::<usize>();
+                    let cheap = k_addr.offset(offset_of!(Task, cheap)).load_plain::<u8>();
+                    ThreadContext::clear(tls);
+                    hinted += run_one_task_slow(&ctx, i, k_addr, agent, cheap);
+                    if ctx.dock_on {
+                        c_api::dock_last(i);
+                    }
+                }
+                hinted
+            },
+            || {
+                if ctx.lean {
+                    c_api::hint_clear();
+                }
+                posts_keep::leave();
+                saved.restore(tls);
+            },
+        );
+        count_hints(hinted);
+        us(q0, os::performance_counter())
+    });
+}
+
+/// Maximum distinct `JobThread` IDs tracked for one-shot simulation-worker P-core affinity pinning.
+const PINNED_HELPER_SLOTS: usize = 32;
+/// Lock-free table of `JobThread` OS thread IDs already pinned via `perf_hooks::pin_sim_worker_thread()`.
+static PINNED_HELPER_TIDS: [AtomicU32; PINNED_HELPER_SLOTS] = [const { AtomicU32::new(0) }; PINNED_HELPER_SLOTS];
+
+/// Pin the calling `PATH_PARALLEL` helper `JobThread` once to `SIM_MASK` (P-cores on hybrid Intel CPUs,
+/// same CCD on multi-CCD AMD, sparing `MoveWorker`'s primary core and Presentation core).
+#[inline]
+fn pin_helper_once() {
+    let tid = os::thread_id();
+    if tid == 0 {
+        return;
+    }
+    for slot in &PINNED_HELPER_TIDS {
+        let cur = slot.load(Ordering::Acquire);
+        if cur == tid {
+            return;
+        }
+        if cur == 0 {
+            if slot.compare_exchange(0, tid, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+                let _ = perf_hooks::pin_sim_worker_thread();
+                return;
+            }
+            if slot.load(Ordering::Acquire) == tid {
+                return;
+            }
+        }
+    }
+}
+
 /// A helper job (X4's thunk calls it with its token on a JobThread).
 pub fn helper(t: Address) {
+    pin_helper_once();
     STATE.counters.helper_starts.fetch_add(1, Ordering::SeqCst);
+    let mut walk_spins = 0u32;
+    while read(t, offset_of!(Token, phase)) == 0 {
+        if help_walk_lists(t) {
+            walk_spins = 0;
+            continue;
+        }
+        spin(&mut walk_spins);
+    }
     if read(t, offset_of!(Token, phase)) == PHASE_KEYS {
         keys_work(t);
     }

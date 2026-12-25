@@ -99,12 +99,12 @@ pub struct Entry {
     pub whole: f64,
     /// 1 when the note was taken from X4's answers, not from a play.
     pub observed: u32,
-    /// C's padding before `seen`.
-    pub pad: u32,
+    /// 1 for a note a join brought that no ask has taken yet.
+    pub carried: u32,
     /// The elapsed time X4 answered last for an observed note.
     pub seen: f64,
 }
-x4::plain_struct!(Entry { id, over_tick, motion, used, start, whole, observed, pad, seen });
+x4::plain_struct!(Entry { id, over_tick, motion, used, start, whole, observed, carried, seen });
 
 /// One character's body (C's bclk_char_t).
 #[repr(C)]
@@ -150,7 +150,7 @@ impl Entry {
         start: 0.0,
         whole: 0.0,
         observed: 0,
-        pad: 0,
+        carried: 0,
         seen: 0.0,
     };
 }

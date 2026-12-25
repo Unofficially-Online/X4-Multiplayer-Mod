@@ -5,9 +5,9 @@ use x4::{Ordering, data, image};
 
 use super::c_api;
 use super::c_api::PILOT_SLOTS;
-use super::slots_find;
 use super::state::STATE;
 use super::types::{Cause, DEFAULT_TICK_HZ, FACTOR, RAMP_DOWN_SECONDS, RAMP_UP_SECONDS, Rule};
+use super::{own_tell, slots_find};
 
 /// X4's SETA activity number.
 const SETA_ACTIVITY: i32 = data::player::proposed::ACTIVITY_SETA as i32;
@@ -37,6 +37,7 @@ pub fn is_at_rest() -> bool {
         && boundary.ramp_ticks.get() == 0
         && boundary.engaged.get() == 0
         && boundary.veto.get() == 0
+        && STATE.told_ends.load(Ordering::SeqCst) == 0
 }
 
 /// Starts a ramp from the speed now to `to` in n ticks, its first step at tick t (seta_ramp).
@@ -96,7 +97,13 @@ pub fn step(t: u64) {
     }
     let boundary = &STATE.boundary;
     let cancels = STATE.cancel_mask.swap(0, Ordering::SeqCst) as u32;
-    let (present, requests) = votes_read(t);
+    let (present, mut requests) = votes_read(t);
+    if own_tell::is_loading() {
+        // the votes the records told; a save's own ones at the first step
+        let start = boundary.present_seen.get() == 0 && t <= 1;
+        requests = if start { requests } else { STATE.book.get() } & present;
+        STATE.book.set(requests);
+    }
     STATE.clear.set(0);
     // A cancel ends every vote (the session's rule, any mode): while SETA runs, X4's interruption of any player
     // (its conditions, the STOP key, game over) or a voter turning it off; at any time a player joining or
@@ -173,6 +180,10 @@ pub fn step(t: u64) {
 fn cancel_apply(t: u64, cause: Cause, who: u32, requests: u32, running: bool) {
     let boundary = &STATE.boundary;
     STATE.clear.set(1);
+    if own_tell::is_loading() {
+        // at the next replay, on every PC (own_tell::votes_end)
+        STATE.told_ends.fetch_or(((1u32 << slots_find::slot_total()) - 1) as i32, Ordering::SeqCst);
+    }
     STATE.clears.bump();
     boundary.veto.set(boundary.veto.get() | requests);
     STATE.cause.set(cause);

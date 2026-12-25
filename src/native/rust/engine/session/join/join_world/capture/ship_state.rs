@@ -5,6 +5,7 @@ use x4::Address;
 use x4::data::shield_group::proposed as group;
 use x4::image;
 
+use super::super::events_capture;
 use super::super::objects_reset;
 use super::super::poses_restore::REF_COUNT;
 use super::super::views_weapons::VIEWF_STATION_VT;
@@ -319,7 +320,49 @@ fn counted_object(mine: Tables, portable: u64) -> Option<(Address, u32)> {
     None
 }
 
-/// Account for kept boot events before lowering an excess of at most four references.
+/// An event source's tree of waiting events (C's JOIN_RCNT_QUEUE).
+const RCNT_QUEUE: usize = 0x20;
+/// The most events EVQT reads of one source (C's JOIN_RCNT_QUEUED_MAX).
+const RCNT_QUEUED_MAX: u64 = 4096;
+/// An event's handle on its source, the source's +0x38 with the count at +8 (C's JOIN_RCNT_EVENT_HOLDS).
+const RCNT_EVENT_HOLDS: usize = 0x10;
+
+/// The waiting events that hold a reference on this object here: its queue's, by their handles (a stand-in the
+/// holds left there has none), and every kept boot event's. None when the queue does not read or is longer than
+/// EVQT walks.
+fn waiting_events(o: Address) -> Option<u32> {
+    let reader = c_api::reader();
+    let mut holding = 0;
+    let queue = Address::new(reader.read::<usize>(o.offset(RCNT_QUEUE))?);
+    if !queue.is_null() {
+        let queued = reader.read::<u64>(queue.offset(0x28))?;
+        let mut node = Address::new(reader.read::<usize>(queue.offset(0x20))?);
+        if queued > RCNT_QUEUED_MAX {
+            return None;
+        }
+        for _ in 0..queued {
+            if node.is_null() {
+                return None;
+            }
+            let event = reader.read::<usize>(node.offset(0x28)).filter(|&event| event != 0)?;
+            let holds = reader.read::<usize>(Address::new(event).offset(RCNT_EVENT_HOLDS))?;
+            holding += u32::from(holds == o.offset(REF_COUNT - 8).value());
+            node = events_capture::evq_next(node);
+        }
+    }
+    // nothing is due before the game's time began: every kept event with a first reference here
+    Some(holding + c_api::kept_refs(o, -1.0))
+}
+
+/// The events the session had waiting at this object; a payload record belongs to another source's event.
+fn session_waiting(s: Tables, portable: u64) -> u32 {
+    let events = s.evqt();
+    let first = events.partition_point(|r| r.portable < portable);
+    events[first..].iter().take_while(|r| r.portable == portable).filter(|r| r.flags == 0).count() as u32
+}
+
+/// Lower an excess of at most four references, counted without those of the waiting events on either side: a load
+/// posts some of its own, and they go behind this, when due or by EVQT.
 pub fn admit_rcnt(s: Tables, mine: Tables) {
     for counter in [
         &c_api::rcnt_missing,
@@ -328,6 +371,9 @@ pub fn admit_rcnt(s: Tables, mine: Tables) {
         &c_api::rcnt_lowered,
         &c_api::rcnt_held_refs,
         &c_api::rcnt_held_objects,
+        &c_api::rcnt_event_refs,
+        &c_api::rcnt_event_objects,
+        &c_api::rcnt_event_alone,
     ] {
         counter.set(0);
     }
@@ -345,9 +391,24 @@ pub fn admit_rcnt(s: Tables, mine: Tables) {
             add(&c_api::rcnt_held_objects);
             c_api::rcnt_held_refs.set(c_api::rcnt_held_refs.get().wrapping_add(u64::from(held)));
         }
-        match own.saturating_sub(held).checked_sub(r.count) {
+        let waiting = waiting_events(o).unwrap_or(u32::MAX);
+        let theirs = session_waiting(s, r.portable);
+        let (Some(own), Some(want)) = (own.checked_sub(waiting), r.count.checked_sub(theirs)) else {
+            add(&c_api::rcnt_kept); // the events alone hold more, or the queue is not known: nothing is touched
+            continue;
+        };
+        if waiting > theirs {
+            add(&c_api::rcnt_event_objects);
+            c_api::rcnt_event_refs
+                .set(c_api::rcnt_event_refs.get().wrapping_add(u64::from(waiting - theirs)));
+        }
+        if want == 0 {
+            add(&c_api::rcnt_event_alone);
+        }
+        match own.checked_sub(want) {
             Some(0) => add(&c_api::rcnt_equal),
-            Some(excess @ 1..=4) => {
+            // never down to the events' alone: EVQT removes before it posts, and the count would pass 0
+            Some(excess @ 1..=4) if want != 0 => {
                 c_api::lower_refs(o.offset(REF_COUNT), excess);
                 add(&c_api::rcnt_lowered);
             }

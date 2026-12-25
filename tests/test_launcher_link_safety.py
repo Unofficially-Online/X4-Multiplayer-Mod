@@ -160,6 +160,10 @@ class DlcSets(unittest.TestCase):
         with gzip.open(no_dlc, 'wt', encoding='utf-8') as out:
             out.write(save_text('<patch extension="some_mod" version="3" name="A mod"/>\n'))
         self.assertEqual(game.save_dlcs(no_dlc), {})          # a world of the base game only
+        bare = self.root / 'bare.xml.gz'                      # as X4 writes it with no DLC and no mod: no <patches> at all
+        with gzip.open(bare, 'wt', encoding='utf-8') as out:
+            out.write('<?xml version="1.0"?>\n<savegame>\n<info>\n<save name="s"/>\n</info>\n<universe>\n<patches/>\n')
+        self.assertEqual(game.save_dlcs(bare), {})
 
     def test_what_is_not_an_x4_save_names_no_dlcs(self):
         for name, data in (('fake.xml.gz', b'SAVE-1'), ('cut.xml.gz', gzip.compress(SAVE_HEAD.encode())[:40]),

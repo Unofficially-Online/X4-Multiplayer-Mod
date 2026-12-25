@@ -114,6 +114,7 @@ static int uics_arm(void) {
     uics_seat_clicks = 0;
     uics_instant = 0;
     uics_talk = 0;
+    uics_wing = 0;
     uics_talks = uics_talks_taken = 0;
     InterlockedExchange(&uics_mode, UICS_PASS);
     uics_on = 1;
@@ -294,5 +295,14 @@ static int uics_status(char *out, size_t capacity) {
     status_append_i64(&row, uics_seat_picks);
     status_key(&row, "seat_why");
     status_append_text(&row, uics_seat_why_text);
+    /* sector loading on: seats in another ship, carried out/brought there first/lost */
+    if (uics_walked_count(0)) {
+        status_key(&row, "seat_walked");
+        status_append_i64(&row, uics_walked_count(0));
+        status_append_text(&row, "/");
+        status_append_i64(&row, uics_walked_count(1));
+        status_append_text(&row, "/");
+        status_append_i64(&row, uics_walked_count(2));
+    }
     return status_end(&row);
 }

@@ -46,7 +46,7 @@ use super::state::{
     MtWpAllocFn, MtWpConstructFn, MtWpEmplaceFn, MtWpFilterFn, PARTS, PICK_RING, PoseAtFn, ProbeDistanceFn,
     ProbeOffsetFn, ProbeVectorFn, ProbeWalkFn, RC_CALLS, RC_JUMPS, RC_PICK_ROWS, RC_PROBE_SITES, RC_SITES,
     RandFn, RsimAncestorFn, RsimDistanceFn, RsimPositionFn, SHAPE_KEY_TABLE, STATE, TrafficRelFn, XsDistanceFn,
-    XsExternalFn, XsTargetFn, ZoneTestFn,
+    XsExternalFn, XsPlayerFn, XsTargetFn, ZoneTestFn,
 };
 use super::status;
 use super::stores::cell_generations_filter::Generation;
@@ -75,9 +75,9 @@ use super::x4_needs::{CALL_SITES, FIELD_ADDRESSES, GROUP_NAMES, JUMP_SITES, LOAD
 use super::{
     ancestors_find, controllable_resolve, effect_camera_resolve, effect_rows_log, load_traffic,
     mining_near_resolve, object_standin_resolve, passes_check, pick_rows_log, policy_thunks_write,
-    poses_latch, region_ancestors_resolve, region_position_get, slots_locate, stand_ins_resolve,
-    standin_answers_get, standin_camera_write, traffic_activation_log, traffic_camera_resolve,
-    transform_compute, transform_get, world_watch, zone_tests_filter,
+    poses_latch, region_ancestors_resolve, region_position_get, repair_box_resolve, slots_locate,
+    stand_ins_resolve, standin_answers_get, standin_camera_write, traffic_activation_log,
+    traffic_camera_resolve, transform_compute, transform_get, world_watch, zone_tests_filter,
 };
 
 /// The aligned keys' table length by its C name (an array length).
@@ -428,6 +428,11 @@ pub fn stub_target(i: u32) -> Address {
         96 => Address::new(c_functions::rc_mt_wp_emplace0 as *const () as usize),
         97 => Address::new(c_functions::rc_mt_wp_emplace1 as *const () as usize),
         98 => Address::new(c_functions::rc_mt_wp_emplace2 as *const () as usize),
+        99 => Address::new(c_functions::rc_xs_player_place as *const () as usize),
+        100 => Address::new(c_functions::rc_xs_player_ship as *const () as usize),
+        101 => entry_tp_near_view(),
+        102 => entry_tp_near_task(),
+        103 => Address::new(c_functions::rc_repair_box as *const () as usize),
         _ => Address::NULL,
     }
 }
@@ -440,9 +445,9 @@ x4::c_api! {
         rc_k_shadow: [c_uint; VIEW_MAX] = SHADOWS;
         rc_k_cameras: [c_uint; VIEW_MAX] = PAIRS;
         rc_sites: [LoadSite; 26] = LOADS;
-        rc_calls: [CallSite; 99] = CALL_SITES;
-        rc_jumps: [JumpSite; 10] = JUMP_SITES;
-        rc_pins: [Pin; 187] = PINS;
+        rc_calls: [CallSite; 104] = CALL_SITES;
+        rc_jumps: [JumpSite; 12] = JUMP_SITES;
+        rc_pins: [Pin; 189] = PINS;
         rc_group_names: [*const c_char; 26] = GROUP_NAMES;
         rc_gone: Volatile<c_long> = STATE.gone;
         rc_universe: Volatile<*mut c_void> = STATE.universe;
@@ -583,9 +588,15 @@ x4::c_api! {
         rc_xs_external_native: Option<extern "C" fn() -> c_char> = STATE.xs_external_native;
         rc_xs_distance_native: Option<extern "C" fn(Opaque) -> f32> = STATE.xs_distance_native;
         rc_xs_target_native: Option<extern "C" fn(Opaque, *mut Opaque) -> *mut Opaque> = STATE.xs_target_native;
+        rc_xs_player_native: Option<extern "C" fn(Opaque, Opaque, Opaque, c_uint) -> f32> = STATE.xs_player_native;
         rc_xs_near: Volatile<i64> = STATE.xs_near;
         rc_xs_far: Volatile<i64> = STATE.xs_far;
         rc_xs_targets: Volatile<i64> = STATE.xs_targets;
+        rc_xs_players: Volatile<i64> = STATE.xs_players;
+        rc_repair_boxes: Volatile<i64> = STATE.repair_boxes;
+        rc_repair_apart: Volatile<i64> = STATE.repair_apart;
+        rc_repair_x4: Volatile<i64> = STATE.repair_x4;
+        rc_repair_ours: Volatile<i64> = STATE.repair_ours;
         rc_vpl_count: Option<extern "C" fn() -> c_uint> = STATE.vpl_count;
         rc_vpl_target: Option<extern "C" fn(c_uint) -> u64> = STATE.vpl_target;
         rc_vpl_external: Option<extern "C" fn(c_uint) -> c_int> = STATE.vpl_external;
@@ -746,6 +757,10 @@ x4::c_api! {
             traffic_camera_resolve::mt_wp_emplace(call::MT_WP_EMPLACE + 1, address(tree), out, address(hint), Address::new(wp as usize));
         #[hook] fn rc_mt_wp_emplace2(tree: Opaque, out: *mut MtEmplaceResult, hint: Opaque, wp: *const c_void) -> *mut MtEmplaceResult =
             traffic_camera_resolve::mt_wp_emplace(call::MT_WP_EMPLACE + 2, address(tree), out, address(hint), Address::new(wp as usize));
+        #[hook] fn rc_repair_box(part: Opaque, out: *mut f32, ship: Opaque, flag: u8) -> Opaque =
+            Opaque::of_value(
+                repair_box_resolve::repair_box(address(part), Address::new(out as usize), address(ship), flag).value(),
+            );
         #[hook] fn rc_activate_pass(traffic: Opaque) = traffic_activation_log::activate(0, address(traffic));
         #[hook] fn rc_activate_update_a(traffic: Opaque) = traffic_activation_log::activate(1, address(traffic));
         #[hook] fn rc_activate_update_b(traffic: Opaque) = traffic_activation_log::activate(2, address(traffic));
@@ -831,6 +846,10 @@ x4::c_api! {
             out_c(xs_details_resolve::target(address(ship), Address::new(out as usize)));
         #[hook] fn rc_xs_external() -> c_char = xs_details_resolve::external();
         #[hook] fn rc_xs_distance(ship: Opaque) -> f32 = xs_details_resolve::distance(address(ship));
+        #[hook] fn rc_xs_player_place(from: Opaque, ship: Opaque, space: Opaque, flag: c_uint) -> f32 =
+            xs_details_resolve::player_distance(types::XS_PLAYER_CALL, from, address(ship), space, flag);
+        #[hook] fn rc_xs_player_ship(from: Opaque, ship: Opaque, space: Opaque, flag: c_uint) -> f32 =
+            xs_details_resolve::player_distance(types::XS_PLAYER_CALL + 1, from, address(ship), space, flag);
         #[hook] fn rc_probe_crystal(object: Opaque, camera: Opaque) -> f32 =
             camera_probes_count::crystal(address(object), camera);
         #[hook] fn rc_probe_walk1(unused: Opaque, out: *mut Opaque) -> *mut Opaque = probe_walk(1, unused, out);
@@ -996,6 +1015,7 @@ x4::c_api! {
         fn rc_frame_body(tick: u64, full: c_int) -> c_int = cameras_update::update(tick, full != 0);
         fn rc_join_point(tick: u64) -> c_int = join_install::point(tick);
         fn rc_join_install(tick: u64) -> c_int = join_install::admission(tick);
+        fn rc_state_owned() -> c_int = flag(ownership_check::state_owned());
         fn rc_owned() -> c_int = flag(ownership_check::owned());
         fn rc_group_owned(g: c_uint) -> c_int = flag(ownership_check::group_owned(g));
         fn rc_group_stop(g: c_uint) -> c_uint = ownership_check::group_stop(g);
@@ -1038,6 +1058,8 @@ x4::c_api! {
         fn scene_jump(out: Address, resume: Address) -> c_uint = "vsc_fpc_frame_stub_bytes(out, resume)";
         fn queue_jump(out: Address) -> c_uint = "tq_early_stub_bytes(out)";
         fn traffic_jump(out: Address) -> c_uint = "tp_hook_stub_bytes(out)";
+        fn traffic_start_jump(out: Address) -> c_uint = "tp_start_stub_bytes(out)";
+        fn traffic_end_jump(out: Address) -> c_uint = "tp_end_stub_bytes(out)";
         fn entry_vsc_step() -> Address = "(unsigned char *)(void *)vsc_step";
         fn entry_tq_sim() -> Address = "(unsigned char *)(void *)tq_sim";
         fn entry_tq_check() -> Address = "(unsigned char *)(void *)tq_check";
@@ -1054,6 +1076,8 @@ x4::c_api! {
         fn entry_fsc_density() -> Address = "(unsigned char *)(void *)fsc_density";
         fn entry_tk_distance() -> Address = "(unsigned char *)(void *)tk_distance";
         fn entry_tp_render() -> Address = "(unsigned char *)(void *)tp_render";
+        fn entry_tp_near_view() -> Address = "(unsigned char *)(void *)tp_near_view";
+        fn entry_tp_near_task() -> Address = "(unsigned char *)(void *)tp_near_task";
         fn set_hook_only(thread: c_ulong) = "tp_render_state.only = thread";
         fn count_failure() = "InterlockedIncrement64(&rc_failures)";
         fn exchange_effect(at: Address, value: i32) = "InterlockedExchange((volatile LONG *)at, value)";
@@ -1383,6 +1407,7 @@ x4::c_api! {
         #[c_define] RC_TRAFFIC_REL_CALL = call::TRAFFIC_REL;
         #[c_define] RC_MT_WP_FILTER_CALL = call::MT_WP_FILTER;
         #[c_define] RC_MT_WP_EMPLACE_CALL = call::MT_WP_EMPLACE;
+        #[c_define] RC_REPAIR_BOX_CALL = call::REPAIR_BOX;
         #[c_define] RC_MT_WP_TREE_ALLOC = x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_ALLOC.rva;
         #[c_define] RC_MT_WP_TREE_CONSTRUCT = x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_CONSTRUCT.rva;
         #[c_define] RC_MT_RBTREE_REBALANCE = x4::data::mass_traffic::proposed::pin::RBTREE_REBALANCE.rva;
@@ -1405,6 +1430,7 @@ x4::c_api! {
         #[c_define] RC_XS_TARGET_CALL = XS_TARGET_CALL;
         #[c_define] RC_XS_EXTERNAL_CALL = XS_EXTERNAL_CALL;
         #[c_define] RC_XS_DISTANCE_CALL = XS_DISTANCE_CALL;
+        #[c_define] RC_XS_PLAYER_CALL = types::XS_PLAYER_CALL;
         #[c_define] RC_PROBE_CALL = PROBE_CALL;
         #[c_define] RC_PROBE_SITES = PROBE_SITES;
         #[c_define] RC_HWROW_CALL = HWROW_CALL;
@@ -1622,6 +1648,15 @@ pub fn call_xs_distance(ship: Address) -> f32 {
         .get()
         .unwrap_or_else(|| call_target(XS_DISTANCE_CALL).as_c_fn().expect("rc_calls[RC_XS_DISTANCE_CALL]"));
     native(Opaque::of_value(ship.value()))
+}
+
+/// X4's GetCachedDistanceSqTo of `ship` behind stub `call` (the test's stand-in first; stubs 99 and 100).
+pub fn call_xs_player(call: u32, from: Opaque, ship: Address, space: Opaque, flag: c_uint) -> f32 {
+    let native: XsPlayerFn = STATE
+        .xs_player_native
+        .get()
+        .unwrap_or_else(|| call_target(call).as_c_fn().expect("rc_calls[RC_XS_PLAYER_CALL..]"));
+    native(from, Opaque::of_value(ship.value()), space, flag)
 }
 
 /// X4's Crystal pass camera distance of `object` (the test's stand-in first; stub `call`).

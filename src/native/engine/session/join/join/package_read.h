@@ -784,8 +784,20 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     if (version >= 13) {
         for (uint32_t i = 0; i < t->nattk; i++) {
             const join_attk_rec *r = &t->attk[i];
-            if (!r->portable || (i && t->attk[i - 1].portable >= r->portable) || r->pad ||
-                !(r->times[0] | r->times[1] | r->times[2])) {
+            const join_attk_rec *p = i ? r - 1 : NULL;
+            const int rising = !p || p->portable < r->portable ||
+                               (p->portable == r->portable &&
+                                (p->pad < r->pad || (p->pad == r->pad && r->pad == JOIN_ATTK_NOTICED &&
+                                                     p->attacker < r->attacker)));
+            const int holds =
+                    r->pad == JOIN_ATTK_EVASION ? r->times[0] && r->times[1] <= UINT32_MAX && !r->times[2] &&
+                                                          !r->attacker && !r->method
+                    : r->pad == JOIN_ATTK_TARGET ? !(r->times[0] | r->times[1] | r->times[2] | r->method)
+                    : r->pad == JOIN_ATTK_AIM    ? !(r->times[2] | r->attacker | r->method)
+                    : r->pad == JOIN_ATTK_NOTICED
+                            ? r->attacker && r->times[0] && !(r->times[1] | r->times[2] | r->method)
+                                                 : !r->pad && (r->times[0] | r->times[1] | r->times[2]);
+            if (!r->portable || !rising || !holds) {
                 *why = "attk_shape";
                 return 0;
             }

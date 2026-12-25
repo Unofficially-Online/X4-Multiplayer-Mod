@@ -103,6 +103,13 @@ static int view_status(char *out, size_t capacity) {
         } else {
             out[n] = 0;
         }
+        /* The Rust writer's last field; its counter lives in Rust only (perf_engine's split attention). */
+        const int split = snprintf(out + n, capacity - (size_t)n, " satt_would_split=%llu", 0ull);
+        if (split > 0 && (size_t)(n + split) < capacity) {
+            n += split;
+        } else {
+            out[n] = 0;
+        }
     }
     return n > 0 && (size_t)n < capacity ? n : 0;
 }

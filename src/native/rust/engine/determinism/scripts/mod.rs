@@ -8,6 +8,7 @@ pub mod radar;
 
 // Modules (one line each, sorted).
 pub mod ai;
+pub(crate) mod ai_timers;
 pub mod ai_wait_rng;
 pub mod engine_event;
 pub mod event_order;

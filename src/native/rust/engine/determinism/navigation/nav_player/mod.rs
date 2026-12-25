@@ -15,4 +15,6 @@ mod status_write;
 mod types;
 mod upkeep_apply;
 
+pub(crate) use branch_resolve::is_by_hand;
 pub use state::STATE;
+pub(crate) use upkeep_apply::last_upkeep;

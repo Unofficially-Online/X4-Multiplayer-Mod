@@ -48,6 +48,8 @@ fn counters_clear() {
     STATE.kill_late.store(0, Ordering::Relaxed);
     STATE.kill_spared.store(0, Ordering::Relaxed);
     STATE.kill_off.store(0, Ordering::Relaxed);
+    STATE.camera_reverted.store(0, Ordering::Relaxed);
+    STATE.camera_guarded.store(0, Ordering::Relaxed);
     STATE.held.store(0, Ordering::Relaxed);
     STATE.no_camera.fill(0);
     STATE.moves_plain.store(0, Ordering::Relaxed);

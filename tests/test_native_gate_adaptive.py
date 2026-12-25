@@ -1341,6 +1341,32 @@ class AdaptiveSimulationTests(unittest.TestCase):
         b.poll(now+15.5)
         self.assertEqual(b.dropped, {2: 1})
 
+    def test_the_status_names_the_slots_whose_x4_lives(self):
+        """24 Dec (pu1): while every PC stands in the same step nobody is missing, so the relay drops nobody; the lobby
+        reads here that the X4s live and does not take the game for an empty one (serve.idle_limit)."""
+        b, _, now = measured_barrier(clients=3, kmax=2, stall_report_ms=100, stall_drop_ms=15000, remote=True)
+        self.assertEqual(b.status(now)['alive'], [])                                      # no launcher said so
+        for s in (1, 2, 3):
+            b.receive(state(s, 1, clients=3, epoch=1), address(s), now)
+            b.receive(f'NGALIVE|5|{TOKEN}|{s}|1'.encode(), address(s), now)
+        self.assertEqual(b.status(now+9)['alive'], [1, 2, 3])
+        b.receive(f'NGALIVE|5|{TOKEN}|2|0'.encode(), address(2), now+9)                   # its X4 exited
+        self.assertEqual(b.status(now+9)['alive'], [1, 3])
+        b.receive(f'NGALIVE|5|{TOKEN}|3|1'.encode(), address(3), now+9)
+        self.assertEqual(b.status(now+11)['alive'], [3])                                  # 1 went quiet
+        self.assertEqual(b.status(now+20)['alive'], [])
+
+    def test_a_slot_that_left_is_not_named_alive(self):
+        """Its gate said NGLEAVE, its launcher goes on saying that X4 lives: no step will come from it, so the lobby must
+        not wait the long time for it."""
+        b, _, now = measured_barrier(clients=2, kmax=2, stall_report_ms=100, stall_drop_ms=15000, remote=True)
+        for s in (1, 2):
+            b.receive(state(s, 1, clients=2, epoch=1), address(s), now)
+        b.receive(f'NGLEAVE|1|{TOKEN}|1|1'.encode(), address(1), now)
+        for s in (1, 2):
+            b.receive(f'NGALIVE|5|{TOKEN}|{s}|1'.encode(), address(s), now)
+        self.assertEqual(b.status(now)['alive'], [2])
+
     def test_a_launcher_whose_x4_is_gone_during_the_load_drops_it_at_once(self):
         """During the common load (no reports from the slot yet) the word is taken by the token alone, as its beat."""
         b = adaptive.AdaptiveBarrier(TOKEN, clients=2, stall_report_ms=100, stall_drop_ms=15000, hold_tick=10**6,
@@ -1884,6 +1910,109 @@ def game_rtt(slot, u):
         if u <= p1:
             return v0+(v1-v0)*(u-p0)/(p1-p0)
     return points[-1][1]
+
+
+class NewPortTests(unittest.TestCase):
+    """A slot whose reports come from another port of the same address (the player's router gave X4's connection a new one):
+    the relay follows it once the new port proves itself, else that player waits for its permits until the drop."""
+
+    NEW = ('127.0.0.1', 20002)
+
+    def setUp(self):
+        self.b, _, self.now = measured_barrier(rtt=.02, remote=True)
+        self.tick = self.b.released
+        for t in range(self.tick+1, self.tick+4):
+            self.step(t)
+        self.tick += 3
+
+    def report(self, slot, tick, **kw):
+        return state(slot, tick, epoch=1 if tick else 0, **kw)
+
+    def step(self, tick, slots=(1, 2)):
+        out = []
+        for s in slots:
+            out += self.b.receive(self.report(s, tick), address(s), self.now)
+        self.now += FRAME
+        return out
+
+    def rows(self, kind):
+        return [r for r in self.b.notices if r.startswith(f'NATIVE_GATE {kind} ')]
+
+    def asked(self, tick, wait=2.0, at=None, data=None):
+        """Player 2's old port falls silent for wait seconds, then its report comes from at."""
+        self.now += wait
+        return self.b.receive(data or self.report(2, tick), at or self.NEW, self.now)
+
+    def answer(self, out, at=None):
+        nonce = out[0][1].decode().split('|')[4]
+        return self.b.receive(f'NGPONG|5|{TOKEN}|2|{nonce}|0'.encode(), at or self.NEW, self.now)
+
+    def test_the_relay_follows_a_new_port_that_answers(self):
+        self.b.receive(self.report(1, self.tick+1), address(1), self.now)
+        self.b.parts_on.add(address(2))
+        out = self.asked(self.tick+1)
+        self.assertEqual([(a, p.split(b'|')[0]) for a, p in out], [(self.NEW, b'NGPING')])
+        self.assertEqual(self.b.peers[2], address(2))                 # asked, not followed yet
+        self.answer(out)
+        self.assertEqual(self.b.peers[2], self.NEW)
+        self.assertIn(self.NEW, self.b.parts_on)
+        out = self.b.receive(self.report(2, self.tick+1), self.NEW, self.now)   # the client's own resend
+        self.assertIn(self.NEW, [a for a, p in out if p.startswith(b'NGGO')])
+        self.assertIsNone(self.b.failed)
+        moved = self.rows('PORT_MOVED')
+        self.assertEqual(len(moved), 1)
+        self.assertRegex(moved[0], rf'^NATIVE_GATE PORT_MOVED slot=2 tick={self.tick} silent_ms=20\d\d moves=1 at=')
+        self.assertNotIn('127.0.0.1', moved[0])
+        self.assertEqual([m[:2] for m in self.b.adaptive_summary()['port_moves']], [(2, self.tick)])
+
+    def test_a_report_sent_again_follows_too_when_it_is_the_same_bit_for_bit(self):
+        self.answer(self.asked(self.tick))
+        self.assertEqual(self.b.peers[2], self.NEW)
+
+    def test_the_question_goes_out_again_when_it_is_lost(self):
+        first = self.asked(self.tick+1)
+        self.assertEqual(self.asked(self.tick+1, .1), [])             # not for every resend
+        again = self.asked(self.tick+1, .2)
+        self.assertEqual(first, again)                                # the same number: a slow path's answer still counts
+        self.answer(first)
+        self.assertEqual(self.b.peers[2], self.NEW)
+
+    def test_a_slot_that_is_heard_is_not_taken_over(self):
+        self.assertEqual(self.asked(self.tick+1, .5), [])
+        self.assertEqual(self.b.peers[2], address(2))
+        out = self.asked(self.tick+1, 1.0)
+        self.b.receive(self.report(2, self.tick), address(2), self.now)     # the old port again, before the answer
+        self.answer(out)
+        self.assertEqual(self.b.peers[2], address(2))
+        self.assertEqual(self.rows('PORT_MOVED'), [])
+
+    def test_only_the_slots_own_line_from_its_own_address_is_asked(self):
+        cases = {'other_address': dict(at=('198.51.100.7', 20002)),
+                 'other_report': dict(data=self.report(2, self.tick, delta=.001))}
+        for why, case in cases.items():
+            with self.subTest(why=why):
+                self.b.move_said.clear()
+                self.assertEqual(self.asked(self.tick+1, **case), [])
+                self.assertEqual(self.asked(self.tick+1, 1.0, **case), [])
+                self.assertEqual(len([r for r in self.rows('PORT_REFUSED') if f'slot=2 tick={self.tick+1 if case.get("at") else self.tick} why={why} ' in r]), 1)
+        self.assertEqual(self.asked(self.tick+1, data=self.report(2, self.tick+1, token='b'*32)), [])
+        self.assertEqual(self.b.peers[2], address(2))
+        self.assertFalse(self.b.moving)
+        self.assertIsNone(self.b.failed)
+
+    def test_an_answer_from_elsewhere_or_with_another_number_moves_nothing(self):
+        out = self.asked(self.tick+1)
+        self.answer(out, at=('127.0.0.1', 20003))
+        self.b.receive(f'NGPONG|5|{TOKEN}|2|1|0'.encode(), self.NEW, self.now)
+        self.assertEqual(self.b.peers[2], address(2))
+        self.answer(out)
+        self.assertEqual(self.b.peers[2], self.NEW)
+
+    def test_a_dropped_player_on_a_new_port_hears_that_it_is_out(self):
+        self.b.dropped[2] = self.tick+1
+        self.answer(self.asked(self.tick+1))
+        out = self.b.receive(self.report(2, self.tick+1), self.NEW, self.now)
+        self.assertEqual([p for a, p in out if a == self.NEW], [f'NGDROP|5|{TOKEN}|2|{self.tick+1}'.encode()])
 
 
 class DelayRuleTests(unittest.TestCase):

@@ -361,17 +361,20 @@ static void join_admit_keep_stamps(const join_tables *s, const join_tables *mine
     }
 }
 
-/* ---- BULLET at the admission (diagnostic) ---- */
+/* ---- BULLET at the admission ---- */
 
 /* The joiner's own bullets after its load against the session's census, paired by macro and start time; the
- * joiner writes nothing. A JOIN_BULLET line in the crash note per bullet missing, extra or apart (at most
- * JOIN_BULLET_LINES).
+ * joiner writes a burning shot's damage clock (join_bullet_clock) and the flight (join_bullet_flight). A
+ * JOIN_BULLET line in the crash note per bullet missing, extra or apart and per beam with both sides' sweep (at
+ * most JOIN_BULLET_LINES each); one JOIN_SHOTS line: the shots of no known controller (nothing of their flight
+ * is written) with the last one's, then every word that still differs after that, and in how many.
  * Counters: the admission (main thread).
- * Status: bullets=session:own:paired:missing:extra:apart. */
+ * Status: bullets=session:own:paired:missing:extra:apart, bullet_clock=written:without an object,
+ * bullet_flight=shots written:not possible. */
 #define JOIN_BULLET_LINES 48u
 /* in Rust: session/join/join_world/state.rs */
 static uint64_t join_bul_session, join_bul_own, join_bul_paired, join_bul_missing, join_bul_extra,
-        join_bul_apart;
+        join_bul_apart, join_bul_clock, join_bul_clock_missing, join_bul_flight, join_bul_flight_missing;
 /* in Rust: admit/views.rs */
 /* One JOIN_BULLET line for a bullet missing, extra or apart; `more` is appended when given. */
 static void join_bullet_line(unsigned *lines, const char *side, const char *why, const join_bullet_rec *r,
@@ -413,19 +416,152 @@ static int join_bullet_same(const join_bullet_rec *a, const join_bullet_rec *b, 
            !memcmp(a->macro, b->macro, JOIN_BULLET_MACRO) && (!shooter || a->shooter == b->shooter);
 #endif
 }
-/* BULLET at the admission: the pairing and its lines (diagnostic). */
+/* A beam and a clinging shot hurt every 0.1 s by their own clock, X4's -1 meaning "now". X4's save leaves the
+ * clock out, so each one burning at T hurt its target in the joiner's first step whatever the session's clock
+ * said. a: the session's shot; b: the joiner's own. */
+static void join_bullet_clock(const join_bullet_rec *a, const join_bullet_rec *b) {
+    double clock;
+    uint64_t runtime;
+    memcpy(&clock, a->bullet + X4_OFF_BULLET_LAST_DAMAGE_TIME, 8);
+    if (!isfinite(clock) || clock <= -0.9999) {
+        return; /* no tick yet, on both sides */
+    }
+    memcpy(&runtime, b->bullet + 8, 8);
+    unsigned char *object = join_object(runtime);
+    if (!object) {
+        ++join_bul_clock_missing;
+        return;
+    }
+    join_bul_clock += (unsigned)join_poke((uintptr_t)(object + X4_OFF_BULLET_LAST_DAMAGE_TIME), &clock, 8);
+}
+/* X4's save keeps a shot's turn as angles, which come back with other last bits, and of a beam's sweep only
+ * the start, in name: the load starts the sweep now and without an angle, so a beam burning at T pointed
+ * elsewhere for the rest of its life. The joiner's shot takes the session's place, turn, start and speeds, a
+ * beam its sweep. a: the session's shot; b: the joiner's own, which takes what is written too. */
+static void join_bullet_flight(const join_bullet_rec *a, join_bullet_rec *b) {
+    static const struct {
+        uint32_t kind, at, bytes;
+    } part[] = {{JOIN_BULLET_LINEAR, 0x20, 0x48},
+                {JOIN_BULLET_LINEAR, 0x80, 0x20},
+                {JOIN_BULLET_STATIC, 0x10, 0x40},
+                {JOIN_BULLET_SCALE, 0x60, 8},
+                {JOIN_BULLET_SCALE, 0x80, 12}};
+    const uint32_t shape = JOIN_BULLET_NO_MOTION | JOIN_BULLET_BEAM;
+    const int beam = a->motion_kind == JOIN_BULLET_SCALE;
+    unsigned char *motion = NULL;
+    uint64_t runtime;
+    int wrote = 0;
+    if ((a->flags & b->flags & JOIN_BULLET_NO_MOTION) ||
+        (beam && !((a->flags | b->flags) & JOIN_BULLET_BEAM))) {
+        return; /* neither has one; a beam that does not sweep */
+    }
+    memcpy(&runtime, b->bullet + 8, 8);
+    unsigned char *object = join_object(runtime);
+    if (a->motion_kind != b->motion_kind || ((a->flags ^ b->flags) & shape) || !object ||
+        !join_read(object + JOIN_CONTROLLER, &motion, 8) || !motion ||
+        (beam && (!join_read(motion + JOIN_BULLET_INNER, &motion, 8) || !motion))) {
+        ++join_bul_flight_missing;
+        return;
+    }
+    for (unsigned i = 0; i < sizeof(part) / sizeof(part[0]); i++) {
+        if (part[i].kind == a->motion_kind) {
+            wrote |= join_poke((uintptr_t)(motion + part[i].at), a->motion + part[i].at, part[i].bytes);
+            memcpy(b->motion + part[i].at, a->motion + part[i].at, part[i].bytes);
+        }
+    }
+    join_bul_flight += (unsigned)wrote;
+}
+/* A beam's sweep on both sides, before the joiner takes the session's. */
+static void join_bullet_sweep(unsigned *lines, const join_bullet_rec *a, const join_bullet_rec *b) {
+    char text[200];
+    uint64_t start[2];
+    uint32_t x[3], y[3];
+    memcpy(&start[0], a->motion + 0x60, 8);
+    memcpy(&start[1], b->motion + 0x60, 8);
+    memcpy(x, a->motion + 0x80, 12);
+    memcpy(y, b->motion + 0x80, 12);
+    (void)snprintf(text, sizeof(text),
+                   "start=%016llx/%016llx wobble=%08x/%08x sweep=%08x/%08x life=%08x/%08x",
+                   (unsigned long long)start[0], (unsigned long long)start[1], x[0], y[0], x[1], y[1], x[2],
+                   y[2]);
+    join_bullet_line(lines, "both", "beam", a, text);
+}
+/* Two words of a shot that say the same: equal, or both an address of their own process. */
+static int join_bullet_word_same(uint64_t x, uint64_t y) {
+    return x == y || (x >= (1ull << 32) && x < (1ull << 47) && y >= (1ull << 32) && y < (1ull << 47));
+}
+#define JOIN_SHOT_WORDS ((JOIN_BULLET_MOTION + JOIN_BULLET_BYTES) / 8u) /* the motion's, then the bullet's */
+static void join_bullet_tally(const join_bullet_rec *a, const join_bullet_rec *b, uint32_t *count) {
+    for (unsigned i = 0; i < JOIN_SHOT_WORDS; i++) {
+        const unsigned at = 8u * i;
+        const int motion = at < JOIN_BULLET_MOTION;
+        uint64_t x, y;
+        memcpy(&x, motion ? a->motion + at : a->bullet + (at - JOIN_BULLET_MOTION), 8);
+        memcpy(&y, motion ? b->motion + at : b->bullet + (at - JOIN_BULLET_MOTION), 8);
+        count[i] += (at != JOIN_BULLET_MOTION + 8u) && !join_bullet_word_same(x, y); /* not the runtime ID */
+    }
+}
+/* A shot whose controller is none of the kinds the joiner writes. */
+static int join_bullet_other(const join_bullet_rec *r) {
+    return !(r->flags & JOIN_BULLET_NO_MOTION) && r->motion_kind != JOIN_BULLET_LINEAR &&
+           r->motion_kind != JOIN_BULLET_STATIC && r->motion_kind != JOIN_BULLET_SCALE;
+}
+static void join_shots_line(const uint32_t *count, unsigned beams, unsigned others, uint32_t kind) {
+    char out[2400];
+    int at = snprintf(out, sizeof(out),
+                      "[X4LAN] NATIVE_GATE JOIN_SHOTS paired=%llu flight=%llu:%llu beams=%u other=%u:%x words=",
+                      (unsigned long long)join_bul_paired, (unsigned long long)join_bul_flight,
+                      (unsigned long long)join_bul_flight_missing, beams, others, kind);
+    for (unsigned i = 0; i < JOIN_SHOT_WORDS; i++) {
+        const unsigned o = 8u * i;
+        const int motion = o < JOIN_BULLET_MOTION;
+        if (count[i] && at + 24 < (int)sizeof(out)) {
+            at += snprintf(out + at, sizeof(out) - (size_t)at, "%c%x:%u,", motion ? 'm' : 'b',
+                           motion ? o : o - JOIN_BULLET_MOTION, count[i]);
+        }
+    }
+    at += snprintf(out + at, sizeof(out) - (size_t)at, "\r\n");
+    crash_note_write(out, at);
+}
+/* The joiner's shots by their start time: `list` holds `size` first places (a power of two), then one next place per
+ * shot; a place is a shot's index + 1, 0 none. Lower indexes come first. */
+static uint32_t join_bullet_place(const join_bullet_rec *r, uint32_t size) {
+    uint64_t start;
+    memcpy(&start, r->bullet + 0x278, 8);
+    return (uint32_t)((start * 0x9e3779b97f4a7c15ull) >> 32) & (size - 1u);
+}
+static uint32_t *join_bullet_places(const join_bullet_rec *own, uint32_t n, uint32_t *size) {
+    uint32_t s = 1u;
+    while (s < n && s < (1u << 20)) {
+        s <<= 1;
+    }
+    uint32_t *list = calloc((size_t)s + n, sizeof(*list));
+    for (uint32_t j = n; list && j-- > 0;) {
+        const uint32_t p = join_bullet_place(&own[j], s);
+        list[s + j] = list[p];
+        list[p] = j + 1u;
+    }
+    *size = s;
+    return list;
+}
+/* BULLET at the admission: the pairing, the clocks, the flight and the lines. Without memory for it every shot
+ * counts as missing. */
 static void join_admit_bullets(const join_tables *s) {
     join_tables own;
     uint32_t cap = 0;
-    unsigned lines = 0;
+    unsigned lines = 0, beam_lines = 0, beams = 0, others = 0;
+    uint32_t kind = 0;
+    uint32_t size = 0, *places = NULL, count[JOIN_SHOT_WORDS] = {0};
     unsigned char *used = NULL;
     memset(&own, 0, sizeof(own));
     join_bul_session = s->nbullet;
     join_bul_own = join_bul_paired = join_bul_missing = join_bul_extra = join_bul_apart = 0;
+    join_bul_clock = join_bul_clock_missing = join_bul_flight = join_bul_flight_missing = 0;
     join_capture_bullets(&own, &cap);
     join_bul_own = own.nbullet;
-    if (own.nbullet &&
-        (!(used = calloc(own.nbullet, 1)) || (uint64_t)s->nbullet * own.nbullet > (1u << 24))) {
+    if (own.nbullet && (!(used = calloc(own.nbullet, 1)) ||
+                        !(places = join_bullet_places(own.bullet, own.nbullet, &size)))) {
+        join_bul_missing = s->nbullet;
         free(used);
         free(own.bullet);
         return;
@@ -433,9 +569,10 @@ static void join_admit_bullets(const join_tables *s) {
     for (uint32_t i = 0; i < s->nbullet; i++) {
         const join_bullet_rec *a = &s->bullet[i];
         uint32_t j = own.nbullet;
-        for (int shooter = 1; shooter >= 0 && j == own.nbullet; shooter--) {
-            for (j = 0; j < own.nbullet; j++) {
-                if (!used[j] && join_bullet_same(a, &own.bullet[j], shooter)) {
+        for (int shooter = 1; places && shooter >= 0 && j == own.nbullet; shooter--) {
+            for (uint32_t p = places[join_bullet_place(a, size)]; p; p = places[size + p - 1u]) {
+                if (!used[p - 1u] && join_bullet_same(a, &own.bullet[p - 1u], shooter)) {
+                    j = p - 1u;
                     break;
                 }
             }
@@ -447,6 +584,16 @@ static void join_admit_bullets(const join_tables *s) {
         }
         used[j] = 1;
         ++join_bul_paired;
+        join_bullet_clock(a, &own.bullet[j]);
+        if (a->flags & JOIN_BULLET_BEAM) {
+            ++beams;
+            join_bullet_sweep(&beam_lines, a, &own.bullet[j]);
+        } else if (join_bullet_other(a)) {
+            ++others;
+            kind = a->motion_kind;
+        }
+        join_bullet_flight(a, &own.bullet[j]);
+        join_bullet_tally(a, &own.bullet[j], count);
         {
             const join_bullet_rec *b = &own.bullet[j];
             char text[360] = "words=";
@@ -461,8 +608,7 @@ static void join_admit_bullets(const join_tables *s) {
                     uint64_t x, y;
                     memcpy(&x, a->bullet + o, 8);
                     memcpy(&y, b->bullet + o, 8);
-                    if (x == y || o == 8u ||
-                        (x >= (1ull << 32) && x < (1ull << 47) && y >= (1ull << 32) && y < (1ull << 47))) {
+                    if (o == 8u || join_bullet_word_same(x, y)) {
                         continue;
                     }
                     if (++words <= 8u && at + 48 < sizeof(text)) {
@@ -495,6 +641,8 @@ static void join_admit_bullets(const join_tables *s) {
             join_bullet_line(&lines, "joiner", "extra", &own.bullet[j], NULL);
         }
     }
+    join_shots_line(count, beams, others, kind);
+    free(places);
     free(used);
     free(own.bullet);
 }

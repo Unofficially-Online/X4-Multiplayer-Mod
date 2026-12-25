@@ -184,7 +184,7 @@ class AheadHookTest(unittest.TestCase):
         backend = mock.Mock()
         flow = mock.Mock(backend=backend)
         for slot, wanted in ((1, backend.prepare_ahead), (2, None)):
-            start = mock.Mock(slot=slot, host_slot=1, arm_at=0, snapshot=None)
+            start = mock.Mock(slot=slot, host_slot=1, arm_at=0, snapshot=None, open_slots=())
             with mock.patch.object(netlobby.rejoin, 'origin_entry', return_value=None):
                 watch = netlobby.rejoin_watch(flow, start, None, Path('run'), print, {'tell': None})
             self.assertIs(watch.on_saved, wanted)

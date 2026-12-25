@@ -1340,7 +1340,7 @@ function K.session(p)
  R.extras[#R.extras+1]=function(tick)
   S.tick=tick
   S.join_give()
-  wrap_menus()
+  if not R.wraps_idle then wrap_menus() end
   if tick%600==0 then
    log('UI_INVENTORY_STATUS tick='..tick..' captured='..S.captured..' applied='..S.applied..' skipped='..S.skipped..' refused='..S.refused..' scopes='..S.scopes..' reads='..S.reads..'/'..S.read_failures..' known='..S.known..'/'..S.known_applied..' virtual='..S.virtual..' research_menu='..S.research_held..'/'..S.research_waits..'/'..S.research_redraws..
     ' '..tostring(gate.ui_inventory_status and gate.ui_inventory_status() or '-'))

@@ -65,3 +65,37 @@ The receipt's part `|V<rule>.<running>.<held mask>.<non-voting mask>` holds the 
 vote, never a client's own, so a client that armed others differs at the first tick.
 
 A join captures only at rest, so the speed is not in a join package.
+
+## Sector loading: each player's own PC judges (24 Dec 2026)
+
+With sector loading on, each PC makes the enemies and shots of its own players' sectors only. X4's conditions read
+them (under fire, hit, an enemy near), so two PCs answered differently for one player: the shot player's PC ended SETA
+at once, the other ran on at 6x, and the relay stopped the session at the next step, whose game times differed
+(`native_clock_mismatch`). The start had the same fault: the key, carried out on every PC, asked each PC's own world.
+Found by reading, not by a player.
+
+- The end: in its player's frame each PC asks X4 about its own slot alone. A reason goes into the slot's stock record
+  as the SETA key's event with a value (`PSTK_ACTION_SETA`, 1 to 31); every PC takes it out at the replay of the same
+  step, notes it for the next boundary by the player's activity (which every PC holds alike), and ends the activity
+  there. It costs the input delay. A reason without an answer is told again after 90 steps.
+- The votes: a player has one activity, and X4's autopilot takes it from SETA for the travel drive. With sector loading
+  on each PC works the ship out for itself, so that came at different steps (measured in a kept game: 17,128 and 17,137;
+  10,093 and never), one PC dropped the vote first and the game times parted. Only the voter's own PC reads its activity
+  now and tells 'vote on' (30) or 'vote off' (31) as the same event; every PC counts the votes from the records alone
+  (`seta_book`). A vote counts after the input delay. One that was ended must go off before it counts again; one still on
+  its way when another ends stays. Votes in a save, the same on every PC, are cleared at the first step as before. The
+  join package carries the votes that wait (flags bits 24 to 31): a joiner cannot read them off its world.
+- Where a vote ends: behind the step's records (`seta_end_votes`), where every PC passes every step, not in the
+  player's Move. X4 runs a far player's Move on that player's own PC only (measured in a kept game of two players and
+  18,020 steps: 27,288 player frames on one PC, 15,419 on the other), so an activity ended there stayed on the other
+  PC: the next SETA key turned it on here and off there, and the join save's rest never came. The same holds for every
+  cancel at the boundary (a join, a leave, a stall, a vote taken back), which now marks every slot for the next replay,
+  and for the 'activitycharged' signal. The Move only asks X4 about this PC's own player.
+- The start: the asking player's PC does not send the key while X4 refuses it for something in its world. When a key
+  that was sent is carried out, only X4's reasons 1 and 4 (no SETA, not at the controls) refuse it: they are the
+  player's own state, the same on every PC, and X4 asks them first.
+- X4's STOP key needs no change: it is a key every PC carries out. The game over call never runs in a session
+  (players/slots/pilot_death.h).
+- A join save waits until an interruption that was told has ended its activity.
+- With sector loading off nothing changes. The SETA row shows `own= asks= told= stale= kept= ended= book= votes=` when it is on;
+  `told`, `stale`, `ended` and `book` are the same on every PC.

@@ -9,6 +9,7 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include "core/tests/test_go_on.h" /* a failed check is printed and the program goes on: one run names them all */
 #include "x4/tests/test_unwind.h"
 #include "diagnostics/tests/test_status_row.h"
 #include "diagnostics/tests/test_status_builder.h"
@@ -33,6 +34,7 @@
 #include "core/tests/test_digest.h"
 #include "core/tests/test_pins.h"
 #include "core/tests/test_check_split.h"
+#include "core/tests/test_owned_turns.h"
 #include "core/tests/test_verify.h"
 #include "core/tests/test_sites.h"
 #include "core/tests/test_gate_answers.h"
@@ -126,6 +128,7 @@
 #include "x4/tests/test_builds.h"
 #include "players/slots/tests/test_player_sound.h"
 #include "players/input/tests/test_pilot_stock.h"
+#include "players/input/tests/test_item_keys.h"
 #include "presentation/ui/tests/test_input_feedback.h"
 #include "players/slots/tests/test_pilot_slots.h"
 #include "players/slots/tests/test_pilot_room_attention.h"
@@ -1386,6 +1389,7 @@ static void test_actor_registry_roles(void) {
 #include "presentation/ui/tests/test_scan_long.h"
 #include "determinism/scripts/tests/test_timed_sweep.h"
 #include "players/input/tests/test_ctl_setpoint.h"
+#include "players/input/tests/test_start_hands.h"
 #include "presentation/ui/tests/test_scan_mode.h"
 #include "session/tests/test_seta.h"
 #include "presentation/render/tests/test_parked.h"
@@ -1465,7 +1469,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
 #ifdef X4MP_TEST_LUAOPEN
     if (argc > 1 && !strcmp(argv[1], "--luaopen")) {
         test_gate_luaopen(argc, argv);
-        return 0;
+        return test_failed_exit();
     }
 #endif
     assert(argc <= 2);
@@ -1484,9 +1488,10 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     lookahead_redundant =
             0; /* the wire tests count every datagram; the redundancy has its own test (test_lookahead_wait) */
     /* The step cuts are on when their variable is unset (determinism/step_checks.rs); the tests of the original
-     * paths run with them off, and each cut's own test sets 1 or 2 and puts 0 back. */
+     * paths run with them off, and each cut's own test sets 1 or 2 and puts 0 back. The picture's sample ring is on
+     * when unset too: test_render_display checks the way without it; the ring has only its Rust tests. */
     static const char *const step_cuts[] = {"X4MP_PM_FAST", "X4MP_PATH_COLLECT", "X4MP_PLAIN_STAMPS",
-                                            "X4MP_ID_STEP", "X4MP_REGION_DELTA"};
+                                            "X4MP_ID_STEP", "X4MP_REGION_DELTA", "X4MP_PICTURE_RING"};
     for (size_t i = 0; i < sizeof(step_cuts) / sizeof(step_cuts[0]); i++) {
         assert(SetEnvironmentVariableA(step_cuts[i], "0"));
     }
@@ -1698,6 +1703,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     if (argc == 2) {
         test_timed_sweep_native_image(argv[1]);
         test_ctl_setpoint_native_image(argv[1]);
+        test_start_hands_native_image(argv[1]);
     }
     if (argc == 2) {
         test_display_clock_native_image(argv[1]);
@@ -1905,6 +1911,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_runtime_ids_local();
     test_runtime_ids_again();
     test_runtime_ids_again_evict();
+    test_runtime_ids_again_many();
     test_runtime_ids_again_foreign();
     test_image_restore();
     test_again_values();
@@ -1922,6 +1929,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
 #ifndef X4MP_RUST_GATE
     test_pin_turns();
     test_check_split();
+    test_owned_turns();
 #endif
     test_verify();
     test_sites();
@@ -2042,6 +2050,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_scan_long();
     test_timed_sweep();
     test_ctl_setpoint();
+    test_start_hands();
     test_display_clock();
     test_display_clock_main();
     test_scan_mode();
@@ -2130,6 +2139,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_pilot_inputs();
     test_pilot_native_controls();
     test_pilot_stock();
+    test_item_keys();
     test_pilot_slots();
     test_pilot_slot_made();
     test_gate_poll();
@@ -2171,6 +2181,9 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_pilot_foot_diag();
     test_pilot_foot_clock();
     test_crash_note();
+    /* The interface's tests are written for sector loading off, where another identity under a number stops the
+     * session; with it on that object is gone (uirep_resolve). The tests of that case switch it by themselves. */
+    const uint32_t loading_was = x4perf_satt_mode_test(0);
     test_ui_replay();
     test_ui_guard();
     test_ui_build();
@@ -2178,6 +2191,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_ui_missions();
     test_ui_trade();
     test_ui_faction();
+    x4perf_satt_mode_test(loading_was);
     test_ui_construct();
     test_player_settings();
     test_pilot_predict();
@@ -2193,6 +2207,10 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_hit_claims();
     test_hit_native();
     test_hit_native_layout();
+    test_hit_native_places();
+#ifndef X4MP_RUST_HIT_NATIVE
+    test_hit_native_key_index();
+#endif
     test_pilot_fire();
     test_pilot_attack();
     test_virtual_players();
@@ -4015,6 +4033,8 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_status_dump("end");
     VirtualFree(image, 0, MEM_RELEASE);
     test_unwind_summary(); /* every stub entry the tests added, checked against its bytes and X4's frames (x4/tests/test_unwind.h) */
-    puts("native gate refusal/CAS/restoration tests pass");
-    return 0;
+    if (!test_failures) {
+        puts("native gate refusal/CAS/restoration tests pass");
+    }
+    return test_failed_exit();
 }

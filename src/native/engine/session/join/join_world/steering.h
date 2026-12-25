@@ -28,15 +28,16 @@ static const join_steer_range join_steer_ranges[JOIN_STEER_NRANGES] = {
 #endif /* X4MP_RUST_JOIN_WORLD */
 /* Shared with load_steer (x4/loading/steer_fields.h) even when the join capture uses Rust. */
 #ifndef JOIN_STEER_NCLASSES
-#define JOIN_STEER_NCLASSES 13u /* the steering behaviours with a constructor_fields facts table */
+#define JOIN_STEER_NCLASSES 47u /* the steering behaviours with a constructor_fields facts table */
 #endif
 /* in Rust: x4 facts (port_tail_join.facts), read by steers_carry.rs */
 typedef struct {
     uint32_t vtable;
     uint32_t n;
-    join_steer_range r[5];
+    join_steer_range r[6];
 } join_steer_class;
-/* The behaviour classes and the fields each one's constructor writes. */
+/* The behaviour classes and the fields each one's constructor writes: every kind X4's factory (0xec54b0) makes,
+ * but the two of a docking path (UNDK carries them). */
 static const join_steer_class join_steer_classes[JOIN_STEER_NCLASSES] = {
         /* GenericSteeringBehaviour (0x20 bytes) */
         {0x2c4edc0u, 2, {{0x10, 2, 0}, {0x18, 1, 0}}},
@@ -57,14 +58,87 @@ static const join_steer_class join_steer_classes[JOIN_STEER_NCLASSES] = {
         {0x2c4dcf0u, 4, {{0x10, 2, 0}, {0x18, 4, 0}, {0x20, 0x18, 0}, {0x38, 1, 0}}},
         /* EvasiveRandomSteeringBehaviour (0x70 bytes: EvasiveSimple's fields) */
         {0x2c4d1c8u, 3, {{0x10, 2, 0}, {0x20, 0x40, 1}, {0x60, 10, 0}}},
-        /* EvasiveSpiralSteeringBehaviour (0x48 bytes): its start time, three doubles, three floats, a byte */
-        {0x2c4d048u, 4, {{0x10, 2, 0}, {0x18, 0x20, 0}, {0x38, 0xc, 0}, {0x44, 4, 0}}},
+        /* EvasiveSpiralSteeringBehaviour (0x48 bytes): its start time, three doubles, three floats, two bytes
+         * (the two behind them stay the memory's) */
+        {0x2c4d048u, 4, {{0x10, 2, 0}, {0x18, 0x20, 0}, {0x38, 0xc, 0}, {0x44, 2, 0}}},
         /* ParallelPathSteeringBehaviour (0x40 bytes): a drawn offset */
         {0x2c4f0c0u, 3, {{0x10, 2, 0}, {0x20, 0x10, 1}, {0x30, 4, 0}}},
         /* FrontalCapitalCombatSteeringBehaviour (0x50 bytes): a drawn time */
         {0x2c4ed00u, 5, {{0x10, 2, 0}, {0x18, 4, 0}, {0x20, 0x10, 0}, {0x30, 0x10, 1}, {0x40, 1, 0}}},
         /* MiningBehaviour (0x60 bytes): a drawn sign */
-        {0x2c4e6c0u, 3, {{0x10, 2, 0}, {0x18, 8, 0}, {0x20, 0x40, 1}}}};
+        {0x2c4e6c0u, 3, {{0x10, 2, 0}, {0x18, 8, 0}, {0x20, 0x40, 1}}},
+        /* The big ships' attacks. +0x18 is the distance the ship keeps: 2,000 from the constructor, then the
+         * turrets' range once X4 answers the request (slot 10); +0x1c and +0x10 are its step's flags.
+         * KeepInRangeCapitalCombatSteeringBehaviour (0x20 bytes) */
+        {0x2c4f3c0u, 2, {{0x10, 2, 0}, {0x18, 5, 0}}},
+        /* BroadsideCapitalCombatSteeringBehaviour, its left and its right one (0x20 bytes each) */
+        {0x2c4ec38u, 2, {{0x10, 2, 0}, {0x18, 5, 0}}},
+        {0x2c4eb70u, 2, {{0x10, 2, 0}, {0x18, 5, 0}}},
+        {0x2c4eaa8u, 2, {{0x10, 2, 0}, {0x18, 5, 0}}},
+        /* BigFightBehaviour (0x90 bytes: DogfightBehaviour1's fields, a distance and a flag) */
+        {0x2c4ee80u, 4, {{0x10, 2, 0}, {0x20, 0x40, 1}, {0x60, 0x18, 0}, {0x80, 5, 0}}},
+        /* The rest of the factory's kinds. A fresh load made them anew: a ship in the middle of an evasive loop
+         * began it again on the joiner's PC alone. */
+        /* EvasiveLoopBehaviour: its start time, its length and its speed */
+        {0x2c4d348u, 2, {{0x10, 2, 0}, {0x18, 0x10, 0}}},
+        /* EvasiveRollSteeringBehaviour: EvasiveSpiral's fields */
+        {0x2c4d108u, 4, {{0x10, 2, 0}, {0x18, 0x20, 0}, {0x38, 0xc, 0}, {0x44, 2, 0}}},
+        /* AttackRunSteeringBehaviour: whether it turns away; no step reads its two matrices */
+        {0x2c51b58u, 2, {{0x10, 2, 0}, {0xa0, 1, 0}}},
+        /* CloseToObjectSteeringBehaviour */
+        {0x2c4f180u, 1, {{0x10, 2, 0}}},
+        /* DevelopmentSteeringBehaviour: no step reads its other fields */
+        {0x2c4f240u, 1, {{0x10, 2, 0}}},
+        /* DockBehaviour: its phase, distance, axis and place */
+        {0x2c4dff0u, 4, {{0x10, 2, 0}, {0x18, 2, 0}, {0x1c, 4, 0}, {0x20, 0x50, 1}}},
+        /* HighspeedDockBehaviour */
+        {0x2c4d790u, 1, {{0x10, 2, 0}}},
+        /* DroneAttachBehaviour */
+        {0x2c4e480u, 3, {{0x10, 2, 0}, {0x18, 1, 0}, {0x20, 1, 0}}},
+        /* DroneLaunchBehaviour */
+        {0x2c4e540u, 1, {{0x10, 2, 0}}},
+        /* FollowBehaviour */
+        {0x2c4e240u, 1, {{0x10, 2, 0}}},
+        /* GuidedMissileSteeringBehaviour: two distances, a countdown and a flag */
+        {0x2c4f000u, 2, {{0x10, 2, 0}, {0x18, 0xd, 0}}},
+        /* HalfLoopBehaviour: its phase, two angles and the ship's own flags */
+        {0x2c4e300u, 2, {{0x10, 2, 0}, {0x18, 0x11, 0}}},
+        /* HardBrakingBehaviour */
+        {0x2c4ddb0u, 2, {{0x10, 2, 0}, {0x18, 4, 0}}},
+        /* KhaakBehaviour: its phase */
+        {0x2c4d610u, 2, {{0x10, 2, 0}, {0x18, 4, 0}}},
+        /* LaserTowerBehaviour */
+        {0x2c4d550u, 1, {{0x10, 2, 0}}},
+        /* FullLoopBehaviour: HalfLoop's fields */
+        {0x2c4e180u, 2, {{0x10, 2, 0}, {0x18, 0x11, 0}}},
+        /* MineSteeringBehaviour */
+        {0x2c4d408u, 1, {{0x10, 2, 0}}},
+        /* ObserveBehaviour: three vectors of its last step and a distance */
+        {0x2c4e780u, 4, {{0x10, 2, 0}, {0x18, 1, 0}, {0x20, 0x30, 1}, {0x50, 4, 0}}},
+        /* PickupBehaviour: where the thing to pick up was */
+        {0x2c4ef40u, 4, {{0x10, 2, 0}, {0x18, 1, 0}, {0x20, 0x40, 1}, {0x60, 9, 0}}},
+        /* PlayerAutoPilotBehaviour */
+        {0x2c51a98u, 1, {{0x10, 2, 0}}},
+        /* PlayerAutoPilotBehaviour2: its target's box, place and runtime ID */
+        {0x2c4d6d0u,
+         6,
+         {{0x10, 2, 0}, {0x18, 1, 0}, {0x20, 0x20, 1}, {0x40, 4, 0}, {0x50, 0x40, 1}, {0x90, 0xe, 0}}},
+        /* RacingSteeringBehaviour */
+        {0x2c4f300u, 1, {{0x10, 2, 0}}},
+        /* RollClockwiseBehaviour: the ship's own flags */
+        {0x2c519d0u, 2, {{0x10, 2, 0}, {0x18, 5, 0}}},
+        /* RollCounterClockwiseBehaviour: the ship's own flags */
+        {0x2c51908u, 2, {{0x10, 2, 0}, {0x18, 5, 0}}},
+        /* BoardingPodBehaviour */
+        {0x2c4cf88u, 1, {{0x10, 2, 0}}},
+        /* RunAwayBehaviour */
+        {0x2c4e600u, 2, {{0x10, 2, 0}, {0x18, 1, 0}}},
+        /* SteerClearBehaviour: the way out and its side */
+        {0x2c4de70u, 4, {{0x10, 2, 0}, {0x18, 1, 0}, {0x20, 0x10, 1}, {0x30, 1, 0}}},
+        /* SwarmDroneBehaviour */
+        {0x2c4d9f0u, 1, {{0x10, 2, 0}}},
+        /* UndockBehaviour */
+        {0x2c4df30u, 1, {{0x10, 2, 0}}}};
 #ifndef X4MP_RUST_JOIN_WORLD
 static __attribute__((unused)) unsigned join_steer_bytes(const join_steer_range *r, unsigned n) {
     unsigned b = 0;
@@ -106,6 +180,58 @@ static int join_steer_read(const unsigned char *at, const join_steer_range *r, u
     }
     return 1;
 }
+/* An object byte's place among the carried bytes of these ranges; -1: not carried. */
+static int join_steer_place(const join_steer_range *r, unsigned n, unsigned at) {
+    unsigned o = 0;
+    for (unsigned i = 0; i < n; i++) {
+        if (at >= r[i].at && at < (unsigned)r[i].at + r[i].len) {
+            const unsigned k = at - r[i].at;
+            if (!r[i].vectors) {
+                return (int)(o + k);
+            }
+            return k % 16u < 12u ? (int)(o + k / 16u * 12u + k % 16u) : -1;
+        }
+        o += r[i].vectors ? r[i].len / 16u * 12u : r[i].len;
+    }
+    return -1;
+}
+#define JOIN_STEER_HALF_LOOP 0x2c4e300u
+#define JOIN_STEER_FULL_LOOP 0x2c4e180u
+#define JOIN_STEER_OBSERVE 0x2c4e780u
+#define JOIN_STEER_OBSERVE_FRESH 0x501502f9u /* what its constructor writes at +0x30 */
+#define JOIN_STEER_AUTOPILOT 0x2c4d6d0u
+#define JOIN_STEER_AUTOPILOT_TARGET 0x90u /* the runtime ID its box and place belong to */
+/* A behaviour's carried bytes, the same on every PC. A loop's two angles and an observer's first vector hold the
+ * memory's old bytes until the first step sets them: zeros till then. The autopilot's runtime ID is this process's:
+ * 1 when it is its model's target, else 0 (X4 then looks the target up again in the next step). */
+static int join_steer_state(const unsigned char *at, const join_steer_class *k, unsigned char *out) {
+    if (!join_steer_read(at, k->r, k->n, out)) {
+        return 0;
+    }
+    uint32_t word = 0;
+    if (k->vtable == JOIN_STEER_HALF_LOOP || k->vtable == JOIN_STEER_FULL_LOOP) {
+        memcpy(&word, out + join_steer_place(k->r, k->n, 0x18), 4);
+        if (!word) {
+            memset(out + join_steer_place(k->r, k->n, 0x1c), 0, 8);
+        }
+    } else if (k->vtable == JOIN_STEER_OBSERVE) {
+        memcpy(&word, out + join_steer_place(k->r, k->n, 0x30), 4);
+        if (word == JOIN_STEER_OBSERVE_FRESH) {
+            memset(out + join_steer_place(k->r, k->n, 0x20), 0, 12);
+        }
+    } else if (k->vtable == JOIN_STEER_AUTOPILOT) {
+        unsigned char *own = out + join_steer_place(k->r, k->n, JOIN_STEER_AUTOPILOT_TARGET), *model = NULL;
+        uint64_t id = 0, target = 0;
+        memcpy(&id, own, 8);
+        if (id && (!join_read(at + 8, &model, 8) || !model ||
+                   !join_read(model + JOIN_STEER_IDS_AT0, &target, 8))) {
+            return 0;
+        }
+        id = id && id == target;
+        memcpy(own, &id, 8);
+    }
+    return 1;
+}
 #ifndef X4MP_RUST_JOIN_WORLD
 static int join_poke(uintptr_t at, const void *want, size_t n); /* the joiner's write, in the second half */
 /* in Rust: session/join/join_world/steer_capture.rs */
@@ -141,19 +267,7 @@ static __attribute__((unused)) int join_steer_zero(const unsigned char *p, size_
 /* in Rust: session/join/join_world/steer_capture.rs */
 /* A model byte's place among the carried bytes; -1: not carried. */
 static int join_steer_packed_at(unsigned at) {
-    unsigned o = 0;
-    for (unsigned i = 0; i < JOIN_STEER_NRANGES; i++) {
-        const join_steer_range *r = &join_steer_ranges[i];
-        if (at >= r->at && at < (unsigned)r->at + r->len) {
-            if (!r->vectors) {
-                return (int)(o + (at - r->at));
-            }
-            const unsigned k = at - r->at;
-            return k % 16u < 12u ? (int)(o + k / 16u * 12u + k % 16u) : -1;
-        }
-        o += r->vectors ? r->len / 16u * 12u : r->len;
-    }
-    return -1;
+    return join_steer_place(join_steer_ranges, JOIN_STEER_NRANGES, at);
 }
 /* in Rust: session/join/join_world/shapes_flight.rs */
 /* A STEERPT point record as ROUTE's points are (join_route_shape), list 2. */
@@ -436,7 +550,7 @@ static int join_capture_steer(join_tables *t, const unsigned char *agent, const 
             r.flags |= JOIN_STEER_UNCARRIED0 << b;
             continue;
         }
-        if (!join_steer_read(behaviour, join_steer_classes[c].r, join_steer_classes[c].n, r.state[b])) {
+        if (!join_steer_state(behaviour, &join_steer_classes[c], r.state[b])) {
             return join_note("steer,id=%llx,check=behaviour_state,slot=%u", (unsigned long long)portable, b);
         }
     }

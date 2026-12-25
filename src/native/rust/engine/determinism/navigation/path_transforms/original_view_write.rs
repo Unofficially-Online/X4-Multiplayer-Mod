@@ -1,9 +1,9 @@
 //! The original-byte view (core/gate.c fp_patch_view): other modules' pins see X4's rel32 at our sites.
 use x4::Address;
-use x4::data::component;
 
+use super::sites_arm::target_rva;
 use super::state::STATE;
-use super::types::{AVOID_WALK_BYTES, AVOID_WALK_PATCHES, AVOID_WALKS, SITE_CALLS, SITES};
+use super::types::{AVOID_WALK_PATCHES, AVOID_WALKS, SITE_CALLS, SITES};
 
 /// Bytes of a site's rel32.
 const REL_BYTES: usize = 4;
@@ -31,7 +31,7 @@ pub fn overlaps(source: Address, bytes: usize) -> bool {
     }
     (0..AVOID_WALKS).any(|i| {
         let s = x4::image::address(AVOID_WALK_PATCHES[i].rva).value();
-        (walks >> i) & 1 != 0 && s < b && s + AVOID_WALK_BYTES > a
+        (walks >> i) & 1 != 0 && s < b && s + AVOID_WALK_PATCHES[i].len > a
     })
 }
 
@@ -49,11 +49,7 @@ pub fn original_write(source: Address, bytes: usize, copy: &mut [u8]) {
             continue;
         }
         let site = x4::image::address(call.site.rva);
-        let target = x4::image::address(if call.is_frame {
-            component::proposed::function::FRAME_TRANSFORM.rva
-        } else {
-            component::proposed::function::GET_WORLD_TRANSFORM.rva
-        });
+        let target = x4::image::address(target_rva(call.target));
         let rel = (x4::patch::rel32(site, target) as i32).to_le_bytes();
         let s = rel_at(i);
         for (k, byte) in rel.iter().enumerate() {
@@ -68,7 +64,7 @@ pub fn original_write(source: Address, bytes: usize, copy: &mut [u8]) {
             continue;
         }
         let s = x4::image::address(patch.rva).value();
-        for (k, byte) in patch.original.iter().enumerate() {
+        for (k, byte) in patch.original[..patch.len].iter().enumerate() {
             if s + k >= a && s + k < end {
                 copy[s + k - a] = *byte;
             }

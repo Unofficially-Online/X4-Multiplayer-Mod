@@ -48,6 +48,7 @@ fn visibility() {
     c::stale_total.set(0);
     c::invalidated_total.set(0);
     c::rerequest_total.set(0);
+    c::view_ask_total.set(0);
     c::hide_total.set(0);
     c::published_total.set(0);
     c::requested.set(0);
@@ -59,6 +60,8 @@ fn visibility() {
     c::inline_duration.set(0);
     c::clear_table(&c::records);
     super::records_apply::bloom_clear();
+    super::builds_track::building_clear();
+    super::apart_track::reset();
     c::live.set(0);
     c::record_count.set(0);
     c::hidden_count.set(0);

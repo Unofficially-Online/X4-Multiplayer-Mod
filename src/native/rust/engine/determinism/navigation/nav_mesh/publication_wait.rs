@@ -3,8 +3,8 @@ use x4::Address;
 use x4::c::Opaque;
 use x4::data::{nav_helper, thread_state};
 
-use super::types::REGENERATE;
-use super::{c_api as c, release_wait, tiles_apply, timing};
+use super::types::{GENERATE, KEY_NONE, REGENERATE};
+use super::{c_api as c, model_read, release_wait, tiles_apply, timing};
 
 /// Record the worker's elapsed time at the first ready point.
 pub fn mark_ready() {
@@ -96,4 +96,38 @@ pub fn post(object: Opaque, event: Opaque, mut time: f64) -> u64 {
     let result = c::post(object, event, time);
     release.finish();
     result
+}
+
+/// NPCSlotsValidatedEvent's interior.
+const SLOTS_OWNER: usize = 0x18;
+/// Whether that interior's plan was rebuilt; the session hears of such a one now.
+const SLOTS_AGAIN: usize = 0x20;
+
+/// A plan the session had at the join and this joiner built again; never one without a portable key.
+fn slots_known(id: u64) -> bool {
+    if c::skip_count.get() == 0 || c::join_tick.get() > c::skip_until.get() {
+        return false;
+    }
+    let mut class = KEY_NONE;
+    let key = c::world_key(id, &mut class);
+    if class == KEY_NONE {
+        return false;
+    }
+    let hash = model_read::fold(0xcbf29ce484222325, key);
+    let hash = model_read::fold(hash, u64::from(class));
+    c::skip_built(model_read::fold(hash, u64::from(GENERATE)))
+}
+
+/// Sites 11 to 14 tell the scripts of a new floor plan. The session heard of a known one long ago.
+pub fn slots_post(object: Opaque, event: Opaque, time: f64, at_once: u8) -> u64 {
+    if !event.is_null() && c::skip_count.get() != 0 {
+        let at = Address::new(event.value());
+        let id = at.offset(SLOTS_OWNER).load_plain::<u64>();
+        if at.offset(SLOTS_AGAIN).load_plain::<u8>() == 0 && id != 0 && slots_known(id) {
+            c::slots_quiet.set(c::slots_quiet.get().wrapping_add(1));
+            c::free_event(event);
+            return 0;
+        }
+    }
+    c::post_slots(object, event, time, at_once)
 }

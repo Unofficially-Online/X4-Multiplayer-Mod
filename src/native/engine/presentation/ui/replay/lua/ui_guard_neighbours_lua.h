@@ -42,18 +42,20 @@ static int lua_ui_compslot_picker(lua_State *L) {
     p_lua_pushnumber(L, accept_ui() && ptele_picker_take());
     return 1;
 }
-/* gate.ui_compslot_talk(): the person this client's player clicked on foot since the last call.
- * Its runtime ID in decimal; nil for none. */
+/* gate.ui_compslot_talk(): the person this client's player clicked on foot, or called by the comm key, since the last
+ * call: its runtime ID in decimal, nil for none; then the wing key it pressed: 1 attack, 2 resume, 0 none. */
 static int lua_ui_compslot_talk(lua_State *L) {
     char text[24];
-    const uint64_t person = accept_ui() && uics_armed ? uics_talk_take() : 0;
-    if (!person) {
+    const int on = accept_ui() && uics_armed;
+    const uint64_t person = on ? uics_talk_take() : 0;
+    if (person) {
+        const int n = snprintf(text, sizeof(text), "%llu", (unsigned long long)person);
+        p_lua_pushlstring(L, text, (size_t)n);
+    } else {
         p_lua_pushnil(L);
-        return 1;
     }
-    const int n = snprintf(text, sizeof(text), "%llu", (unsigned long long)person);
-    p_lua_pushlstring(L, text, (size_t)n);
-    return 1;
+    p_lua_pushnumber(L, on ? uics_wing_take() : 0);
+    return 2;
 }
 /* gate.ui_reload_hold(): X4's UI reloads wait for the session's end. 1, or 0 and the reason. */
 static int lua_ui_reload_hold(lua_State *L) {
@@ -229,6 +231,23 @@ static int lua_ui_compslot_group_rest(lua_State *L) {
     uics_group_after_on = p_lua_tonumber(L, 1) != 0.0;
     uics_group_update_on = p_lua_tonumber(L, 2) != 0.0;
     const int n = snprintf(text, sizeof(text), "%d:%d", uics_group_after_on, uics_group_update_on);
+    p_lua_pushlstring(L, text, (size_t)(n > 0 ? n : 0));
+    return 1;
+}
+
+/* gate.ui_compslot_walk_back(slot), test scripts only: 'M A/B/C'. M 1 that slot's walker was put back into its own ship
+ * on this PC alone (presentation/ui/menus/ui_compslot/c_kept_seat.h), 0 it was in no other one or slot 0 (read only).
+ * A/B/C the status row's seat_walked. */
+static int lua_ui_compslot_walk_back(lua_State *L) {
+    const double k = p_lua_tonumber(L, 1);
+    char text[96];
+    if (!accept_ui()) {
+        p_lua_pushnil(L);
+        return 1;
+    }
+    const int moved = k >= 2 && k <= PILOT_SLOTS && uics_seat_walk_back((unsigned)k);
+    const int n = snprintf(text, sizeof(text), "%d %lld/%lld/%lld", moved, uics_walked_count(0),
+                           uics_walked_count(1), uics_walked_count(2));
     p_lua_pushlstring(L, text, (size_t)(n > 0 ? n : 0));
     return 1;
 }

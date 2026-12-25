@@ -59,8 +59,8 @@ slot's scope, through X4's own function.
   ship, the object through ComponentFactory::Create 0x8e0250, the launch events at the thread's game time. The create
   draws from the thread's RNG word (the constructor's seed 0x6bb620, the loop at 0x3cf286): at the apply that is the
   simulation's word at the same point of the tick on every client, and the new object takes a shared runtime ID. The
-  deploy keys (DEPLOY_* 0x159..0x160 -> 0x71bac0 -> 0x73ff50 and its siblings) stay refused: another path with its own
-  draw.
+  deploy keys (DEPLOY_* 0x159..0x160 -> 0x71bac0 -> 0x73ff50 and its siblings) stayed refused until 24 Dec: another path
+  with its own draw (docs/native/history/pilot_stock.md, the item keys).
   A named ship's settings from the docked menu, the map and the interact menu (SetWeaponArmed, SetAmmoOfWeapon,
   SetTurretGroupMode2 / SetTurretGroupArmed, SetAll[Missile|NonMissile]TurretModes / ...TurretsArmed, SetDroneMode,
   SetDroneTypeArmed, SetAllDronesArmed), a deployable's ActivateObject and SelfDestructComponent, and DropCargo each

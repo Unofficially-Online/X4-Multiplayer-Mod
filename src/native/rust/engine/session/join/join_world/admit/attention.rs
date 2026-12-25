@@ -4,9 +4,12 @@ use x4::c::{CVar, c_int};
 use x4::{Address, Row, image};
 
 use super::super::c_api::{self as c, Tables};
+use super::super::poses_restore::live_attention;
 use super::super::records::AttnRecord;
 use super::super::status_write::ATTN_IDS;
-use super::super::x4_needs::{ATTENTION, ATTENTION_DUE, ATTN_OWN, ATTN_VIEW, ATTN_VIEW_STRIDE};
+use super::super::x4_needs::{
+    ATTENTION, ATTENTION_DUE, ATTN_OWN, ATTN_VIEW, ATTN_VIEW_STRIDE, COMPONENT_ID, WATCH_PARENT,
+};
 use super::{ROWS, WORLD_ROWS};
 
 /// First level included in the high-level sample.
@@ -79,16 +82,24 @@ enum Change {
     Arrive = 4,
 }
 
-/// Select the handler. Across level nine the state bytes alone cannot distinguish the two levels.
-fn change(object: Address, was: u32, level: u32, flags: u32) -> Option<Change> {
+/// The crossing of level nine in a direction whose switch is on. X4 computes its own answer for level one.
+fn crossing(was: u32, level: u32) -> Option<Change> {
     if c::attn_set_on.get() == 0 {
         return None;
     }
     if c::attn_arrive_on.get() != 0 && was < NEAR && level >= NEAR {
         return Some(Change::Arrive);
     }
-    if c::attn_leave_on.get() != 0 && was >= NEAR && level < NEAR && level != 1 {
-        return Some(Change::Leave);
+    (c::attn_leave_on.get() != 0 && was >= NEAR && level < NEAR && level != 1).then_some(Change::Leave)
+}
+
+/// Select the handler. Across level nine the state bytes alone cannot distinguish the two levels.
+fn change(object: Address, was: u32, level: u32, flags: u32) -> Option<Change> {
+    if c::attn_set_on.get() == 0 {
+        return None;
+    }
+    if let Some(change) = crossing(was, level) {
+        return Some(change);
     }
     let visible = was != level && level != 1 && (was >= VISIBLE || level >= VISIBLE);
     if (!visible && c::attn_states_on.get() == 0) || settled(object, level) {
@@ -231,8 +242,66 @@ fn rebuilt_attention_requires_an_exact_created_key() {
     assert!(created_attention(&[], 8).is_none());
 }
 
+/// Most parents of one object that cross level nine with it.
+const PARENTS: usize = 16;
+/// Most parents looked at.
+const DEPTH: usize = 64;
+
+/// A parent that crosses level nine: the object, its portable key and the session's level.
+type Parent = (Address, u64, u32);
+
+/// One step up from `at`: the parent above it, and `at` itself when it crosses level nine.
+fn parent(session: Tables, at: Address) -> Option<(Address, Option<Parent>)> {
+    let runtime = c::reader().read::<u64>(at.offset(COMPONENT_ID))?;
+    let was = c::reader().read::<u32>(at.offset(ATTENTION))?;
+    let next = Address::new(c::reader().read::<usize>(at.offset(WATCH_PARENT))?);
+    let crosses = c::keyed(runtime).and_then(|key| {
+        let level = live_attention(session, key);
+        (level != u32::MAX && crossing(was, level).is_some()).then_some((at, key, level))
+    });
+    Some((next, crosses))
+}
+
+/// Change the parents that cross level nine too before the object, the highest first: X4 writes a ship's level
+/// and only then runs its parts' handlers, and what a part adds to the ship's second collision shape depends on
+/// the ship's level. Returns how many were changed.
+fn parents_first(session: Tables, object: Address) -> usize {
+    let mut found = [(Address::NULL, 0, 0); PARENTS];
+    let (mut n, mut done) = (0, 0);
+    let mut at = c::reader().read::<usize>(object.offset(WATCH_PARENT)).map_or(Address::NULL, Address::new);
+    for _ in 0..DEPTH {
+        if at.is_null() || n >= PARENTS {
+            break;
+        }
+        let Some((next, crosses)) = parent(session, at) else {
+            break;
+        };
+        if let Some(row) = crosses {
+            found[n] = row;
+            n += 1;
+        }
+        at = next;
+    }
+    for &(at, key, level) in found[..n].iter().rev() {
+        // A higher parent's handler may have taken this one along.
+        let Some(was) = c::reader().read::<u32>(at.offset(ATTENTION)) else {
+            continue;
+        };
+        if crossing(was, level).is_none() {
+            continue;
+        }
+        note(key, was, level);
+        at.offset(ATTENTION).store_plain(level);
+        c::count_attn_level_fixed_c();
+        reconcile(at, was, level, 0);
+        publish(at, level);
+        done += 1;
+    }
+    done
+}
+
 /// Restore one object, reporting shape failures before making any change.
-fn apply(a: AttnRecord, mine: Tables, rows: &mut u32, samples: &mut u32, states: &mut u32) {
+fn apply(a: AttnRecord, session: Tables, mine: Tables, rows: &mut u32, samples: &mut u32, states: &mut u32) {
     let runtime = c::runtime_of(mine, a.portable);
     let object = c::object(runtime);
     if object.is_null() {
@@ -249,7 +318,7 @@ fn apply(a: AttnRecord, mine: Tables, rows: &mut u32, samples: &mut u32, states:
     let read = c::reader().read_into(object, &mut bytes);
     let vt = usize::from_ne_bytes(bytes);
     let classes = if read { c::attn_classes_c(vt) } else { UNKNOWN };
-    let Some((was, due)) = loaded(object, classes, a.flags) else {
+    let Some((mut was, due)) = loaded(object, classes, a.flags) else {
         c::count_attn_shape_c();
         issue(rows, |row| {
             row.append_text("attn side=joiner id=")
@@ -263,6 +332,10 @@ fn apply(a: AttnRecord, mine: Tables, rows: &mut u32, samples: &mut u32, states:
         });
         return;
     };
+    if crossing(was, a.level).is_some() && parents_first(session, object) != 0 {
+        // As their handlers left it.
+        was = c::reader().read::<u32>(object.offset(ATTENTION)).unwrap_or(was);
+    }
     if was != a.level {
         note(a.portable, was, a.level);
         object.offset(ATTENTION).store_plain(a.level);
@@ -320,7 +393,7 @@ pub fn admit(session: Tables, mine: Tables) -> c_int {
     let mut i = 0;
     while i < session.attn_count() {
         let record = session.attn()[i as usize];
-        apply(record, mine, &mut rows, &mut samples, &mut states);
+        apply(record, session, mine, &mut rows, &mut samples, &mut states);
         i += 1;
     }
     if c::attn_set_on.get() != 0 {

@@ -52,6 +52,7 @@ SLICE_2D_HEADERS = (
 )
 
 RUST_BRIDGE_METHODS = {
+    'host_switch',
     'perf_status',
     'selftest',
     'steam_rich_presence',

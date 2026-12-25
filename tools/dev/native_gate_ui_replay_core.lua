@@ -19,7 +19,7 @@ K.GLOBALS={'AddUITriggeredEvent','SignalObject'}   -- the order is the wire's (p
 K.TRANSFER_SCREEN='X4LAN_Transfer'   -- transfers between players: stamped at the apply (native_gate_transfer_core.lua K.SCREEN)
 -- Signals of ours (on the galaxy) whose MD cue acts as the signalling slot's player: a slot 2..N's replayed one runs in
 -- its scope with the generation open (gate.mpp_generate), so the instance is that slot's. x4lan_ai_dock: MD AiDock.
-K.SLOT_SIGNALS={x4lan_ai_dock=true}
+K.SLOT_SIGNALS={x4lan_ai_dock=true,x4lan_wing_attack=true,x4lan_wing_resume=true}   -- x4lan_wing_*: MD WingKey
 -- AddUITriggeredEvent calls that are UI-only, one per client, by {screen, control}: they run where they were made (no MD cue
 -- of the base game or a DLC listens for the screen). Mirrors: tools/dev/ui_guard_inventory.py UI_ONLY_EVENTS,
 -- presentation/ui/replay/ui_guard.h uiguard_ui_only. TopLevelMenu '': Helper's show of the HUD's top level menu (every client at the
@@ -29,6 +29,8 @@ K.UI_ONLY={{'TopLevelMenu',''}}
 -- captures the mission exports natively (op 0x48, applied by gate.ui_missions_run); the conversation globals are wrapped
 -- here (op 0x49: the number in this list, then the codec; the native side numbers them the same, uimis_conv_names).
 K.OP_MISSION,K.OP_CONVERSATION=0x48,0x49
+K.MISSION_ASK_OFFER=10   -- of them the question before an offer's accept (ASK_OFFER)
+K.MISSION_ASK=6   -- the first kind of op 0x48 that is no export (ui_missions types.rs ASK, HAVE)
 K.OP_BULK=0x4b   -- a part of a selection's order batch (presentation/ui/menus/ui_bulk.h, native_gate_ui_bulk_orders)
 K.CONVERSATION={'StartConversationFromMenu','StartSubConversationFromMenu','ProceedFromMenu','ReturnFromMenu','CancelConversation',
  'UnsuspendConversation','SelectDialogOption','SelectBackOption'}
@@ -65,6 +67,7 @@ K.COMM_ACTION='comm'   -- the interact menu's player action type of Comm (menu_i
 -- The UI guard (presentation/ui/replay/ui_guard.h, native_gate_ui_guard): its groups in the native order (bit 1 << index-1).
 K.GUARD_GROUPS={'flight','orders','fleet','trade','faction','assets','build','conflict','missions','events','conversation','session','cheat','editor'}
 K.GUARD_NOTICE_TICKS=90   -- the info line of a refusal at most this often
+K.PLACE_ROW_TICKS=300   -- a told place that changed nothing: its row at most this often for each player (S.place_row)
 K.EVENT_MAX=200
 -- One event carries 160 bytes (presentation/ui/replay/ui_replay.h UIREP_EVENT_FIT). An order whose parameters need more travels in
 -- parts: the interact menu's "Deploy" on a place (DeployObjectAtPosition: the place, the macro, the amount) is 223
@@ -124,6 +127,12 @@ function K.event_args(name,args)
  mode[4]=nil;param[7]=mode;out[3]=param
  return out
 end
+-- With dynamic sector loading each PC makes the person behind a mission offer itself (the offer's cue does), under an ID
+-- of its own, and the others cannot find it. So a signal to that person for an offer (the menus' accept) travels without
+-- them; the offer has a lasting name, and every PC signals the person of its own offer at the apply.
+K.OFFER_SIGNALS={accept=true,decline=true}
+function K.offer_signal(name,args) return name=='SignalObject' and K.OFFER_SIGNALS[args[2]] and args[3]~=nil end
+function K.sectors_apart(gate) return gate.split_attention_state~=nil and (gate.split_attention_state())==2 end
 -- The hire map without a conversation ("Work somewhere else" from a crew page, no fee: buttonHire's 'signal' branch): not
 -- the conversation family's hire scope. Its confirm is AssignHiredActor (the assets family, any slot).
 function K.hire_signal(menu)
@@ -1910,6 +1919,53 @@ function K.preview_menus(menus)
   end
  end
 end
+-- Slot k's company faction, for the trade and the faction family: its ship's owner while that is a player company, else
+-- the last company it had (mirrors native uitrade_slot_faction: selling the slot's active ship to a wharf must never turn
+-- the slot into terran/boron). Kept once a step, for every slot, in the probe's frame: the same step and the same world on
+-- every PC. A read from a PC's own menus keeps nothing: there the slot's own faction may stand in the player faction's place.
+function K.companies(p)
+ local gate,env,kept=p.gate,p.env,{}
+ local R={kept=kept}
+ function R.slot_ship(slot) for d,s in pairs(p.slot_ships()) do if s==slot then return d end end end
+ function R.faction_of(decimal)
+  if not decimal then return nil end
+  local ok,owner=pcall(env.GetComponentData,env.ConvertStringTo64Bit(decimal),'owner')
+  return ok and type(owner)=='string' and owner or nil
+ end
+ function R.is_company(id) return type(id)=='string' and (id=='player' or id:match('^x4lan_player%d+$')~=nil) end
+ function R.slot_faction(slot)
+  local faction=R.faction_of(R.slot_ship(slot))
+  if R.is_company(faction) then return faction end
+  return kept[slot] or faction
+ end
+ function R.keep()
+  if (gate.faction_present_open and gate.faction_present_open()==1) or (gate.ui_replay_local and gate.ui_replay_local()==1) then return end
+  for decimal,slot in pairs(p.slot_ships()) do
+   local faction=R.faction_of(decimal)
+   if R.is_company(faction) then kept[slot]=faction end
+  end
+ end
+ -- For a joiner (the join package's 'slot_company'): 'v1|' and slot:company, by slot. The joiner has not seen a ship that
+ -- was sold before it came; its gate keeps the company too (the money row, the faction scope).
+ function R.state()
+  local slots,parts={},{}
+  for slot in pairs(kept) do slots[#slots+1]=slot end
+  table.sort(slots)
+  for i,slot in ipairs(slots) do parts[i]=string.format('%d:%s',slot,kept[slot]) end
+  return 'v1|'..table.concat(parts,',')
+ end
+ function R.restore(text)
+  local list=assert(tostring(text):match('^v1|(.*)$'),'slot company join state')
+  for part in list:gmatch('[^,]+') do
+   local slot,id=part:match('^(%d+):([%w_]+)$')
+   assert(slot and R.is_company(id),'slot company join state')
+   kept[tonumber(slot)]=id
+   local native=gate.ui_trade_company and gate.ui_trade_company(tonumber(slot),id) or 0
+   p.log('SLOT_COMPANY_JOINED slot='..slot..' company='..id..' native='..tostring(native))
+  end
+ end
+ return R
+end
 function K.session(p)
  local gate,C,env,log,mask=p.gate,p.C,p.env,p.log,p.mask
  K.cover_restricted(env,log)
@@ -1933,12 +1989,15 @@ function K.session(p)
  end
  local function decimal(id) return (assert((id_text(id)),'invalid runtime component ID')) end
  S.decimal=decimal
- local ctx={
+ local ctx
+ ctx={
   -- never raises: a capture runs inside X4's own menu scripts (nil and what the value was: K.encode_call's reason)
   ref=function(id)
    local text,bad=id_text(id)
    if not text then return nil,bad end
-   return (gate.ui_replay_ref(text))
+   local ref=gate.ui_replay_ref(text)
+   ctx.first=ctx.first or ref   -- the call's first object: a talk's person (the conversation family's send, below)
+   return ref
   end,
   resolve=function(ref,kind)
    local runtime,why=gate.ui_replay_resolve(ref)
@@ -1950,7 +2009,9 @@ function K.session(p)
  if (missions or conversation) and gate.ui_missions_cue_ref then
   ctx.cue_ref=function(id)
    local ok,text=pcall(decimal,id)
-   return ok and gate.ui_missions_cue_ref(text) or nil
+   local ref=ok and gate.ui_missions_cue_ref(text) or nil
+   ctx.named=ref or ctx.named   -- the call names this mission or offer (the events family's send, below)
+   return ref
   end
   ctx.resolve_cue=function(ref,kind)
    local id,why=gate.ui_missions_cue_resolve(ref)
@@ -2281,9 +2342,17 @@ function K.session(p)
       return stock[name](...)
      end
      if p.own_slot~=1 and not p.mpp then return refuse(name,'slot',args) end   -- missions per player: every slot's own
-     local hex,why=K.encode_call(K.event_args(name,{...}),select('#',...),ctx)
+     ctx.named=nil
+     local sent_args=K.event_args(name,{...})
+     if K.offer_signal(name,sent_args) and K.sectors_apart(gate) then sent_args[1]=nil end
+     local hex,why=K.encode_call(sent_args,select('#',...),ctx)
      if not hex then return refuse(name,why,args) end
-     if gate.ui_replay_push(K.OP_LUA_GLOBAL,byte_hex(id)..hex)==1 then S.captured=S.captured+1
+     -- With dynamic sector loading an offer may be on this PC alone: the native half asks the others first and sends the
+     -- call when every PC has it (players/missions/ui_missions asks_run); without it the call goes out at once.
+     local sent
+     if ctx.named then sent=gate.ui_missions_push(K.OP_LUA_GLOBAL,byte_hex(id)..hex,ctx.named)
+     else sent=gate.ui_replay_push(K.OP_LUA_GLOBAL,byte_hex(id)..hex) end
+     if sent==1 then S.captured=S.captured+1
      else S.native_globals[#S.native_globals+1]=name;log('UI_REPLAY_REFUSED what='..name..' why=native args='..args) end   -- the native row (UI_REPLAY_REFUSED_NATIVE) says why
     end
    end
@@ -2306,6 +2375,18 @@ function K.session(p)
   slot_notice(p.conv_slots and K.CONVERSATION_OTHER or 'Multiplayer: '..name..' works for player 1 only for now - nothing happened.')
  end
  S.slot_refuse=slot_refuse
+ -- With dynamic sector loading a click is asked first (players/missions/ui_missions asks_run): a mission, an offer or a
+ -- question that not every PC has, or a conversation that runs on one of them, and the click goes nowhere; or a choice
+ -- that would change the world in a talk with a person whom not every PC has, and the talk ends (talks_verify). X4's own
+ -- sound of a click that cannot be, on this PC alone; a taken conversation is also said, as at the apply.
+ K.ASKED_IN_VAIN={not_on_every_pc=true,no_answer=true,asks_full=true,conversation_busy=true,person_not_everywhere=true}
+ function S.asked_in_vain(what,why)
+  local play=p.env and p.env.PlaySound
+  local ok=play and pcall(play,'ui_target_set_fail')
+  log('UI_ASKED_IN_VAIN tick='..tostring(S.tick)..' what='..what..' why='..why..' sound='..tostring(ok and true or false))
+  -- its own talk still running here (a double click) is not worth a word, as at the apply
+  if why=='conversation_busy' and S.conversation_now()~=p.own_slot then slot_notice(K.CONVERSATION_OTHER) end
+ end
  -- A conversation's owner slot (presentation/ui/replay/conversation_owner.h, p.conv_slots): any slot may start one; a choice, a proceed,
  -- a return or a cancel is its owner's alone. Without it: slot 1 only, as before.
  local function conversation_refused(name)
@@ -2318,6 +2399,7 @@ function K.session(p)
   text=ok and type(text)=='string' and text or ''
   return tonumber(text:match(' owner=(%d+)')),text:find(' manager=1.0 ',1,true)~=nil
  end
+ S.conversation_now=conversation_now
  -- A conversation call that a menu's close makes as a routine (K.CONVERSATION_ROUTINE), on a client whose player has no
  -- conversation for it to act on: nothing, and nothing said (6 Dec: every Comm of player 2's showed "another player is in
  -- a conversation" and then worked). helper.lua calls UnsuspendConversation before the result of every closing menu. And
@@ -2345,9 +2427,13 @@ function K.session(p)
     if S.replaying or gate.ui_replay_local()~=1 then return stock[name](...) end
     if conversation_routine(name) then S.conv_routine=(S.conv_routine or 0)+1;return end
     if conversation_refused(name) then return slot_refuse(name) end
+    ctx.named,ctx.first=nil,nil
     local hex,why=K.encode_call({...},select('#',...),ctx)
     if not hex then return refuse(name,why) end
-    if gate.ui_missions_push(K.OP_CONVERSATION,byte_hex(id)..hex)==1 then
+    -- With dynamic sector loading a talk is asked first and names its person: not every PC may have them (talks_verify).
+    local named=ctx.named
+    if name=='StartConversationFromMenu' then named=ctx.first end
+    if gate.ui_missions_push(K.OP_CONVERSATION,byte_hex(id)..hex,named)==1 then
      S.captured=S.captured+1
      log('UI_MISSIONS_CAPTURED tick='..tostring(S.tick)..' what='..name..' via=lua')
     else log('UI_REPLAY_REFUSED what='..name..' why=native') end
@@ -2436,6 +2522,7 @@ function K.session(p)
    end
   end
  end
+ S.companies=K.companies(p)
  -- The trade family (X4LAN_UI_TRADE below): its wrappers go on top of the ones above (SignalObject: the docked trade's only).
  if math.floor(mask/K.FAMILY.trade)%2==1 then S.trade=X4LAN_UI_TRADE.attach(S,p,refuse) end
  -- The faction family (X4LAN_UI_FACTION below): captured natively in the guard's hook; its op and receipt join S.ops/S.extras.
@@ -2519,15 +2606,30 @@ function K.session(p)
    -- A signal of ours that acts as its slot's player (K.SLOT_SIGNALS): the generation open as well, so the cue instance
    -- it makes is slot k's and its frames run in slot k's scope (as ConversationStartSlot's signal below).
    local made=slot~=1 and name=='SignalObject' and K.SLOT_SIGNALS[args[2]] and gate.mpp_generate and gate.mpp_generate(slot)==1
-   local ok,result=pcall(stock[name],unpack(args,1,n))
+   -- An offer's signal that came without its person (K.offer_signal): this PC's own offer says who it is here.
+   local person=true
+   if args[1]==nil and K.offer_signal(name,args) then
+    local okd,details=pcall(function() return {env.GetMissionOfferDetails(args[3])} end)
+    args[1]=okd and details[22] or nil
+    person=args[1]~=nil
+   end
+   local ok,result=false,'no_person'
+   if person then ok,result=pcall(stock[name],unpack(args,1,n)) end
    if made then gate.mpp_generate(0) end
    if slot~=1 and gate.mpp_unscope(slot)~=1 then gate.ui_replay_fail('mpp_leave') end
    return ok,ok and name..'('..tostring(args[1])..','..tostring(args[2])..')'..claimed..(made and ' generated' or '') or tostring(result)
   end
   -- Missions (op 0x48): the export, natively, with its cue resolved there first (gone: nothing, the same everywhere).
   if op==K.OP_MISSION then
-   if slot~=1 and not p.mpp then gate.ui_replay_fail('ui_lua_op');return false,'op' end   -- slot k's: in its scope, natively
-   local ok,what=gate.ui_missions_run(slot,hex)
+   local question=(tonumber(hex:sub(1,2),16) or 0)>=K.MISSION_ASK   -- who has a mission, and the answers: any slot's, they call nothing
+   if slot~=1 and not p.mpp and not question then gate.ui_replay_fail('ui_lua_op');return false,'op' end   -- slot k's: in its scope, natively
+   -- The accept of an offer signals the offer's person (K.offer_signal): a PC that has the offer without them says no.
+   local person
+   if question and tonumber(hex:sub(1,2),16)==K.MISSION_ASK_OFFER then
+    local okd,details=pcall(function() return {env.GetMissionOfferDetails(ctx.resolve_cue(hex:sub(5,4+K.REF_HEX),'luaid'))} end)
+    person=okd and details[22]~=nil
+   end
+   local ok,what=gate.ui_missions_run(slot,hex,person and 1 or 0)
    return ok==1,what
   end
   -- Conversations (op 0x49): the stock global with the captured arguments; a conversation start through MD (below).
@@ -2583,8 +2685,12 @@ function K.session(p)
    if (slot~=1 and not p.conv_slots) or not name or not stock[name] then gate.ui_replay_fail('ui_lua_op');return false,'op' end
    local args,n=K.decode_call(hex:sub(3),ctx)
    if not args then
-    if n=='mismatch' then gate.ui_replay_fail('ui_ref_mismatch') elseif n~='gone' then gate.ui_replay_fail('ui_lua_decode') end
-    return false,n
+    -- a talk with a person this PC does not have (dynamic sector loading): it runs elsewhere, the click is applied. The
+    -- answers told every PC so (1): then another object under that ID here is no mismatch either.
+    local away=n~='truncated' and p.conv_slots and name=='StartConversationFromMenu' and gate.conversation_owner_take(slot,2)==1
+    if n=='mismatch' and not away then gate.ui_replay_fail('ui_ref_mismatch')
+    elseif n~='gone' and not away then gate.ui_replay_fail('ui_lua_decode') end
+    return false,away and 'gone' or n
    end
    -- X4 starts a menu conversation only as the result of a closing menu (Helper.closeMenuForNewConversation): a bare call
    -- from the replay's frame was ignored (m1d, m1e). So every client raises X4LAN_UiConversation/Start here and our MD
@@ -2691,7 +2797,24 @@ function K.session(p)
  -- g_PlayerFaction is the slot's faction for the length of the call); in coop and for slot 1 there is none to open.
  -- X4's own test then also keeps a player from ordering another player's ships about.
  local ORDER_OPS={[K.OP_LUA_CALL]=true,[K.OP_ORDERS_CLEAR]=true,[K.OP_ORDERS_CLEAR2]=true,[K.OP_QUEUE]=true,[K.OP_QUEUE_PARAM]=true,[K.OP_QUEUE_LIST]=true}
+ -- A dead player (2..N, from the death to the respawn) begins no talk and takes no offer: that needs the person, who is
+ -- in no room. The click runs on no PC; the answer is the same on every one. Their company goes on: orders, trades,
+ -- crew, buildings. A mission's own clicks ask the same natively (ui_missions 'refused_dead').
+ local function needs_life(op,hex)
+  local number=tonumber(hex:sub(1,2),16) or 0
+  if op==K.OP_CONVERSATION then
+   if number==K.OFFER then return 'missionoffer' end
+   return K.CONVERSATION[number]=='StartConversationFromMenu' and K.CONVERSATION[number] or nil
+  end
+  if op~=K.OP_LUA_GLOBAL or K.GLOBALS[number]~='SignalObject' then return nil end
+  local args=K.decode_call(hex:sub(3),ctx)
+  return args and args[2]=='accept' and 'SignalObject accept' or nil
+ end
  local function run(slot,op,hex,tick)
+  if slot~=1 and gate.pilot_slot_dead and gate.pilot_slot_dead(slot)==1 then
+   local fine,what=pcall(needs_life,op,hex)   -- one that raises raises below again, as every player's does
+   if fine and what then return false,what..':dead' end
+  end
   -- a record that raises is a refused one (ok=false), and an opened scope is closed in every case
   local function guarded() local fine,ok,what=pcall(run_one,slot,op,hex,tick);if fine then return ok,what end;return false,'error' end
   if not ORDER_OPS[op] or not gate.ui_trade_scope then return guarded() end
@@ -3102,6 +3225,23 @@ function K.session(p)
    log('PLAYER_GROUPS tick='..tick..' players='..#list..' '..(ok and (scheduled and 'named' or 'arrival') or 'error:'..tostring(why)))
   end
  end
+ -- A told place ('known Place(..)=..', players/slots/pilot_places) comes twice a second for each player. Its row is
+ -- written when the ship was set or is not here, else once in K.PLACE_ROW_TICKS steps for each player (the status row's
+ -- places= counts them all). ' apart' at its end: the one chat line of this PC about that player's ship.
+ local place_rows={}
+ function S.place_row(tick,slot,what)
+  local did=what:match('^known Place%b()=(.*)$')
+  if not did then return true end
+  if did:find(' apart$') then
+   if p.ship_apart then pcall(p.ship_apart,slot) end
+   return true
+  end
+  local usual=did=='told' or did=='right' or did=='unknown' or did:find('^wrong ')
+  local last=place_rows[slot]
+  if usual and last and tick>=last and tick-last<K.PLACE_ROW_TICKS then return false end   -- before 'last': a new world
+  if usual then place_rows[slot]=tick end
+  return true
+ end
  -- Every client, the probe's frame of the tick, the events in slot order and call order.
  -- One event (a single one or one of a batch's): runs, joins the receipt, its rows and what follows from it.
  local function apply_one(tick,slot,op,hex)
@@ -3113,7 +3253,9 @@ function K.session(p)
    -- a station setting of this client's own player landed (an offer, a price, a limit, the account, a trade rule):
    -- the build core draws the open station overview's node again
    if ok and tonumber(slot)==(p.own_slot or 1) and K.station_call(what) then S.applied_station=(S.applied_station or 0)+1 end
-   log(string.format('UI_REPLAY_APPLIED tick=%d slot=%s op=%s result=%s what=%s',tick,slot,op,ok and 'applied' or 'refused',tostring(what)))
+   if not ok or S.place_row(tick,tonumber(slot),tostring(what)) then
+    log(string.format('UI_REPLAY_APPLIED tick=%d slot=%s op=%s result=%s what=%s',tick,slot,op,ok and 'applied' or 'refused',tostring(what)))
+   end
    if S.menus then S.menus.applied(tonumber(slot),tonumber(op),ok,what,tick) end   -- this client's menus catch up (X4LAN_UI_MENUS)
    if tonumber(slot)==(p.own_slot or 1) then
     if not ok and K.ORDER_OPS[tonumber(op)] then S.tell_order(what) end
@@ -3941,10 +4083,32 @@ function K.session(p)
    log('UI_HUD_EVENT tick='..tick..' slot='..k..' why=activity event=activity activity='..was..'>'..now..' done='..tostring(ok and done==1))
   end
  end
+ -- The wing keys (presentation/ui/menus/ui_compslot/c_kept_wing.h): the ships that follow this player's own attack its
+ -- target (1) or go back to their places (2), by a signal every client carries out (MD WingKey). Without such a ship, or
+ -- without a target to attack, only X4's 'not possible' sound here. The signal's name is the row's what.
+ function S.wing_key(tick,which)
+  local signal=which==1 and 'x4lan_wing_attack' or 'x4lan_wing_resume'
+  local ok,result=S.click(function()
+   for _,line in ipairs({'UniverseID GetPlayerControlledShipID(void);','UniverseID GetPlayerGalaxyID(void);'}) do pcall(ffi.cdef,line) end
+   local ship=ffi.C.GetPlayerControlledShipID()   -- the ship this player flies: a passenger has no wing to order (X4's cue: player.controlled)
+   if ship==0 then return 'no_ship' end
+   local wing=env.GetSubordinates(env.ConvertStringToLuaID(tostring(ship)))
+   if type(wing)~='table' or #wing==0 then return 'no_wing' end
+   local target=which==1 and env.GetPlayerTarget() or nil
+   if which==1 and not target then return 'no_target' end
+   local galaxy=env.ConvertStringToLuaID(tostring(ffi.C.GetPlayerGalaxyID()))
+   if target then env.SignalObject(galaxy,signal,target) else env.SignalObject(galaxy,signal) end
+   return 'asked ships='..#wing
+  end)
+  if not ok or tostring(result):find('^no_') then pcall(function() env.PlaySound('ui_interaction_not_possible') end) end
+  log('UI_WING_KEY tick='..tostring(tick)..' what='..signal..' result='..tostring(result):gsub('%s+','_'))
+ end
  -- A person clicked on foot (presentation/ui/menus/ui_compslot.h, talk): the conversation X4's own click starts, as this player's. A
  -- player's stand-in figure (native_gate_ui_replay.xml, cue Avatar) has nothing to say.
  function S.talk_click(tick)
-  local person=gate.ui_compslot_talk and gate.ui_compslot_talk()
+  local person,wing
+  if gate.ui_compslot_talk then person,wing=gate.ui_compslot_talk() end
+  if wing==1 or wing==2 then S.wing_key(tick,wing) end
   if not person then return end
   local result='no_conversations'
   if conversation then
@@ -4003,6 +4167,12 @@ function K.session(p)
  -- The module's part of the probe's frame; the receipt joins the pilot receipt.
  function S.frame(tick)
   S.tick=tick
+  S.companies.keep()   -- before this step's events: a ship sold by one of them still had its company here
+  -- S.light (X4MP_PIPE_CHECKS part 16): after the session's first 60 frames the other cores look for menus to wrap, and
+  -- the faction part reads its response row (log only), every 15 steps, as the block below does.
+  S.frames=(S.frames or 0)+1
+  S.wraps_idle=S.light and S.frames>60 and tick%15~=0
+  if S.wraps_idle then S.light_steps=(S.light_steps or 0)+1 end
   if tick<=60 or tick%15==0 then
    if S.wrap_hire_menus then S.wrap_hire_menus() end   -- the conversation family's hire scope, once each menu exists
    if p.previews~=true and p.menus and not S.preview_icon then   -- the Encyclopedia's icon in its preview's place (K.previews_off)
@@ -4016,15 +4186,18 @@ function K.session(p)
    if S.order_page then S.order_page.wrap() end   -- the map's orders page across the input delay
   end
   S.apply(tick)
+  if S.split then S.split('u_apply') end
   if S.menus then S.menus.frame(tick) end
   S.talk_click(tick)
   S.fast_travel(tick)
   if S.teleport then S.teleport.frame(tick) end
   if S.station_frame then S.station_frame(tick) end
+  if S.split then S.split('u_talk') end
   protect(tick)
   run_script(tick)
   run_console(tick)
   S.spread_orders(tick)
+  if S.split then S.split('u_script') end
   undock_watch(tick)
   hud_watch(tick)
   getup_watch(tick)
@@ -4032,26 +4205,35 @@ function K.session(p)
   seat_watch(tick)
   S.escort(tick)
   S.player_colours(tick)
+  if S.split then S.split('u_watch') end
   guard_frame(tick)
+  if S.split then S.split('u_guard') end
   local refusals=gate.ui_replay_refusals()
   if refusals then
    log('UI_REPLAY_REFUSED_NATIVE tick='..tick..' '..refusals)
    for what,why in tostring(refusals):gmatch('%d+:([%w_]+):([%w_]+)') do
     if what=='lua_global' then what=table.remove(S.native_globals,1) or what end   -- the events call it was
-    if K.LENGTH_WHY[why] then S.tell_length(K.length_family(what),what)
+    if K.ASKED_IN_VAIN[why] then S.asked_in_vain(what,why)
+    elseif K.LENGTH_WHY[why] then S.tell_length(K.length_family(what),what)
     elseif K.ORDER_CALLS[what] and not S.spread_quiet(what,why) then S.tell_order(why) end
    end
   end
   if #S.native_globals>0 then S.native_globals={} end
   S.spread_settle()
-  if tick%120==0 then log('UI_REPLAY_STATUS tick='..tick..' '..tostring(gate.ui_replay_status())..' length_refused='..S.length_status()..' seat_banner='..tostring(S.seat_banners or 0)) end
+  if tick%120==0 then log('UI_REPLAY_STATUS tick='..tick..' '..tostring(gate.ui_replay_status())..' length_refused='..S.length_status()..' seat_banner='..tostring(S.seat_banners or 0)..(S.light and ' light='..tostring(S.light_steps or 0) or '')) end
   local receipt=assert(gate.ui_replay_frame(),'ui replay receipt unavailable')
+  if S.split then S.split('u_gate') end
   -- Every slot's activity and soft target as they change: what the receipt hashes, readable.
   local slots=receipt:match('|(.*)$')
   if slots and slots~=S.slots then S.slots=slots;K.slots_now=slots;log('UI_REPLAY_SLOTS tick='..tick..' '..slots);S.mode_sounds(tick,slots) end
   local extra=''
-  for _,part in ipairs(S.extras) do extra=extra..part(tick) end   -- another core's receipt
-  return receipt..fleet_rows(tick)..missions_frame(tick)..(S.trade and S.trade.frame(tick) or '')..extra
+  for i,part in ipairs(S.extras) do   -- another core's receipt
+   extra=extra..part(tick)
+   if S.split then S.split('u_x'..i) end
+  end
+  receipt=receipt..fleet_rows(tick)..missions_frame(tick)
+  if S.split then S.split('u_miss') end
+  return receipt..(S.trade and S.trade.frame(tick) or '')..extra
  end
  -- This client's menus and its own clicks (X4LAN_UI_MENUS below): display only, outside the receipt.
  if p.menus then
@@ -8041,6 +8223,15 @@ function K.script(plan,start,tools)
   elseif op=='part_look' then call=function() return K.part_look(tools,e[3],e[4],e[5]) end
   elseif op=='part_draw' then call=function() return K.part_draw(tools,e[3]) end
   elseif op=='part_press' then call=function() return K.part_press(tools,e[3],e[4]) end
+  -- The seat in another ship (docs/native/history/ui_compslot.md, 24 Dec). {tick,'walk_back',SLOT}: test only, every client but
+  -- SLOT's own: its walker in another ship than its own back into its own on this PC alone, as a PC has it that did not run
+  -- the walk (sector loading on, players far apart). {tick,'seat_walked'}: read only, this client's counters
+  -- 'seat_walked=APPLIED/BROUGHT/LOST'.
+  elseif op=='walk_back' then call=function()
+    if e[3]==tools.own_slot then return 'walk_back own' end
+    return 'walk_back moved='..tostring(tools.gate.ui_compslot_walk_back(e[3])):sub(1,1) end
+  elseif op=='seat_walked' then call=function()
+    return 'seat_walked='..tostring(tostring(tools.gate.ui_compslot_walk_back(0)):match(' (%S+)')) end
   -- {tick,'group_rest',AFTER,UPDATE}: test only, on every client at the same tick (a control run): the rests of a part's
   -- group for players 2..N after a press / at their updates on (1) or off (0) (gate.ui_compslot_group_rest)
   elseif op=='group_rest' then call=function()
@@ -9335,6 +9526,22 @@ function K.script(plan,start,tools)
     if not id or id==0 then return 'live_stream=none' end
     tools.C.SetPlayerCameraCinematicView(id)
     return 'live_stream=sent ship='..(tostring(id):gsub('ULL$','')) end
+  -- {tick,'view_click',VIEW}: this client's own view, 'cockpit', 'external' or 'floating', switched as a menu's button does
+  -- it: inside the open menu's next update, X4's UI move (with X4MP_PIPE_HUD on the UI helper), not in the probe's step.
+  elseif op=='view_click' then call=function()
+    pcall(ffi.cdef,'void SetPlayerCameraCockpitView(bool force);')
+    pcall(ffi.cdef,'void SetPlayerCameraExternalView(bool force);')
+    pcall(ffi.cdef,'void SetPlayerCameraFloatingView(bool force);')
+    local names={cockpit='SetPlayerCameraCockpitView',external='SetPlayerCameraExternalView',floating='SetPlayerCameraFloatingView'}
+    local name=names[e[3]]
+    if not name then return 'view=unknown' end
+    for _,menu in ipairs(tools.env.Menus or {}) do
+     if type(menu)=='table' and menu.shown and type(menu.onUpdate)=='function' then
+      local update=menu.onUpdate
+      menu.onUpdate=function(...) menu.onUpdate=update;tools.C[name](true);return update(...) end
+      return 'view='..e[3]..' menu='..tostring(menu.name) end
+    end
+    return 'view=no_menu' end
   -- Read only: {tick,'flight_look',k}: slot k's ship's motion as X4 has it: speed, target speed and the docking states
   -- (the undock's end: does anything of X4's still hold the ship, and when does it let go).
   elseif op=='flight_look' then call=function()
@@ -9647,6 +9854,9 @@ function K.script(plan,start,tools)
     return (e[6]==true and 'check' or 'moved')..'='..(tostring(person.seed):gsub('ULL$',''))..' role='..person.role..' reason='..(reason=='' and '-' or reason) end
   -- Read only: {tick,'deploy_look'[,SHIP]}: the player faction's deployables in space and what that ship still holds.
   elseif op=='deploy_look' then call=function() return tools.deploy_look(e[3]) end
+  -- Read only: {tick,'keys_look',SLOT}: what that player's item keys change: its ship's flares and deployables left, the drones'
+  -- armed states (defence, transport, ore, gas), the faction's deployables in space (tools.keys_look; scenario keys).
+  elseif op=='keys_look' then call=function() return tools.keys_look(e[3]) end
   -- Read only, for a chain: {tick,'deploy_count',KIND}: how many units of that kind ('Satellites', 'NavBeacons',
   -- 'ResourceProbes', 'Mines', 'LaserTowers') this client's own ship holds, and how many fewer than at the first
   -- asking: 'left=N launched=M' (the first asking answers launched=0).
@@ -11386,6 +11596,12 @@ function K.script(plan,start,tools)
     local offer,actor=tools.missions.find_offer(K.FIXTURE_OFFER)
     tools.env.SignalObject(actor,op=='offer_accept' and 'accept' or 'decline',tools.env.ConvertStringToLuaID(offer));return offer end
   elseif op=='mis_active' then call=function() return tools.C.SetActiveMission(tools.missions.find_mission(K.FIXTURE_MISSION)) end
+  -- {tick,'mis_deliver'[,SLOT]}: wares handed over for the test mission, as the interact menu's 'Deliver wares' on a slot's
+  -- ship does (own slot by default; the mission waits for its fixture's slot).
+  elseif op=='mis_deliver' then call=function()
+    local id=(tostring(tools.missions.find_mission(K.FIXTURE_MISSION)):gsub('ULL$',''))
+    tools.env.SignalObject(tools.slot_lua(e[3] or tools.own_slot),'ware_mission_delivery',tools.env.ConvertStringToLuaID(id))
+    return 'handed_over mission='..id end
   elseif op=='mis_none' then call=function() return tools.C.SetActiveMission(0) end
   elseif op=='mis_abort' then call=function() tools.C.AbortMission(tools.missions.find_mission(K.FIXTURE_MISSION));return 'ffi' end
   elseif op=='briefing' then call=function() tools.C.StartBriefing(tools.missions.subject(e[3]),K.FIXTURE_TEXTURE,false);return 'ffi' end
@@ -11907,26 +12123,7 @@ function T.attach(S,p,refuse)
  for _,name in ipairs({'GetPlayerMoney','GetTradeShipList'}) do if stock[name]==nil then stock[name]=env[name] end end
  for _,line in ipairs({'UniverseID GetPlayerID(void);','void AddPlayerMoney(int64_t);','bool HasShipTradeLoopCargoReservationOverride(UniverseID);',
    'void SetShipTradeLoopCargoReservationOverride(UniverseID,bool);','void RemoveShipTradeLoopCargoReservationOverride(UniverseID);'}) do pcall(ffi.cdef,line) end
- local function slot_ship(slot) for d,s in pairs(p.slot_ships()) do if s==slot then return d end end end
- local function faction_of(decimal)
-  if not decimal then return nil end
-  local ok,owner=pcall(env.GetComponentData,env.ConvertStringTo64Bit(decimal),'owner')
-  return ok and owner or nil
- end
- local function is_company(id) return type(id)=='string' and (id=='player' or id:match('^x4lan_player%d+$')~=nil) end
- local slot_company={}
- -- Slot k's company faction: its ship's owner while that is a player company, else the last company it had (mirrors
- -- native uitrade_slot_faction: selling the slot's active ship to a wharf must never turn the slot into terran/boron).
- local function slot_faction(slot)
-  local faction=faction_of(slot_ship(slot))
-  if is_company(faction) then
-   if not ((gate.faction_present_open and gate.faction_present_open()==1) or (gate.ui_replay_local and gate.ui_replay_local()==1)) then
-    slot_company[slot]=faction
-   end
-   return faction
-  end
-  return slot_company[slot] or faction
- end
+ local slot_ship,faction_of,slot_faction=S.companies.slot_ship,S.companies.faction_of,S.companies.slot_faction
  R.slot_ship,R.faction_of,R.slot_faction=slot_ship,faction_of,slot_faction
  -- nil when slot `slot` may change `subject` with `name`; else why (the same on every client: the world is the same).
  function R.authority(slot,subject,name,args)
@@ -12121,7 +12318,6 @@ function T.attach(S,p,refuse)
   fund(tick)
   local rows={tostring(gate.ui_trade_frame() or 'UITRADE_1:-')}
   for slot=1,p.slots or 0 do
-   if not slot_company[slot] then slot_faction(slot) end
    local ship=slot_ship(slot)
    local reserve='x'
    if ship then
@@ -12547,24 +12743,7 @@ function F.attach(S,p)
    end
   end
  end
- local function slot_ship(slot) for d,s in pairs(p.slot_ships()) do if s==slot then return d end end end
- local function faction_of(decimal)
-  if not decimal then return nil end
-  local ok,owner=pcall(env.GetComponentData,env.ConvertStringTo64Bit(decimal),'owner')
-  return ok and type(owner)=='string' and owner or nil
- end
- local function is_company(id) return type(id)=='string' and (id=='player' or id:match('^x4lan_player%d+$')~=nil) end
- local slot_company={}
- local function slot_faction(slot)
-  local faction=faction_of(slot_ship(slot))
-  if is_company(faction) then
-   if not ((gate.faction_present_open and gate.faction_present_open()==1) or (gate.ui_replay_local and gate.ui_replay_local()==1)) then
-    slot_company[slot]=faction
-   end
-   return faction
-  end
-  return slot_company[slot] or faction
- end
+ local slot_ship,faction_of,slot_faction=S.companies.slot_ship,S.companies.faction_of,S.companies.slot_faction
  R.slot_ship,R.faction_of,R.slot_faction=slot_ship,faction_of,slot_faction
  -- nil when slot `slot` may change `subject` (a decimal runtime ID, '' none, 'gone': the native run skips it); else why. The
  -- same on every client: the world is.
@@ -12688,8 +12867,7 @@ function F.attach(S,p)
  -- receipt's part (joins the pilot receipt).
  local notice_at,last_state
  S.extras[#S.extras+1]=function(tick)
-  wrap_view()
-  wrap_rows()
+  if not S.wraps_idle then wrap_view();wrap_rows() end
   local rows=gate.ui_faction_refusals()
   if rows then
    local last
@@ -12704,7 +12882,9 @@ function F.attach(S,p)
    end
   end
   if R.settings then R.settings(tick) end
-  local state=tostring(gate.ui_faction_state())..responses()
+  local state=tostring(gate.ui_faction_state())
+  if not S.wraps_idle or state~=R.state_seen then R.state_seen=state;R.responses_seen=responses() end
+  state=state..R.responses_seen
   if state~=last_state then last_state=state;log('UI_FACTION_STATE tick='..tick..' '..state) end
   if tick%F.STATUS_TICKS==0 then
    log('UI_FACTION_STATUS tick='..tick..' '..tostring(gate.ui_faction_status())..' lua='..R.applied..'/'..R.skipped..'/'..R.parts..'/'..R.dropped..'/'..R.refused..' view='..R.views..' held='..(R.held or 0))

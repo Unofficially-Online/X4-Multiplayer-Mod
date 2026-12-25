@@ -4,7 +4,8 @@
 
 /* The saver exports the index table (next, shown, agreed, keys hash, every index not shown) and the hidden
  * keys; the joiner adopts them, so its receipt, records and hidden octrees match the session's, and it skips
- * the first join's enumeration. Main thread, at the admission ('agreed' only). */
+ * the first join's enumeration. With the players apart only that is told: the joiner shows its own octrees as they
+ * are finished, too. Main thread, at the admission ('agreed' only). */
 static int noct_join_export(uint64_t head[4], noct_join_entry **entries, uint32_t *ne,
                             noct_join_hide **hidden, uint32_t *nh) {
     *entries = NULL;
@@ -16,8 +17,9 @@ static int noct_join_export(uint64_t head[4], noct_join_entry **entries, uint32_
     EnterCriticalSection(&noct_lock);
     const uint64_t n = noct_next_index - noct_shown_index;
     noct_join_entry *e = n ? calloc((size_t)n, sizeof(*e)) : NULL;
-    noct_join_hide *h = noct_hidden_count ? calloc(noct_hidden_count, sizeof(*h)) : NULL;
-    if ((n && !e) || (noct_hidden_count && !h)) {
+    const unsigned held = noct_apart ? 0 : noct_hidden_count;
+    noct_join_hide *h = held ? calloc(held, sizeof(*h)) : NULL;
+    if ((n && !e) || (held && !h)) {
         LeaveCriticalSection(&noct_lock);
         free(e);
         free(h);
@@ -25,7 +27,7 @@ static int noct_join_export(uint64_t head[4], noct_join_entry **entries, uint32_
     }
     head[0] = noct_next_index;
     head[1] = noct_shown_index;
-    head[2] = noct_agreed_total;
+    head[2] = noct_agreed_total | (noct_apart ? NOCT_HEAD_APART : 0);
     head[3] = noct_keys_hash;
     for (uint64_t i = 0; i < n; i++) {
         const noct_order_entry *o = noct_entry(noct_shown_index + i);
@@ -38,13 +40,13 @@ static int noct_join_export(uint64_t head[4], noct_join_entry **entries, uint32_
                                  .shown = o->shown,
                                  .live = (uint8_t)(r && r->gen == o->gen && noct_is_live(r))};
     }
-    for (unsigned i = 0; i < noct_hidden_count; i++) {
+    for (unsigned i = 0; i < held; i++) {
         h[i] = (noct_join_hide){.id = noct_hidden[i].key >> 1,
                                 .due = noct_hidden[i].due,
                                 .flag = (uint8_t)(noct_hidden[i].key & 1)};
     }
     *ne = (uint32_t)n;
-    *nh = noct_hidden_count;
+    *nh = held;
     *entries = e;
     *hidden = h;
     LeaveCriticalSection(&noct_lock);
@@ -80,11 +82,12 @@ static void noct_join_native(const noct_join_hide *h, uint32_t nh) {
     noct_join_hold = noct_join_nwaits > 0;
     noct_join_wait_left = noct_join_nwaits;
 }
-/* The saver: every octree it shows (its records in state VISIBLE), by object and flag. */
+/* The saver: every octree it shows (its records in state VISIBLE), by object and flag; none with the players
+ * apart. */
 static int noct_join_export_shown(noct_join_hide **shown, uint32_t *ns) {
     *shown = NULL;
     *ns = 0;
-    if (!noct_installed || !noct_lock_ready || noct_mode != NOCT_AGREED) {
+    if (!noct_installed || !noct_lock_ready || noct_mode != NOCT_AGREED || noct_apart) {
         return 0;
     }
     EnterCriticalSection(&noct_lock);
@@ -200,7 +203,7 @@ static int noct_join_adopt(const uint64_t head[4], const noct_join_entry *e, uin
     EnterCriticalSection(&noct_lock);
     noct_next_index = head[0];
     noct_shown_index = head[1];
-    noct_agreed_total = head[2];
+    noct_agreed_total = head[2] & ~NOCT_HEAD_APART;
     noct_keys_hash = head[3];
     noct_local_w = noct_shown_index;
     noct_enumerated = 1;
@@ -251,7 +254,11 @@ static int noct_join_adopt(const uint64_t head[4], const noct_join_entry *e, uin
             ++counts[2];
         }
     }
-    noct_join_native(h, nh);
+    if (head[2] & NOCT_HEAD_APART) {
+        noct_go_apart();
+    } else {
+        noct_join_native(h, nh);
+    }
     LeaveCriticalSection(&noct_lock);
     for (uint32_t i = 0; i < ne; i++) {
         if (e[i].live && e[i].id && objects_e[i] && !found_e[i]) {

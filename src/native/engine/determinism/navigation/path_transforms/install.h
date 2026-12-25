@@ -13,7 +13,20 @@ static void ptf_write_code(unsigned char *p) {
     }
 }
 static const void *ptf_site_target(unsigned i) {
-    return X4P(ptf_sites[i].is_frame ? PTF_FRAME_TRANSFORM : PTF_HIER);
+    switch (ptf_sites[i].kind) {
+    case PTF_KIND_FRAME:
+        return X4P(PTF_FRAME_TRANSFORM);
+    case PTF_KIND_SPACE_BOX:
+        return X4P(PTF_SPACE_BOX);
+    case PTF_KIND_PART_POSE:
+        return X4P(PTF_PART_POSE);
+    case PTF_KIND_WALK_OBJ:
+        return X4P(PTF_WALK_OBJ);
+    case PTF_KIND_COMMON_ANCESTOR:
+        return X4P(PTF_COMMON_ANCESTOR);
+    default:
+        return X4P(PTF_HIER);
+    }
 }
 static int32_t ptf_rel(unsigned i, const void *target) {
     return (int32_t)((intptr_t)target - (intptr_t)(X4P(ptf_sites[i].site) + 5));
@@ -67,13 +80,14 @@ static int ptf_site_cas(unsigned i, const void *expected, const void *value) {
     memcpy(vb, &v, 4);
     return view_cas_bytes(ptf_sites[i].site + 1, eb, vb, 4);
 }
-/* AvoidanceCacheRefresh live-parent walk hop i: 0 original, 1 ours, -1 anything else (raw). */
+/* Inline live-parent walk hop i: 0 original, 1 ours, -1 anything else (raw). */
 static int ptf_avoid_walk_state(unsigned i) {
     const void *p = X4P(ptf_avoid_walks[i].rva);
-    if (!memcmp(p, ptf_avoid_walks[i].original, PTF_AVOID_WALK_SIZE)) {
+    const size_t n = ptf_avoid_walks[i].size;
+    if (!memcmp(p, ptf_avoid_walks[i].original, n)) {
         return 0;
     }
-    if (!memcmp(p, ptf_avoid_walks[i].patched, PTF_AVOID_WALK_SIZE)) {
+    if (!memcmp(p, ptf_avoid_walks[i].patched, n)) {
         return 1;
     }
     return -1;
@@ -82,7 +96,7 @@ static int ptf_avoid_walk_cas(unsigned i, int on) {
     return view_cas_bytes(ptf_avoid_walks[i].rva,
                           on ? ptf_avoid_walks[i].original : ptf_avoid_walks[i].patched,
                           on ? ptf_avoid_walks[i].patched : ptf_avoid_walks[i].original,
-                          PTF_AVOID_WALK_SIZE);
+                          ptf_avoid_walks[i].size);
 }
 
 /* ---- Original-byte view (core/gate.c fp_patch_view) ---- */
@@ -102,7 +116,7 @@ static int ptf_overlaps(const void *source, size_t bytes) {
     }
     for (unsigned i = 0; i < PTF_AVOID_WALKS; i++) {
         const uintptr_t s = (uintptr_t)X4P(ptf_avoid_walks[i].rva);
-        if ((walks >> i) & 1u && s < b && s + PTF_AVOID_WALK_SIZE > a) {
+        if ((walks >> i) & 1u && s < b && s + ptf_avoid_walks[i].size > a) {
             return 1;
         }
     }
@@ -134,7 +148,7 @@ static void ptf_unpatch_copy(const void *source, void *copy, size_t bytes) {
             continue;
         }
         const uintptr_t s = (uintptr_t)X4P(ptf_avoid_walks[i].rva);
-        for (unsigned k = 0; k < PTF_AVOID_WALK_SIZE; k++) {
+        for (unsigned k = 0; k < ptf_avoid_walks[i].size; k++) {
             if (s + k >= a && s + k < a + bytes) {
                 ((unsigned char *)copy)[s + k - a] = ptf_avoid_walks[i].original[k];
             }
@@ -147,6 +161,7 @@ static void ptf_unpatch_copy(const void *source, void *copy, size_t bytes) {
 static int ptf_pinned(void) {
     if (!hash_ok(X4P(PTF_HIER), PTF_HIER_SIZE, PTF_HIER_SHA) ||
         !hash_ok(X4P(PTF_GTR), PTF_GTR_SIZE, PTF_GTR_SHA) ||
+        !hash_ok(X4P(PTF_LIVE_MOTION), PTF_LIVE_MOTION_SIZE, PTF_LIVE_MOTION_SHA) ||
         !hash_ok(X4P(PTF_WALK), PTF_WALK_SIZE, PTF_WALK_SHA)) {
         return 0;
     }

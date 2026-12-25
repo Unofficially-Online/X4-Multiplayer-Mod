@@ -106,5 +106,6 @@ pub fn arm(families: u32) -> bool {
         c_api::set_armed(false);
         return refuse(CText::of(c"ui_half"));
     }
+    crate::perf::pipe_copy::arm();
     true
 }

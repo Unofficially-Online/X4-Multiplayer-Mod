@@ -116,6 +116,17 @@ SPIKE_HISTORY_LEN_60HZ = 5    # rolling window length for steady_busy_ms median
 SPIKE_RATIO_60HZ = 1.8        # isolated raw > 1.8 * steady_busy_ms is a transient freeze/hitch
 REBOUND_HEADROOM_60HZ = 0.80  # fast rebound threshold: busy <= 0.80 * (1000 / prev_hz)
 REBOUND_SETTLE_60HZ = 2       # consecutive calm epochs required for immediate fast rebound to prev_hz
+# The wall (21 Dec, 8.4 h of players' relay logs): a PC with 17 ms of work a step at 40 Hz was full at 45 (22.4 ms, 43.7 steps
+# made): work that fits into the pace hold at 40 does not at 45, so the load at 40 promised room that was not there. 246 of the
+# steps up from 40 to 45 were taken back, after 4 s in the median, and tried again at once. A step down within FLIP_S of the
+# step up marks that rate as the wall: the rate settles on the whole Hz just under what the PCs made (42, not 40), and the
+# wall is tried again after WALL_WAIT_S, doubled up to WALL_WAIT_MAX_S while it stands; sooner when the load at the wall's
+# rate falls to WALL_EASY (another scene).
+WALL_WAIT_S = 30.0
+WALL_WAIT_MAX_S = 120.0
+WALL_MADE = 0.97              # of the steps a second the session made at the wall
+WALL_EASY = 0.62
+WALL_FORGET_S = 120.0         # this long without a wall: the next one waits WALL_WAIT_S again
 NO_FRAME_RESERVE_HZ = 45
 KMAX_BASE = 8
 KMAX_60HZ = 12
@@ -403,6 +414,9 @@ class RatePolicy:
         self.prev_within_budget = True
         self.rebound_hz = None                # pre-dip rate eligible for fast 2-epoch rebound
         self.rebound_runs = 0
+        self.wall_hz = None                   # the rate that did not hold (WALL_WAIT_S above), None: no wall
+        self.wall_until = float('-inf')
+        self.wall_wait = WALL_WAIT_S/2
 
     def reset_warmup(self, epochs=None):
         """Re-arm the post-load startup grace window (e.g., after a resync or save reload)."""
@@ -477,6 +491,9 @@ class RatePolicy:
                 rates = ladder
         rows = self.rows(now, hz, slots)
         slot, share = self.slowest(rows, hz) if rows else (None, None)
+        walled = self.walled(now, hz, rows)
+        if walled:
+            rates = [h for h in rates if h < self.wall_hz]
         net = math.inf if net_max_hz is None else net_max_hz
         room = [h for h in rates if h <= hz or (h <= net and self.fits(rows, h, self.room_frames(h), self.up))] if rows else []
         best = max(room, default=hz)
@@ -486,7 +503,7 @@ class RatePolicy:
             rates = [h for h in rates if h >= least] or rates[-1:]
         # What holds the rate where it is: a PC ('a', the slot), the connection ('b'), the range's top ('c'); 'd': it rises.
         above = [h for h in rates if h > hz]
-        limit = ('c' if not above else 'a' if rows and not self.fits(rows, above[0], self.room_frames(above[0]), self.up) else
+        limit = ('a' if walled and not above else 'c' if not above else 'a' if rows and not self.fits(rows, above[0], self.room_frames(above[0]), self.up) else
                  'b' if behind or above[0] > net else 'd')
         self.last = {'at': round(now, 3), 'hz': hz, 'slot': slot, 'share': round(share, 3) if rows else None, 'limit': limit,
                      'busy_ms': round(rows[slot]['step_us']/1000, 2) if rows else None,
@@ -540,6 +557,8 @@ class RatePolicy:
                     want = max(fit, default=below[0])
                 else:
                     want = max((h for h in below if h <= measured_hz), default=below[0])
+                if heavy and now-self.last_up <= FLIP_S:
+                    want = self.wall(now, hz, want, steady_busy_us, measured_hz)
                 self.last['why'] = 'down' if heavy else 'behind'
                 self.rebound_hz = max(self.rebound_hz or 0, hz)
                 self.rebound_runs = 0
@@ -616,6 +635,22 @@ class RatePolicy:
         self.last['why'] = 'up'
         return self.chosen(now, target)
 
+    def walled(self, now, hz, rows):
+        """Whether the wall stands: no rate from it up is chosen now."""
+        if self.wall_hz is None:
+            return False
+        if now >= self.wall_until or hz >= self.wall_hz or rows and self.fits(rows, self.wall_hz, 0.0, WALL_EASY):
+            self.wall_hz = None
+            return False
+        return True
+
+    def wall(self, now, hz, want, busy_us, measured_hz):
+        """The rate hz did not hold: the wall is hz; the rate to settle on, want or the whole Hz just under what the PCs made."""
+        self.wall_wait = WALL_WAIT_S if now-self.wall_until > WALL_FORGET_S else min(WALL_WAIT_MAX_S, 2*self.wall_wait)
+        self.wall_hz, self.wall_until = hz, now+self.wall_wait
+        made = min(1e6/busy_us if busy_us else hz, hz if measured_hz is None else measured_hz)   # full: the load is the period
+        return max(want, min(hz-1, int(WALL_MADE*made)))
+
     def floor_now(self, now, rows, slot, behind):
         """The lowest rate allowed now: the floor, unless the session could not make it for FLOOR_SLOW_S (then None for
         FLOOR_HOLD_S at least)."""
@@ -645,7 +680,7 @@ class RatePolicy:
         return {'min': self.lo, 'max': self.hi, 'keep': self.keep, 'up': self.up, 'interval_s': self.interval,
                 'down_settle': self.down_settle, 'up_settle': self.up_settle, 'settle_s': self.settle_s, 'step_down': self.step_down,
                 'step_up': self.step_up, 'up_wait_s': self.up_wait, 'frames': self.frames, 'gentle': self.gentle,
-                **({'rate_60hz': True, 'warmup_epochs': self.warmup_epochs, 'rebound_hz': self.rebound_hz} if self.rate_60hz else {}),
+                **({'rate_60hz': True, 'warmup_epochs': self.warmup_epochs, 'rebound_hz': self.rebound_hz, 'wall_hz': self.wall_hz} if self.rate_60hz else {}),
                 **({'rate_120hz': True} if self.rate_120hz else {}),
                 'loads_seen': self.loads_seen, 'last': self.last,
                 'loads': {s: dict(v, at=round(v['at'], 3)) for s, v in sorted(self.loads.items())}}

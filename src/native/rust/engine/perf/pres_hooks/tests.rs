@@ -5,8 +5,8 @@ use x4::Address;
 
 use super::dispatch::{
     BindingTable, MAX_BINDING_THREADS, PresBinding, eval_docking_guidance_with_autopilot,
-    eval_mid_parent_or, eval_mid_player_if_controlled, eval_mid_player_or, eval_mid_standing_cmp,
-    eval_out_ptr, eval_predicate, eval_show_own, record_verify, redirect_player_rcx, reset,
+    eval_mid_parent_or, eval_mid_player_if_controlled, eval_mid_player_or, eval_mid_standing_cmp, eval_out_ptr,
+    eval_predicate, eval_show_own, owned_by_company, record_verify, redirect_player_rcx, reset,
     resolve_controlled_ship, verify_checked, verify_diffs,
 };
 use super::mid::{MID_ALL_MASK, MID_SITES, MID_SPECS, build_stub};
@@ -37,6 +37,7 @@ fn sample_client2_binding() -> PresBinding {
         p1_control_position: 3,
         standing_position: 3,
         p1_occupied_ship_ptr: 0x1100_0000,
+        faction_ptr: 0,
         p1_ship_player_owned: false,
         occupied_ship_ptr: 0x2200_0000,
         controlled_ship_ptr: 0x2200_0000,
@@ -122,10 +123,10 @@ fn mid_specs_fit_single_block_and_build_stubs() {
     assert_eq!(super::mid::resume_offset(&MID_SPECS[15]), 9);
 }
 
-/// `X4MP_PRES_HOOKS` defaults OFF (`0`) on stable, accepts `0..=2`, and fails closed on invalid values.
+/// `X4MP_PRES_HOOKS` defaults to `2` (active) on experimental, accepts `0..=2`, and fails closed on invalid values.
 #[test]
 fn switch_parsing_defaults_off_and_rejects_invalid() {
-    assert_eq!(parse_mode(0, 0), 0);
+    assert_eq!(parse_mode(0, 0), 2);
     assert_eq!(parse_mode(1, b'0'), 0);
     assert_eq!(parse_mode(1, b'1'), 1);
     assert_eq!(parse_mode(1, b'2'), 2);
@@ -212,6 +213,13 @@ fn dispatch_evaluates_client2_getters_predicates_and_redirects() {
     assert_eq!(eval_predicate(IDX_OWNED_BY_PLAYER_OR_SHIP, &b2, 0x7777, None), None);
     assert_eq!(eval_predicate(IDX_SHOULD_RENDER_FOR_PLAYER, &b2, b2.ancestor_54_ptr as usize, None), Some(1));
     assert_eq!(eval_predicate(IDX_WEAPON_AIM_INDICATOR, &b2, 0x8888, None), Some(0));
+    // A company of its own (7) beside the simulation's player faction (3): its own things and its seat's ship are its
+    // own, player 1's are not, anybody else's is X4's question.
+    let company = [(7, false), (3, false), (3, true), (9, true), (9, false)];
+    assert_eq!(
+        company.map(|(owner, occupied)| owned_by_company(7, 3, owner, occupied)),
+        [Some(1), Some(0), Some(1), Some(1), None]
+    );
     // Active per-slot flight control lets 0x81bb50 run normally instead of suppressing aim indicator.
     let fc_b2 = PresBinding { input_flight_control: 1, ..b2 };
     assert_eq!(eval_predicate(IDX_WEAPON_AIM_INDICATOR, &fc_b2, 0x8888, None), None);

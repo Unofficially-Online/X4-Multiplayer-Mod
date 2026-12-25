@@ -68,6 +68,7 @@ pub fn rule(site: u32, ship: Address, duration: f64) -> usize {
     STATE.counts.calls[kind as usize].fetch_add(1, Ordering::SeqCst);
     let k = if c_api::installed() != 0 { slot_of(ship) } else { 0 };
     if k == 0 {
+        crate::perf::pipe_path::before_player_write(ship); // it may suspend player 1's flight assist
         return call(site, ship, duration);
     }
     STATE.counts.slot_calls[kind as usize].fetch_add(1, Ordering::SeqCst);

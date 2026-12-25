@@ -25,4 +25,6 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(tp_place_a), void (void *
 _Static_assert(__builtin_types_compatible_p(__typeof__(tp_place_b), void (void *ship, void *pos, void *posrot, void *parent)), "c_api.rs function tp_place_b: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tp_filter_call), void *(void *traffic, void *ship, double now, double start, double end, void *lane)), "c_api.rs function tp_filter_call: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tp_draw), void (uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t e, uint64_t f, uint64_t g, uint64_t h)), "c_api.rs function tp_draw: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(tp_near_view), char (void *zone, char copy)), "c_api.rs function tp_near_view: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(tp_near_task), char (void *zone, char copy)), "c_api.rs function tp_near_task: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(tp_render), void (void *network, void *zone, void *view)), "c_api.rs function tp_render: not the C prototype");

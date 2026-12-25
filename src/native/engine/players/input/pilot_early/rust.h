@@ -31,6 +31,8 @@ uint64_t *x4pearly_state_pearly_same_step(void);
 #define pearly_same_step (*x4pearly_state_pearly_same_step())
 uint64_t *x4pearly_state_pearly_helds(void);
 #define pearly_helds (*x4pearly_state_pearly_helds())
+uint64_t *x4pearly_state_pearly_gones(void);
+#define pearly_gones (*x4pearly_state_pearly_gones())
 const char **x4pearly_state_pearly_why(void);
 #define pearly_why (*x4pearly_state_pearly_why())
 

@@ -4,15 +4,15 @@ use x4::{Address, Cell};
 use super::super::hit_claims::Claim;
 
 /// Entries addressed by runtime ID.
-pub const TABLE: usize = 32768;
-/// Maximum entries in a probe chain.
+pub const TABLE: usize = 131_072;
+/// Entries looked at from the home, plus those an entry has ever needed beyond them (`FAR`).
 pub const PROBES: usize = 64;
 /// Shooter buckets, reset on a tick change.
 pub const ORDINALS: usize = 1024;
-/// Minimum age before a full probe chain can reuse an entry.
+/// Age from which an entry whose shot is gone is reused before the younger ones.
 pub const EVICT_TICKS: u64 = 1800;
 /// Maximum unsent claims from this owner.
-pub const QUEUE: usize = 32;
+pub const QUEUE: usize = 256;
 /// Maximum parent walk depth.
 pub const DEPTH: usize = 16;
 /// Maximum local evaluation range in metres before extending it by the ray.

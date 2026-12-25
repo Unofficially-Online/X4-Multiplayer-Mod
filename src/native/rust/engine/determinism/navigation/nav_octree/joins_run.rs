@@ -3,14 +3,14 @@ use x4::{Address, os};
 
 use super::types::{DEADLINE, SYNC};
 use super::{
-    builds_drain, c_api as c, inline_build, join_wait, lookups_count, requests_read, results_publish,
-    snapshots_capture,
+    apart_track, builds_drain, c_api as c, inline_build, join_wait, lookups_count, requests_read,
+    results_publish, snapshots_capture,
 };
 
 /// The first deadline join drains everything requested before the first frame, without closing the gate.
 fn deadline(cache: Address, build: Option<c::Build>, tick: u64, timeout: u32) -> bool {
     if c::drained() == 0 {
-        let Some(elapsed) = builds_drain::drain(cache, timeout, false) else {
+        let Some(elapsed) = builds_drain::drain(cache, tick, timeout, false) else {
             return false;
         };
         c::set_drain_us(elapsed);
@@ -35,11 +35,18 @@ fn deadline(cache: Address, build: Option<c::Build>, tick: u64, timeout: u32) ->
 /// Synchronize each mode, flushing the lookup frame first for modes that hide results.
 fn synchronize(cache: Address, build: Option<c::Build>, tick: u64, timeout: u32) -> bool {
     if c::mode() == SYNC {
-        return builds_drain::drain(cache, timeout, true).is_some();
+        return builds_drain::drain(cache, tick, timeout, true).is_some();
     }
     if c::mode() == DEADLINE {
         c::locked(|| lookups_count::flush(tick));
         return deadline(cache, build, tick, timeout);
+    }
+    if apart_track::on() {
+        c::locked(|| {
+            lookups_count::flush(tick);
+            results_publish::apart(tick);
+        });
+        return c::read_failures() == 0;
     }
     if c::adapt_replay() != 0 || tick < c::replay_until() {
         c::locked(|| lookups_count::flush(tick));

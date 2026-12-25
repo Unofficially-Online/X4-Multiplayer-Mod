@@ -15,19 +15,22 @@ use x4::{Address, CText, Ordering, gate, image, os, perf_hooks};
 use super::c_api;
 use super::deal_write::deal_write;
 use super::dock_group;
-use super::groups_run::{read, spin, token_at, token_take, work};
+use super::groups_run::{read, spin, token_at, token_take, work, work_leavers};
 use super::keyed_turns::alt_now;
 use super::keys_stage::{effective_key_chunk, keys_work, tail_work};
-use super::lists_walk::walk_lists;
+use super::lists_walk::{begin_parallel_walk, finish_parallel_walk, walk_lists, walk_lists_prepare_parallel};
 use super::map_find::find;
 use super::state::STATE;
 use super::tables_make::{fail_at, id, job, tables, task, us};
 use super::types::{Group, KEYED_MAX, PHASE_GROUPS, PHASE_KEYS, PHASE_TAIL, QueueFn, TOKENS, Token};
 use super::update_replay::{
-    barrier, begin_parallel_walk_check, readers_enter, readers_leave, reset_spliced, run_inline, splice_all,
-    walk_check,
+    barrier, begin_parallel_walk_check, counts_check, readers_enter, readers_leave, reset_spliced,
+    run_inline, splice_all, walk_check,
 };
-use super::walk_finish::{begin_parallel_hashes, cancel_parallel_hashes, make_schedule, walk_finish};
+use super::walk_finish::{
+    begin_parallel_hashes, cancel_parallel_hashes, groups_to_run, make_schedule, tasks_same, walk_finish_with,
+};
+use crate::perf::{pipe_far, pipe_path, v3_register};
 
 /// The manager's read/write lock RunPass holds (path_pass's PPASS_M_LOCK).
 const MANAGER_LOCK: usize = 0x40;
@@ -196,17 +199,41 @@ fn own_tail(t: Address, manager: Address, chunks: i32) {
     c_api::tail_timing(us(u0, u1));
 }
 
+/// The batches as laid out and the word to the frame thread (X4MP_PIPE_FAR's passes).
+fn layout_tell(ntasks: u32) {
+    let laid = |b| {
+        let j = STATE.jobs.at(b);
+        pipe_far::lists::Laid { batch: j.batch, first: j.first, count: j.count, cursor_after: j.cursor_after }
+    };
+    pipe_far::lists::laid_out(ntasks, (0..STATE.pass_batches.get() as usize).map(laid));
+    lists_ready();
+}
+
+/// X4MP_V3_REGISTER asked, the batches' heads laid out and before the walk (`known`: what it has of the last pass).
+/// True: the lists are the last pass's and so is the task table; only the ships of its order are visited.
+fn register_begin(known: Option<u8>, own_pass: bool, ntasks: u32) -> bool {
+    let keys = STATE.timings.last_unmapped.get() == 0 && c_api::actor_all_on() != 0;
+    let starts = (0..STATE.pass_batches.get() as usize).map(|b| {
+        let j = STATE.jobs.at(b);
+        pipe_far::lists::Start { batch: j.batch, node: j.start, first: j.first, count: j.count }
+    });
+    v3_register::begin(known, gate::tick(), own_pass, keys, ntasks, starts)
+}
+
 /// The pass over the recorded batches. path_pass's own pass (its manager set): false when it did not run
 /// (nothing updated, the write lock still held), else true with the write lock held again.
 pub fn pass(manager: Address) -> bool {
     let n = STATE.pass_batches.get();
     let own_pass = !c_api::pass_manager().is_null();
+    let known = v3_register::pass_opens();
+    let mut quick = false;
+    pipe_path::jitter::path(false);
     let t0 = os::performance_counter();
     let dt = manager.offset(pathing_manager::PASS_DT).load_plain::<f32>();
     let dt_us = dt_to_us(dt);
     STATE.dt.set(dt);
     STATE.time.set(manager.offset(pathing_manager::PASS_TIME).load_plain::<f64>());
-    if !tables() || !walk_lists() {
+    if !tables() {
         if own_pass {
             return false;
         }
@@ -214,13 +241,54 @@ pub fn pass(manager: Address) -> bool {
         m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
         return true;
     }
-    // The helpers are queued before the key stage, so they share it; the groups follow once built.
-    // Plain stores are safe here because `t` is exclusively owned (`refs == 1`) until `publish(PHASE_KEYS)`.
+    let fast_mode = perf_hooks::m2_own_path_mode() == 2;
+    let try_par_walk = fast_mode && n >= 2 && STATE.helpers.get() > 0;
+    let mut par_walk_batches = 0usize;
+    let walked_serial = if try_par_walk {
+        let Some((ntasks_par, active_len)) = walk_lists_prepare_parallel() else {
+            if own_pass {
+                return false;
+            }
+            run_inline(manager, n);
+            m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+            return true;
+        };
+        quick = STATE.now.get() != 0 && register_begin(known, own_pass, ntasks_par);
+        if quick {
+            true
+        } else if STATE.now.get() != 0 && active_len >= 2 && ntasks_par >= 2 {
+            par_walk_batches = active_len;
+            false
+        } else {
+            if !walk_lists() {
+                if own_pass {
+                    return false;
+                }
+                run_inline(manager, n);
+                m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+                return true;
+            }
+            true
+        }
+    } else {
+        if !walk_lists() {
+            if own_pass {
+                return false;
+            }
+            run_inline(manager, n);
+            m2_notify_pass(gate::tick(), STATE.ntasks.get(), us(t0, os::performance_counter()), dt_us);
+            return true;
+        }
+        true
+    };
+    // The helpers are queued before the key stage (or before parallel list walk), so they share it;
+    // the groups follow once built. Plain stores are safe here because `t` is exclusively owned (`refs == 1`).
     let t = token_take();
     for field in [
         offset_of!(Token, next),
         offset_of!(Token, done),
         offset_of!(Token, total),
+        offset_of!(Token, phase),
         offset_of!(Token, key_next),
         offset_of!(Token, key_done),
         offset_of!(Token, key_fault),
@@ -232,35 +300,75 @@ pub fn pass(manager: Address) -> bool {
     }
     t.offset(offset_of!(Token, own)).store_plain::<i32>(i32::from(own_pass));
     let ntasks = STATE.ntasks.get();
-    let fast_mode = perf_hooks::m2_own_path_mode() == 2;
-    let chunk = effective_key_chunk(STATE.key_chunk.get(), ntasks, fast_mode);
-    let chunks = (ntasks.wrapping_add(chunk).wrapping_sub(1) / chunk) as i32;
+    let visits = v3_register::visits(ntasks);
+    let chunk = effective_key_chunk(STATE.key_chunk.get(), visits, fast_mode);
+    let chunks = (visits.wrapping_add(chunk).wrapping_sub(1) / chunk) as i32;
     t.offset(offset_of!(Token, key_chunks)).store_plain::<i32>(chunks);
     t.offset(offset_of!(Token, pass)).store_plain::<u64>(STATE.timings.passes.get().wrapping_add(1));
     STATE.counters.job_us_acc.swap(0, Ordering::SeqCst);
     dock_group::reset_pass_tracking();
-    publish(t, PHASE_KEYS);
     let starts = STATE.counters.helper_starts.load(Ordering::SeqCst);
-    let want = ntasks.saturating_sub(1);
+    let want = visits.saturating_sub(1);
     let helpers = if t.value() == token_at(TOKENS).value() { 0 } else { STATE.helpers.get().min(want) };
-    let queued = queue_helpers(t, helpers);
-    if !own_pass {
-        lists_ready();
+    let mut queued = 0u32;
+    if !walked_serial {
+        if helpers > 0 {
+            begin_parallel_walk(t, par_walk_batches);
+            queued = queue_helpers(t, helpers);
+            if !finish_parallel_walk(t, t0) {
+                publish(t, if own_pass { PHASE_TAIL } else { PHASE_GROUPS });
+                t.offset(offset_of!(Token, refs)).decrement_i32();
+                STATE.timings.last_helpers.set(queued);
+                if own_pass {
+                    return false;
+                }
+                run_inline(manager, n);
+                m2_notify_pass(gate::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
+                return true;
+            }
+        } else if !walk_lists() {
+            t.offset(offset_of!(Token, refs)).decrement_i32();
+            if own_pass {
+                return false;
+            }
+            run_inline(manager, n);
+            m2_notify_pass(gate::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
+            return true;
+        }
     }
     let k0 = os::performance_counter();
-    keys_work(t);
-    wait_for(t, offset_of!(Token, key_done), chunks);
+    pipe_far::pass_begin(STATE.now.get() != 0, own_pass || pipe_path::late_layout());
+    crate::determinism::creation::world_created::read_guard(|| {
+        publish(t, PHASE_KEYS);
+        if walked_serial || helpers == 0 {
+            queued = queue_helpers(t, helpers);
+        }
+        if !own_pass && !pipe_path::late_layout() {
+            lists_ready();
+        }
+        keys_work(t);
+        wait_for(t, offset_of!(Token, key_done), chunks);
+    });
     let k1 = os::performance_counter();
     let timings = &STATE.timings;
     timings.last_keys_us.set(us(k0, k1));
     timings.sum_keys_us.set(timings.sum_keys_us.get().wrapping_add(timings.last_keys_us.get()));
     let fault = read(t, offset_of!(Token, key_fault)) != 0;
-    if fast_mode && !fault && queued != 0 {
+    if fast_mode && !fault && queued != 0 && !quick {
         // Overlap batch FNV-1a hashes on idle helpers concurrently with `ppass_keyed` and `walk_finish`.
         begin_parallel_hashes(t, n);
     }
     // the groups are always built: the last is never an own pass's
-    if (own_pass && c_api::pass_keyed(i32::from(fault)) == 0) || fault || !walk_finish() {
+    let keyed = (!own_pass || c_api::pass_keyed(i32::from(fault)) != 0) && !fault;
+    // X4MP_PIPE_FAR: from here on nothing falls back to X4's pass, and the walk's end reads our own tables and each
+    // batch's kind byte, which nobody writes: the frame thread has the layout before it
+    let told = keyed && pipe_far::lists::linking();
+    let same = keyed && tasks_same(ntasks);
+    pipe_path::inputs_probe::keep();
+    if told {
+        layout_tell(ntasks);
+    }
+    if !keyed || !walk_finish_with(same) {
         cancel_parallel_hashes(t);
         // The helpers released with nothing to do, then the pass as the inline mode runs it.
         if fault {
@@ -276,16 +384,18 @@ pub fn pass(manager: Address) -> bool {
         m2_notify_pass(gate::tick(), ntasks, us(t0, os::performance_counter()), dt_us);
         return true;
     }
-    if own_pass {
+    if !told && (own_pass || pipe_path::late_layout()) {
         lists_ready(); // no agent moves to another batch any more
     }
     let tick = gate::tick();
     m2_stage_own_path(tick, ntasks, dt_us);
     make_schedule(STATE.order.get());
     let t1 = os::performance_counter();
+    pipe_path::jitter::path(true);
+    pipe_path::stand::here();
     readers_enter();
     reset_spliced();
-    let ngroups = STATE.ngroups.get();
+    let ngroups = groups_to_run(STATE.order.get());
     set(t, offset_of!(Token, total), ngroups as i32);
     publish(t, PHASE_GROUPS);
     c_api::dock_thread(1);
@@ -294,16 +404,17 @@ pub fn pass(manager: Address) -> bool {
     STATE.counters.own_groups.fetch_add(i64::from(own), Ordering::SeqCst);
     let t2 = os::performance_counter();
     wait_for(t, offset_of!(Token, done), ngroups as i32);
+    work_leavers();
     let t3 = os::performance_counter();
     timings.last_joined.set(STATE.counters.helper_starts.load(Ordering::SeqCst).wrapping_sub(starts) as u64);
-    if fast_mode && own_pass && queued != 0 {
+    if fast_mode && own_pass && queued != 0 && !quick {
         // Overlap read-only `walk_check` across helpers waiting for `PHASE_TAIL` alongside `splice_all`.
         begin_parallel_walk_check(t, n);
     }
     readers_leave();
     c_api::dock_after(STATE.ntasks.get());
     splice_all();
-    if !walk_check() {
+    if !(if quick { counts_check() } else { walk_check() }) {
         fail_at(c"batch_changed");
     }
     deal_write();
@@ -329,6 +440,8 @@ pub fn pass(manager: Address) -> bool {
     if STATE.counters.failures.load(Ordering::SeqCst) == 0 {
         STATE.stage.set(CText::of(c"done"));
     }
+    v3_register::pass_done((0..n as usize).map(|b| job(b).hash));
+    pipe_path::pass_done();
     // The travel module's join timing (core/gate.c path_release): dispatch, the tasks' span, job time.
     c_api::travel_timing(t1 as u64, t4 as u64, timings.last_job_us.get());
     true

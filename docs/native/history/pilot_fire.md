@@ -111,6 +111,40 @@ took the guns again: after a refit of all of them none shot. The groups are simu
 at the tick. A change of the active group's number still clears the old guns' triggers and leases the new group
 (`relets`). Status `follow=taken/left`.
 
+## 24 Dec: the secondary trigger did nothing
+
+Players: the secondary fire "didn't seem to do anything" (a key bound to the space bar). The key was fine. In six sessions
+of one player the trigger was held for 39 to 754 steps and nothing left, and in 26 of 35 other games in which somebody
+pressed it no missile ever did. The step fired two things only: the guns of the active primary group by the primary
+trigger, and the launchers of the active secondary group by the secondary one, at the soft target.
+
+X4 has no such split. A weapon that comes into an active group of the ship its player flies gets a PlayerShootController
+with the flag of that group (Weapon slots 999 / 1000, `0x81a6e0` / `0x81a760`: `+0xa1` primary, `+0xa2` secondary, both for
+a weapon in both), and that class fires (`0x7e8bc0`) when either flag's trigger is held, whatever the weapon's class. The
+ship menu puts every weapon into either set. In the long-range scan mode (player `+0x6ab4` == 2) a weapon with the
+secondary flag is silent, with the primary trigger too.
+
+`native_gate_pilot_fire_both` (gate.pilot_fire's third argument; with the UI replay's weapon and missile families; a
+session default):
+- guns: the lease holds the guns of both active groups, the primary one's first; each has the groups that hold it
+  (`groups`, made anew from the ship at every step) and fires by its triggers. Aim, lead, receipt and the late join take
+  them as they take the others.
+- launchers of either group, by their trigger. A missile that is not guided (X4's own answer, launcher slot 995 `0x6092b0`:
+  the macro's guided byte `+0xbb1` is 0) leaves straight ahead, target or not, with the Mindless controller the guns have.
+  A guided one needs the target as before.
+- why a guided one never leaves without a target here: its launch from a player's ship (slot 998, `0x609b50`) takes the
+  target of X4's one player (`0x9fccd0`) or what lies under the crosshair of the PC it runs on (player `+0x6c60`..`+0x6c88`),
+  which differs between the PCs. X4 itself refuses most of them (slot 1003 `0x6092d0`: a lock time and no retargeting); the
+  heat seekers, smart missiles, torpedoes and retargeting swarms, which X4 lets go without one, are the limit that stays.
+- a launcher that flies straight is asked again at every step whether its missile is still an unguided one: the player can
+  choose another kind while the trigger is held, and X4 takes the next kind itself when one is used up.
+- a player who leaves the ship, the end and the stop let the launchers go: a set trigger would launch on.
+- the active group changed while its trigger is held: the lease waits until no gun is in a shot, some steps, the same on
+  every PC.
+
+Status: `both=1`, and per player `2nd<k>=` steps held / with nothing in the group / gun steps held by it / of these in a
+shot / launchers started / launcher steps in a shot / steps a guided one had no target.
+
 ## The stock reference test
 
 native_gate_pilot_fire_stock (test only): the slots whose guns are never leased keep X4's own controllers, so X4's own

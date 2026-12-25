@@ -153,6 +153,10 @@ def main(argv=None):
     pl.add_argument('--never-focus', action='store_true',
                     help='--no-focus for the whole session: a client window never keeps the keyboard focus or the cursor '
                          '(scripted test clients beside a person at work; such a window cannot be played in)')
+    pl.add_argument('--background', action='store_true',
+                    help='a game that runs while you work: its windows open behind your other windows and stay there, never '
+                         'take the keyboard or the mouse, are muted and run below normal priority. Click one to look at it; '
+                         'it goes back behind when you go to another window')
     pl.add_argument('--tile-skip', type=int, default=0,
                     help="the first client window's cell on the tiling grid (two columns): for a second session beside a "
                          'running one, whose windows hold the cells before it')
@@ -691,7 +695,7 @@ def main(argv=None):
                                   lookahead=lookahead, timeout=args.timeout, width=width, height=height, game=args.game,
                                   lanes=args.lanes, startup=args.startup, steam_fix=args.steam_fix, parallel_boot=args.parallel_boot, play=True,
                                   stall_drop_ms=1000 * args.stall_drop if lookahead else 0, relay_args=args.relay_args,
-                                  close_when_over=args.close_when_over, borderless=args.borderless, display=args.display, focus=not (args.no_focus or args.never_focus), never_focus=args.never_focus, tile_skip=args.tile_skip,
+                                  close_when_over=args.close_when_over, borderless=args.borderless, display=args.display, focus=not (args.no_focus or args.never_focus or args.background), never_focus=args.never_focus, background=args.background, tile_skip=args.tile_skip,
                                   keep_saves=args.keep_saves,
                                   remote_slots=tuple(int(v) for v in args.remote_slots.split(',') if v.strip()),
                                   bind=args.bind, allow_from=tuple(a for a in args.allow_from.split(',') if a.strip()),

@@ -88,6 +88,9 @@ static void test_ctl_setpoint_native_image(const char *path) {
     ctls.why = "off";
     VirtualFree(ctls.page, 0, MEM_RELEASE);
     ctls.page = NULL;
+    assert(!shands.installed && shands.page);
+    VirtualFree(shands.page, 0, MEM_RELEASE);
+    shands.page = NULL;
     VirtualFree(image, 0, MEM_RELEASE);
     image = prior;
     printf("pinned native image ctl setpoint verified (entry, input reads, clamp, store, "

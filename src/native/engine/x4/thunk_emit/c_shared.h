@@ -48,6 +48,13 @@ static const thunk_recipe thunk_recipes[] = {
     {2976,48,THUNK_PAIR,WR_CTOR,5,32,(void*)wr_construct,{0x48,0x89,0x5c,0x24,0x18}},
     {3024,48,THUNK_PAIR,TZ_FIND,5,32,(void*)tz_find,{0x48,0x89,0x5c,0x24,0x08}},
     {3072,64,THUNK_PAIR,0xc841b0,5,32,(void*)creation_generate,{0x48,0x89,0x5c,0x24,0x08}},
+    {3136,64,THUNK_PAIR,0xc88820,5,32,(void*)creation_station_generate,{0x4c,0x89,0x4c,0x24,0x20}},
+    {3200,64,THUNK_PAIR,0xc86860,7,32,(void*)creation_station_loadout,{0x48,0x8b,0xc4,0x48,0x89,0x58,0x10}},
+    {3264,64,THUNK_PAIR,0x5e28e0,7,32,(void*)creation_god_prod_spawn,{0x48,0x8b,0xc4,0x48,0x89,0x58,0x18}},
+    /* 3328..3391 stays unowned (core/gate.c & test_world_nav.c expect thunk_slot_ready(3328) == 0). */
+    {3392,64,THUNK_PAIR,0x5e4cd0,7,32,(void*)creation_god_station_spawn,{0x48,0x8b,0xc4,0x48,0x89,0x58,0x20}},
+    {3456,64,THUNK_PAIR,SPAWN_RNG_RESAREA_ENTRY,5,32,(void*)spawn_rng_resarea,{0x48,0x89,0x5c,0x24,0x10}},
+    {3584,16,THUNK_JUMP,0,0,0,(void*)spawn_rng_mt_make_real,{0}},
         // clang-format on
         {4032, 16, THUNK_JUMP, 0, 0, 0, (void *)md_resume_delay, {0}},
         {4048, 16, THUNK_JUMP, 0, 0, 0, (void *)travel_queue, {0}},

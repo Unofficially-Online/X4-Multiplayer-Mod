@@ -8,7 +8,10 @@ tasklist and netsh (there is no Windows Firewall in a bottle). install() puts ve
 process list through the Windows API (Toolhelp32, QueryFullProcessImageNameW, the process's command line), which Wine
 implements; they give the same answers as the originals (tests/test_wineplat.py compares them on Windows).
 
-Only under Wine (ntdll exports wine_get_version) or when X4ONLINE_PLATFORM=wine; nothing changes on Windows.
+Only under Wine (ntdll exports wine_get_version) or when X4ONLINE_PLATFORM=wine. On Windows install() changes nothing,
+but the originals ask the same list first (listed()): tasklist and PowerShell's Get-CimInstance get their answers from
+Windows' WMI service, and where that is switched off or damaged both fail (24 Dec: a player's join ended with tasklist's
+exit status 1). They are asked (asked()) only when Windows itself gave no list.
 X4ONLINE_PLATFORM=windows turns it off under Wine. A game view's removal also gets a second guard under Wine: a folder
 in a view that IS one of the game's folders (the same file identity) counts as a link and is never entered, whatever
 the file attributes say (game.is_link_or_reparse).
@@ -19,9 +22,11 @@ removed without touching the target, the process list with command lines, and pr
 import ctypes
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
+_ORIG_SUBPROCESS_RUN = subprocess.run
 PLATFORM_ENV = 'X4ONLINE_PLATFORM'
 TH32CS_SNAPPROCESS = 0x2
 PROCESS_QUERY_INFORMATION = 0x0400
@@ -200,6 +205,49 @@ def processes(names=None, snapshot=None):
                     k32.CloseHandle(handle)
         out.append((pid, name, path, command or ''))
     return out
+
+
+def as_started(path, command):
+    """The path a program was started by, which is what WMI tells: a game view reached through a junction is found by
+    that name. Windows itself gives the path behind the junction."""
+    word = re.match(r'\s*(?:"([^"]+)"|(\S+))', command or '')
+    said = (word.group(1) or word.group(2)) if word else ''
+    if path and os.path.isabs(said) and os.path.normcase(os.path.realpath(said)) == os.path.normcase(path):
+        return said
+    return path
+
+
+def listed(names):
+    """processes(names) for the launcher on Windows, or None when Windows gave no list: 'not known', never an error.
+    None too where a test stands in for subprocess.run: its text is the list then."""
+    if sys.platform != 'win32' or subprocess.run is not _ORIG_SUBPROCESS_RUN:
+        return None
+    try:
+        everything = _snapshot()
+        if not everything:   # this process itself is always in it
+            return None
+        return [(pid, name, as_started(path, command), command) for pid, name, path, command in processes(names, lambda: everything)]
+    except Exception:   # noqa: BLE001 - whatever fails here, the caller asks another way
+        return None
+
+
+ASK_S = 30   # a WMI that is broken may never answer
+
+
+def asked(command, timeout=ASK_S, late=False):
+    """What tasklist or PowerShell prints, or None when nobody can say: the program is missing, fails without a word or
+    does not answer in `timeout` seconds. late: that last one is the caller's (subprocess.TimeoutExpired)."""
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=timeout,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    except subprocess.TimeoutExpired:
+        if late:
+            raise
+        return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    text = done.stdout or ''
+    return None if not text.strip() and getattr(done, 'returncode', 0) else text
 
 
 # ---- the replacements: the same answers as the Windows versions ----

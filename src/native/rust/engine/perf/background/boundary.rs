@@ -16,6 +16,7 @@ const ROOM: usize = 256;
 
 /// Argument-free observer. The stub restores registers before entering X4.
 extern "C" fn before_swap() {
+    crate::perf::pipe_path::finish(); // X4MP_PIPE_PATH=2: the pathing pass's join
     super::finish();
 }
 

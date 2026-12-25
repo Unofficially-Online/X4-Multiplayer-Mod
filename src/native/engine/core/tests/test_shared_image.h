@@ -1,3 +1,15 @@
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+uint32_t x4perf_camera_guard_image_test(void);
+/* The camera guard goes in on X4's own bytes, every pin holds with its jumps in place, and they come out again. */
+static void test_camera_guard_image(void) {
+    const uint32_t failed = x4perf_camera_guard_image_test();
+    if (failed) {
+        printf("camera guard on the image: check %u FAILED\n", failed);
+    }
+    assert(!failed);
+    puts("camera guard on the image: 4 jumps in, 5 pins held, 4 jumps out PASS");
+}
+#endif
 /* Run the shared page, unwind and clock checks on a private copy of the selected image.
  * Keep the original section bytes. The individual checks manage any executable permissions. */
 static void test_shared_native_image(const char *path) {
@@ -33,6 +45,9 @@ static void test_shared_native_image(const char *path) {
     test_tu_native_image();
     test_portable_clock_image();
     test_foreign_patches_image();
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+    test_camera_guard_image();
+#endif
     assert(VirtualFree(image, 0, MEM_RELEASE));
     image = prior_image;
 }

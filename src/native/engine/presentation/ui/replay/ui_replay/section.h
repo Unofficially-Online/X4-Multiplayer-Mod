@@ -317,8 +317,9 @@ static int uirep_stage(unsigned slot, const unsigned char *bytes, unsigned lengt
         apply ==
                 now) { /* players/input/pilot_early.h staged it at the step's start: same bytes, or refused */
         const uirep_staged *done = &uirep_ring[slot - 1][apply % UIREP_RING];
-        if (done->tick == apply && done->length == length && !memcmp(done->bytes, bytes, length)) {
-            return 1;
+        if ((done->tick == apply && done->length == length && !memcmp(done->bytes, bytes, length)) ||
+            pilot_split_dropped(now)) {
+            return 1; /* the second: a held stop dropped the step's pass, its section goes with it */
         }
         *why = "ui_early";
         return 0;

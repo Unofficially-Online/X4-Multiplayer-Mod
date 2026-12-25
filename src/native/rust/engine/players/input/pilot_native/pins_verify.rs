@@ -101,7 +101,7 @@ pub fn native_pins() -> bool {
 /// pstk_pins: stock mode's own pins; checked once (pstk_pins_checked: 1 held, -1 failed).
 pub fn stock_pins() -> bool {
     if stock_pins_checked() == 0 {
-        let ok = all_hold(&STOCK_PINS);
+        let ok = item_key_pins() != 0 && all_hold(&STOCK_PINS);
         set_stock_pins_checked(if ok { 1 } else { -1 });
     }
     stock_pins_checked() == 1

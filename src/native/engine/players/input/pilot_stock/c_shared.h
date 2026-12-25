@@ -72,6 +72,21 @@ _Static_assert(sizeof(pstk_held_names) / sizeof(*pstk_held_names) == PSTK_HELD, 
  * session/seta.h read it; the Rust part reads it through its import. */
 static int seta_armed;
 static int pfire_armed; /* players/slots/pilot_fire.h */
+/* presentation/ui/replay/conversation_owner/c_kept_stand.h: a conversation that only one PC has */
+static int cvo_key_kept(unsigned slot, unsigned id);
+static LONG cvo_talk_aside(LONG volatile **at);
+static void cvo_talk_back(LONG volatile *at, LONG state);
+/* presentation/ui/menus/ui_compslot/c_kept_comm.h: the comm key */
+static int uics_comm_on(void);
+static int uics_comm_key(const void *handler, int id);
+static volatile LONG64 uics_comm_asked, uics_comm_refused, uics_comm_lost;
+/* presentation/ui/menus/ui_compslot/c_kept_repeat.h: the keys that put out the last item again */
+static int uics_repeat_key(const void *handler, int id);
+static volatile LONG64 uics_repeat_sent, uics_repeat_none;
+/* presentation/ui/menus/ui_compslot/c_kept_wing.h: the two wing keys */
+static int uics_wing_on(void);
+static int uics_wing_key(const void *handler, int id);
+static volatile LONG64 uics_wing_asked;
 static int pbomb_installed; /* players/slots/pilot_bomb.h: the bomb launchers by each slot's record */
 static int pbomb_capture_pick(pstk_record *r);
 static volatile LONG64 pbomb_pick_crowded;

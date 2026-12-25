@@ -13,6 +13,7 @@ use super::c_api::{self, walk};
 use super::scene_find::{camera_blocks, node_xy, pins, scene_of};
 use super::state::STATE;
 use super::types::{GAP_BIG, MOVE_BIG, NO_REF, REGISTRY, RESULTS, STATE_HEAD};
+use crate::perf::pipe_hud::cameras;
 use crate::presentation::ui::replay::ui_replay::ui_thread;
 
 /// Off for the session with `why`.
@@ -87,7 +88,17 @@ fn count_of(value: f64) -> Option<u64> {
 fn call(state: Opaque, scene: Address) {
     let top = c_api::lua_gettop(state);
     c_api::lua_rawgeti(state, REGISTRY, STATE.reference.get());
-    if ui_thread::box_lua(|| c_api::lua_pcall(state, 0, RESULTS, 0)) != 0 {
+    let status = match guard::catch(Filter::AccessViolation, || {
+        ui_thread::box_lua(|| c_api::lua_pcall(state, 0, RESULTS, 0))
+    }) {
+        Ok(status) => status,
+        Err(_) => {
+            let _ = guard::catch(Filter::AccessViolation, || c_api::lua_settop(state, top));
+            stop(c"call_fault");
+            return;
+        }
+    };
+    if status != 0 {
         fail(c"call", state);
         c_api::lua_settop(state, top);
         return;
@@ -150,8 +161,12 @@ fn gone() {
     stop(c"gone");
 }
 
-/// The UI helper may already own this picture's projection. Check before touching the Lua state.
+/// The UI helper may already own this picture's projection. Check before touching the Lua state. A UI move kept for the
+/// player's camera (`X4MP_PIPE_HUD=3`) places the boxes again: its station calls here after it.
 pub fn frame() {
+    if cameras::waits() {
+        return;
+    }
     ui_thread::project_boxes(project);
 }
 

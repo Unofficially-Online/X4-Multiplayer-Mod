@@ -11,6 +11,42 @@ static void mdv_end_replaced(unsigned char *manager, unsigned char *cutscene, in
     } /* ended by the next notification */
     InterlockedIncrement64(&mdv_replaced);
 }
+/* X4's start of the picture beside those that run. It refuses a key that is playing, and nearly every call
+ * has the key ShowCharacter: X4 has one monitor, here is one per player. A cutscene is a copy of the key's
+ * template with its own shots, so two of a key share nothing. The running ones' keys are empty while X4
+ * looks. */
+static unsigned char *mdv_start_beside(unsigned char *manager, unsigned char *desc, int id, uint64_t target,
+                                       int mode) {
+    unsigned char *hidden[MDV_SAME_KEY_MAX], *running = NULL;
+    uint64_t held[MDV_SAME_KEY_MAX];
+    const uint64_t none = 0;
+    unsigned count = 0, ours = 0, others = 0;
+    while (count < MDV_SAME_KEY_MAX && (running = mdv_find_key(manager, desc)) != NULL) {
+        int rid = 0, own = 0;
+        hidden[count] = running + X4_OFF_CUTSCENE_KEY + X4_OFF_STD_STRING_SIZE;
+        memcpy(&held[count], hidden[count], 8);
+        memcpy(hidden[count], &none, 8);
+        ++count;
+        memcpy(&rid, running + 8, 4);
+        for (unsigned i = 0; i < MDV_MAX && !own; i++) {
+            own = mdv[i].used && mdv[i].cutscene == rid;
+        }
+        ours |= own != 0;
+        others |= !own;
+    }
+    unsigned char *const cutscene = mdv_fn.start(manager, desc, 2, id, desc + 0x20, desc + 0x60, 0,
+                                                 (uintptr_t)(unsigned)mode, (uintptr_t)target, 1, 0, 0, 0);
+    for (unsigned i = 0; i < count; i++) {
+        memcpy(hidden[i], &held[i], 8);
+    }
+    if (ours) {
+        InterlockedIncrement64(&mdv_same_key);
+    }
+    if (others) {
+        InterlockedIncrement64(&mdv_same_key_menu);
+    }
+    return cutscene;
+}
 /* After the action or a conversation's add: its notification's cutscene starts here, as the UI's
  * StartCutscene would start it. show selects the client, while owner governs replacement.
  * Every client starts every picture and keeps the same table and the same current cutscene: those are the
@@ -83,18 +119,20 @@ static void mdv_begin(unsigned char *note, unsigned owner, unsigned show) {
         (void)mdv_fn.target(&target, &name, 0);
     }
     memcpy(&mode, manager + 0xc0, 4);
-    cutscene = mdv_fn.start(manager, desc, 2, id, desc + 0x20, desc + 0x60, 0, (uintptr_t)(unsigned)mode,
-                            (uintptr_t)target, 1, 0, 0, 0);
+    cutscene = mdv_start_beside(manager, desc, id, target, mode);
     memcpy(manager + 0xa8, &cutscene, 8); /* every client: the simulation reads it (mdv_connected) */
     if (!cutscene) {
+        /* A key the manager does not know: X4 says so in its log. The entry stands without a cutscene, so no
+         * client's monitor starts it later, at a tick of its own. */
         InterlockedIncrement64(&mdv_failed);
-        return;
-    } /* a key the manager does not know: X4 says so in its log */
-    if (hidden_target) {
-        InterlockedIncrement64(&mdv_hidden_starts);
+    } else {
+        InterlockedIncrement64(&mdv_started);
+        if (hidden_target) {
+            InterlockedIncrement64(&mdv_hidden_starts);
+        }
+        memcpy(&cid, cutscene + 8, 4);
+        memcpy(desc + 0xa0, &cid, 4);
     }
-    memcpy(&cid, cutscene + 8, 4);
-    memcpy(desc + 0xa0, &cid, 4);
     memset(e, 0, sizeof(*e));
     e->note = note;
     e->desc = desc;
@@ -108,7 +146,6 @@ static void mdv_begin(unsigned char *note, unsigned owner, unsigned show) {
         e->end = now + (double)seconds;
     }
     e->used = 1;
-    InterlockedIncrement64(&mdv_started);
 }
 /* Cutscenes::PlayCutsceneAction's execute (its vtable slot). */
 static void mdv_action(void *node, void *exec, void *frame) {

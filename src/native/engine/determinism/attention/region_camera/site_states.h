@@ -223,6 +223,23 @@ static int rc_read_original(unsigned rva, unsigned char *copy, unsigned size) {
     }
     return rc_lt_original(rva, copy, size); /* X4MP_LOAD_TRAFFIC_ONCE's word (below) */
 }
+/* First pin-check failure diagnostic (kind: 0=none, 1=oversize, 2=read, 3=original, 4=hash). */
+static volatile LONG rc_pin_fail_kind;
+static unsigned rc_pin_fail_idx, rc_pin_fail_rva, rc_pin_fail_group, rc_pin_fail_size;
+static uint64_t rc_pin_fail_head;
+static void rc_note_pin_fail(unsigned idx, unsigned rva, unsigned group, unsigned size, LONG kind,
+                             const unsigned char *bytes, size_t avail) {
+    uint64_t head = 0;
+    if (bytes && avail) {
+        memcpy(&head, bytes, avail < 8u ? avail : 8u);
+    }
+    rc_pin_fail_idx = idx;
+    rc_pin_fail_rva = rva;
+    rc_pin_fail_group = group;
+    rc_pin_fail_size = size;
+    rc_pin_fail_head = head;
+    InterlockedExchange(&rc_pin_fail_kind, kind);
+}
 /* The pins of the given groups; sites, calls and jumps inside a pin read as the originals. */
 static int rc_pins_ok(unsigned groups) {
     static unsigned char copy[0x700];
@@ -231,12 +248,22 @@ static int rc_pins_ok(unsigned groups) {
             continue;
         }
         unsigned rva = rc_pins[p].rva, size = rc_pins[p].size;
-        if (size > sizeof(copy) || !read_local(X4P(rva), copy, size) || !rc_read_original(rva, copy, size)) {
+        if (size > sizeof(copy)) {
+            rc_note_pin_fail(p, rva, rc_pins[p].group, size, 1, NULL, 0);
+            return 0;
+        }
+        if (!read_local(X4P(rva), copy, size)) {
+            rc_note_pin_fail(p, rva, rc_pins[p].group, size, 2, NULL, 0);
+            return 0;
+        }
+        if (!rc_read_original(rva, copy, size)) {
+            rc_note_pin_fail(p, rva, rc_pins[p].group, size, 3, copy, size);
             return 0;
         }
         /* determinism/navigation/highway_players.h: its sites inside the flight model's pins read as X4's */
         hwp_original_view(rva, copy, size);
         if (!hash_ok(copy, size, rc_pins[p].sha)) {
+            rc_note_pin_fail(p, rva, rc_pins[p].group, size, 4, copy, size);
             return 0;
         }
     }

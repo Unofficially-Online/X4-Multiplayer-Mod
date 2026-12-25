@@ -8,8 +8,12 @@ use super::super::agent_state::CONTROLLER;
 use super::super::c_api::{self as c, Scratch, Tables};
 use super::super::health_read::NAV_VTABLE;
 use super::super::radar_capture::{VIEW_SLOTS, grav_vector, view_index};
-use super::super::records::{BULLET_BYTES, BulletRecord, VIEWF_INFLIGHT, ViewkRecord};
-use super::super::solver_capture::{PARENT, capture_bullets};
+use super::super::records::{
+    BULLET_BEAM, BULLET_BYTES, BULLET_MOTION, BULLET_NO_MOTION, BulletRecord, VIEWF_INFLIGHT, ViewkRecord,
+};
+use super::super::solver_capture::{
+    BULLET_INNER, BULLET_LINEAR, BULLET_SCALE, BULLET_STATIC, PARENT, capture_bullets,
+};
 use super::super::views_weapons::{VIEW_CHILDREN, VIEW_FLAGS};
 use super::super::x4_needs::*;
 
@@ -19,8 +23,8 @@ pub const HIST: u32 = 32;
 pub const KS_MAX: u32 = 1024;
 /// Maximum number of bullet comparisons written to the crash note.
 pub const BULLET_LINES: u32 = 48;
-/// Skip the quadratic pairing above this product of the two counts.
-const MAX_PAIRS: u64 = 1 << 24;
+/// The most first places in the list of the joiner's shots.
+const PLACES_MAX: usize = 1 << 20;
 
 /// Increment a C-owned counter.
 fn add(counter: &CVar<u64>) {
@@ -387,14 +391,43 @@ pub fn same(a: &BulletRecord, b: &BulletRecord, shooter: bool) -> bool {
         && (!shooter || a.shooter == b.shooter)
 }
 
+/// A shot's first place in the list, by its start time. `size` is a power of two.
+fn place(a: &BulletRecord, size: usize) -> usize {
+    (word(a, BULLET_START).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32) as usize & (size - 1)
+}
+
+/// The joiner's shots by their start time: `size` first places, then one next place per shot; a place is a shot's
+/// index + 1, 0 none. Lower indexes come first. None: no memory.
+fn places(own: &[BulletRecord]) -> Option<(Scratch<u32>, usize)> {
+    let size = own.len().next_power_of_two().min(PLACES_MAX);
+    let mut list = Scratch::<u32>::zeroed(size + own.len())?;
+    let entries = list.entries();
+    for (i, shot) in own.iter().enumerate().rev() {
+        let first = place(shot, size);
+        entries[size + i] = entries[first];
+        entries[first] = i as u32 + 1;
+    }
+    Some((list, size))
+}
+
 /// The first unused match, preferring the same shooter before falling back to any shooter.
-fn partner(a: &BulletRecord, own: &[BulletRecord], used: &[u8]) -> Option<usize> {
+fn partner(a: &BulletRecord, own: &[BulletRecord], used: &[u8], list: &[u32], size: usize) -> Option<usize> {
     for shooter in [true, false] {
-        if let Some(i) = own.iter().enumerate().position(|(i, b)| used[i] == 0 && same(a, b, shooter)) {
-            return Some(i);
+        let mut at = list[place(a, size)] as usize;
+        while at != 0 {
+            if used[at - 1] == 0 && same(a, &own[at - 1], shooter) {
+                return Some(at - 1);
+            }
+            at = list[size + at - 1] as usize;
         }
     }
     None
+}
+
+/// Two words of a shot that say the same: equal, or both an address of their own process.
+fn word_same(x: u64, y: u64) -> bool {
+    let heap = (1u64 << 32)..(1u64 << 47);
+    x == y || (heap.contains(&x) && heap.contains(&y))
 }
 
 /// Report flight words first. Ignore the runtime ID and pairs of likely heap pointers.
@@ -402,10 +435,9 @@ fn differences(a: &BulletRecord, b: &BulletRecord, text: &mut [u8; 360]) -> bool
     let mut row = Row::begin(text);
     row.append_text("words=");
     let mut words = 0;
-    let heap = (1u64 << 32)..(1u64 << 47);
     for at in (BULLET_FLIGHT..BULLET_BYTES).chain(0..BULLET_FLIGHT).step_by(8) {
         let (x, y) = (word(a, at), word(b, at));
-        if x == y || at == COMPONENT_ID || (heap.contains(&x) && heap.contains(&y)) {
+        if at == COMPONENT_ID || word_same(x, y) {
             continue;
         }
         words += 1;
@@ -430,17 +462,155 @@ fn differences(a: &BulletRecord, b: &BulletRecord, text: &mut [u8; 360]) -> bool
     words != 0
 }
 
+/// Give a burning shot of the joiner the session's damage clock. X4's save leaves it out and loads -1, "hurt now", so
+/// each beam burning at T hurt its target in the joiner's first step.
+fn restore_clock(session: &BulletRecord, own: &BulletRecord) {
+    let bits = word(session, BULLET_CLOCK);
+    let clock = f64::from_bits(bits);
+    if !clock.is_finite() || clock <= -0.9999 {
+        return; // no tick yet, on both sides
+    }
+    let object = c::object(word(own, COMPONENT_ID));
+    if object.is_null() {
+        add(&c::bul_clock_missing);
+    } else if c::poke(object.offset(BULLET_CLOCK), &bits.to_le_bytes()) != 0 {
+        add(&c::bul_clock);
+    }
+}
+
+/// What a joiner's shot takes of the session's flight, by its controller's kind: place and bytes.
+const FLIGHT_PARTS: [(u32, usize, usize); 5] = [
+    (BULLET_LINEAR, 0x20, 0x48),
+    (BULLET_LINEAR, 0x80, 0x20),
+    (BULLET_STATIC, 0x10, 0x40),
+    (BULLET_SCALE, 0x60, 8),
+    (BULLET_SCALE, 0x80, 12),
+];
+
+/// The controller of the joiner's shot that takes the session's words: a beam's own one, inside the length's.
+fn flight_controller(own: &BulletRecord) -> Option<Address> {
+    let object = c::object(word(own, COMPONENT_ID));
+    if object.is_null() {
+        return None;
+    }
+    let mut at = c::reader().read::<usize>(object.offset(CONTROLLER)).filter(|&m| m != 0)?;
+    if own.motion_kind == BULLET_SCALE {
+        at = c::reader().read::<usize>(Address::new(at).offset(BULLET_INNER)).filter(|&m| m != 0)?;
+    }
+    Some(Address::new(at))
+}
+
+/// X4's save keeps a shot's turn as angles, which come back with other last bits, and of a beam's sweep only the start,
+/// in name: the load starts the sweep now and without an angle, so a beam burning at T pointed elsewhere for the rest
+/// of its life. The joiner's shot takes the session's place, turn, start and speeds, a beam its sweep. `own` takes what
+/// is written too.
+fn restore_flight(session: &BulletRecord, own: &mut BulletRecord) {
+    let both = session.flags & own.flags;
+    let either = session.flags | own.flags;
+    if both & BULLET_NO_MOTION != 0 || (session.motion_kind == BULLET_SCALE && either & BULLET_BEAM == 0) {
+        return; // neither has one; a beam that does not sweep
+    }
+    let alike =
+        session.motion_kind == own.motion_kind && (both ^ either) & (BULLET_NO_MOTION | BULLET_BEAM) == 0;
+    let Some(motion) = flight_controller(own).filter(|_| alike) else {
+        add(&c::bul_flight_missing);
+        return;
+    };
+    let mut wrote = false;
+    for (_, at, bytes) in FLIGHT_PARTS.into_iter().filter(|part| part.0 == session.motion_kind) {
+        let words = &session.motion[at..at + bytes];
+        wrote |= c::poke(motion.offset(at), words) != 0;
+        own.motion[at..at + bytes].copy_from_slice(words);
+    }
+    if wrote {
+        add(&c::bul_flight);
+    }
+}
+
+/// A beam's sweep on both sides, before the joiner takes the session's.
+fn sweep_line(lines: &mut u32, a: &BulletRecord, b: &BulletRecord) {
+    let start = |r: &BulletRecord| u64::from_le_bytes(r.motion[0x60..0x68].try_into().expect("sweep start"));
+    let part = |r: &BulletRecord, at: usize| {
+        u32::from_le_bytes(r.motion[at..at + 4].try_into().expect("sweep word"))
+    };
+    let mut text = [0; 200];
+    let mut row = Row::begin(&mut text);
+    row.append_text("start=").append_hex64(start(a)).append_text("/").append_hex64(start(b));
+    for (name, at) in [(" wobble=", 0x80), (" sweep=", 0x84), (" life=", 0x88)] {
+        row.append_text(name).append_hex_digits(part(a, at), 8);
+        row.append_text("/").append_hex_digits(part(b, at), 8);
+    }
+    bullet_line(lines, CText::of(c"both"), CText::of(c"beam"), a, Some(&text));
+}
+
+/// The words of a shot's record: its motion's, then the bullet's.
+const SHOT_WORDS: usize = (BULLET_MOTION + BULLET_BYTES) / 8;
+
+/// Count each word in which two paired shots still differ.
+fn tally(a: &BulletRecord, b: &BulletRecord, count: &mut [u32; SHOT_WORDS]) {
+    let of = |r: &BulletRecord, at: usize| {
+        if at < BULLET_MOTION {
+            u64::from_le_bytes(r.motion[at..at + 8].try_into().expect("motion word"))
+        } else {
+            word(r, at - BULLET_MOTION)
+        }
+    };
+    for (i, n) in count.iter_mut().enumerate() {
+        let at = 8 * i;
+        *n += u32::from(at != BULLET_MOTION + COMPONENT_ID && !word_same(of(a, at), of(b, at)));
+    }
+}
+
+/// A shot whose controller is none of the kinds the joiner writes.
+fn other_controller(r: &BulletRecord) -> bool {
+    r.flags & BULLET_NO_MOTION == 0 && ![BULLET_LINEAR, BULLET_STATIC, BULLET_SCALE].contains(&r.motion_kind)
+}
+
+/// One line for the whole admission: the shots written, those of no known controller with the last one's, and every
+/// word that still differs, with its count.
+fn shots_line(count: &[u32; SHOT_WORDS], beams: u32, others: u32, kind: u32) {
+    let mut out = [0; 2400];
+    let mut row = Row::begin(&mut out);
+    row.append_text("[X4LAN] NATIVE_GATE JOIN_SHOTS paired=").append_u64(c::bul_paired.get());
+    row.append_text(" flight=").append_u64(c::bul_flight.get());
+    row.append_text(":").append_u64(c::bul_flight_missing.get());
+    row.append_text(" beams=").append_uint(beams).append_text(" other=").append_uint(others);
+    row.append_text(":").append_hex(kind).append_text(" words=");
+    for (i, &n) in count.iter().enumerate() {
+        let at = 8 * i;
+        if n != 0 && row.len() + 24 < 2400 {
+            let (name, at) = if at < BULLET_MOTION { ("m", at) } else { ("b", at - BULLET_MOTION) };
+            row.append_text(name).append_hex(at as u32).append_text(":").append_uint(n).append_text(",");
+        }
+    }
+    let n = row.append_text("\r\n").length();
+    if n > 0 {
+        c::admission_note(&out[..(n as usize).min(out.len() - 1)]);
+    }
+}
+
 /// Pair records without reusing a joiner entry, then report leftovers in registry order.
-fn compare(session: &[BulletRecord], own: &[BulletRecord], used: &mut [u8]) {
-    let mut lines = 0;
+fn compare(session: &[BulletRecord], own: &mut [BulletRecord], used: &mut [u8], list: &[u32], size: usize) {
+    let (mut lines, mut beam_lines, mut beams, mut others, mut kind) = (0, 0, 0, 0, 0);
+    let mut count = [0; SHOT_WORDS];
     for a in session {
-        let Some(i) = partner(a, own, used) else {
+        let Some(i) = partner(a, own, used, list, size) else {
             add(&c::bul_missing);
             bullet_line(&mut lines, CText::of(c"session"), CText::of(c"missing"), a, None);
             continue;
         };
         used[i] = 1;
         add(&c::bul_paired);
+        restore_clock(a, &own[i]);
+        if a.flags & BULLET_BEAM != 0 {
+            beams += 1;
+            sweep_line(&mut beam_lines, a, &own[i]);
+        } else if other_controller(a) {
+            others += 1;
+            kind = a.motion_kind;
+        }
+        restore_flight(a, &mut own[i]);
+        tally(a, &own[i], &mut count);
         let mut text = [0; 360];
         if differences(a, &own[i], &mut text) {
             add(&c::bul_apart);
@@ -453,12 +623,18 @@ fn compare(session: &[BulletRecord], own: &[BulletRecord], used: &mut [u8]) {
             bullet_line(&mut lines, CText::of(c"joiner"), CText::of(c"extra"), b, None);
         }
     }
+    shots_line(&count, beams, others, kind);
 }
 
-/// Capture locally before allocating the match flags and checking the work limit. The census is read-only.
+/// Capture locally before allocating the match flags and the list. Without memory for them every shot counts as
+/// missing. Only the damage clocks and the flights are written.
 pub fn admit_bullets(s: Tables, own: Tables) {
     c::bul_session.set(u64::from(s.bullet_count()));
     c::bul_apart.set(0);
+    c::bul_clock.set(0);
+    c::bul_clock_missing.set(0);
+    c::bul_flight.set(0);
+    c::bul_flight_missing.set(0);
     c::bul_extra.set(0);
     c::bul_missing.set(0);
     c::bul_paired.set(0);
@@ -467,11 +643,11 @@ pub fn admit_bullets(s: Tables, own: Tables) {
     capture_bullets(own, &mut cap);
     let n = own.bullet_count();
     c::bul_own.set(u64::from(n));
-    if let Some(mut used) = Scratch::<u8>::zeroed(n as usize) {
-        if n == 0 || u64::from(s.bullet_count()) * u64::from(n) <= MAX_PAIRS {
-            compare(s.bullets(), own.bullets(), used.entries());
-        }
+    let used = Scratch::<u8>::zeroed(n as usize);
+    if let (Some(mut used), Some((mut list, size))) = (used, places(own.bullets())) {
+        compare(s.bullets(), own.bullets_mut(), used.entries(), list.entries(), size);
     } else {
+        c::bul_missing.set(u64::from(s.bullet_count()));
         c::free_unused_c();
     }
     own.free_bullets();

@@ -1,0 +1,280 @@
+"""Every PC of a game plays with the HOST's simulation switches.
+
+The X4MP_ environment switches turn parts of the mod on and off, one PC at a time. A part that decides anything in the
+simulation must be the same on every PC: one player who turned it off alone would leave the others at the first step it
+decides, and that looks like a fault of the build. So the host's values go to every player, and a player's own different
+value loses.
+
+This module is the ONE place that says which names belong to the simulation (SIMULATION, with the values each switch
+allows) and which are a PC's own business (OWN: display, sound, logs, folders, numbers of helper threads, the launcher's
+own steps, tests). A name in neither counts as simulation, and tests/test_host_switches.py fails until it is sorted.
+
+The way of the list:
+- the host: host_list() when its files for the joiners are made (netkit.upload_files: the recipe's 'switches'), so every
+  new game, continued save and resync sends the list of that moment; the session record of a running game has it too
+  (joinfiles.write_session, for x4ls join);
+- a joiner: take() as soon as the checked recipe is there (netjoin.checked_session; of the same playtest kit, which
+  fetches no recipe, the host's lobby answer: netlan.admit), before its X4 starts or loads. The
+  launcher's own environment then holds the host's values, so a new X4 starts with them. The PC's own come back when it
+  hosts or joins again (release());
+- an X4 that runs already (the Multiplayer page's, a resync in place) kept the environment it was started with:
+  config_lines() gives every config.lua (extension.config_text) the values, and the probe puts them into that process
+  through the gate library (gate.host_switch, src/native/rust/engine/perf/stations.rs) before that library or its copy
+  for this game reads one. A switch unset at the host is the build's own default there. Its row in X4's log:
+  HOST_SWITCHES applied= changed=. X4's Lua itself has no function for it.
+
+What a host sends is data: only names of SIMULATION, only values its pattern allows; the rest is dropped with one log
+row. A host without a list (an older launcher) changes nothing here: this PC keeps its own values, and the log says so."""
+import os
+import re
+import threading
+
+PREFIX = 'X4MP_'
+FLAG, TWO, THREE = '[01]', '[0-2]', '[0-3]'
+PARTS = r'\d{1,3}|0[xX][0-9a-fA-F]{1,3}'
+
+# The switches that can change a result of the simulation or its order (in doubt: here), and the values each allows.
+SIMULATION = {
+    **dict.fromkeys((
+        'X4MP_BACKGROUND', 'X4MP_FAR_UPKEEP', 'X4MP_FAST_CHEAP_LINEAR', 'X4MP_LOAD_TRAFFIC_ONCE', 'X4MP_OCTREE_TEST_OLD',
+        'X4MP_OWN_POSTS',
+        'X4MP_PIPE_FAR_THIRD', 'X4MP_PIPE_PATH', 'X4MP_RATE_120HZ', 'X4MP_RATE_60HZ', 'X4MP_SHIP_FITTINGS',
+        'X4MP_SHIP_HEALTH', 'X4MP_SHIP_HOLD', 'X4MP_SOLO_ASYNC_PASSES', 'X4MP_TOW_STATE', 'X4MP_PILOT_DOCKS',
+        'X4MP_LINUX_GRAVIDAR_SCANNED', 'X4MP_LINUX_PATH_DET_ID_CACHE', 'X4MP_LINUX_PATH_PARALLEL', 'X4MP_LINUX_PATH_PASS',
+        'X4MP_LINUX_PATH_STAMP', 'X4MP_LINUX_RADAR_WALK', 'X4MP_LINUX_RADAR_WARM', 'X4MP_LINUX_SCOPE_FAST'), FLAG),
+    **dict.fromkeys((
+        'X4MP_BANK_PAR', 'X4MP_BUBBLE_REMERGE', 'X4MP_CADENCE_120', 'X4MP_COW_SAVE', 'X4MP_DIRTY_PAGES', 'X4MP_HIT_THROUGH', 'X4MP_ID_STEP',
+        'X4MP_LOAD_FAST', 'X4MP_MERKLE_RESYNC', 'X4MP_MOTION_INDEX', 'X4MP_OCTREE_STORE', 'X4MP_OOS_SHARD', 'X4MP_OOS_STRIDE', 'X4MP_OWN_ECONOMY',
+        'X4MP_OWN_EVENTS_BUS', 'X4MP_OWN_PATH', 'X4MP_OWN_PHYS_SCENES', 'X4MP_OWN_TRIM', 'X4MP_OWN_VIEWCACHE',
+        'X4MP_OWN_WAKEWHEEL', 'X4MP_PATH_COLLECT', 'X4MP_PILOT_PLACES', 'X4MP_PIPE_CHECKS', 'X4MP_PIPE_FAR', 'X4MP_PIPE_VIEW',
+        'X4MP_PLAIN_STAMPS', 'X4MP_PM_FAST',
+        'X4MP_PRES_CONTEXT', 'X4MP_PRES_HOOKS', 'X4MP_REGION_DELTA', 'X4MP_RESILIENT_IDS', 'X4MP_SCRIPT_BYPASS',
+        'X4MP_SCRIPT_VM', 'X4MP_SEARCH_BYPASS', 'X4MP_SEARCH_INDEX', 'X4MP_SIM_BYPASS', 'X4MP_SPECULATE',
+        'X4MP_SPLIT_ATTENTION', 'X4MP_SPREAD_SKIP', 'X4MP_TRAFFIC_NOWAIT', 'X4MP_TRAFFIC_PAR', 'X4MP_TRIG_CACHE',
+        'X4MP_UNDOCK_LAST', 'X4MP_V3_CUTS', 'X4MP_V3_PROBE', 'X4MP_WAKE_SPOT'), TWO),
+    **dict.fromkeys(('X4MP_FIGHT_MOVE', 'X4MP_PIPE_COPY', 'X4MP_PIPE_EVENTS', 'X4MP_SIM_STORE',
+                     'X4MP_V3_SCRIPTS'), THREE),
+    **dict.fromkeys(('X4MP_OWN_TRIM_PARTS', 'X4MP_PIPE_CHECKS_PARTS', 'X4MP_V3_CUTS_PARTS', 'X4MP_V3_PROBE_PARTS'), PARTS),
+    'X4MP_AI_BUDGET': r'[0-2]|\d{2,4}',
+    'X4MP_CHECK_STRIDE': r'(?:alt|verify)?\d{1,2}',
+    'X4MP_CPU_WEIGHTS': r'[0-9D:;,. ]{1,64}',
+    'X4MP_FIGHT_GUNS': r'\d{1,2}',
+    'X4MP_PICTURE_STILL': r'[02](?:t\d{1,2})?',   # t and milliseconds: a test's longer picture
+    'X4MP_PIN_STRIDE': r'(?:alt)?\d{1,2}',
+    'X4MP_PIPE_FAR_PARTS': '[1-7]t?',
+    'X4MP_V3_REGISTER': '[0-2](?:/[0-2]){0,7}',   # one value, or one for each client
+    # the launcher's own three: the step rate and the sector loading a PC plans its input window and its relay with
+    'X4LS_RATE_60HZ': FLAG,
+    'X4LS_RATE_START_HZ': r'\d{2,3}',
+    'X4LS_SPLIT_ATTENTION': '[0-2]|true|false|yes|no|on|off',
+}
+
+# What every game plays with when its host set nothing else: a part whose own default in the library is another. The host's
+# list, its record and config.lua's line have it, so every X4 of the game gets it, the host's too.
+DEFAULTS = {
+    'X4MP_PILOT_PLACES': '2',   # each player's ship is where its own pilot's PC says (only with sector loading on)
+    'X4MP_PILOT_DOCKS': '1',    # and lies in the dock it landed in (the same)
+    'X4MP_SPLIT_ATTENTION': '0',   # sector loading is off: loadingchoice.DEFAULT, for the games made without the page
+    'X4MP_FIGHT_MOVE': '0',     # one thread moves the ships, as in X4: on helpers a ship's sound could end beside another's (a crash)
+    'X4MP_AI_BUDGET': '0',      # a script runs in the step it is due, however many are (160 put the rest 1 to 16 steps off)
+}
+
+# What a PC decides for itself: it changes no result, or it names something of that PC.
+OWN = frozenset((
+    # display and sound (which thread draws, how often a panel is made, frames between steps)
+    'X4MP_HOLO_HUD_STRIDE', 'X4MP_HOLO_MAP_STRIDE', 'X4MP_OWN_UI', 'X4MP_PICTURE', 'X4MP_PICTURE_RING',
+    'X4MP_PICTURE_WINDOW', 'X4MP_PICTURE_WINDOW_HOLD', 'X4MP_PICTURE_WITH_FRAMES', 'X4MP_PIPE_ANIM', 'X4MP_PIPE_HUD', 'X4MP_FIRST_ROOMS',
+    'X4MP_PIPE_HUD_SOUND', 'X4MP_PIPE_LINE_OUT', 'X4MP_PIPE_SOUND', 'X4MP_PIPE_WALK', 'X4MP_PRESENT_PACE',
+    'X4MP_RENDER_INTERVAL_MS', 'X4MP_UI_HALF', 'X4MP_UI_HANDOFF', 'X4MP_UI_SCOPE', 'X4MP_UI_THREAD',
+    'X4MP_V3_FACTION_PICTURE', 'X4MP_V3_HUD', 'X4MP_V3_HUD_SET', 'X4MP_VIRTUAL_DESKTOP', 'X4MP_VK_DISCARD',
+    'X4MP_HEADLESS_AUDIO_LOW',
+    # cores and helper threads (a helper is always waited for)
+    'X4MP_BACKGROUND_WORKERS', 'X4MP_CORE_ISOLATION', 'X4MP_FIGHT_GUNS_WORKERS', 'X4MP_FIGHT_MOVE_HELPERS', 'X4MP_GZ_THREADS',
+    'X4MP_LINUX_CACHE_PREFETCH', 'X4MP_LINUX_JOLT_YIELD', 'X4MP_LINUX_PARKED', 'X4MP_LINUX_PARKED_ANARK',
+    'X4MP_LINUX_PARKED_ANARK_SG', 'X4MP_LINUX_PARKED_MESH', 'X4MP_LINUX_PARKED_UI', 'X4MP_LINUX_PARKED_VIDEO',
+    'X4MP_LINUX_PATH_HELPERS', 'X4MP_OCTREE_HELPERS', 'X4MP_PATH_HELPERS', 'X4MP_PIPE_HUD_CORES', 'X4MP_PIPE_WALK_HELPERS', 'X4MP_AGENT',
+    'X4MP_AGENT_CADENCE_MS', 'X4MP_AGENT_DISARM_FILE', 'X4MP_AGENT_LOG', 'X4MP_AGENT_SETTLE_MS', 'X4MP_SCHED',
+    'X4MP_SCHED_MAX_CATCHUP', 'X4MP_SCHED_MAX_LAG_MS', 'X4MP_SCHED_MAX_RENDER_GAP_MS', 'X4MP_SCHED_STALL_MS',
+    'X4MP_SCHED_WAIT_MS',
+    # what the native Linux X4 needs to get Windows' numbers: linuxplat sets it there, whatever the host runs
+    'X4MP_CONTACT_BIAS', 'X4MP_EXACT_RECIPROCAL', 'X4MP_GATE_SO', 'X4MP_GRAVIDAR_OVERLAP', 'X4MP_PORTABLE_DECIMAL',
+    'X4MP_SAMPLE_RECIP', 'X4MP_SPLINE_MEAN',
+    # the same bits either way, only faster (portable_decimal.c)
+    'X4MP_DECIMAL_FAST',
+    # logs, measurements, comparisons (they only read), and delays a test puts into a helper
+    'X4MP_AB', 'X4MP_AB_OF', 'X4MP_BANK_VERIFY', 'X4MP_FIGHT_GUNS_LOG', 'X4MP_GRAVIDAR_SHADOW_VERIFY', 'X4MP_HIT_LOG',
+    'X4MP_OCTREE_TEST_DELAY', 'X4MP_FIGHT_MOVE_SOUND_TEST',
+    'X4MP_OWN_PROBE', 'X4MP_PERF_LOG', 'X4MP_PICTURE_TRIPWIRE', 'X4MP_PIPE_COPY_FILE', 'X4MP_PIPE_EVENTS_ASSERT',
+    'X4MP_PIPE_EVENTS_CLIENT', 'X4MP_PIPE_EVENTS_DRIVE', 'X4MP_PM_EXHAUSTIVE', 'X4MP_PM_STATS', 'X4MP_PORTABLE_MATH_LOG',
+    'X4MP_PRES_CENSUS', 'X4MP_PRES_CENSUS_AT', 'X4MP_RID_WAVE_GEN', 'X4MP_SCRIPT_TIMES', 'X4MP_SECTOR_LEAKS', 'X4MP_WEBMAP_FILE', 'X4MP_SPIKE_FILE', 'X4MP_SPIKE_LOG',
+    'X4MP_STEP_BREAKDOWN_FILE', 'X4MP_TEST_FREE_GIB', 'X4MP_TEST_JOIN_JITTER', 'X4MP_TEST_SCOPE', 'X4MP_TEST_START_AXIS', 'X4MP_TEST_VIEW_OVERLAP', 'X4MP_TOW_ASK', 'X4MP_UI_LOCKS',
+    # the player's place, and the launcher's own steps (files, network, reports, restarts, updates)
+    'X4MP_SLOT', 'X4MP_ARM_CLOCK', 'X4MP_AUTO_OPEN', 'X4MP_AUTO_REPORTS', 'X4MP_AUTO_RESTART', 'X4MP_BASE_TEMPLATE',
+    'X4MP_CONTINUE_APART', 'X4MP_CONTINUE_SIDECAR', 'X4MP_COPY_BESIDE_SCAN', 'X4MP_COPY_NATIVE', 'X4MP_COPY_RUNS',
+    'X4MP_DROPIN_DIRECT', 'X4MP_DROP_IN', 'X4MP_HOST_KEEP_OPEN', 'X4MP_HOST_KEEP_SESSIONS', 'X4MP_HOST_ONE_ORDER',
+    'X4MP_HOST_PREPARE_LAST', 'X4MP_HOST_SAME_X4', 'X4MP_HOST_SAME_X4_KEEP', 'X4MP_HOTJOIN_RESYNC', 'X4MP_INPLACE',
+    'X4MP_INPLACE_FREE_AFTER_MENU', 'X4MP_INPLACE_JOIN', 'X4MP_JOIN_RESYNC', 'X4MP_JOIN_SYNC_SAVE', 'X4MP_LOBBY_FIRST',
+    'X4MP_LOST_DEVICE_RESTART', 'X4MP_MACHINE_INFO', 'X4MP_MASTER', 'X4MP_NET_FAST', 'X4MP_NO_DIRECT', 'X4MP_NO_TURN',
+    'X4MP_PERMIT_PARTS', 'X4MP_PREPARED_CHECK', 'X4MP_PREPARE_AHEAD', 'X4MP_PRE_UPLOAD', 'X4MP_PROGRESS', 'X4MP_PROGRESS_AGAIN',
+    'X4MP_PROGRESS_FILE', 'X4MP_PROGRESS_KIND', 'X4MP_PROGRESS_STEP', 'X4MP_PROGRESS_T0', 'X4MP_PROGRESS_WAIT',
+    'X4MP_PROGRESS_WINDOW', 'X4MP_RELAY_ONLY', 'X4MP_REPORT_AFTER_START', 'X4MP_RESYNC_NET', 'X4MP_RESYNC_ROWS',
+    'X4MP_SAVE_DELTA', 'X4MP_SAVE_PACK', 'X4MP_SCAN_FAST', 'X4MP_SCAN_SPANS', 'X4MP_SLOTS', 'X4MP_STARTS_ONCE',
+    'X4MP_TURN_ENV', 'X4MP_UPDATE_CHECK', 'X4MP_VLAN_ADDRESSES', 'X4MP_VLAN_PATH', 'X4MP_ZERO_RESTART',
+))
+
+# What every PC starts its own X4 with when its player set nothing: a PC's own business, so nobody sends it (config_lines).
+OWN_DEFAULTS = {
+    'X4MP_HOLO_MAP_STRIDE': '0',   # the map is drawn as often as X4 draws it (the library's own value leaves pictures out)
+}
+
+NO_LIST = ('switches: no list from the host (an older launcher, or it could not be read): this PC keeps its own; if a part is '
+           'switched off on one PC only, the games part')
+BY_HAND = ('switches: x4ls join --arm-at gets no list from the host: this PC keeps its own, they must be the ones the host '
+           'has')
+
+_lock = threading.RLock()
+_own = {}          # this PC's own values of what take() changed: {name: value, or None when it was not set}
+_gone = set()      # unsorted names host_list() or take() took out: an X4 that runs already may still have them
+_listed = False    # the game joined now came with a list
+
+
+def unsorted(environ=None):
+    """The X4MP_ names in the environment that are in neither list: they count as simulation."""
+    env = os.environ if environ is None else environ
+    return sorted(name for name in env if name.startswith(PREFIX) and name not in SIMULATION and name not in OWN)
+
+
+def allowed(name, value):
+    """Whether `value` is one that the simulation switch `name` allows."""
+    return name in SIMULATION and isinstance(value, str) and re.fullmatch(SIMULATION[name], value) is not None
+
+
+def _set(env, name):
+    """A switch's value, None when it is unset or empty."""
+    return (env.get(name) or '').strip() or None
+
+
+def _split(env):
+    """(the simulation switches set here with an allowed value, and DEFAULTS for the rest unless a host's list says what
+    is set; the names set to anything else)."""
+    here = {name: _set(env, name) for name in SIMULATION}
+    good = {name: value for name, value in here.items() if value is not None and allowed(name, value)}
+    bad = sorted(name for name, value in here.items() if value is not None and name not in good)
+    return (good if _listed else {**DEFAULTS, **good}), bad
+
+
+def values(environ=None):
+    """{name: value} of the simulation switches this PC's games run with now."""
+    return _split(os.environ if environ is None else environ)[0]
+
+
+def _words(switches):
+    return ', '.join(f'{name}={value}' for name, value in sorted(switches.items())) or 'none set'
+
+
+def release(environ=None):
+    """This PC's own values back (it hosts or joins another game)."""
+    global _listed
+    env = os.environ if environ is None else environ
+    with _lock:
+        for name, value in _own.items():
+            if value is None:
+                env.pop(name, None)
+            else:
+                env[name] = value
+        _own.clear()
+        _listed = False
+
+
+def own(name, environ=None):
+    """This PC's own value of a switch ('' when unset), also while a joined host's stands in the environment."""
+    env = os.environ if environ is None else environ
+    with _lock:
+        return ((_own[name] if name in _own else env.get(name)) or '').strip()
+
+
+def listed():
+    """Whether the game this PC joined last came with a list."""
+    return _listed
+
+
+def look(log, environ=None):
+    """x4ls play: one row per kind of switch the players of this game would not get. Changes nothing."""
+    env = os.environ if environ is None else environ
+    _, bad = _split(env)
+    if bad:
+        log(f'switches: not a value of the switch, taken as unset: {", ".join(bad)}')
+    names = unsorted(env)
+    if names:
+        log(f'switches: sorted nowhere (hostswitches.py), no joiner gets them: {", ".join(names)}')
+
+
+def host_list(log=None, environ=None):
+    """The host's list for its joiners: every simulation switch set on this PC. A value the switch does not allow and a
+    name nobody sorted could not be told to the others, so nobody plays with them, this PC neither."""
+    env = os.environ if environ is None else environ
+    say = log or (lambda text: None)
+    with _lock:
+        release(env)
+        good, bad = _split(env)
+        names = unsorted(env)
+        look(say, env)
+        for name in (*bad, *names):
+            env.pop(name, None)
+        _gone.update(names)
+        say(f'switches: every PC of this game plays with this PC\'s: {_words(good)}')
+        return good
+
+
+def take(data, log=None, environ=None):
+    """A joiner takes the host's list (the recipe's 'switches'; None: no list came). Returns the names whose own
+    value lost."""
+    global _listed
+    env = os.environ if environ is None else environ
+    say = log or (lambda text: None)
+    with _lock:
+        release(env)
+        if data is None:
+            say(NO_LIST)
+            return []
+        if not isinstance(data, dict):
+            say('switches: what the host sent is no list: this PC keeps its own')
+            return []
+        good = {name: value for name, value in data.items() if allowed(name, value)}
+        dropped = [str(name) for name in data if name not in good]
+        if dropped:   # its name only, cut and quoted: it is another PC's text
+            say(f'switches: not taken from the host (no such switch, or not a value of it): '
+                f'{", ".join(repr(name[:40]) for name in dropped[:8])}' + (f' and {len(dropped) - 8} more' if len(dropped) > 8 else ''))
+        lost = []
+        names = unsorted(env)
+        for name in sorted({*SIMULATION, *names}):
+            mine, theirs = _set(env, name), good.get(name)
+            if mine == theirs:
+                continue
+            _own[name] = env.get(name)
+            if theirs is None:
+                env.pop(name, None)
+            else:
+                env[name] = theirs
+            if mine or theirs != DEFAULTS.get(name):   # what this PC would have played with as a host is no loss
+                lost.append(f'{name} (here {mine or "unset"}, host {theirs or "unset"})')
+        _gone.update(names)
+        _listed = True
+        say(f'switches: this game plays with the host\'s: {_words(good)}'
+            + (f'. This PC\'s own lose: {", ".join(lost)}' if lost else '. This PC\'s own are the same'))
+        return [text.split(' ', 1)[0] for text in lost]
+
+
+def config_lines(environ=None):
+    """config.lua's line: every simulation switch with its value in this game (false: unset), and this PC's own of
+    OWN_DEFAULTS, for the probe."""
+    env = os.environ if environ is None else environ
+    with _lock:
+        good, _ = _split(env)
+        # a name nobody sorted is off here too; one that is no word is no switch of the library
+        gone = {name for name in _gone if re.fullmatch(r'\w{1,100}', name, re.ASCII)}
+        rows = [f'{name}="{good[name]}"' if name in good else f'{name}=false' for name in sorted({*SIMULATION, *gone})]
+        for name, value in OWN_DEFAULTS.items():
+            mine = _set(env, name) or ''
+            rows.append(f'{name}="{mine if re.fullmatch(r"[a-z0-9]{1,8}", mine) else value}"')
+    return 'X4LAN_CONFIG.host_switches = {' + ','.join(rows) + '}\n'

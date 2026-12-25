@@ -56,7 +56,10 @@ static int phelm_failed;
 static int ptele_failed;
 #endif
 #ifndef X4MP_RUST_PILOT_INPUTS /* determinism/creation/runtime_ids/c_shared.h declares it before, in every build */
-static volatile LONG pres_open; /* its scope is open: a slot scope refuses (players/slots/pilot_slots.h) */
+static volatile LONG pres_opens[2]; /* its scope is open: a slot scope refuses (players/slots/pilot_slots.h) */
+#ifndef pres_open
+#define pres_open (pres_opens[hud_here()])
+#endif
 #endif
 /* Ship death (players/slots/pilot_death.h, stop reason 163): armed, failed; then bit s-1 = slot s has no
  * ship, and this pass's lookup. */
@@ -127,10 +130,16 @@ static unsigned uirep_families;
 #endif
 /* Inside slot 6; inside the slot 4 dispatch of presentation ids. */
 #ifndef X4MP_RUST_PILOT_INPUTS /* Rust: state.rs */
-static volatile LONG uirep_ui_depth;
+static volatile LONG uirep_ui_depths[2]; /* one per thread that may be inside: core/gate/hud_thread.h */
+#define uirep_ui_depth (uirep_ui_depths[hud_here()])
 #endif
 #ifndef X4MP_RUST_PILOT_INPUTS /* determinism/creation/runtime_ids/c_shared.h declares it before, in every build */
 static volatile LONG uirep_dispatch_depth;
+#endif
+#ifndef X4MP_RUST_RUNTIME_IDS /* Rust: runtime_ids/routes_resolve.rs in_ui_move */
+static int rid_ui_move_here(void) {
+    return InterlockedCompareExchange(&uirep_ui_depth, 0, 0) > 0 && GetCurrentThreadId() == ui_thread;
+}
 #endif
 /* C users before presentation/ui/replay/ui_replay.h: this module and players/input/pilot_native/pass.h */
 #if !defined(X4MP_RUST_PILOT_INPUTS) || !defined(X4MP_RUST_PILOT_NATIVE)

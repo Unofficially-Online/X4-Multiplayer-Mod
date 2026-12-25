@@ -198,6 +198,13 @@ static int lua_pilot_death_in_suit(lua_State *L) {
                                 slot <= PILOT_SLOTS && pdeath_in_suit((unsigned)slot));
     return 1;
 }
+/* gate.pilot_slot_dead(slot): 1 from player 2..N's death to their respawn, else 0: the same on every PC. */
+static int lua_pilot_slot_dead(lua_State *L) {
+    double slot = p_lua_tonumber(L, 1);
+    p_lua_pushnumber(L, accept_ui() && isfinite(slot) && floor(slot) == slot && slot >= 2 &&
+                                slot <= PILOT_SLOTS && pilot_slots[(unsigned)slot - 1].dead);
+    return 1;
+}
 /* gate.pilot_death_suit_die(slot, due_tick, method): schedule a spacesuit death at due_tick. */
 static int lua_pilot_death_suit_die(lua_State *L) {
     double slot = p_lua_tonumber(L, 1), due = p_lua_tonumber(L, 2), method = p_lua_tonumber(L, 3);

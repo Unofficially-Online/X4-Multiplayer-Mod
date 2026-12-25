@@ -74,7 +74,7 @@ static void test_thunk_native_image(void) {
     invalid.kind = 999;
     assert(!thunk_emit_slot(bounded, &invalid));
     assert(!memcmp(bounded, untouched, sizeof(bounded)));
-    assert(sizeof(thunk_recipes) / sizeof(*thunk_recipes) == 43);
+    assert(sizeof(thunk_recipes) / sizeof(*thunk_recipes) == 49);
     for (unsigned i = 0; i < sizeof(thunk_recipes) / sizeof(*thunk_recipes); i++) {
         const thunk_recipe *r = &thunk_recipes[i];
         assert(r->offset >= end && r->offset + r->size <= 4096 && thunk_slot_ready(r->offset));
@@ -164,5 +164,5 @@ static void test_thunk_native_image(void) {
     ai_restored = ai_full_layout_verified = 0;
     assert(VirtualFree(thunk, 0, MEM_RELEASE));
     thunk = previous_thunk;
-    puts("immutable shared thunk: 43 regions/native prefixes, RX and flush failures, bounds/tamper, mixed ABI emitters and concurrent main execution verified");
+    puts("immutable shared thunk: 48 regions/native prefixes, RX and flush failures, bounds/tamper, mixed ABI emitters and concurrent main execution verified");
 }

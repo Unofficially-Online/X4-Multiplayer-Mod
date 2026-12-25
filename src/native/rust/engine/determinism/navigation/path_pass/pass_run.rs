@@ -2,7 +2,6 @@
 //! step does not fit (counted); 'check' runs X4's and compares the map with the pass's tasks (C: ppass_x4,
 //! ppass_record, ppass_check, ppass_run).
 use core::ffi::c_void;
-use core::mem::offset_of;
 
 use x4::data::pathing_manager;
 use x4::data::zone::global::{TEMP_PENDING_FLAG, TEMP_PENDING_ZONE};
@@ -11,6 +10,7 @@ use x4::{Address, CText, Ordering, image};
 
 use super::c_api;
 use super::counts_write::{bank, count_of, count_offset};
+use super::events_splice::reset_events;
 use super::lock_take::{lock, unlock};
 use super::state::STATE;
 use super::types::{
@@ -18,6 +18,8 @@ use super::types::{
     MAX_BATCHES, NEW_AGENTS, NODE_AGENT, NODE_KEY, NODE_LEFT, NODE_PARENT, NODE_RIGHT, OBJECT, OBJECT_ID,
     PASS_TIME, PairFn, PassFn, VECTOR_STRIDE, run_pass_at,
 };
+use crate::perf::pipe_far::third;
+use crate::perf::v3_register;
 
 /// The word at `at`, as an address.
 fn word(at: Address) -> Address {
@@ -26,24 +28,47 @@ fn word(at: Address) -> Address {
 
 /// X4's RunPass (or the test's).
 fn x4_pass(manager: Address) {
+    v3_register::forget();
     let run = STATE.tests.run_pass.get().or_else(|| run_pass_at().as_c_fn::<PassFn>());
     if let Some(run) = run {
         run(manager.as_c().cast::<c_void>());
     }
 }
 
-/// path_parallel's batches in RunPass's order: those of the first vector, then those of the second (kind 3);
-/// false when there are none or more than its table holds.
-fn record(manager: Address) -> bool {
+/// The batches of both vectors.
+fn batches(manager: Address) -> u32 {
+    let of = |v: usize| {
+        let begin = word(manager.offset(BATCHES + v * VECTOR_STRIDE)).value();
+        let end = word(manager.offset(BATCHES_END + v * VECTOR_STRIDE)).value();
+        end.saturating_sub(begin) / BATCH_BYTES
+    };
+    (of(0) + of(1)) as u32
+}
+
+/// path_parallel's batches in RunPass's order: those of the first vector, then those of the second (kind 3), less
+/// those the step leaves out (X4MP_PIPE_FAR_THIRD); the ships of all of them, None when no batch is in the pass or
+/// more than its table holds.
+fn record(manager: Address) -> Option<u64> {
+    third::begin(x4::gate::tick(), batches(manager));
     let mut n: u32 = 0;
+    let mut place: u32 = 0;
+    let mut ships: u64 = 0;
     for v in 0..2usize {
         let mut batch = word(manager.offset(BATCHES + v * VECTOR_STRIDE));
         let end = word(manager.offset(BATCHES_END + v * VECTOR_STRIDE)).value();
         while batch.value() < end {
             if n as usize >= MAX_BATCHES {
-                return false;
+                return None;
             }
             let members = batch.offset(BATCH_MEMBERS).load_plain::<u64>();
+            ships = ships.wrapping_add(members);
+            let b = place as usize;
+            place += 1;
+            if third::leaves(b, v == 1, batch, members) {
+                batch = batch.offset(BATCH_BYTES);
+                continue;
+            }
+            third::takes(n as usize, b, v == 1, batch);
             let job = Job {
                 batch: batch.value(),
                 start: 0,
@@ -54,7 +79,7 @@ fn record(manager: Address) -> bool {
                 first: 0,
                 count: 0,
                 unmapped_first: 0,
-                ordinal: n + 1,
+                ordinal: place,
                 third: v as u8,
                 pad: [0; 7],
             };
@@ -64,7 +89,7 @@ fn record(manager: Address) -> bool {
         }
     }
     c_api::set_pass_batches(n);
-    n != 0
+    (c_api::pass_batches() != 0).then_some(ships)
 }
 
 /// The map's node after `node` in order: right, then left all the way; else up to the first parent reached from its
@@ -170,6 +195,7 @@ fn assign_new(manager: Address) {
     while node != sentinel {
         let agent = word(node.offset(LIST_NODE_AGENT));
         assign(manager.as_c().cast::<c_void>(), agent.as_c().cast::<c_void>());
+        v3_register::assigned(agent);
         node = word(node.offset(LIST_NEXT));
         STATE.counts.new.bump();
     }
@@ -186,24 +212,17 @@ fn assign_new(manager: Address) {
 fn own_pass(manager: Address) -> bool {
     STATE.time.set(manager.offset(PASS_TIME).load_plain::<f64>());
     STATE.wrong.swap(0, Ordering::SeqCst);
-    let recorded = record(manager);
-    let mut members: u64 = 0;
-    if recorded {
-        for b in 0..c_api::pass_batches() {
-            members =
-                members.wrapping_add(c_api::job_at(b).offset(offset_of!(Job, members)).load_plain::<u64>());
-        }
-    }
     let counts = &STATE.counts;
-    if !recorded {
+    let Some(members) = record(manager) else {
         counts.walk.bump();
         return false;
-    }
+    };
     if members != manager.offset(MAP + NODE_AGENT).load_plain::<u64>() {
         counts.sizes.bump();
         return false;
     }
     let moved = counts.moved.get();
+    reset_events();
     c_api::set_manager(manager);
     let run = c_api::ppar_pass(manager);
     c_api::set_manager(Address::new(0));
@@ -215,6 +234,8 @@ fn own_pass(manager: Address) -> bool {
 
 /// Run's call of RunPass, through the page's jump: the pass here, or X4's (C: ppass_run).
 pub fn run(manager: Address) {
+    third::end();
+    v3_register::pass_starts();
     let counts = &STATE.counts;
     if !inside() {
         counts.outside.bump();

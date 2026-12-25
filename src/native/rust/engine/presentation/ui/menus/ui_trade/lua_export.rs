@@ -8,7 +8,7 @@ use super::account_write::account_ensure;
 use super::c_api;
 use super::events_apply::run;
 use super::events_decode::{length, subject};
-use super::factions_read::{balance, slot_faction};
+use super::factions_read::{balance, company_keep, slot_faction};
 use super::pins_verify::pins;
 use super::scope_write::{scope_enter, scope_leave};
 use super::stage_set::wanted;
@@ -149,6 +149,18 @@ pub fn ui_trade_account(lua: &mut Lua) -> i32 {
         return 2;
     }
     lua.push_number(f64::from(made));
+    1
+}
+
+/// gate.ui_trade_company(slot, id): a joiner's slot keeps the company the session's PCs kept for it: 1, or 0 when refused.
+pub fn ui_trade_company(lua: &mut Lua) -> i32 {
+    let slot = lua.number(1);
+    let ready = c_api::accept_ui() != 0 && wanted();
+    let kept = match (slot_of(slot), lua.text(2)) {
+        (Some(slot), Some(id)) if ready => company_keep(slot, id),
+        _ => false,
+    };
+    lua.push_flag(kept);
     1
 }
 

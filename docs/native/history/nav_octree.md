@@ -157,3 +157,44 @@ A joiner's catch-up replays the session's reports the same way, so an index the 
 build was done stayed hidden on the joiner (shown on the session at tick 9,500). Its lookup at 11,615 asked for it
 again and the input receipt parted at 11,616, in every run of a series. From the admission until the handover such an
 index is built inline first too; the join module sets the bound.
+
+## 2026-12-24: the approach line of this PC's own player asked too
+Two players in one battle, sector loading off: the step check stopped at step 9,279 with only the input receipt apart.
+At 9,278 client 2's docking was granted, and in that step client 2 alone asked for the station's octree. X4 asks there
+itself: `0x536530`, called by a docking bay's display functions (slots 693 and 695), draws the approach line for the
+PC's own player once the bay is theirs, and its lookup at `0x53b82e` has the ask flag set. The ask took place 82 of
+the shared list, so from 9,301 on the place 82 meant this station on client 2 and another one on client 1: 'agreed'
+then showed a different station's octree on each PC at the same step, one of them 116 steps apart. So it was no wrong
+alarm, and leaving the ask out of the receipt alone would have hidden it.
+
+The same as the processing module's route (`0x5797ab`): the one byte of the flag is ours (0) in the modes 'deadline'
+and 'agreed'. The line reads an octree that exists and never asks; the ships' own docking and pathing ask as before.
+Until something in the world has asked for that station, the line does not bend round it (what X4 draws in the moments
+before an octree is built). `view_ask=1` now stands for both places, and both are checked at every step boundary.
+
+Twenty calls of X4 have the ask flag set, and not all of them were read. So the lookup itself (our entry of the cache's
+`Get`) now takes the flag away from every ask that comes from this PC's own phases (nav_local_hold's `phase()`: HUD,
+menus, view, picture) and counts it: `display_asks=`. The number is one PC's own; what matters is that the list no longer
+holds any of them. The step of an agreed click runs inside X4's UI move on every PC, so what such a click asks for at once
+is taken away and counted too, on all PCs alike; the simulation's next lookup asks for it.
+
+## 2026-12-24: sector loading, and players who are apart
+With sector loading on two PCs whose players are in different sectors ask for different octrees, so an agreement over
+one shared list cannot hold. 'deadline' took its place there, and no length of it was right. With 30 steps the join
+built the late ones itself: every start and resync of a busy save stood still for 23 to 67 s, until X4's one builder
+thread was through the load's 43 to 114 octrees. With 3,600 steps nobody could land at any station in the first minute
+after a start, a resync or a first visit: the station's octree was ready after a second or two and stayed hidden.
+
+So with sector loading on the module agrees as it does without, until the players are in different sectors for the first
+time. From there on the step check compares no motion any more, and each PC shows an octree at the first join after its
+build is in X4's cache, by itself, for the rest of the session: no list, no report, no join that builds or waits. The
+probe says so with the payload "apart" in place of the slots' reports, at the same step on every PC. Records and hiding
+stay as they are (an octree never appears inside a frame); the keys finished since the last join are kept in a list of
+1,024, and after an overflow the join looks through all records. Status `apart=1`.
+
+The receipt stays out of the digest with sector loading on: players loaded in different sectors ask for different
+octrees in the 45 steps before the first split shows. The hot join carries one bit (the top bit of the head's agreed
+count) for a session that was apart: the joiner then adopts no list, waits for nothing at its first join, and its step
+check starts in the short form the others have, also when nobody is apart at that moment.
+
+`native_gate_nav_octree_delay` set by hand still chooses 'deadline' with that many steps there (a test).

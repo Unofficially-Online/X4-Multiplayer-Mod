@@ -11,6 +11,9 @@
 #define PFOOT_GET_UP 0x115u               /* INPUT_ACTION_GET_UP */
 /* the value of a slot 2..N's GET_UP that is its click on its own seat (pfslot_get_up) */
 #define PFOOT_SEAT_CLICK 1u
+/* above the low byte of that value: the seat's control position plus one, 0 the pilot's seat, or this plus
+ * 1..3: the pilot's seat as the PC of the player who clicked had it (PHELM_FREE, _TAKEN, _REFUSES) */
+#define PFOOT_SEAT_TOLD 0xfffff0u
 #define PFOOT_PICK_CLICK 0x78u            /* INPUT_STATE_FP_INTERACTION_MENU_MOUSECLICK */
 #define PFOOT_BANK 0x38f4e40u             /* the walking bank, through 0x38f4e93 */
 #define PFOOT_BANK_SIZE 0x54u

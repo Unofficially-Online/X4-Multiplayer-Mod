@@ -9,6 +9,8 @@ use x4::{Address, image, mem};
 use super::c_api;
 use super::state::STATE;
 use super::types::{COUNT_AT, ENTRY, PATH_FIRST, PATH_FIRST_END, PATH_SECOND, PATH_SECOND_END, STRIDE, Task};
+use crate::perf::pipe_far::{self, third};
+use crate::perf::v3_register;
 
 /// How far ahead the counts' loop prefetches, in tasks (C's literal 8).
 const LOOK: u32 = 8;
@@ -38,23 +40,58 @@ pub fn count_offset(bank: u32) -> usize {
     bank as usize * STRIDE as usize + COUNT_AT
 }
 
-/// The agent of task `i`.
-fn agent_of(i: u32) -> Address {
-    Address::new(c_api::task_at(i).offset(offset_of!(Task, agent)).load_plain::<usize>())
+/// The agent of task `i` using hoisted `tasks_base`.
+#[inline]
+fn agent_at(tasks_base: Address, i: u32) -> Address {
+    Address::new(
+        tasks_base.offset(i as usize * size_of::<Task>() + offset_of!(Task, agent)).load_plain::<usize>(),
+    )
 }
 
-/// The counts of tasks `lo..hi` written; false when one faulted (the rest not written).
+/// The batch of task `i`.
+#[inline]
+fn batch_at(tasks_base: Address, i: u32) -> usize {
+    usize::from(
+        tasks_base.offset(i as usize * size_of::<Task>() + offset_of!(Task, batch)).load_plain::<u16>(),
+    )
+}
+
+/// The counts of visits `lo..hi` written; false when one faulted (the rest not written).
 pub fn tail_range(lo: u32, hi: u32) -> bool {
     guard::catch(Filter::Any, || {
+        let tasks_base = c_api::tasks_table();
         let at = count_offset(bank());
-        for i in lo..hi {
-            if i + LOOK < hi {
-                let ahead = agent_of(i + LOOK);
+        let every = pipe_far::pass_mode() == 0;
+        // X4MP_PIPE_FAR_THIRD: a far ship's visit is written into both banks
+        let third = third::jobs();
+        let written = bank();
+        let mut both = 0;
+        let order = v3_register::order();
+        for s in lo..hi {
+            if s + LOOK < hi {
+                let ahead = agent_at(tasks_base, v3_register::task_of(order, s + LOOK));
                 mem::prefetch(ahead.offset(PATH_FIRST));
                 mem::prefetch(ahead.offset(at));
+                if third.is_some() {
+                    third::lines(ahead);
+                }
             }
-            let agent = agent_of(i);
-            agent.offset(at).store_plain::<u64>(count_of(agent));
+            let i = v3_register::task_of(order, s);
+            let agent = agent_at(tasks_base, i);
+            let count = count_of(agent);
+            // X4MP_PIPE_FAR: a ship's line is not taken from the other cores to write what it holds
+            if every || agent.offset(at).load_plain::<u64>() != count {
+                agent.offset(at).store_plain::<u64>(count);
+            }
+            if let Some(jobs) = &third
+                && jobs.far.get(batch_at(tasks_base, i)).is_some_and(|&far| far)
+            {
+                third::both_banks(agent, written);
+                both += 1;
+            }
+        }
+        if both != 0 {
+            third::wrote(both);
         }
     })
     .is_ok()

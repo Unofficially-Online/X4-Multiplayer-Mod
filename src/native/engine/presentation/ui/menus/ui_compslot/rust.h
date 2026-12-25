@@ -55,7 +55,7 @@ int *x4uics_state_uics_ran(void);
 #define uics_ran (*x4uics_state_uics_ran())
 uint32_t *x4uics_state_uics_last(void);
 #define uics_last (*x4uics_state_uics_last())
-uint64_t (*x4uics_state_uics_shadow(void))[17];
+uint64_t (*x4uics_state_uics_shadow(void))[20];
 #define uics_shadow (*x4uics_state_uics_shadow())
 unsigned char **x4uics_state_uics_shadow_action(void);
 #define uics_shadow_action (*x4uics_state_uics_shadow_action())
@@ -426,6 +426,7 @@ static inline int uics_run(unsigned slot, const uint8_t *data, const char **why)
 #include "presentation/ui/menus/ui_compslot/c_kept_entries.h"
 #include "presentation/ui/menus/ui_compslot/c_kept_menus.h"
 #include "presentation/ui/menus/ui_compslot/c_kept_crate.h"
+#include "presentation/ui/menus/ui_compslot/c_kept_seat.h"
 #include "presentation/ui/menus/ui_compslot/group_view.h"
 #include "presentation/ui/menus/ui_compslot/chair_probe.h"
 #endif /* X4_RUST_SHELL_UI_COMPSLOT_H */

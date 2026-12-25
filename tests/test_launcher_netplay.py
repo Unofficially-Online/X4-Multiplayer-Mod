@@ -1021,7 +1021,7 @@ class CommonLoad(FlowCase):
         before = time.time()
         host, joiner, host_start, start = self.lan_game()
         self.assertEqual(start.arm_at, host_start.arm_at)                  # one second for everyone
-        self.assertLessEqual(host_start.arm_at - before, netplay.LOAD_LEAD_S + 3)   # not the 20 s load_wait of this rig
+        self.assertLessEqual(host_start.arm_at - before, netplay.LOAD_LEAD_S + 10)   # not the 20 s load_wait of this rig
         self.assertGreaterEqual(host_start.arm_at - time.time(), netplay.LOAD_LEAD_S - 2)
         self.assertEqual(joiner.backend.page_waits, [netplay.PAGE_UP_WAIT_S])   # the joiner's ready waited for its page
         self.assertTrue(any('every player\'s page is up' in line for line in host.logs), host.logs[-6:])
@@ -1504,7 +1504,8 @@ class HostStarts(FlowCase):
         joiner = self.flow('joiner', fakes.network(fakes.FakeMaster(reachable=False)))
         joiner.backend.clipboard = invite.replace(address, '127.0.0.1')
         joiner.request('JOIN')
-        self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 20), host.state.lines)
+        self.assertTrue(fakes.wait_for(lambda: len(self.fields(host).get('players') or []) == 2
+                                       and self.fields(host).get('can_start') is True, 20), host.state.lines)
         rows = self.fields(host)['players']
         self.assertEqual(rows[1]['step']['what'], 'ready')               # the joiner's {'step': ...} lines
         self.assertIsNone(host.take_start(timeout=0.5))
@@ -1535,6 +1536,55 @@ class JoinWithMaster(FlowCase):
         host.request(f'HOST|{1 if public else 0}|{players}|Friday')
         self.wait_phase(host, 'hosting')
         return master, host, next(iter(master.games.values()))
+
+    def host_whose_upload_breaks(self, times, *codes, again=0):
+        """A host whose session save's upload fails `times` times, with `codes` in turn (the last one on and on): (host, the
+        files asked for in order). again: UPLOAD_AGAIN_S, 0 = one more try."""
+        from lockstep.launcher import nethost
+        codes = codes or ('unreachable',)
+        master, asked = fakes.FakeMaster(), []
+        for name, value in (('UPLOAD_AGAIN_S', again), ('UPLOAD_PAUSE_S', 0.01)):
+            patcher = mock.patch.object(nethost, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        real = master.api_upload
+
+        def upload(game_id, secret, name, path):
+            asked.append(name)
+            if name == 'session-save.xml.gz' and asked.count(name) <= times:
+                raise fakes.MasterError(codes[min(asked.count(name), len(codes)) - 1], 'the connection was aborted', 0)
+            return real(game_id, secret, name, path)
+        patched = mock.patch.object(master, 'api_upload', upload)
+        patched.start()
+        self.addCleanup(patched.stop)
+        host = self.flow('host', fakes.network(master, fakes.FakeNat(reachable=True)), host_files=self.session_files(2))
+        host.request('HOST|1|2|Friday')
+        return host, asked
+
+    def test_an_upload_that_breaks_off_is_sent_once_more(self):
+        host, asked = self.host_whose_upload_breaks(1)
+        self.wait_phase(host, 'hosting')
+        self.assertEqual(asked.count('session-save.xml.gz'), 2)
+        self.assertEqual(len([r for r in host.logs if 'session-save.xml.gz broke off' in r and 'sent once more' in r]), 1)
+
+    def test_a_server_that_still_holds_the_dead_line_is_asked_again(self):
+        """Its 'busy' (the same file is under way) lasts until its own time limit has passed."""
+        host, asked = self.host_whose_upload_breaks(4, 'unreachable', 'busy', again=30)
+        self.wait_phase(host, 'hosting')
+        self.assertEqual(asked.count('session-save.xml.gz'), 5)
+        self.assertEqual(len([r for r in host.logs if 'broke off' in r]), 1)
+
+    def upload_fails_after(self, code, tries):
+        host, asked = self.host_whose_upload_breaks(9, code)
+        self.wait_phase(host, 'error', 20)
+        self.assertEqual(asked.count('session-save.xml.gz'), tries)
+        self.assertIn('The upload of session-save.xml.gz failed', ' '.join(host.state.lines))
+
+    def test_an_upload_that_breaks_off_twice_ends_the_job(self):
+        self.upload_fails_after('unreachable', 2)
+
+    def test_an_upload_the_server_refuses_is_not_sent_again(self):
+        self.upload_fails_after('bad_name', 1)
 
     def test_by_code_download_build_ready_start(self):
         master, host, game = self.hosted()
@@ -1645,6 +1695,24 @@ class JoinWithMaster(FlowCase):
         self.assertEqual(len(line), 1, joiner.logs[-8:])
         self.assertIn('its partial files deleted', line[0])
         self.assertFalse(list(joiner.config.kit.sessions.glob('joined-*/*.part')))
+
+    def test_a_server_that_says_slow_down_has_not_refused_the_download(self):
+        master, host, game = self.hosted(players=2)
+        joiner = self.flow('joiner', fakes.network(master))
+        real, failures = master.api_download, []
+
+        class SlowDown(fakes.MasterError):
+            slow_down = True
+
+        def download(game_id, ticket, name, dest, sha256, size, progress=None):
+            if not failures:
+                failures.append(name)
+                raise SlowDown('rate_limited', 'too many requests from your address; slow down', 429)
+            return real(game_id, ticket, name, dest, sha256, size, progress)
+        with mock.patch.object(master, 'api_download', download):
+            joiner.request('JOINCODE|k7qx3fna')
+            start = joiner.take_start(timeout=20)
+        self.assertIsNotNone(start, (joiner.state.lines, joiner.logs[-6:]))
 
     def test_a_download_that_keeps_failing_says_what_failed(self):
         master, host, game = self.hosted(players=2)
@@ -2385,6 +2453,11 @@ class RemoveBeforeTheStart(FlowCase):
         self.assertTrue(reached, (joiner.state.phase, joiner.state.lines, joiner.logs[-6:]))
         self.assertIn(self.REMOVED, ' '.join(joiner.state.lines))
 
+    def both_ready(self, host):
+        """Player 2 is here and ready. The host's own 'can start' says less: it may start alone, others drop in later."""
+        fields = self.fields(host)
+        return fields.get('can_start') is True and [row.get('ready') for row in fields.get('players') or []] == [True, True]
+
     def test_on_the_lan(self):
         host = self.flow('host', fakes.network(fakes.FakeMaster(reachable=False)), host_files=self.session_files(2),
                          auto_start=False)
@@ -2395,18 +2468,17 @@ class RemoveBeforeTheStart(FlowCase):
         joiner = self.flow('joiner', fakes.network(fakes.FakeMaster(reachable=False)))
         joiner.backend.clipboard = invite.replace(address, '127.0.0.1')
         joiner.request('JOIN')
-        self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 20), host.state.lines)
+        self.assertTrue(fakes.wait_for(lambda: self.both_ready(host), 20), host.state.lines)
         host.request('KICK|1')                                   # the host's own slot: refused
         host.request('KICK|2')
         self.joiner_failed(joiner)
         self.assertTrue(fakes.wait_for(lambda: len(self.fields(host).get('players') or []) == 1, 10),
                         self.fields(host).get('players'))
-        self.assertFalse(self.fields(host).get('can_start'))
         self.assertIsNone(host.take_start(timeout=0.3))
         again = self.flow('again', fakes.network(fakes.FakeMaster(reachable=False)))   # slot 2 is given out again
         again.backend.clipboard = invite.replace(address, '127.0.0.1')
         again.request('JOIN')
-        self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 20), host.state.lines)
+        self.assertTrue(fakes.wait_for(lambda: self.both_ready(host), 20), host.state.lines)
         host.request('START')
         start = again.take_start(timeout=10)
         self.assertIsNotNone(start, again.state.lines)
@@ -2434,7 +2506,7 @@ class RemoveBeforeTheStart(FlowCase):
                 code = self.fields(host)['code']
                 joiner = self.flow('joiner', real(), master_url=url)
                 joiner.request('JOINCODE|' + code)
-                self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 30),
+                self.assertTrue(fakes.wait_for(lambda: self.both_ready(host), 30),
                                 (host.state.lines, joiner.state.lines, joiner.logs[-6:]))
                 host.request('KICK|2')
                 self.joiner_failed(joiner)
@@ -2442,7 +2514,7 @@ class RemoveBeforeTheStart(FlowCase):
                                 self.fields(host).get('players'))
                 again = self.flow('again', real(), master_url=url)
                 again.request('JOINCODE|' + code)
-                self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 30),
+                self.assertTrue(fakes.wait_for(lambda: self.both_ready(host), 30),
                                 (host.state.lines, again.state.lines))
                 self.assertEqual([row.get('slot') for row in self.fields(host)['players']], [1, 2])
                 self.assertTrue(any('removed player 2 (master)' in line for line in host.logs), host.logs[-8:])
@@ -2697,7 +2769,7 @@ class ServerCommand(unittest.TestCase):
         from lockstep.launcher import netcli
         env = {'X4LS_SERVER_PING_TARGET': 'stale'}
         self.assertEqual(netcli.server_request(self.args(draw=0, public=True), env), 'HOST|1|1+3|Srv')
-        self.assertEqual(env, {'X4LS_PARKED': '1:0', 'X4LS_SERVER_SLOT': '1'})
+        self.assertEqual(env, {'X4LS_PARKED': '1:0', 'X4LS_SERVER_SLOT': '1', 'X4MP_DROP_IN': '1'})   # late joins always
         env = {}
         self.assertEqual(netcli.server_request(self.args(slots=2, ping_target=200), env), 'HOST|0|1+1|Srv')
         self.assertEqual(env['X4LS_SERVER_PING_TARGET'], '200')

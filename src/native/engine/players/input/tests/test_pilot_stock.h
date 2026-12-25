@@ -850,6 +850,33 @@ static void test_pilot_stock(void) {
         pstk_capture_ms = cap_was;
         pstk_hold_ms = hold_was;
     }
+    { /* Sector loading on: the reason with which X4 ends this player's SETA here (session/seta/own_tell.h) rides the next
+       * record as the SETA key's event, once; a full tick keeps it for the one after. */
+        const pstk_local slot_was = pstk_locals[9 % PSTK_RING];
+        const int seta_was = seta_armed;
+        const unsigned families_was = uirep_families;
+        const ULONGLONG cap_was = pstk_capture_ms;
+        const LONG64 recorded_was = pstk_recorded, samples_was = pstk_aim_samples;
+        unsigned char told[PSTK_BYTES_MAX];
+        unsigned n = 0;
+        pstk_record t;
+        seta_armed = 1;
+        uirep_families |= UIREP_FAMILY_TRAVEL;
+        seta_own_wanted = 10;
+        pstk_build.count = PSTK_EVENTS_MAX;
+        assert(pstk_capture(9, told, &n, &why) && seta_own_wanted == 10 && !pstk_build.count);
+        pstk_locals[9 % PSTK_RING] = slot_was;
+        assert(pstk_capture(9, told, &n, &why) && pstk_decode(told, n, &t) && t.count == 1 &&
+               t.events[0].kind == PSTK_ACTION && t.events[0].id == PSTK_ACTION_SETA &&
+               t.events[0].value == 10 && !seta_own_wanted && !pstk_build.count);
+        pstk_locals[9 % PSTK_RING] = slot_was;
+        seta_own_asked = seta_own_asks = 0;
+        pstk_recorded = recorded_was;
+        pstk_aim_samples = samples_was;
+        pstk_capture_ms = cap_was;
+        uirep_families = families_was;
+        seta_armed = seta_was;
+    }
     pstk_record r;
     int decoded = pstk_decode(rec, length, &r);
     assert(decoded && r.events[0].kind == PSTK_SPACE && r.events[1].id == 0x11 &&
@@ -1230,14 +1257,15 @@ static void test_pilot_stock(void) {
             pstk_held_set = 0;
             pstk_held_back = 0;
             pstk_held_last = "-";
-            assert(pnat_pass(1, controller, test_pnat_refresh, counter, contexts, flight, pnat_authority_stock));
-            assert(pstk_held_set == 1 && pstk_held_back == 0 &&
-                   region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 &&
+            assert(pnat_pass(1, controller, test_pnat_refresh, counter, contexts, flight,
+                             pnat_authority_stock));
+            assert(pstk_held_set == 1 && pstk_held_back == 0 && region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 &&
                    region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] == 0 &&
                    region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] == 1 &&
                    pstk_settings_using(region) == clean_fp);
             region[X4_RVA_OPTIONS_OPTION_AUTOROLL] = 0;
-            assert(pnat_pass(2, controller, test_pnat_refresh, counter, contexts, flight, pnat_authority_stock));
+            assert(pnat_pass(2, controller, test_pnat_refresh, counter, contexts, flight,
+                             pnat_authority_stock));
             assert(region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 && pstk_held_back == 1 &&
                    !strcmp(pstk_held_last, "Auto roll"));
             region[X4_RVA_OPTIONS_OPTION_AIM_ASSIST_MODE] = saved_mode;

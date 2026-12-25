@@ -25,6 +25,13 @@ static void uirep_target_sweep(const unsigned char *player);
 /* session/seta.h: md/modes.xml's test for slots 2..N; the receipt's SETA part (nothing unarmed). */
 static int seta_may_start(const unsigned char *player);
 static int seta_frame_text(char *out, size_t capacity);
+/* Sector loading on: this player's start X4 refuses in this PC's world is not sent; the interruption this PC's
+ * record carries (0 none), or its vote; one that slot k's record brought; the votes that ended, once a step on every
+ * PC. */
+static int seta_start_kept(void);
+static unsigned seta_take(void);
+static void seta_told(unsigned k, int reason);
+static void seta_end_votes(void);
 
 /* ---- The id lists ---- */
 
@@ -42,6 +49,15 @@ static const uint16_t pstk_refuse_actions[] = {
         0x122, 0x123, 0x8,   0x9,   0xa,   0xb,   0x8b,  0x8c,  0x8d,  0x8e,  0x8f,  0x90,  0x91,
         0x92,  0x93,  0x94,  0x95,  0x96,  0x97,  0x98,  0x99,  0x9a,  0x9b,  0x9c,  0x9d,  0x9e,
         0x141, 0x14a, 0x14b, 0x176, 0x147, 0x81,  0x16c, 0x16d, 0xd0,  0x142, 0x143, 0x107};
+/* Refused no longer with the UI replay's flight family: flares 0x133, drones 0x149, the deploy keys 0x159 to 0x15d;
+ * the keys that put out the last item again. */
+static int pstk_item_key(unsigned kind, int id) {
+    return kind == PSTK_ACTION && (id == 0x133 || id == 0x149 || (id >= 0x159 && id <= 0x15d));
+}
+#define PSTK_REPEAT_FIRST 0x15e
+static int pstk_repeat_key(unsigned kind, int id) {
+    return kind == PSTK_ACTION && id >= PSTK_REPEAT_FIRST && id <= 0x160;
+}
 static const uint16_t pstk_refuse_states[] = {0x5b, 0x18, 0x19, 0x30, 0x31};
 static const uint16_t pstk_refuse_ranges[] = {0x11, 0x12, 0x13, 0x14};
 _Static_assert(PSTK_COUNT(pstk_replay_states) == PSTK_REPLAY_STATES, "PSTK_REPLAY_STATES: the list");

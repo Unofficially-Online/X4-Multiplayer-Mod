@@ -51,6 +51,14 @@ pub fn show_slot() -> u32 {
     }
 }
 
+/// The player whose scope is open, or whose own frame runs, on the frame thread; 0 none.
+pub(crate) fn acting_slot() -> u32 {
+    match c_api::scope_slot() {
+        0 => show_slot(),
+        slot => slot,
+    }
+}
+
 /// An MD frame begins (script_rng_enter or sched_run): its code for frame_leave (mpp_frame_enter).
 pub fn frame_enter(cue_at: Address) -> u32 {
     let a1 = a1_enter_cue(true, cue_at);

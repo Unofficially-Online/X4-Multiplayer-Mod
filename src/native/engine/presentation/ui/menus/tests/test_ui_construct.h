@@ -1227,7 +1227,8 @@ static void test_ui_construct(void) {
     {
         const char *why = "";
         static const unsigned char money[3] = {1, 2, 3};
-        assert(!uibuild_add_lua(3, money, 3, 1, &why) && !strcmp(why, "factions")); /* only money is scoped */
+        /* outside the trade scope a repair (4) and money (1) are refused; a rename (3) is slot 2's own (test_ui_build) */
+        assert(!uibuild_add_lua(4, money, 3, 0, &why) && !strcmp(why, "factions"));
         assert(!uibuild_add_lua(1, money, 3, 0, &why) && !strcmp(why, "factions"));
         assert(uibuild_add_lua(1, money, 3, 1, &why) && uibuild_open_records == 2);
     }

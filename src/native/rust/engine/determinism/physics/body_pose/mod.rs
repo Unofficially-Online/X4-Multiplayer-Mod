@@ -18,3 +18,8 @@ mod status_write;
 mod types;
 
 pub use state::STATE;
+
+/// True for a ship just out of a dock, or leaving one: its dock speed limit is kept, on the frame thread only.
+pub(crate) fn dock_leaving(ship: usize) -> bool {
+    c_api::dock_leaving_c(ship as *const u8) != 0
+}

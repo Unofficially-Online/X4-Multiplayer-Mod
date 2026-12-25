@@ -62,6 +62,47 @@ pub fn attach_listener(unit: Address, class: u32, target: Address, flag: u32) ->
     true
 }
 
+/// Where X4 puts a shooter: its node, 1 when it is a new one.
+#[repr(C)]
+struct Placed {
+    /// The node.
+    node: Address,
+    /// Whether it is new.
+    fresh: u8,
+}
+
+/// A shooter that is not in a player's list yet, put in as X4 does (0x7e6a50).
+pub fn noticed_add(map: Address, shooter: u64, until: u64) {
+    use super::views_weapons::{NOTICED_COUNT, NOTICED_FIRST, NOTICED_KEY, NOTICED_ROOT, NOTICED_UNTIL};
+    /// A node's colour: 1 black.
+    const COLOUR: usize = 0x18;
+    let root = map.offset(NOTICED_ROOT).load_plain::<Address>();
+    if root.is_null() {
+        let make = image::address(x4_needs::NOTICED_NODE).as_c_fn::<extern "C" fn(Address) -> Address>();
+        let node = make.expect("a map's node")(map);
+        map.offset(NOTICED_ROOT).store_plain(node);
+        map.offset(NOTICED_FIRST).store_plain(node);
+        node.store_plain(map);
+        node.offset(NOTICED_KEY).store_plain(shooter);
+        node.offset(NOTICED_UNTIL).store_plain(until);
+        map.offset(NOTICED_COUNT).store_plain(1u64);
+        node.offset(COLOUR).store_plain(1u32);
+        return;
+    }
+    type Place = extern "C" fn(Address, *mut Placed, Address, usize, *const u64) -> Address;
+    let mut at = Placed { node: Address::NULL, fresh: 0 };
+    let place = image::address(x4_needs::NOTICED_PLACE).as_c_fn::<Place>().expect("a map's place");
+    place(map, &raw mut at, root, 0, &raw const shooter);
+    at.node.offset(NOTICED_UNTIL).store_plain(until);
+    if at.fresh != 0 {
+        at.node.offset(NOTICED_KEY).store_plain(shooter);
+        let count = map.offset(NOTICED_COUNT);
+        count.store_plain(count.load_plain::<u64>() + 1);
+        let level = image::address(x4_needs::NOTICED_LEVEL).as_c_fn::<extern "C" fn(Address)>();
+        level.expect("a map's balance")(at.node);
+    }
+}
+
 /// ANIT instead treats every non-fence class as a cockpit listener.
 pub fn tick_listener(class: u32, target: Address, flag: u32) -> Address {
     listener(class != ANIT_FENCE_VT, target, flag)
@@ -122,6 +163,7 @@ pub fn compute_attention(object: Address) -> u32 {
 pub fn set_attention(object: Address, level: u32) {
     let set: extern "C" fn(Address, u32) = component::function::SET_ATTENTION.as_c_fn();
     set(object, level);
+    crate::perf::dead_listeners::look(object);
 }
 
 /// The watch accepts an address only inside the mapped image.

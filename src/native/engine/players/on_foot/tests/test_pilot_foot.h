@@ -121,6 +121,7 @@ static int test_pfoot_dialog(int *state, int *current) {
     *current = 1;
     return 1;
 }
+/* The conversation manager while somebody speaks. */
 static int test_pfoot_speech(int *state, int *current) {
     *state = 4;
     *current = 1;
@@ -1264,6 +1265,21 @@ static void test_pilot_foot(void) {
                pstk_build.events[1].kind == PSTK_ACTION && pstk_build.events[1].id == PFOOT_GET_UP &&
                !pstk_build.events[1].value &&
                pfslot_getups_claimed == claimed + 1); /* the key's: a stand-up */
+        /* Sector loading on, and somebody speaks to this PC's player: neither the button nor the key is recorded. */
+        {
+            const int armed_was = cvo_armed;
+            int (*const state_was)(int *, int *) = cvo_state;
+            cvo_armed = 0;
+            cvo_state = test_pfoot_speech;
+            cvo_talk_local_test = 1;
+            ret = 7;
+            assert(pfoot_claim_decide(pfoot_getup_index, NULL, &ret) == 1 && !ret && pstk_build.count == 2);
+            pstk_dispatch_record(PSTK_ACTION, PFOOT_GET_UP, 0);
+            assert(pstk_build.count == 2);
+            cvo_talk_local_test = -1;
+            cvo_state = state_was;
+            cvo_armed = armed_was;
+        }
         pfslots[2].walking = 1;
         ret = 7;
         assert(!pfoot_claim_decide(pfoot_getup_index, NULL, &ret) && !ret && pstk_build.count == 2);
