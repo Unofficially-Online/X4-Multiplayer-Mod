@@ -35,7 +35,7 @@ static void *fail_allocate(size_t count, size_t size) {
 int main(void) {
     world_digest_cache cache;
     world_digest_cache_init(&cache, NULL);
-    unsigned char input[160];
+    unsigned char input[WORLD_DIGEST_CACHE_MAX_INPUT + 32];
     for (size_t i = 0; i < sizeof(input); ++i) input[i] = (unsigned char)(i * 41u + 9u);
     check_hash(&cache, input, 0); check_hash(&cache, input, 0);
     assert(cache.misses == 1 && cache.hits == 1);
@@ -60,14 +60,15 @@ int main(void) {
     check_hash(&cache, input, 128); /* same slot, prior item was evicted */
     assert(cache.misses == misses_before + 2);
     uint64_t uncached_before = cache.uncached;
-    check_hash(&cache, input, 129); check_hash(&cache, input, 160);
+    check_hash(&cache, input, WORLD_DIGEST_CACHE_MAX_INPUT + 1);
+    check_hash(&cache, input, sizeof(input));
     assert(cache.uncached == uncached_before + 2);
     for (uint32_t i = 0; i < 20000; ++i) {
         memcpy(input, &i, sizeof(i));
         check_hash(&cache, input, 128);
     }
     /* Output may overlap input; cache the original bytes before returning. */
-    unsigned char original[160], expected[32];
+    unsigned char original[sizeof(input)], expected[32];
     memcpy(original, input, sizeof(input)); scalar_hash(original, 128, expected);
     world_digest_cache_hash(&cache, input, 128, input);
     assert(!memcmp(input, expected, 32));
@@ -75,9 +76,10 @@ int main(void) {
     world_digest_cache_release(&cache);
 
     world_digest_cache_init(&cache, fail_allocate); allocation_calls = 0;
-    check_hash(&cache, original, 129); /* large entries do not allocate */
+    check_hash(&cache, original, WORLD_DIGEST_CACHE_MAX_INPUT + 1); /* large entries do not allocate */
     assert(allocation_calls == 0);
-    check_hash(&cache, original, 128); check_hash(&cache, original, 128);
+    check_hash(&cache, original, WORLD_DIGEST_CACHE_MAX_INPUT);
+    check_hash(&cache, original, WORLD_DIGEST_CACHE_MAX_INPUT);
     assert(allocation_calls == 1 && !cache.entries && cache.uncached == 3 && !cache.hits && !cache.misses);
     world_digest_cache_release(&cache);
     puts("world digest cache PASS");
