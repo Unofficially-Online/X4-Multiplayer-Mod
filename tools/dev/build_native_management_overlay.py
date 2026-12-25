@@ -93,8 +93,11 @@ def compose(source: Path, output: Path, family='management', creation_trace=Fals
     edits = {
         " if cfg.native_gate_command_test then\n  assert(s.wire_version==2":
         f" if cfg.{flag} then\n  assert(s.wire_version==2,'{family} requires admitted inputs')\n  input_state=assert({adapter}).apply(tick,s.input1,s.input2)\n elseif cfg.native_gate_command_test then\n  assert(s.wire_version==2",
-        " if input_state then data=data..'|'..input_state end":
-        f" if input_state then data=data..'|'..input_state end\n if cfg.{flag} then data=data..'|'..{adapter}.sample() end",
+        # Append to the admitted input before the chunk length and the shared digest are computed.
+        " if input_state then n=n+1;chunks[n]=input_state;len=len+1+#input_state end":
+        f" if cfg.{flag} then\n  local sample={adapter}.sample()\n"
+        "  input_state=input_state and (input_state..'|'..sample) or sample\n end\n"
+        " if input_state then n=n+1;chunks[n]=input_state;len=len+1+#input_state end",
         " local command=cfg.native_gate_command_test and X4LAN_NATIVE_COMMANDS.proposal(tick) or '00000000'":
         f" local command=cfg.{flag} and {adapter}.proposal(tick) or (cfg.native_gate_command_test and X4LAN_NATIVE_COMMANDS.proposal(tick) or '00000000')",
     }

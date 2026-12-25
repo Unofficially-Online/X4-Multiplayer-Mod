@@ -61,6 +61,36 @@ class ManagementAdmissionTests(unittest.TestCase):
         with self.assertRaises(Exception):model.batch(3,'43020000','00000000',lambda _:False)
         self.assertEqual(model.revisions[2],0)
 
+    def test_management_sample_is_part_of_the_current_probe_digest(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source, out = Path(tmp)/'base', Path(tmp)/'out'
+            (source/'ui').mkdir(parents=True)
+            (source/'ui/native_gate_probe.lua').write_bytes((ROOT/'tools/dev/native_gate_probe.lua').read_bytes())
+            (source/'ui.xml.files').write_text('ui/native_gate_probe.lua\n')
+            (source/'ui/config.lua.append').write_text(
+                "X4LAN_CONFIG.native_gate_command_test = true\nX4LAN_CONFIG.native_gate_order_state = true\n"
+                "X4LAN_CONFIG.native_gate_snapshot_sha = '" + 'a'*64 + "'\n")
+            manifest = {str(f.relative_to(source)): hashlib.sha256(f.read_bytes()).hexdigest()
+                        for f in source.rglob('*') if f.is_file()}
+            (source/'x4lane-manifest.json').write_text(json.dumps(manifest))
+            compose(source, out, 'management')
+            probe = (out/'ui/native_gate_probe.lua').read_text()
+            lua = LuaRuntime(unpack_returned_tuples=True)
+            lua.compile(probe)
+            report = probe.split('stages.step_report=function', 1)[1]
+            fragment = report.split("split('c_nav') end", 1)[1].split(' if parts then parts[7]', 1)[0]
+            run = lua.execute("""return function(enabled,input_state,value)
+                local cfg={native_gate_management_test=enabled}
+                local calls,n,len,chunks=0,1,1,{'A'}
+                local X4LAN_NATIVE_MANAGEMENT={sample=function() calls=calls+1; return value end}
+                """ + fragment + """
+                return table.concat(chunks,'|',1,n),len,calls,input_state
+            end""")
+            self.assertEqual(run(False, 'I', 'X'), ('A|I', 3, 0, 'I'))
+            self.assertEqual(run(True, 'I', 'X'), ('A|I|X', 5, 1, 'I|X'))
+            self.assertEqual(run(True, 'I', 'YY'), ('A|I|YY', 6, 1, 'I|YY'))
+            self.assertEqual(run(True, None, 'X'), ('A|X', 3, 1, 'X'))
+
     def test_new_lua_files_parse(self):
         lua=LuaRuntime()
         for name in ('native_management_admission.lua','native_gate_management.lua'):
