@@ -217,7 +217,7 @@ mod tests {
         core::str::from_utf8(STATE.stage.get().bytes().expect("stage cstr")).expect("utf8 stage")
     }
 
-    /// Prepare a map matching R-DX2X: session 1 stayed inside block 0 (`SECOND_BANK == NULL`),
+    /// Prepare a map matching a live report: session 1 stayed inside block 0 (`SECOND_BANK == NULL`),
     /// `give_low` returned the low range, menu advanced `HEAD` to `head` (`<= base`), and
     /// `free < BLOCK_LAST - head + 1` with prior session slots at generation 1 and a gap at `base - 1`.
     fn make_rdx2x_map(head: u32, base: u32, session1_end: u32) -> FakeMap {
@@ -245,13 +245,13 @@ mod tests {
         m
     }
 
-    /// Regression for R-DX2X: in-place resync when session 1 stayed inside block 0 (`SECOND_BANK == NULL`).
+    /// Regression for a live report: in-place resync when session 1 stayed inside block 0 (`SECOND_BANK == NULL`).
     #[test]
     fn again_rebuilds_non_virgin_block_zero_without_second_bank() {
         let base = DEFAULT_BASE;
         let head = 5112u32;
 
-        // 1) Exact R-DX2X state: SECOND_BANK == NULL, head = 5112 <= base, free < BLOCK_LAST - head + 1.
+        // 1) Exact reported state: SECOND_BANK == NULL, head = 5112 <= base, free < BLOCK_LAST - head + 1.
         reset_state();
         let m = make_rdx2x_map(head, base, base + 4096);
         let map = m.addr();
@@ -276,7 +276,7 @@ mod tests {
         assert_eq!(map_read::slot_generation(map, base), 0);
         assert_eq!(map_read::slot_generation(map, base + 4095), 0);
 
-        // 2) Same R-DX2X state with again_foreign = 1 (mode 6): takes head path (again_foreign == 2) and succeeds.
+        // 2) Same reported state with again_foreign = 1 (mode 6): takes head path (again_foreign == 2) and succeeds.
         reset_state();
         let m = make_rdx2x_map(head, base, base + 4096);
         STATE.again_on.set(1);

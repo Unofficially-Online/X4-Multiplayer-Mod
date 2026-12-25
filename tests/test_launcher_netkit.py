@@ -419,7 +419,7 @@ class ShippedSessions(unittest.TestCase):
 
 class TransientLockRetryTests(unittest.TestCase):
     def test_rename_retry_and_replace_dir_recover_from_windows_permission_error(self):
-        """R-A834: transient Windows Defender / indexer PermissionError [WinError 5] on directory rename or rmtree
+        """Transient Windows Defender / indexer PermissionError [WinError 5] on directory rename or rmtree
         retries with backoff and succeeds once the lock releases."""
         folder = fakes.Folder()
         try:

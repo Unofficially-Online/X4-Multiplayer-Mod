@@ -1063,7 +1063,7 @@ class Step5LauncherAndLobbyLuaTests(unittest.TestCase):
         self.assertIn('JOINCODE|K7QX-3FNA|start=x4ep1_gamestart_terran1|fresh=1', page.requests(g))
 
     def test_probe_allows_hotjoin_with_protocol5_adaptive_lookahead(self):
-        """22 Dec (R-MNZ2): commit 1d414f2002 enabled protocol-5 adaptive hot-join via X4MJ SEC_ADAPT,
+        """22 Dec: commit 1d414f2002 enabled protocol-5 adaptive hot-join via X4MJ SEC_ADAPT,
         so native_gate_probe.lua must not reject native_gate_join when native_gate_lookahead == 'adaptive'."""
         probe = (Path(__file__).resolve().parents[1] / 'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8')
         idx = probe.index('if cfg.native_gate_join then')

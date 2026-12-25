@@ -118,6 +118,6 @@ unforced trade queries remain blocked.
 
 Inside `Container::UpdateTradeOffers(this, 1, 0)`, X4 immediately calls unforced `Container::UpdateProduction(this,
 now, 0)` (`UL_CARGO`, `a2=0`) and `Defensible::GetTotalUnitCapacity` (`UL_UNITS`), which were still blocked on
-`v0.28.18.1` (`R-LDPE`/`R-8UCE` ticks 690, 1811, 15349). Tracking the replayed-step nesting depth (`ul_replayed_depth`)
+`v0.28.18.1` (ticks 690, 1811, 15349). Tracking the replayed-step nesting depth (`ul_replayed_depth`)
 around admitted replayed steps lets those nested cargo/trade/units/build updates run keyed as part of the same
 replayed simulation step while standalone unforced queries under `uirep_replaying != 0` stay blocked.

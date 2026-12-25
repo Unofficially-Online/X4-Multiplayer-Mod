@@ -1583,7 +1583,7 @@ static void test_ui_compslot_group(void) {
         assert(uics_group_rest_all(ship, button) == 1 && test_uicsg_state(2, 1) == 4);
     }
     assert(uics_status(text, sizeof(text)) > 0 && strstr(text, " group_rest=1:1:"));
-    /* R-V5VB: once P1's group reaches rest, leaked guest count > 0 (OnAnimEnd only runs on P1) and
+    /* Once P1's group reaches rest, leaked guest count > 0 (OnAnimEnd only runs on P1) and
      * UndockCloseInteractables drift (P1 == 4 closed while guest stayed at 2) reconcile to P1's
      * canonical resting state on non-boxed entries, without touching locked or boxed entries. */
     {

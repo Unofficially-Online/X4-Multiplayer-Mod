@@ -88,9 +88,9 @@ Other modules pin 0xd83220 (the foot slots, the walk and seat cameras, armed ear
 `fpcb_pin_hash` shows them X4's own bytes, the entry's five stock bytes in place of the jump; the same for the
 camera's head functions under head_own's hooks.
 
-## 24 Dec: player 1 seated on another ship or an L/XL bridge (R-JRX7 / R-KCQK)
+## 24 Dec: player 1 seated on another ship or an L/XL bridge
 
-Seen in a two-player vanilla session (`R-JRX7` / `R-KCQK`, tick 306,000, single differing object: slot 1's avatar NPC
+Seen in a two-player vanilla session (tick 306,000, single differing object: slot 1's avatar NPC
 `800082e039181c1d` motion in bridge room `0x4055c`). At tick 302,793 slot 1 teleported onto a docked `U::ShipExtraLarge`
 (`0x403fe`, bridge `0x40411`) while `pilot_slots[0].object` remained its previous ship (`0x2a05a`), and sat down at
 ticks 303,105 and 303,971. Because `fpcb_p1_base` only checked `pilot_slots[0].object` and never asked the seat's own

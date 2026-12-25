@@ -126,7 +126,7 @@ static float paim_dot(const float a[3], const float b[3]) {
  * root after adding PAIM_EPSILON to its squared length, clamped to [-1, 1] (a NaN to -1, as minss/maxss do),
  * above the config's cone. Exact roots where X4 uses rsqrtss, which differs between processors.
  * Uses the slot's deterministic ship rather than P_k, whose FirstPersonController base follows the local
- * camera on L/XL bridges and docking/standing transitions (R-NMKQ/R-2ZAT, R-6AJM/R-C9BD). */
+ * camera on L/XL bridges and docking/standing transitions. */
 static int paim_cone(unsigned slot, const float q[3], unsigned char *target, void *gun, void *space,
                      float cone, float *cosine) {
     unsigned char *ship = slot >= 1 && slot <= PILOT_SLOTS ? pilot_slots[slot - 1].object : NULL;

@@ -113,8 +113,8 @@ static void **rc_controllable_b(void *unused, void **out) {
 }
 static volatile LONG64 rc_effect_policy_own, rc_effect_policy_standin, rc_effect_policy_near,
         rc_effect_policy_first;
-static void *(*rc_effect_native)(void *, void *, void *, void *); /* tests: in place of 0x9fcb90 */
-static void (*rc_get_offset_native)(void *, void *); /* tests: in place of 0x97a300 */
+static void *(*rc_effect_native)(void *, void *, double, void *); /* tests: in place of 0x9fcb90 */
+static void (*rc_get_offset_native)(void *, void *, double, void *); /* tests: in place of 0x97a300 */
 static int rc_effect_own_ship(unsigned char *owner) {
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
         const unsigned char *ship = pslots[k].seated ? pslots[k].ship : NULL;
@@ -202,6 +202,10 @@ static int rc_effect_nearest(void *out, const unsigned char *frame, unsigned cha
 }
 static void *rc_effect_camera(void *unused, void *out, unsigned char *frame, unsigned char *owner) {
     InterlockedIncrement64(&rc_stub_calls[RC_EFFECT_CAMERA_CALL]);
+    double time = 0; /* X4 asks for the effect's time, and seen from its owner */
+    if (frame) {
+        memcpy(&time, frame + RC_EFFECT_TIME, 8);
+    }
     if (rc_policy && owner && out) {
         if (frame && rc_effect_own_ship(owner)) {
             memcpy(out, frame - 0x80, 16);
@@ -219,8 +223,9 @@ static void *rc_effect_camera(void *unused, void *out, unsigned char *frame, uns
             __attribute__((aligned(16))) unsigned char posrot[0x40];
             memset(posrot, 0, 0x10);
             memcpy(posrot + 0x10, X4P(RC_EFFECT_POSROT), 0x30);
-            (rc_get_offset_native ? rc_get_offset_native
-                                  : (void (*)(void *, void *))(void *)(X4P(RC_GET_OFFSET)))(camera, posrot);
+            (rc_get_offset_native
+                     ? rc_get_offset_native
+                     : (void (*)(void *, void *, double, void *))(void *)(X4P(RC_GET_OFFSET)))(camera, posrot, time, owner);
             memcpy(out, posrot, 16);
             InterlockedIncrement64(&rc_effect_policy_standin);
             if (rc_pick_rows_ticks) {
@@ -230,8 +235,8 @@ static void *rc_effect_camera(void *unused, void *out, unsigned char *frame, uns
         }
     }
     return (rc_effect_native ? rc_effect_native
-                             : (void *(*)(void *, void *, void *, void *))(void *)(X4P(
-                                       rc_calls[RC_EFFECT_CAMERA_CALL].target)))(unused, out, frame, owner);
+                             : (void *(*)(void *, void *, double, void *))(void *)(X4P(
+                                       rc_calls[RC_EFFECT_CAMERA_CALL].target)))(unused, out, time, owner);
 }
 /* 0x9f9eb0 (the active camera) at 0x8ab40a; the stub puts 0x8ab1e0's traffic object (r12) in rcx. */
 static void *rc_active_camera(void *object) {

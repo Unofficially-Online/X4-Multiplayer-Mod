@@ -108,7 +108,7 @@ static pslot_ctl_end_fn pslot_ctl_end_original; /* tests: in place of the trampo
 static void *volatile pslot_ending;
 static volatile DWORD pslot_ending_thread;
 
-/* ---- Xenon / holographic cockpit activation (R-E3GV) ---- */
+/* ---- Xenon / holographic cockpit activation ---- */
 
 /* U::Ship::ShouldCockpitBeActive checks only the ship's pilot post and Player 1's FirstPersonController,
  * leaving uncrewed Client 2+ Xenon PE/P/SE/B ships stuck in cockpit_inactive (distorted static). Because

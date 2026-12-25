@@ -165,7 +165,7 @@ fn refill_ship_groups(
 }
 
 /// Walks `parent`'s Component::children up to `depth` levels (0 = direct children) and refills every mounted U::Weapon,
-/// catching weapons unchecked from all weapon groups (R-L8FG / R-5U2W).
+/// catching weapons unchecked from all weapon groups.
 fn refill_children(
     slot_idx: usize,
     parent: Address,

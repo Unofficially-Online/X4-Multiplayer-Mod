@@ -477,7 +477,7 @@ class BugfixRegressionTests(unittest.TestCase):
             job.in_session(start, game, lobby_host)
             return flow.session_info['rejoin']['parked']
 
-        # Direct mode (start.relay is not None): master player list never parks slot 2 (R-ZPBH/R-PKH8).
+        # Direct mode (start.relay is not None): master player list never parks slot 2.
         plan = netplay.RelayPlan(port=47000, token='tok', allow_file=Path('allow.txt'))
         self.assertEqual(run_one_tick(plan, SimpleNamespace(phase='play', manual=False, restarting=False)), [])
         # Relay mode during active resync teardown: frozen, does NOT park slot 2.

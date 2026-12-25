@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 import math
+import os
 from pathlib import Path
 import re
 import statistics
@@ -923,7 +924,7 @@ def check_60hz_engine_invariants(
 
 
 # ---------------------------------------------------------------------------
-# 4. Co-op Company Money / Player Credit Parity (catches silent R-VNEQ drift)
+# 4. Co-op Company Money / Player Credit Parity (catches silent drift)
 # ---------------------------------------------------------------------------
 
 
@@ -1449,18 +1450,39 @@ def check_census_ab_parity(
 # ---------------------------------------------------------------------------
 
 
+# Codes that tests, examples and help texts may show. They are invented: the lobby server never gave one of them out.
+INVENTED_REPORT_CODES = ('7KQ2', '9XWZ', '9XYZ', 'AAAA', 'BBBB', 'CCCC', 'HAND', 'HND2', 'TEST', 'XXXX', 'ZZZZ')
+# A player's report (R- and four of the server's letters) or game (G- and 16 hex digits). A comment says what was
+# reported, never by whom. The look behind stands after the letter: that is quick over the whole tree.
+REPORT_CODE = re.compile(
+    r'(?:R-(?<![A-Za-z0-9-]R-)(?!(?:' + '|'.join(INVENTED_REPORT_CODES) + r')(?![A-Za-z0-9]))[A-HJ-NP-Z2-9]{4}'
+    r'|G-(?<![A-Za-z0-9-]G-)(?!0123456789abcdef)[0-9a-f]{16})(?![A-Za-z0-9])')
+
+
+def private_words() -> list[str]:
+    """What must stay out of the repository and is known to this PC alone: a line each in $X4MP_PRIVATE_WORDS, else in
+    ~/.x4mp/private_words.txt (an address, a name). Never tracked: a word named here would be public itself."""
+    path = Path(os.environ.get('X4MP_PRIVATE_WORDS') or Path.home() / '.x4mp' / 'private_words.txt')
+    try:
+        return [word for line in path.read_text(encoding='utf-8').splitlines() if len(word := line.strip()) > 2]
+    except OSError:
+        return []
+
+
 def default_privacy_rules() -> list[tuple[str, re.Pattern[str]]]:
     """Build privacy & secret leak regexes programmatically (avoiding self-match literals)."""
-    private_ip = r'\.'.join(('76', '13', '109', '115'))
-    win_home = r'[A-Za-z]:[\\/]' + 'Users' + r'[\\/]' + 'james' + r'(?![A-Za-z0-9_-])'
-    linux_home = r'/home/' + 'james' + r'(?![A-Za-z0-9_-])'
+    user = re.escape(Path.home().name or 'nobody')
+    win_home = r'[A-Za-z]:[\\/]' + 'Users' + r'[\\/]' + user + r'(?![A-Za-z0-9_-])'
+    linux_home = r'/home/' + user + r'(?![A-Za-z0-9_-])'
     gh_classic = 'ghp' + '_[A-Za-z0-9]{36}'
     gh_fine = 'github_pat' + '_[A-Za-z0-9_]{22,}'
     aws_key = 'AKIA' + '[0-9A-Z]{16}'
     priv_key = '-----BEGIN ' + '(?:RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----'
     slack_tok = 'xox' + '[baprs]-[0-9A-Za-z-]{10,}'
     return [
-        ('private_ip', re.compile(private_ip)),
+        *(('private_word', re.compile(r'(?<![A-Za-z0-9])' + re.escape(word) + r'(?![A-Za-z0-9])', re.IGNORECASE))
+          for word in private_words()),
+        ('report_code', REPORT_CODE),
         ('windows_home_path', re.compile(win_home, re.IGNORECASE)),
         ('linux_home_path', re.compile(linux_home)),
         ('github_token', re.compile(gh_classic)),

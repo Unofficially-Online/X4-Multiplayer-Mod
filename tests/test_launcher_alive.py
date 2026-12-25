@@ -230,7 +230,7 @@ class AliveTests(unittest.TestCase):
         self.assertEqual(session.BUSY_NOTICE.search(line).groups(), ('1', '120'))
 
     def test_pre_arm_refusal_tells_relay_gone_immediately(self):
-        """22 Dec (R-XGZL): when a peer errors before NATIVE_GATE ARMED (e.g. pins_ui_trade:288080 at tick 0),
+        """22 Dec: when a peer errors before NATIVE_GATE ARMED (e.g. pins_ui_trade:288080 at tick 0),
         its gate never connected to the relay and sends no NGLEAVE; monitor_play must send NGALIVE|...|0 immediately
         so other players do not hang on the 200 s load timeout."""
         line = ('[=ERROR=] 655.24 [X4LAN] NATIVE_GATE ERROR '

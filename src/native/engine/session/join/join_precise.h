@@ -8,12 +8,13 @@
 #ifndef X4MP_RUST_JOIN_PRECISE /* the C module; Rust: src/native/rust/engine */
 /* How it works.
  * While the join save runs, the save's number conversions (double and float) go through one thunk slot.
- * They write 17 significant digits, which name every double uniquely.
+ * They write 17 significant digits, which name every double uniquely. In every save of ours, precise or not, the
+ * same slot writes a number that is none (infinite, or not a number) as 0: X4's formatter would throw and end X4.
  * From the load to the admission the parser's calls go through another slot: a string of 16 or more digits is
  * read exactly, every shorter one by X4's own parser. Each call is taken by swapping its rel32. */
 
 /* Entry points.
- *   join_fmt_install(), join_fmt_restore()       session/join/join.h, around the saver's join save
+ *   join_fmt_install(), join_fmt_restore()       session/join/join.h, around every save of ours
  *   join_parse_install(), join_parse_restore()   session/join/join.h, from the joiner's load to its admission
  *   join_fmt_hook(out, value, precision)         called by X4 through thunk slot JOIN_FMT_THUNK: a number
  *                                                to text

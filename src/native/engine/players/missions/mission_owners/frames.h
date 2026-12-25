@@ -330,7 +330,7 @@ static unsigned mpp_frame_enter_owner(void *cue) {
                (mpp_faction_enter(k) ? MPP_FRAME_FACTION : 0u) | sw_faction;
     }
     /* No player of slot k yet, not seated (no store to enter), or inside X4's PlayerController update
-     * reentry guard (R-K63G/R-GHJS: synchronous ObjectSignalledEvent from player_controller.environment). */
+     * reentry guard (synchronous ObjectSignalledEvent from player_controller.environment). */
     if (!pslots[k].player || !pslots[k].length || !vpl_reentry_clear(pnat_base)) {
         InterlockedIncrement64(&mpp_refused);
         return extra;

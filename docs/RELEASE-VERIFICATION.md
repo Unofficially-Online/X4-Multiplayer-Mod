@@ -101,7 +101,7 @@ Every live X4 launch validates and enforces:
 | `pres_hooks_prh_v_diffs_zero` | `perf60` | `prh_v_diffs > 0` indicates Client 2 presentation hook HUD disagreement. |
 | `own_path_fast_cheap_hits` | `perf60` | `fast_cheap_hits == 0` under `X4MP_OWN_PATH=2` or `PATH_PARALLEL failures > 0`. |
 | `path_stamp_within_budget` | `perf60` | `PATH_STAMP` exceeded microsecond budget or reported `failures`/`stamp_mismatch > 0`. |
-| `coop_credit_parity` | `credits` | Silent `R-VNEQ`-style co-op company credit drift between Client 1 and Client 2. |
+| `coop_credit_parity` | `credits` | Silent co-op company credit drift between Client 1 and Client 2. |
 | `gameplay_autopilot` | `gameplay` | Shift+A failed to engage autopilot or ship stalled (< 1 km progress). |
 | `gameplay_teleport_chair_crew` | `gameplay` | Teleport failed, stand/sit chair failed, floor phasing detected, or duplicate captain spawned. |
 | `gameplay_dock_undock_onfoot_trader` | `gameplay` | Dock/undock failed, on-foot UI error occurred, or P2 failed to open trader dialogue. |

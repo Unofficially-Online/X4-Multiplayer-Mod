@@ -502,7 +502,7 @@ static void test_pilot_fire(void) {
         assert(pfire_frame_text(text, sizeof(text)) && pfire_receipt == unpolled);
         char guns[256];
         assert(pfire_guns_text(guns, sizeof(guns)) && strstr(guns, ":20:") && strstr(guns, "mindless"));
-        /* Inactive-group gun (R-N5HQ/R-JZ8E), unchecked gun in Component::children (R-L8FG/R-5U2W),
+        /* Inactive-group gun, unchecked gun in Component::children,
          * and previously-seen gun after switching to an empty group / leaving the ship must all refill
          * at the same game time on every client so the local HUD cannot advance them early. */
         static unsigned char gun_inactive[0x400], gun_unchecked[0x400];

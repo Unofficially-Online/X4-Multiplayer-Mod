@@ -261,7 +261,7 @@ static void test_fpc_base(void) {
     fpcb_copy(fpc);
     assert(fpc[FPCB_BASE] == 0x44 && fpc[FPCB_BASE + 63] == 0x44 && test_fpcb_copied == 2 && fpcb_seated == 4 &&
            fpcb_kept == 1 && !fpcb_at_seat && test_fpcb_p1_lookups == 3 && test_fpcb_seats == 6);
-    /* R-JRX7 / R-KCQK repro: player 1 teleported onto a docked XL ship (parent = other bridge room !=
+    /* Repro: player 1 teleported onto a docked XL ship (parent = other bridge room !=
      * pilot_slots[0].object) and sat at its bridge seat -> occ_ship answers 0, seat target answers 1. */
     parent = slot2_room;
     memcpy(p1 + FPCB_PARENT, &parent, 8);

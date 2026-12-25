@@ -174,7 +174,7 @@ pub fn k_cluster_of(k: u32) -> Address {
 mod tests {
     use super::nearest_standin;
 
-    /// Two players 38.3 km apart in the same Sector (live report R-UKJT): objects near P1 pick 0, objects near P2 pick 1.
+    /// Two players 38.3 km apart in the same Sector (live report): objects near P1 pick 0, objects near P2 pick 1.
     #[test]
     fn same_sector_nearest_picks_closer_player_at_38km() {
         let p1 = [79178.0f32, 2222.0, 39055.0];

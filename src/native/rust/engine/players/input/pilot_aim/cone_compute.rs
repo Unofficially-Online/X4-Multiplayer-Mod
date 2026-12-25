@@ -15,7 +15,7 @@ pub fn dot(a: &[f32; 3], b: &[f32; 3]) -> f32 {
 /// The cone test of point `q` for `target` and `gun` in frame `space` (paim_cone): Some(cosine) when the inputs
 /// were readable (the cosine clamped to [-1, 1], a NaN to -1), None (counted) otherwise.
 /// Uses the slot's deterministic ship transform rather than the player entity P_k, whose FirstPersonController base
-/// follows the local camera on L/XL bridges and docking/standing transitions (R-NMKQ/R-2ZAT, R-6AJM/R-C9BD).
+/// follows the local camera on L/XL bridges and docking/standing transitions.
 pub fn cone_cosine(slot: u32, q: &[f32; 3], target: Address, gun: Address, space: Address) -> Option<f32> {
     let ship = if slot >= 1 && (slot as usize) <= SLOTS {
         c_api::slot_object(slot - 1)

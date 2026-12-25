@@ -262,7 +262,7 @@ class TestSplitAttentionAnd60Hz:
 
 
 # ---------------------------------------------------------------------------
-# 4. Co-op Company Money / Credit Parity (R-VNEQ Drift Detection)
+# 4. Co-op Company Money / Credit Parity (Drift Detection)
 # ---------------------------------------------------------------------------
 
 
@@ -432,18 +432,22 @@ class TestResyncAndCensusAB:
 
 
 class TestPrivacyScanner:
-    def test_privacy_scanner_catches_ip_home_paths_and_secrets(self, tmp_path):
+    def test_privacy_scanner_catches_ip_home_paths_and_secrets(self, tmp_path, monkeypatch):
         clean_file = tmp_path / 'clean.txt'
         clean_file.write_text('hello X4 Online release gate\n', encoding='utf-8')
         assert checks.scan_privacy_leaks(tmp_path, repo_tracked=False)[0].ok
 
         # Construct test leak strings dynamically so this test file itself stays 100% leak-free!
-        ip_str = '.'.join(('76', '13', '109', '115'))
-        win_home = 'C:\\' + 'Users\\' + 'james\\secret.txt'
-        lin_home = '/home/' + 'james/.ssh/id_rsa'
+        ip_str = '203.0.113.' + '77'
+        words = tmp_path / 'private_words.txt'
+        words.write_text(f'{ip_str}\n\n', encoding='utf-8')
+        monkeypatch.setenv('X4MP_PRIVATE_WORDS', str(words))
+        win_home = 'C:\\' + 'Users\\' + Path.home().name + '\\secret.txt'
+        lin_home = '/home/' + Path.home().name + '/.ssh/id_rsa'
+        code = 'R' + '-' + 'ABCD'
         tok = 'ghp' + '_' + ('A' * 36)
 
-        for label, payload in (('private_ip', ip_str), ('windows_home_path', win_home), ('linux_home_path', lin_home), ('github_token', tok)):
+        for label, payload in (('private_word', ip_str), ('report_code', code), ('windows_home_path', win_home), ('linux_home_path', lin_home), ('github_token', tok)):
             d = tmp_path / label
             d.mkdir()
             (d / 'leak.py').write_text(f'val = "{payload}"\n', encoding='utf-8')

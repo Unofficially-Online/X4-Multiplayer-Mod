@@ -392,6 +392,13 @@ static void tj_tree_order(int *out, unsigned *count, const tj_world *w, double *
         n = join_tree_next(n, h);
     }
 }
+static double tj_fmt_seen;
+static unsigned tj_fmt_digits;
+static void *tj_fmt_native(void *out, double v, unsigned precision) {
+    tj_fmt_seen = v;
+    tj_fmt_digits = precision;
+    return out;
+}
 static double tj_precise_native(const char *s) {
     (void)s;
     return 1.5;
@@ -414,6 +421,23 @@ static void test_join_precise(void) {
     assert(!join_precise_names(nextafter(v, 0.0), d, n, e));
     assert(join_fmt_precision(0.5) == 16u && join_fmt_precision(25.8) == 15u &&
            join_fmt_precision(1234.5) == 13u && join_fmt_precision(1e20) == 0u);
+    /* a number that is none is written as 0 and counted, any other one as it is, with the join save's digits */
+    void *(*writes)(void *, double, unsigned) = join_fmt_next;
+    const LONG64 nones = join_fmt_none;
+    join_fmt_next = tj_fmt_native;
+    for (unsigned saver = 0; saver < 2; saver++) {
+        const double none[3] = {INFINITY, -INFINITY, NAN};
+        join_fmt_thread = saver ? GetCurrentThreadId() : 0;
+        for (unsigned i = 0; i < 3; i++) {
+            tj_fmt_seen = 7.0;
+            assert(join_fmt_hook(d, none[i], 3u) == d && tj_fmt_seen == 0.0 && tj_fmt_digits == 3u);
+        }
+        assert(join_fmt_hook(d, 25.8, 3u) == d && tj_fmt_seen == 25.8 && tj_fmt_digits == (saver ? 15u : 3u));
+        assert(join_fmt_hook(d, 1e300, 3u) == d && tj_fmt_seen == 1e300);
+    }
+    join_fmt_thread = 0;
+    join_fmt_next = writes;
+    assert(join_fmt_none == nones + 6);
     /* the parse: a long string back to the very double, a short one left to the native parser */
     double (*saved)(const char *) = join_parse_next;
     join_parse_next = tj_precise_native;
@@ -422,7 +446,7 @@ static void test_join_precise(void) {
     join_parse_on = 0;
     assert(join_parse_hook(b) == 1.5);
     join_parse_next = saved;
-    printf("hot join precise save: 17-digit names, exponents, the parse of long strings only, the precision argument PASS\n");
+    printf("hot join precise save: 17-digit names, exponents, the parse of long strings only, the precision argument, a number that is none PASS\n");
 }
 /* The join world's carried ranges are X4 facts: a facts table's rows as join_steer_range (n at most 16). */
 static const join_steer_range *tj_steer_ranges(const x4_lane_range *in, unsigned n, join_steer_range *out) {

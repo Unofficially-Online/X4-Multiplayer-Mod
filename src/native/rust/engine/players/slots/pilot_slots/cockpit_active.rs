@@ -1,4 +1,4 @@
-//! Deterministic U::Ship::ShouldCockpitBeActive hook for slots 2..N (R-E3GV; C twin: cockpit_active.h).
+//! Deterministic U::Ship::ShouldCockpitBeActive hook for slots 2..N (C twin: cockpit_active.h).
 //! Uncrewed Xenon PE/P/SE/B ships stay stuck in `cockpit_inactive` unless `ShouldCockpitBeActive` returns 1,
 //! and ActivateCockpit/DeactivateCockpit construct CockpitActivationStateListener (AssignNewID), so this runs
 //! deterministically on every client alike whenever pilot_slots is armed.

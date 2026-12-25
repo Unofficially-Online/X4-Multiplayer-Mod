@@ -736,6 +736,13 @@ class Queue(unittest.TestCase):
                         encoding='utf-8')
         self.assertEqual(report.game_end_kind(result, run), 'crash')
         self.assertEqual(report.outside_end_why(result, run), {})
+        # the same with the reporter in the frame's thread, whatever code X4 ended with (25 Dec)
+        note.write_text(rows + '[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE tick=9 code=c0000005 at=3dbb36 access=0\r\n'
+                        '[X4LAN] NATIVE_GATE STEP_HANG tick=9 ms=4161 sample=2 main=ntdll.dll+1 frame=crashrpt.dll+1be3\r\n',
+                        encoding='utf-8')
+        for code in (1, 5, 0):
+            self.assertEqual(report.game_end_kind({'exited': {'client1': code}}, run), 'crash', code)
+            self.assertEqual(report.outside_end_why({'exited': {'client1': code}}, run), {})
 
     def test_the_game_of_a_report_is_remembered(self):
         report.remember_game(self.local, 'abcdef0123456789', 2, 3, 'join')

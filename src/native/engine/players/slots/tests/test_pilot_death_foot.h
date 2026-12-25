@@ -2111,7 +2111,7 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
         assert(pdeath_status(row, sizeof(row)) && strstr(row, " d1=0/0/0/0/lost") &&
                strstr(row, " losses=2"));
     }
-    /* X4 killing a dying room containing slot 1 on foot (R-9MS3 tick 80057) or killing slot 1 directly:
+    /* X4 killing a dying room containing slot 1 on foot (tick 80057) or killing slot 1 directly:
      * KillRecursive evacuates slot 1 via X4's emergency eject before KillRecursive/Destroy can touch U::Player,
      * and the GameOver guard never stops the session (163); instead, the next pass transitions slot 1 into
      * the normal pilot_death respawn flow (die:1 -> create:1 -> live:1). */
@@ -3159,7 +3159,7 @@ static void test_pvehk_menu_undock(void) {
     printf("undock key's fast travel menu: a site of the menu rule, slot 1's key opens it on client 1 of 8 only PASS\n");
 }
 
-/* R-5MCX regression: pdeath_release_held accepts and dispatches all replay handlers (stock flight, pilot_foot
+/* Regression: pdeath_release_held accepts and dispatches all replay handlers (stock flight, pilot_foot
  * walking states under the session clock, walking ranges, and split mouselook ranges skipping the camera handler),
  * while staying fail-closed on genuinely foreign handlers and when pilot_foot is unarmed. */
 static struct {
@@ -3254,7 +3254,7 @@ static void test_pdeath_release_held_foot(void) {
     const double real_before = 12.25;
     memcpy(X4B(pnat_base, PFOOT_REAL_TIME), &real_before, 8);
 
-    /* Exact R-5MCX held state: mouselook ranges 7 (-6.0f) and 8 (+0.5f) left held after walking on foot,
+    /* Exact reported held state: mouselook ranges 7 (-6.0f) and 8 (+0.5f) left held after walking on foot,
      * plus walking state 0x1a, walking range 0xd, and stock state 0xd. */
     const pstk_event evs[] = {
             {PSTK_STATE, 0xd, 1u},
@@ -3315,6 +3315,6 @@ static void test_pdeath_release_held_foot(void) {
     memcpy(pstk_handler_ptrs, stk_ptrs_was, sizeof(stk_ptrs_was));
     memcpy(pfoot_handler_ptrs, foot_ptrs_was, sizeof(foot_ptrs_was));
     memcpy(pdeath_held, held_was, sizeof(held_was));
-    printf("pilot death held release (R-5MCX): stock flight, pilot_foot walking state under session clock, "
+    printf("pilot death held release: stock flight, pilot_foot walking state under session clock, "
            "walking range, split mouselook skipping camera handler, fail-closed on foreign/unarmed PASS\n");
 }

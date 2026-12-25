@@ -203,7 +203,7 @@ static void test_faction_notices(void) {
         snprintf(want, sizeof(want), "/%lld/%lld/", (long long)fnot_moved, (long long)fnot_forwarded);
         assert(strstr(text, want));
     }
-    /* Regression for R-CLCD (0xC0000005 in fnot_q4 -> fnot_company -> uitrade_owner+0xf):
+    /* Regression for a live report (0xC0000005 in fnot_q4 -> fnot_company -> uitrade_owner+0xf):
      * a stale unseated pslots[2].ship with a zeroed vtable (left after ship loss/death) must never crash
      * in live mode, and must not misattribute an NPC trade party to slot 2. */
     {

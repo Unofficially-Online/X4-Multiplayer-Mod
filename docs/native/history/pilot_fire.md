@@ -73,7 +73,7 @@ SetWeaponGroup. The receipt step calls the refill every tick at the frame's game
 guns, but also for every U::Weapon in any primary group of each resolved slot ship, any U::Weapon under the ship's
 Component::children (depth <= 2, catching weapons unchecked from all groups), and any previously-seen live gun of
 that slot (catching guns after switching to an empty group or standing up): the state no longer depends on who asked
-(R-N5HQ/R-JZ8E tick 213143, R-L8FG/R-5U2W tick 1495).
+(tick 213143, tick 1495).
 
 ## Missiles
 

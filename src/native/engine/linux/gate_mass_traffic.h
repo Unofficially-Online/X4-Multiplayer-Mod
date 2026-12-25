@@ -21,13 +21,13 @@
  * the pass thread copies it into its own word when it wakes, so no other thread's TLS is written. 'observe' keeps the
  * timing and counts how often a pass is still running at the gate tick. Stride N: on the ticks off the stride the gate
  * clears the parked bytes while the threads wait (the kick then has no thread to wake) and sets them back at the next
- * join, as Windows holds its ready bytes. A timeout (the worker 5 s, traffic 5 s, region 120 s) stops the gate (reason
+ * join, as Windows holds its ready bytes. A timeout (the worker 60 s, traffic 60 s, region 120 s) stops the gate (reason
  * 100, as on Windows). Not ported: Zone::Move's TryEnter count of g_MassTrafficLock (Windows' 'skipped' check). */
 #define LMT_DOMAIN 0x58344c4d41535354ULL /* "X4LMASST", MT_DOMAIN */
 #define LMT_REGION_DOMAIN 0x58344c5245475053ULL /* "X4LREGPS", MT_REGION_DOMAIN */
 #define LMT_STOP_REASON 100u
 #define LMT_STRIDE_MAX 16u
-#define LMT_WORKER_TIMEOUT_MS 5000u
+#define LMT_WORKER_TIMEOUT_MS 60000u /* and the traffic pass: MT_TIMEOUT_MS, longer than the relay's 15 s */
 #define LMT_SITES 3u
 enum {
     LMT_OFF,
@@ -61,7 +61,7 @@ static lmt_pass lmt_traffic = {.name = "traffic",
                                .global = LX_FS_MASS_VA,
                                .lock = LX_MT_TRAFFIC_LOCK,
                                .parked = LX_MT_TRAFFIC_PARKED,
-                               .timeout_ms = 5000u,
+                               .timeout_ms = LMT_WORKER_TIMEOUT_MS,
                                .domain = LMT_DOMAIN};
 static lmt_pass lmt_region = {.name = "region",
                               .global = LX_FS_REGION_VA,

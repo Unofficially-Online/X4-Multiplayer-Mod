@@ -218,7 +218,7 @@ class CustomStartsPreserved(unittest.TestCase):
 
 
 class BrokenDocumentsFolder(unittest.TestCase):
-    """R-8U5J: Windows' FOLDERID_Documents still pointing to a deleted or broken OneDrive folder (or blocked by
+    """Windows' FOLDERID_Documents still pointing to a deleted or broken OneDrive folder (or blocked by
     Windows Defender Controlled folder access) raised raw FileNotFoundError: [WinError 2] in profile.prepare().
     X4.exe itself reads SHGetKnownFolderPath(FOLDERID_Documents) directly, so X4 Online must fail cleanly with a
     human-readable ProfileFolderError (SystemExit) naming the broken path and how to fix it."""

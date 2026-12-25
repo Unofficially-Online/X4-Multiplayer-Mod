@@ -174,7 +174,7 @@ reads this PC's "shoot at the cursor" with its own live mouse switch, as before.
 
 ## 22 Dec: cone origin on the slot's ship, not the player entity
 
-Two live v0.28.15 vanilla reports (`R-NMKQ`/`R-2ZAT` tick 1443 on a `U::ShipLarge` bridge, and `R-6AJM`/`R-C9BD` tick
+Two live v0.28.15 vanilla reports (tick 1443 on a `U::ShipLarge` bridge, and tick
 19495 on a docking transition) parted `PFIRE_1` alone while `motion`, `PSTOCK_1`, `PUIREP_1` and `PILOT_FIRE_GUNS`
 matched. In both games `fpc_base` fell back to X4's `CopyCameraBase` for `P_1` (an L/XL bridge has no seat anchor on
 the ship itself, and docking leaves the seat), so `P_1`'s transform followed each PC's local camera (`F2` external view

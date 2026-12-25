@@ -392,7 +392,7 @@ Not yet: a hot join while a slot is out, a suit that can die, oxygen.
 
 ## 22 Dec: player killed never ends the session (pre-kill evacuation + non-fatal GameOver guard)
 
-Live two-player session `R-9MS3` / `R-9YVS` (`v0.28.15`) ran 80,057 ticks (~45+ minutes) with 0 desyncs, then both
+Live two-player session (`v0.28.15`) ran 80,057 ticks (~45+ minutes) with 0 desyncs, then both
 clients stopped on tick 80,057 with `reason=163 (pilot death) why=player_killed`: slot 1 was walking on foot inside a
 dynamic Trader's Corner room (`0xc07cd86`) on Argon Prime while its ship flew at 100 % hull, and X4 killed that room
 with `killmethod=13` (`removed`). Because the player was not seated in `player.occupiedship`, `U::Destructible::vfunc150`
@@ -421,9 +421,9 @@ Two layers now recover cleanly without ending the session:
   any dying slot via `Component+0xd3 != 0` (defaulting to slot 1), and flags `pdeath_player_killed_mask` so the next
   `pdeath_pass` transitions that slot into the normal `pilot_death` respawn flow.
 
-## 23 Dec: `pdeath_release_held` accepts and dispatches all replay handlers (R-5MCX, R-TLNK)
+## 23 Dec: `pdeath_release_held` accepts and dispatches all replay handlers
 
-Live two-player session `R-5MCX` (slot 2) / `R-TLNK` (slot 1) on `v0.28.17.1` ran 81,637 ticks with zero desyncs before
+Live two-player session on `v0.28.17.1` ran 81,637 ticks with zero desyncs before
 both clients deterministically stopped on tick 81,638 with `reason=163 (pilot death) death_why=respawn_foreign_handler`. Earlier in the session (around tick 75,440), slot 1
 walked on foot and moved the mouse, sending `PSTK_RANGE` `id=7` / `id=8` (mouselook yaw/pitch, `PFOOT_SPLIT_ID`, last
 values `-6.0f` and `+0.5f`). When `pstk_frame` replayed those events, `pstk_replay_handlers_ok` accepted both

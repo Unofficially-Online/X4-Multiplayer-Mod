@@ -51,8 +51,8 @@ def _rmtree_retry(path, *, delays=_RENAME_RETRY_DELAYS, sleep=time.sleep):
 
 
 def _rename_retry(src, dst, *, delays=_RENAME_RETRY_DELAYS, sleep=time.sleep):
-    """Rename `src` -> `dst`, retrying transient Windows PermissionError / WinError 5/32 locks (Defender/indexer,
-    R-A834) with short backoff."""
+    """Rename `src` -> `dst`, retrying transient Windows PermissionError / WinError 5/32 locks (Defender/indexer)
+    with short backoff."""
     src, dst = Path(src), Path(dst)
     for attempt in range(len(delays) + 1):
         try:
@@ -66,7 +66,7 @@ def _rename_retry(src, dst, *, delays=_RENAME_RETRY_DELAYS, sleep=time.sleep):
 
 def _replace_dir(work, final, *, delays=_RENAME_RETRY_DELAYS, sleep=time.sleep):
     """Replace `final` (if present) with `work`, retrying transient Windows AV/indexer locks on both rmtree and
-    rename (R-A834)."""
+    rename."""
     _rmtree_retry(final, delays=delays, sleep=sleep)
     _rename_retry(work, final, delays=delays, sleep=sleep)
 

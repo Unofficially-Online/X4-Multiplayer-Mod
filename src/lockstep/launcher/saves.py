@@ -289,7 +289,7 @@ def _patch_xml_head(head, description):
 
 def _move_replace(source, target):
     """Move `source` to `target`, falling back to atomic copy-and-unlink on EXDEV (cross-device mounts, e.g. Linux
-    SteamLibrary on a secondary drive -> ~/.local/share/x4-online, R-FWA6)."""
+    SteamLibrary on a secondary drive -> ~/.local/share/x4-online)."""
     source, target = Path(source), Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
     try:

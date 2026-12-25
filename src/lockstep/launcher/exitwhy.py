@@ -9,8 +9,9 @@ os.kill(pid, 9)) give 9.
 
 One end from outside is a crash all the same (24 Dec): a fault in the middle of a save, X4's own crash reporter
 (crashrpt.dll) started and hung, the window stood still and the player ended it by hand. The note then has no CRASH row,
-but the fault's CRASH_FIRST_CHANCE row and, in the same step, the step watch's samples of a main thread inside
-crashrpt.dll (hung_reporter).
+but the fault's CRASH_FIRST_CHANCE row and, in the same step, the step watch's samples of a thread inside
+crashrpt.dll (hung_reporter): X4's main thread, or the frame's thread while the main one waits for it (25 Dec, a PC
+with Proton: the reporter took more than half a minute, then X4 ended with code 5). So whatever the exit code.
 
 reason(code, note) reads only the text given to it, so the tests can pass synthetic notes. note_text(path) reads
 the file, keeping at most its last NOTE_TAIL bytes."""
@@ -22,7 +23,7 @@ NOTE_TAIL = 256 * 1024
 PROCESS_EXIT = re.compile(r'EXIT_NOTE what=process_exit exit_code=(\d+) teardown=(\d)')
 LEFT = 'EXIT_NOTE what=left'
 FAULT = re.compile(r'NATIVE_GATE CRASH_FIRST_CHANCE tick=(\d+) code=(?:0x)?([0-9a-fA-F]+) at=(\S+)')
-REPORTING = re.compile(r'NATIVE_GATE STEP_HANG tick=(\d+) ms=(\d+) [^\n]*?\bmain=\S*crashrpt\.dll', re.IGNORECASE)
+REPORTING = re.compile(r'NATIVE_GATE STEP_HANG tick=(\d+) ms=(\d+) [^\n]*?\b(?:main|frame)=\S*crashrpt\.dll', re.IGNORECASE)
 CRASH = re.compile(r'NATIVE_GATE CRASH (?:.*?\bcode=(?:0x)?([0-9a-fA-F]+))?(?:.*?\bat=(\S+))?')
 TEARDOWN = re.compile(r'NATIVE_GATE TEARDOWN_SAMPLE n=(\d+) ms=(\d+)')
 
@@ -69,9 +70,9 @@ def quit_begun(note):
 
 
 def hung_reporter(note):
-    """(step, exception code, place, ms) of a fault whose crash reporter never came back: the main thread stood inside
-    crashrpt.dll in the very step of X4's last fault, up to the note's last sample of a held step. None otherwise: a
-    step that ended after the samples (STEP_HANG_END) went on."""
+    """(step, exception code, place, ms) of a fault whose crash reporter never came back: the main or the frame's thread
+    stood inside crashrpt.dll in the very step of X4's last fault, up to the note's last sample of a held step. None
+    otherwise: a step that ended after the samples (STEP_HANG_END) went on."""
     faults, held = FAULT.findall(note), REPORTING.findall(note)
     if not faults or not held:
         return None
@@ -96,15 +97,20 @@ def reason(code, note):
         named = EXCEPTIONS.get(int(fault, 16), f'exception {fault}') if fault else 'a fault'
         return (f'X4 crashed (exit code {code:#x}): {named}' + (f' at {at}' if at else '') +
                 '; the crash note has its CRASH row')
-    hung = hung_reporter(note) if code in (1, OURS) and not exit_row else None
+    hung = hung_reporter(note) if not exit_row else None
     if hung:
         step, fault, at, ms = hung
         named = EXCEPTIONS.get(fault, f'exception {fault:x}')
-        return (f'X4 crashed: {named} at {at} in step {step}; its own crash reporter then hung for at least '
-                f'{ms // 1000} s, and X4 was ended from outside (code {code})')
+        if code in (1, OURS):
+            return (f'X4 crashed: {named} at {at} in step {step}; its own crash reporter then hung for at least '
+                    f'{ms // 1000} s, and X4 was ended from outside (code {code})')
+        return (f'X4 crashed: {named} at {at} in step {step}; its own crash reporter was at work for at least '
+                f'{ms // 1000} s, then X4 ended (exit code {f"{code:#x}" if code in EXCEPTIONS else code})')
     if code in EXCEPTIONS:
+        last = FAULT.findall(note)[-1:]   # the note's last fault, when it is the one X4 ended with
+        where = ''.join(f'; its last fault row: at {at} in step {step}' for step, fault, at in last if int(fault, 16) == code)
         return (f'X4 crashed with {EXCEPTIONS[code]} (exit code {code:#x}); the gate wrote no CRASH row (its filter '
-                'was not the one that ran, or the end was a fail-fast)')
+                f'was not the one that ran, or the end was a fail-fast){where}')
     if exit_row:
         how = (' after the player quit (Quit or Exit to main menu)' if left else
                ' after its own quit (its window was closed, Alt+F4 or Quit)' if exit_row.group(2) == '1' else '')

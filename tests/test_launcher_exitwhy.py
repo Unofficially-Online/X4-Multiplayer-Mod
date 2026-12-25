@@ -74,6 +74,27 @@ class ReasonTest(unittest.TestCase):
             self.assertIn('ended from outside without a fault', exitwhy.reason(1, other))
         self.assertIn('X4 ended itself', exitwhy.reason(1, note + EXIT.format(code=1, teardown=0)))
 
+    def test_the_crash_reporter_in_the_frame_s_thread(self):
+        """25 Dec: the fault was in the frame's thread, so the reporter ran there and the main thread waited; X4 ended with
+        code 5. The launcher said 'ended from outside without a fault'."""
+        note = FILTER + ('[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE tick=27561 code=c0000005 at=3dbb36 access=0 data=71 '
+                         'thread=frame\r\n'
+                         '[X4LAN] NATIVE_GATE STEP_HANG tick=27561 ms=32057 sample=5 at=2026-12-25T17:01:43.457Z where=loop '
+                         'main=ntdll.dll+ea94>kernelbase.dll+7433f>12ae89b frame=ntdll.dll+f574>crashrpt.dll+1be3>3dbb36\r\n')
+        crashed = 'X4 crashed: an access violation at 3dbb36 in step 27561; its own crash reporter '
+        self.assertEqual(exitwhy.reason(5, note), crashed + 'was at work for at least 32 s, then X4 ended (exit code 5)')
+        self.assertEqual(exitwhy.reason(0xC0000005, note),
+                         crashed + 'was at work for at least 32 s, then X4 ended (exit code 0xc0000005)')
+        self.assertEqual(exitwhy.reason(1, note),
+                         crashed + 'then hung for at least 32 s, and X4 was ended from outside (code 1)')
+        self.assertIn('ended from outside without a fault', exitwhy.reason(5, note.replace('crashrpt', 'other')))
+
+    def test_an_exception_code_names_its_last_fault(self):
+        rows = ('[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE tick=7 code=c0000005 at=1234 access=0\r\n'
+                '[X4LAN] NATIVE_GATE CRASH_FIRST_CHANCE tick=27561 code=c0000005 at=3dbb36 access=0\r\n')
+        self.assertTrue(exitwhy.reason(0xC0000005, FILTER + rows).endswith('; its last fault row: at 3dbb36 in step 27561'))
+        self.assertNotIn('fault row', exitwhy.reason(0xC0000409, FILTER + rows))   # another fault ended it
+
     def test_exception_codes_without_a_row(self):
         """A fail-fast ends with its code and runs no filter; Python gives a negative returncode on some builds."""
         self.assertIn('a fail-fast', exitwhy.reason(0xC0000409, FILTER))

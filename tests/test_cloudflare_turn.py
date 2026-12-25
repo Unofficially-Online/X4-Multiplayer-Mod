@@ -481,7 +481,7 @@ class PrepareTurnErrorTests(unittest.TestCase):
         return host, game, logs
 
     def test_prepare_turn_catches_turn_timeout_master_error_and_oserror(self):
-        """R-GEPN: prepare_turn must unpack netplay.master_error_types(self.net) so TurnClientError, MasterError,
+        """prepare_turn must unpack netplay.master_error_types(self.net) so TurnClientError, MasterError,
         and OSError fall back cleanly to the master server relay instead of raising TypeError."""
         host, game, logs = self._make_host()
         master = mock.Mock()

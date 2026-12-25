@@ -656,7 +656,7 @@ static void lx_pslot_update_hook(void *controller, double time) {
     }
 }
 
-/* Deterministic U::Ship::ShouldCockpitBeActive hook for Linux cross-play parity (R-E3GV):
+/* Deterministic U::Ship::ShouldCockpitBeActive hook for Linux cross-play parity:
  * ActivateCockpit/DeactivateCockpit construct CockpitActivationStateListener (AssignNewID), so Linux
  * clients must match Windows clients for seated slots 2..N on Xenon PE/P/SE/B ships. */
 static unsigned char lx_pslot_cockpit_active(void *ship) {

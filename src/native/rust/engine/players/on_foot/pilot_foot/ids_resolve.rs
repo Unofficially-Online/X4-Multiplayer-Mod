@@ -67,7 +67,7 @@ mod tests {
     use crate::players::on_foot::pilot_foot::state::STATE;
     use crate::players::on_foot::pilot_foot::types::{ReplayId, kind};
 
-    /// Regression for R-RK64/R-YECS: mouselook ranges always classify as SPLIT (so pstk_dispatch_split
+    /// Regression for a live report: mouselook ranges always classify as SPLIT (so pstk_dispatch_split
     /// strips the walking bank handler locally even when split_now() is false while a menu is open).
     #[test]
     fn mouselook_ranges_split_even_with_first_person_off() {

@@ -1389,7 +1389,7 @@ static void test_pslot_env_release_cb(void *iface) {
     ++test_pslot_env_releases;
     test_pslot_env_last_iface = iface;
 }
-/* R-932E / R-FMJ9 regression: environment_zone (0x6b661e8) is an XLib::SharedPtr<U::Zone>.
+/* Regression: environment_zone (0x6b661e8) is an XLib::SharedPtr<U::Zone>.
  * pslot_store_init must zero environment (0x6b661d0) and environment_zone instead of copying slot 1's
  * live pointer without an AddRef; pslot_store_release_pointers must release owned zone refs on reseat/unseat
  * and safely ignore synthetic unmapped pointers or already-released (state 3) zones. */
@@ -2357,7 +2357,7 @@ static void test_pilot_slots_mine(void) {
     m->test_ship = NULL;
 }
 
-/* Deterministic U::Ship::ShouldCockpitBeActive hook (cockpit_active.h / cockpit_active.rs, R-E3GV):
+/* Deterministic U::Ship::ShouldCockpitBeActive hook (cockpit_active.h / cockpit_active.rs):
  * activates Xenon PE/P/SE/B holographic cockpits for seated or walking (trigger_inside) slots 2..N on all
  * clients alike, while delegating to X4's original answer otherwise. */
 static unsigned char test_pcockpit_orig_ret;
@@ -3853,7 +3853,7 @@ static void test_pilot_slots(void) {
     assert(test_pres_anchor_calls == 3 &&
            !memcmp(test_pres_universe_anchor + PRES_PARENT, &test_pres_room1, 8) && test_pslot_rng == 0x99);
     assert(test_pres_room_now() == (void *)test_pres_room1);
-    /* Regression (R-FVVT / v0.28.17 P0): slot 2 starting on foot (PSTART_FOOT) takes an untaken seat
+    /* Regression (v0.28.17 P0): slot 2 starting on foot (PSTART_FOOT) takes an untaken seat
      * with phelm_board=1, then pres_start runs at pilot_start BEFORE pstart_pass stands it up at
      * pilot_start+PSTART_LAG. s->vector[s->post] must hold s->ship through pres_start so
      * GetPlayerOccupiedShipID (0xb05e30) returns the ship ID instead of 0 (reason=162 identity_occupied). */
@@ -3882,7 +3882,7 @@ static void test_pilot_slots(void) {
         assert(pres_start(10) && pres_active && pres_asked_ship == ship2_id);
         pres_stop();
         assert(pres_restored);
-        /* Clearing s->vector[s->post] prematurely reproduces the exact R-FVVT identity_occupied failure. */
+        /* Clearing s->vector[s->post] prematurely reproduces the exact reported identity_occupied failure. */
         s2->vector[s2->post] = NULL;
         pres_failed = 0;
         pres_why = "-";
@@ -5304,7 +5304,7 @@ static void test_pilot_slots(void) {
         *(void **)ui_started = plain;
         phud_edge(2, 1, 5.0);
         assert(test_phud_handled[1] == 1 && !phud_listeners[1][0]); /* gone: dropped */
-        /* Fallback when no listener was ever noted (R-UWGA: Player 1 never triggered flightControlStarted)
+        /* Fallback when no listener was ever noted (Player 1 never triggered flightControlStarted)
          * or after a UI reload dropped the old listener: queues the named Lua event on X4's UI controller. */
         memset(phud_listeners, 0, sizeof(phud_listeners));
         memset(test_phud_fallback_hits, 0, sizeof(test_phud_fallback_hits));
@@ -5670,7 +5670,7 @@ static void test_pilot_slots_image(const char *path) {
                                     bytes));
         assert(hash_ok(bytes, pslot_pin_table[i].size, pslot_pin_table[i].sha));
     }
-    /* U::Ship::ShouldCockpitBeActive (R-E3GV): pinned across 611726 and 634655, 5-byte prologue in one
+    /* U::Ship::ShouldCockpitBeActive: pinned across 611726 and 634655, 5-byte prologue in one
      * 16-byte aligned block. */
     assert(test_pnat_file_bytes(f, sections, count, PSLOT_COCKPIT_RVA, PSLOT_COCKPIT_SIZE, bytes) &&
            hash_ok(bytes, PSLOT_COCKPIT_SIZE, PSLOT_COCKPIT_SHA) &&

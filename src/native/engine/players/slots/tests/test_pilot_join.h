@@ -1285,7 +1285,7 @@ static void test_pilot_join_ofd_memory(void) {
     pslots[2].length = saved_length;
     pjoin_resume_why = saved_why;
     printf("pilot join: guest OFD_MEMORY RB-tree round-trips via |ofd<k>= and restores exact expiries without MD events PASS\n");
-    /* R-932E / R-FMJ9 regression: decoding a joiner's store environment_zone must AddRef the resolved U::Zone
+    /* Regression: decoding a joiner's store environment_zone must AddRef the resolved U::Zone
      * (and refuse state 3 so a dying zone is never resurrected); releasing the store drops the owned ref cleanly. */
     {
         static _Alignas(16) unsigned char live_zone[0x80];

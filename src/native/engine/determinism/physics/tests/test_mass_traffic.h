@@ -15,9 +15,8 @@ static DWORD WINAPI test_mt_holder(LPVOID unused) {
     LeaveCriticalSection(lock);
     return 0;
 }
-static DWORD WINAPI test_mt_finisher(LPVOID unused) {
-    (void)unused;
-    Sleep(30);
+static DWORD WINAPI test_mt_finisher(LPVOID ms) {
+    Sleep(ms ? *(const DWORD *)ms : 30);
     CRITICAL_SECTION *lock = (CRITICAL_SECTION *)(test_mt_task + MT_TASK_LOCK);
     EnterCriticalSection(lock);
     test_mt_task[MT_READY] = 1;
@@ -217,6 +216,21 @@ static void test_mass_traffic(void) {
     /* A word the generator does not reach from the seed: unknown draws, still joined. */
     test_mt_slot[0x318 / 8] = 0x1234;
     assert(mt_join(12, 1000) && mt_traffic.draws_unknown == 1 && mt_traffic.total_draws == 5);
+    /* A slow PC: the pass ends after 5.2 s (a player's game, 23 December), and the game goes on. */
+    {
+        const mt_pass before = mt_traffic;
+        const uint64_t word = test_mt_slot[0x318 / 8];
+        test_mt_task[MT_READY] = 0;
+        DWORD ms = 5200;
+        HANDLE slow = CreateThread(NULL, 0, test_mt_finisher, &ms, 0, NULL);
+        assert(slow);
+        assert(mt_join(13, MT_TIMEOUT_MS) && !mt_failures && mt_traffic.wait_us >= 5000000 &&
+               mt_traffic.joins == before.joins + 1);
+        WaitForSingleObject(slow, 5000);
+        CloseHandle(slow);
+        mt_traffic = before;
+        test_mt_slot[0x318 / 8] = word;
+    }
     /* The pass never completes: fail closed. */
     test_mt_task[MT_READY] = 0;
     assert(!mt_join(13, 30) && !strcmp(mt_stage, "pass"));

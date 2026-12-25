@@ -126,7 +126,7 @@ class OrphanView(unittest.TestCase):
         self.assertTrue(any('removed' in row for row in self.logs))
 
     def test_locked_unheld_capture_view_falls_back_to_sibling_lane(self):
-        """Wine/CrossOver (R-HW4X, R-8YEE): an unheld leftover capture view whose DLL unlink raises PermissionError
+        """Wine/CrossOver: an unheld leftover capture view whose DLL unlink raises PermissionError
         falls back to a fresh capture-<pid> sibling lane instead of permanently blocking Host."""
         state = self.root / 'x4ls'
         state.mkdir()

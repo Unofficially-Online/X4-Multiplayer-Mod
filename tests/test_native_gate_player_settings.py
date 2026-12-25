@@ -218,7 +218,7 @@ class LuaTests(unittest.TestCase):
         self.assertEqual(values(g.pss_calls), ['faction:player'])
 
     def test_selling_slot_ship_to_npc_faction_keeps_cached_company_faction(self):
-        """R-FG9V / R-SY4W: when slot 2 sells its active ship to terran or boron, Lua's slot_faction keeps the cached
+        """When slot 2 sells its active ship to terran or boron, Lua's slot_faction keeps the cached
         player company (`x4lan_player2`) and never switches player_settings_faction or authority to terran/boron."""
         lua, g = client()
         lua.execute("""

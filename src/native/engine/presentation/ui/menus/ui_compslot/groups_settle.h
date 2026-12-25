@@ -175,7 +175,7 @@ static int uics_p1_rest_find(const uics_p1_rest_table_state *p1, unsigned char *
 
 /* Reconcile a non-boxed guest entry: local uics_entry_settle runs first for unblocked moving entries;
  * otherwise, if P1's matching entry (and group) is at rest, snap unlocked guest entries with leaked
- * animation count > 0 or UndockCloseInteractables resting-state drift to P1's state (R-V5VB). */
+ * animation count > 0 or UndockCloseInteractables resting-state drift to P1's state. */
 static void uics_memory_settle(uics_part_object context, unsigned list, unsigned char *component,
                                unsigned char *entry) {
     uics_memory_job *const job = context;

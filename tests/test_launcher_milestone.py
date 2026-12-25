@@ -1231,7 +1231,7 @@ class ContinueTests(unittest.TestCase):
     def walking_sold_save(self, slot2_owner='terran', extra_ships=(), mode='factions', ship_present=True,
                           slot2_row_ship='000000000003ce11', slot2_was_late=False):
         """A save where slot 2 stood on foot (room [0x78]) and sold its active ship [0x3ce11] to an NPC wharf
-        (R-FG9V terran, R-SY4W boron; R-EK6X/R-WLMM dismantled -> SAVE_SLOT ship=- so slot2_row_ship=None),
+        (terran, boron; dismantled -> SAVE_SLOT ship=- so slot2_row_ship=None),
         optionally owning other ships in its company (`extra_ships`)."""
         foot_md = ['<script id="400" name="X4LAN_UiReplay">',
                    '<cue id="401" name="Avatar" state="active" time="100.5">',
@@ -1268,7 +1268,7 @@ class ContinueTests(unittest.TestCase):
         return self.milestone(text, slots=rows, session=first, recipe=dict(RECIPE, mode=mode))
 
     def test_walking_slot_with_sold_ship_recovers_with_another_owned_ship(self):
-        """R-FG9V / R-SY4W (Tier 1): slot 2 was on foot and sold its active ship to terran/boron while owning another
+        """Tier 1: Slot 2 was on foot and sold its active ship to terran/boron while owning another
         ship of its company. Continue recovers with that owned ship and keeps slot 2 on foot in its saved room."""
         backup = ['<component class="ship_m" macro="ship_ter_m_trans_container_01_a_macro" owner="x4lan_player2" id="[0x4aa10]">',
                   '<offset/>', '</component>']
@@ -1301,7 +1301,7 @@ class ContinueTests(unittest.TestCase):
         self.assertTrue(any('is no longer in the save (on foot at save); continuing with owned ship 000000000004bb20' in line for line in logs), logs)
 
     def test_walking_slot_with_sold_ship_and_no_other_ships_spawns_late_replacement_hull(self):
-        """R-FG9V / R-SY4W (Tier 2): slot 2 sold its ONLY ship to boron/terran while on foot and owns zero pilotable
+        """Tier 2: Slot 2 sold its ONLY ship to boron/terran while on foot and owns zero pilotable
         ships in the save. Continue spawns a deterministic replacement hull via X4LAN_LateHulls (top-level late_slots,
         NOT continue.late) while preserving slot 2's saved inventory, research, foot room, and story ownership."""
         _, milestones_mod, _, session_start = milestone.tools()
@@ -1367,12 +1367,12 @@ class ContinueTests(unittest.TestCase):
                 self.prepare(self.walking_sold_save('x4lan_player3', extra_ships=p2_backup, mode='factions'))
 
     def test_walking_slot_with_empty_ship_row_recovers_owned_ship_and_late_hull(self):
-        """R-EK6X / R-WLMM: slot 2 stood on foot and sold its ship, then the wharf dismantled it before save so
+        """Slot 2 stood on foot and sold its ship, then the wharf dismantled it before save so
         SAVE_SLOT wrote `ship=- walking=1` (sidecar ship=None, parked player not in save XML). Continue enters
         Tier 1 (another owned ship) or Tier 2 (replacement hull via X4LAN_LateHulls) while preserving inventory,
         research, active mission, and on-foot room — and still refuses truly missing/corrupt rows."""
         _, _, _, session_start = milestone.tools()
-        # Tier 1 (coop): exact R-EK6X shape (ship=None, walking=True, dismantled ship absent from save, spare player ship)
+        # Tier 1 (coop): the exact reported shape (ship=None, walking=True, dismantled ship absent from save, spare player ship)
         coop_backup = ['<component class="ship_s" macro="ship_arg_s_fighter_01_a_macro" owner="player" id="[0x4bb20]">',
                        '<offset/>', '</component>']
         logs = []
@@ -1511,7 +1511,7 @@ class HostTests(unittest.TestCase):
                 netkit.milestone_session(kit, save, 2, open_slots=(3,), prepare=prepare)
 
     def test_milestone_session_retries_transient_windows_rename_permission_error(self):
-        """R-A834: transient PermissionError [WinError 5] renaming continue-*.new-* -> continue-* retries and succeeds."""
+        """Transient PermissionError [WinError 5] renaming continue-*.new-* -> continue-* retries and succeeds."""
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'native').mkdir()

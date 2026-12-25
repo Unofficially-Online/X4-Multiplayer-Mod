@@ -1510,7 +1510,7 @@ class LobbyBackend(netplay.Backend):
         """Send report: the checkout's .local (the helper's logs), the runs, this lobby's game folder first, and while
         X4 runs its log, its crash note and its census records as they are now (profile.collect copies them only at the
         end): a report sent during the game names the objects of a split (census_record_diff.py) only with both players'
-        records of the captures around it (3 Dec, R-MKM7/R-XDV7 had none). report.collect picks them by step
+        records of the captures around it (3 Dec had none). report.collect picks them by step
         (Sources.census: around the desync step when there is one, else the newest)."""
         from . import report
         live, census, live_from = [], [], ()

@@ -1,5 +1,5 @@
-/* Join precise, kept C part: the number-to-text hook X4 calls through thunk slot JOIN_FMT_THUNK during the
- * join save (double and float callers, told apart by return address) and the stand-ins tests set. Included by
+/* Join precise, kept C part: the number-to-text hook X4 calls through thunk slot JOIN_FMT_THUNK during a
+ * save of ours (double and float callers, told apart by return address) and the stand-ins tests set. Included by
  * session/join/join_precise.h at this spot, and at the end of join_precise/rust.h. */
 
 typedef void *(*join_fmt_fn)(void *, double, unsigned);
@@ -21,19 +21,32 @@ static int join_fmtf_caller(uintptr_t ret) {
     }
     return 0;
 }
+/* A number that is none (infinite, or not a number) has no digits: X4's formatter throws at it, nobody catches
+ * that, and every PC's X4 ends in the same save. It is written as 0 and counted. */
+static double join_fmt_number(double v, uintptr_t ret) {
+    if (isfinite(v)) {
+        return v;
+    }
+    InterlockedExchange(&join_fmt_none_call, (LONG)(ret - (uintptr_t)image));
+    InterlockedIncrement64(&join_fmt_none);
+    return 0.0;
+}
 static __attribute__((noinline)) void *join_fmt_hook(void *out, double v, unsigned precision) {
+    const uintptr_t ret = (uintptr_t)__builtin_return_address(0);
     InterlockedIncrement64(&join_fmt_calls);
     /* a float site's call: the float is in the low lane */
-    if (join_fmtf_caller((uintptr_t)__builtin_return_address(0))) {
+    if (join_fmtf_caller(ret)) {
         float f;
         memcpy(&f, &v, sizeof(f));
-        if (join_fmt_thread && join_fmt_thread == GetCurrentThreadId() && isfinite(f) && f != 0.0f) {
+        f = (float)join_fmt_number((double)f, ret);
+        if (join_fmt_thread && join_fmt_thread == GetCurrentThreadId() && f != 0.0f) {
             precision = join_fmt_precision((double)f);
             InterlockedIncrement64(&join_fmtf_raised);
         }
         return join_fmtf_next(out, f, precision);
     }
-    if (join_fmt_thread && join_fmt_thread == GetCurrentThreadId() && isfinite(v) && v != 0.0) {
+    v = join_fmt_number(v, ret);
+    if (join_fmt_thread && join_fmt_thread == GetCurrentThreadId() && v != 0.0) {
         precision = join_fmt_precision(v);
         InterlockedIncrement64(&join_fmt_raised);
     }

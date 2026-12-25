@@ -140,7 +140,7 @@ static int (*pfdoor_slot_at)(unsigned char *, void *, void *) = pfdoor_slot_near
 
 /* ---- The wrapper ---- */
 
-/* R-CMLV: before Positional::InitPartAnimations runs (attention < 7, e.g. Xenon PE teleport arrival),
+/* Before Positional::InitPartAnimations runs (attention < 7, e.g. Xenon PE teleport arrival),
  * component->animations (+0x208) is NULL or holds an empty sequence vector ({begin == end}). X4's
  * GetPartInstance (0x7559b0) returns NULL then, so UpdateTriggers (0x73a0f0) still latches trigger->state = 2
  * (open) without playing an animation, sealing the doors once parts instantiate closed at attention >= 7. */

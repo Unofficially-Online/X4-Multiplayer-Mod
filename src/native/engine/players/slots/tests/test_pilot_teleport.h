@@ -1402,7 +1402,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             assert(x->seated && !x->ship && !x->room && x->walk_room == bridge && pslot_at(x) == bridge &&
                    !x->controller && !x->docked && x->walking && f->walking &&
                    *(void **)(P2 + 0x70) == bridge && !*(void **)(test_ptele_carrier + 0x200));
-            /* Shipless scope enter/leave keeps empty controlled-object vector (regression: R-68QQ seat_leave:vector). */
+            /* Shipless scope enter/leave keeps empty controlled-object vector (regression: seat_leave:vector). */
             assert(*(void **)(P2 + 0x308) == (void *)&x->vector[0] &&
                    *(void **)(P2 + 0x310) == (void *)&x->vector[0] && pslot_enter(2) && pslot_leave(2) &&
                    !pslot_leave_last);
@@ -1718,7 +1718,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
                 pstart[2] = pass ? foot : gone;
                 assert(pslot_seat(2) && x->seated && x->docked && !x->controller && !x->walking &&
                        !phelm_board && !pfbody_seat_ok(2) && x->vector[x->post] == test_ptele_home[0]);
-                /* Regression (R-FVVT): saved-on-foot untaken seat keeps s->vector[s->post] == s->ship until
+                /* Regression: saved-on-foot untaken seat keeps s->vector[s->post] == s->ship until
                  * pstart_pass stands slot 2 up at pilot_start + PSTART_LAG, so GetPlayerOccupiedShipID
                  * (pres_start at pilot_start) and pslot_post_diag see the occupied ship (no reason=162 / pq_miss=0xc). */
                 {

@@ -609,7 +609,7 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(values(g.stock_calls), ['AddTradeToShipQueue(id:9003;id:200;5;true)@x4lan_player2'])
 
     def test_offer_ref_and_resolve_offer_pass_onlyknown_false(self):
-        # Split Companies (v0.29.0.1 R-HH8P / R-DJ34): when a station is outside Slot 1's radar coverage,
+        # Split Companies (v0.29.0.1): when a station is outside Slot 1's radar coverage,
         # GetTradeList(station) (onlyknown=true default) returns {}. Both T.offer_ref and T.resolve_offer
         # must pass GetTradeList(station, nil, false) so canonical replay resolves identically on every client.
         lua, g = client()

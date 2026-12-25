@@ -443,7 +443,7 @@ mod tests {
         object
     }
 
-    /// Regression for R-CLCD (0xC0000005 at x4uitrade_uitrade_owner+0xf reading [rax+0x1620]):
+    /// Regression for a live report (0xC0000005 at x4uitrade_uitrade_owner+0xf reading [rax+0x1620]):
     /// NULL object returns NULL without touching X4's vtable (non-null zeroed/null-slot vtable
     /// guarded reads via x4::call::vtable_entry are exercised in test_ui_trade.h & test_faction_notices.h).
     #[test]

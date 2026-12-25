@@ -203,7 +203,7 @@ static void test_pilot_foot_doors(void) {
     test_pfdoor_at = test_pfdoor_players[2];
     test_pfdoor_calls = 0;
     assert((pfdoor_present(NULL, npc, door, box) & 0xffu) == 0 && test_pfdoor_calls == 1);
-    /* R-CMLV: a freshly-entered ship below attention 7 (e.g. Xenon PE teleport arrival) has NULL or
+    /* A freshly-entered ship below attention 7 (e.g. Xenon PE teleport arrival) has NULL or
      * empty animations at +0x208 until view_points promotes it at the end of the tick. Presence must be
      * held at 0 (preserving upper bytes, without incrementing pfdoor_opened or caching a stale miss) so
      * UpdateTriggers leaves trigger->state at 4 and opens the doors once parts instantiate. */
@@ -482,7 +482,7 @@ static void test_pilot_foot_door_locks(void) {
     test_pflock_memory p2 = test_pflock_make(3, 2, p2_rooms, p2_conns, p2_locks);
     test_pflock_memory other = test_pflock_make(3, 2, p2_rooms, p2_conns, p2_locks);
     test_pflock_refreshes(p1, p2, other);
-    /* R-V5VB: pflock_refresh invokes uics_memory_rest(player) after mirroring locks and before the doors
+    /* pflock_refresh invokes uics_memory_rest(player) after mirroring locks and before the doors
      * pass, settling leaked count > 0 and stale post-undock state=2 entries to P1's resting state=4. */
     {
         const int saved_parts = uics_parts_on, saved_upd = uics_group_update_on;

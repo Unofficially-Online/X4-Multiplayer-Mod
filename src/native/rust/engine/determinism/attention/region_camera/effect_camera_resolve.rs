@@ -2,8 +2,9 @@
 //! rc_effect_own_ship, rc_effect_sector, rc_effect_nearest): with the policy on, an effect owned by a player's
 //! seated ship (players 2..) is placed at its own position; else the latched view point of the owner's Sector
 //! nearest to the effect answers (ties to the lower index, so every client picks the same one); else stand-in k's
-//! camera offset through X4's GetOffset; else X4's answer. The choice decides where effects are created:
-//! simulation-critical floats, in C's order and types. On the thread that creates effects.
+//! camera offset at the effect's time, seen from its owner, through X4's GetOffset; else X4's answer. The choice
+//! decides where effects are created: simulation-critical floats, in C's order and types. On the thread that
+//! creates effects.
 use x4::c::Opaque;
 use x4::data::component;
 use x4::{Address, Ordering};
@@ -74,6 +75,14 @@ pub fn owner_sector(owner: Address) -> Address {
     Address::NULL
 }
 
+/// The time of the effect that X4 makes in `frame`; 0 without a frame.
+fn effect_time(frame: Address) -> f64 {
+    if frame.is_null() {
+        return 0.0;
+    }
+    f64::from_bits(frame.offset(EFFECT_TIME_IN_FRAME).load_plain::<u64>())
+}
+
 /// The nearest latched view point of the owner's Sector: its translation in the owner's frame into `out` (16
 /// bytes); false when there is none.
 fn nearest(out: Address, frame: Address, owner: Address) -> bool {
@@ -84,7 +93,7 @@ fn nearest(out: Address, frame: Address, owner: Address) -> bool {
     if sector.is_null() {
         return false;
     }
-    let time = f64::from_bits(frame.offset(EFFECT_TIME_IN_FRAME).load_plain::<u64>());
+    let time = effect_time(frame);
     let effect =
         Address::new(frame.value().wrapping_sub(EFFECT_POSITION_BELOW_FRAME)).load_plain::<[f32; 4]>();
     if !time.is_finite() || !effect[0].is_finite() || !effect[1].is_finite() || !effect[2].is_finite() {
@@ -148,7 +157,7 @@ pub fn effect_camera(unused: Opaque, out: Address, frame: Address, owner: Addres
         if !camera.is_null() {
             let mut posrot = OffsetPosRot([0; 0x40]);
             posrot.0[0x10..].copy_from_slice(&effect_posrot_rows().load_plain::<[u8; 0x30]>());
-            call_native_get_offset(camera, &mut posrot.0);
+            call_native_get_offset(camera, &mut posrot.0, effect_time(frame), owner);
             let mut translation = [0u8; 16];
             translation.copy_from_slice(&posrot.0[..16]);
             out.store_plain(translation);
@@ -159,5 +168,5 @@ pub fn effect_camera(unused: Opaque, out: Address, frame: Address, owner: Addres
             return out;
         }
     }
-    call_native_effect(unused, out, frame, owner)
+    call_native_effect(unused, out, effect_time(frame), owner)
 }

@@ -17,7 +17,10 @@
 #define MT_REGION_DOMAIN 0x58344c5245475053ULL /* "X4LREGPS" */
 #define MT_STOP_REASON 100u
 #define MT_STRIDE_MAX 16u
-#define MT_TIMEOUT_MS 5000u
+/* The traffic pass and the worker's kick: longer than the relay's patience with a player who stands still (15 s in
+ * play), so a slow PC is the relay's question and not ours. One pass with nearly 4,000 draws took 2.9 s on one
+ * player's PC and more than the 5 s this was on the other's, whose game stopped. */
+#define MT_TIMEOUT_MS 60000u
 #define MT_REGION_TIMEOUT_MS 120000u
 #define MT_STALL_MS 1000u
 #define MT_STALL_FRAMES 6u

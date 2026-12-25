@@ -2153,7 +2153,7 @@ def capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log,
     try:
         game.clear_view_path(view, log)   # an ended capture's view no record names (killed, its record deleted by hand)
     except SystemExit:
-        # On Wine/CrossOver (R-HW4X, R-8YEE), a running lobby X4 in c1 shares hard-linked DLL inodes with a leftover
+        # On Wine/CrossOver, a running lobby X4 in c1 shares hard-linked DLL inodes with a leftover
         # capture view, causing WinError 5 on unlink even though no X4 runs from capture itself; use a sibling lane.
         if (os.path.lexists(view) and not game.is_link_or_reparse(view) and view.is_dir()
                 and (view / game.MARKER).is_file() and not game.view_holders(view)):
@@ -2746,7 +2746,7 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                                     f'bound and the others play on')
                         scan(k, line)
                         if alive is not None and k in ended and k not in armed and not isinstance(stopped.get(k), int) and alive.gone(k):
-                            # probe ended the session before arming (e.g. tick-0 pin error, R-XGZL): no NGLEAVE will arrive
+                            # probe ended the session before arming (e.g. tick-0 pin error): no NGLEAVE will arrive
                             log(f'client {k}: told the relay its session ended before arming ({ended[k]}): '
                                 f'the other players will not wait for the load timeout')
                     if proc.poll() is not None and k not in exited:

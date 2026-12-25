@@ -1547,7 +1547,7 @@ static void test_runtime_ids_again(void) {
     assert(!rid_apply(a.map, 0x10000) && !strcmp(rid_stage, "again_head"));
     test_rid_finish_reuse(&a, &b, saved_map);
 
-    /* R-DX2X regression: session 1 stayed inside block 0 (SECOND_BANK == NULL), give_low returned
+    /* Regression: session 1 stayed inside block 0 (SECOND_BANK == NULL), give_low returned
      * the low range, menu moved head to 5112 <= base, and free < BLOCK_LAST - head + 1. */
     {
         test_rid_process s = test_rid_new(), f = test_rid_new();
@@ -1576,7 +1576,7 @@ static void test_runtime_ids_again(void) {
         rid_again_on = 1;
         assert(rid_give_low(s.map));
         InterlockedExchange(&rid_active, 0);
-        /* Advance menu head from 1 to 5112 (matching R-DX2X head_before=5112 <= base), over the 40 at 301..340. */
+        /* Advance menu head from 1 to 5112 (matching the report's head_before=5112 <= base), over the 40 at 301..340. */
         for (uint32_t slot = 1; slot < 5112u; slot += slot == 300u ? 41u : 1u) {
             assert((uint32_t)(test_rid_insert(&s) % (1u << 25)) == slot);
         }

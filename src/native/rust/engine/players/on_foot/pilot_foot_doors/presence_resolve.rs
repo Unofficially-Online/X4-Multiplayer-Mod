@@ -37,7 +37,7 @@ where
 
 /// True when the component's part animations (+0x208) are not loaded yet (NULL or empty `{begin, end}`),
 /// matching GetPartInstance (0x7559b0). Returning present=1 before Positional::InitPartAnimations runs
-/// (attention < 7, e.g. Xenon PE teleport arrival R-CMLV) causes UpdateTriggers (0x73a0f0) to latch
+/// (attention < 7, e.g. Xenon PE teleport arrival) causes UpdateTriggers (0x73a0f0) to latch
 /// trigger->state = 2 (open) without playing an animation, sealing the doors once parts instantiate closed
 /// at attention >= 7.
 fn parts_unloaded(component: Opaque) -> bool {

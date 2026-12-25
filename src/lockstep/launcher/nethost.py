@@ -2683,7 +2683,7 @@ class HostJob(netplay.Job):
                 game['beat'] = 'session'   # what the heartbeat tells the master from now on
                 # Only update parked slots from master's roster in relay mode (direct/LAN uses local relay's
                 # authoritative RELAY_DROP in rejoin.Watch), and freeze once resync/teardown starts so joiners
-                # calling master.leave() on RESYNC_END_SEEN are never misclassified as parked (R-ZPBH/R-PKH8).
+                # calling master.leave() on RESYNC_END_SEEN are never misclassified as parked.
                 watch = self.flow.session_info.get('rejoin_watch')
                 resync_active = (watch is not None and (getattr(watch, 'phase', 'play') != 'play'
                                                         or bool(getattr(watch, 'manual', False))

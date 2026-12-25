@@ -807,7 +807,7 @@ static void test_pilot_foot(void) {
 #undef TEST_FT_AT
 #undef TEST_FT_CHECK
         }
-        /* Walking onto ANOTHER docked ship (R-MK7J / R-8B8T, reason=185 foot_controller): sitting in its
+        /* Walking onto ANOTHER docked ship (reason=185 foot_controller): sitting in its
          * pilot chair (no PlayerController) adopts it immediately into PFOOT_DOCKED so Get Up works,
          * SAVE_SLOT saves it, and undocking > PVEH_WINDOW ticks later sees ship == pnat_ship_now. Nested
          * ships (B docked on A while A is docked at a station) pick nearest ship B. Refuses when pilot_death
@@ -912,7 +912,7 @@ static void test_pilot_foot(void) {
             assert(pfoot_check(147476, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
                    pnat_ship == ship_was_nat);
 
-            /* Exact R-MK7J + nested-carrier flow: BOTH carrier A (pnat_ship) and docked fighter B report docked;
+            /* The reported flow with a nested carrier: BOTH carrier A (pnat_ship) and docked fighter B report docked;
              * sitting in B's pilot chair adopts B immediately even with pveh_allow_until == 0. */
             memcpy(player + PFOOT_POSITION, &pilot, 4);
             pfoot_state = PFOOT_WALKING;
@@ -926,7 +926,7 @@ static void test_pilot_foot(void) {
                 const char *e = pdeath_take_events();
                 assert(e && strstr(e, "seat1:1"));
             }
-            /* Wait > PVEH_WINDOW (2869 ticks, like R-MK7J 147480 -> 150349): stays docked, no re-adopt. */
+            /* Wait > PVEH_WINDOW (2869 ticks, like the report's 147480 -> 150349): stays docked, no re-adopt. */
             assert(pfoot_check(150349, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
                    pfoot_state == PFOOT_DOCKED && pnat_ship == ship_b &&
                    pveh_adopts == adopts_was + 1 && pfoot_docks == docks_was + 1);
@@ -1197,7 +1197,7 @@ static void test_pilot_foot(void) {
     pnat_fail_stage = NULL;
     /* With FIRST_PERSON off (menu open while walking, or seated): local mouselook runs camera/UI handlers
      * only and NEVER invokes X4's walking range handler (pfoot_handler_ptrs[1]), so local map/cockpit mouse
-     * movement on any client cannot dirty X4's global PFOOT_BANK (R-RK64 / R-YECS W2.0 desync). */
+     * movement on any client cannot dirty X4's global PFOOT_BANK (W2.0 desync). */
     {
         const int on = pfoot_on;
         const unsigned state = pfoot_state;

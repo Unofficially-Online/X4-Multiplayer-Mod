@@ -28,19 +28,24 @@ static char test_rcp_class(void *o, int klass) {
     return 0;
 }
 /* The effect creation's camera (rc_effect_camera): GetOffset and X4's 0x9fcb90 stand-ins. */
-static void *test_rcp_offset_camera;
+static void *test_rcp_offset_camera, *test_rcp_offset_space;
+static double test_rcp_offset_time;
 static unsigned test_rcp_offset_calls, test_rcp_effect_calls;
-static void test_rcp_offset(void *camera, void *posrot) {
+static void test_rcp_offset(void *camera, void *posrot, double time, void *space) {
     const float t[4] = {7, 8, 9, 0};
     assert(((uintptr_t)posrot & 15u) == 0);
     test_rcp_offset_camera = camera;
+    test_rcp_offset_time = time;
+    test_rcp_offset_space = space;
     ++test_rcp_offset_calls;
     memcpy(posrot, t, 16);
 }
-static void *test_rcp_effect_native(void *unused, void *out, void *frame, void *owner) {
+static double test_rcp_effect_time;
+static void *test_rcp_effect_owner;
+static void *test_rcp_effect_native(void *unused, void *out, double time, void *owner) {
     (void)unused;
-    (void)frame;
-    (void)owner;
+    test_rcp_effect_time = time;
+    test_rcp_effect_owner = owner;
     const float t[4] = {-1, -2, -3, 0};
     memcpy(out, t, 16);
     ++test_rcp_effect_calls;
@@ -1807,8 +1812,8 @@ static void test_region_camera(void) {
         {
             pslot_slot kept[PILOT_SLOTS + 1];
             memcpy(kept, pslots, sizeof(kept));
-            __declspec(align(16)) float pos[4], fx[36];
-            for (unsigned i = 0; i < 36; i++) {
+            __declspec(align(16)) float pos[4], fx[(0x80u + RC_EFFECT_TIME + 0x10u) / 4u];
+            for (unsigned i = 0; i < sizeof(fx) / 4u; i++) {
                 fx[i] = 100.0f + (float)i;
             }
             unsigned char *const frame = (unsigned char *)fx + 0x80;
@@ -1822,13 +1827,17 @@ static void test_region_camera(void) {
                 pslots[k].seated = 0;
             }
             const LONG64 calls_before = rc_stub_calls[RC_EFFECT_CAMERA_CALL];
+            const double made = 1234.5;
+            memcpy(frame + RC_EFFECT_TIME, &made, 8);
             memset(pos, 0, sizeof(pos));
             assert(rc_effect_camera(NULL, pos, frame, test_rcp_part_b) == pos && pos[0] == 7 && pos[1] == 8 &&
                    pos[2] == 9 && test_rcp_offset_camera == camera2 && test_rcp_offset_calls == 1 &&
+                   test_rcp_offset_time == made && test_rcp_offset_space == test_rcp_part_b &&
                    !test_rcp_effect_calls);
             memset(pos, 0, sizeof(pos));
             assert(rc_effect_camera(NULL, pos, frame, test_rcp_part_a) == pos && pos[0] == -1 &&
-                   test_rcp_effect_calls == 1 && test_rcp_offset_calls == 1);
+                   test_rcp_effect_calls == 1 && test_rcp_offset_calls == 1 && test_rcp_effect_time == made &&
+                   test_rcp_effect_owner == test_rcp_part_a);
             static const unsigned own_slots[3] = {2, 3, 8};
             for (unsigned i = 0; i < 3; i++) {
                 const unsigned k = own_slots[i];
@@ -5375,7 +5384,7 @@ static void test_rc_standins(void) {
         assert(rc_frame(37) && rc_more == 2 && rc_uncovered_now == 1 && !*rc_k_manager_camera(4) &&
                !rc_object_k(test_rcs_more_ships[0], RC_OBJ_R12));
     }
-    /* Same-sector nearest stand-in (live report R-UKJT: players 38.3 km apart in the same sector):
+    /* Same-sector nearest stand-in (live report: players 38.3 km apart in the same sector):
      * station/traffic objects near P1 pick stand-in 0, objects near P2 pick stand-in 1, ties pick lower k,
      * 3 players in one sector or 2 in Sector A + 1 in Sector B each get a stand-in via Pass 2. */
     {
@@ -5402,7 +5411,7 @@ static void test_rc_standins(void) {
         void *st1 = ss_st1, *st2 = ss_st2;
         memcpy(ss_mt1 + 0x108, &st1, 8);
         memcpy(ss_mt2 + 0x108, &st2, 8);
-        /* Exact R-UKJT coordinates: P1 (79178, 2222, 39055), P2 (116853, 1387, 32078) — 38.3 km apart. */
+        /* Exact reported coordinates: P1 (79178, 2222, 39055), P2 (116853, 1387, 32078) — 38.3 km apart. */
         ss_pos[0][0] = 79178.0f;
         ss_pos[0][1] = 2222.0f;
         ss_pos[0][2] = 39055.0f;

@@ -53,3 +53,5 @@ static int32_t join_fmtf_original[JOIN_FMTF_SITES], join_fmtf_patched[JOIN_FMTF_
 static unsigned char join_fmtf_taken[JOIN_FMTF_SITES];
 static unsigned join_fmtf_sites_on;
 static volatile LONG64 join_fmtf_raised;
+static volatile LONG64 join_fmt_none; /* numbers that were none, written as 0 */
+static volatile LONG join_fmt_none_call; /* the last one's caller: its return address, from the image's start */

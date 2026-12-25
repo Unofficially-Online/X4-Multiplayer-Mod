@@ -464,7 +464,7 @@ def helper_pids(kit):
 def other_kit_helpers(kit, is_kit_dir=None):
     """The pythonw/python processes running helper.pyw from ANOTHER X4 Online install folder (this kit and this process
     left out): returns [(pid, kit_dir_str), ...]. Only processes whose script is <dir>/helper.pyw AND whose <dir> has
-    release.json or kit-manifest.json count, so arbitrary Python scripts stay untouched (22 Dec, R-NLPE: a v0.27.x helper
+    release.json or kit-manifest.json count, so arbitrary Python scripts stay untouched (22 Dec: a v0.27.x helper
     from %LOCALAPPDATA%\\X4 Online kept holding x4online-owner after the player installed v0.28.14 to another folder)."""
     own_script = os.path.normcase(os.path.normpath(str(Path(kit) / 'helper.pyw')))
     check_dir = is_kit_dir or (lambda d: (d / 'release.json').is_file() or (d / 'kit-manifest.json').is_file())
@@ -526,7 +526,7 @@ def _kit_log(kit, text):
 def replace_stale_helper(kit, identity, log=None, ask_kit=None, stop_fn=None, other_helpers=None):
     """When the shared release pipe is held by an older helper (no 'kit' pipe, e.g. v0.27.x) or a helper from a
     different X4 Online install folder, stop it so THIS kit's helper can take over instead of letting X4 talk to a stale
-    release (22 Dec, R-NLPE). Returns True when a stale helper was stopped, False when this kit already owns the pipe."""
+    release (22 Dec). Returns True when a stale helper was stopped, False when this kit already owns the pipe."""
     if identity is not RELEASE:
         return False
     running = (ask_kit or (lambda p: ask(p, 'kit', timeout=0.5)))(identity.pipe)
@@ -1267,7 +1267,7 @@ TEXT_DIGITS = tuple(f't{digit}' for digit in '0123456789abcdef')
 TEXT_NAMES = (TEXT_BEGIN, TEXT_END, *TEXT_DIGITS)
 TEXT_HEX_MAX = 400   # hex digits: a request of 200 bytes (the page's longest is a 100-byte code)
 # openlog: the page's "Open log folder", a fixed name of its own so that it works when a spelled request does not.
-# kit: returns this helper's install folder so a newer or moved install can detect and replace a stale helper (R-NLPE).
+# kit: returns this helper's install folder so a newer or moved install can detect and replace a stale helper.
 LEGACY_NAMES = ('state', 'stop', 'join', 'openlog', 'kit', *(f'join{slot}' for slot in range(2, 9)))
 TEXT_STALE_S = 5.0   # a spelled request whose next digit or end has not come for this long was cut off (logged)
 STAMP = re.compile(r'^return \{stamp = \d+')

@@ -538,8 +538,8 @@ x4::c_api! {
         rc_effect_policy_standin: Volatile<i64> = STATE.effect_policy_standin;
         rc_effect_policy_near: Volatile<i64> = STATE.effect_policy_near;
         rc_effect_policy_first: Volatile<i64> = STATE.effect_policy_first;
-        rc_effect_native: Option<extern "C" fn(Opaque, Opaque, Opaque, Opaque) -> Opaque> = STATE.effect_native;
-        rc_get_offset_native: Option<extern "C" fn(Opaque, Opaque)> = STATE.get_offset_native;
+        rc_effect_native: Option<extern "C" fn(Opaque, Opaque, f64, Opaque) -> Opaque> = STATE.effect_native;
+        rc_get_offset_native: Option<extern "C" fn(Opaque, Opaque, f64, Opaque)> = STATE.get_offset_native;
         rc_vp_sector: [Volatile<*mut c_void>; VIEW_MAX] = STATE.vp_sector;
         rc_effect_ring: [EffectRow; RC_EFFECT_ROW_RING] = STATE.effect_ring;
         rc_effect_rows: Volatile<i64> = STATE.effect_rows;
@@ -1730,21 +1730,23 @@ pub fn call_native_context(camera: Address, old_parent: Opaque, new_parent: Opaq
 }
 
 /// X4's effect camera (the test's stand-in first; C's native of call 56).
-pub fn call_native_effect(unused: Opaque, out: Address, frame: Address, owner: Address) -> Address {
+pub fn call_native_effect(unused: Opaque, out: Address, time: f64, owner: Address) -> Address {
     let native: EffectFn = STATE.effect_native.get().unwrap_or_else(|| {
         call_target(EFFECT_CAMERA_CALL).as_c_fn().expect("rc_calls[RC_EFFECT_CAMERA_CALL]")
     });
     let of = |a: Address| Opaque::of_value(a.value());
-    address(native(unused, of(out), of(frame), of(owner)))
+    address(native(unused, of(out), time, of(owner)))
 }
 
-/// X4's GetOffset(camera, posrot) (the test's stand-in first): the camera's offset into posrot's translation.
-pub fn call_native_get_offset(camera: Address, posrot: &mut [u8; 0x40]) {
+/// X4's GetOffset (the test's stand-in first): the camera's offset at `time`, seen from `space`, into posrot's
+/// translation. All four count: with two, time and space were what the registers held.
+pub fn call_native_get_offset(camera: Address, posrot: &mut [u8; 0x40], time: f64, space: Address) {
     let native: GetOffsetFn = STATE
         .get_offset_native
         .get()
         .unwrap_or_else(|| x4::data::camera::proposed::function::GET_OFFSET_97A300.as_c_fn());
-    native(Opaque::of_value(camera.value()), Opaque::of_value(posrot.as_mut_ptr() as usize));
+    let of = |a: usize| Opaque::of_value(a);
+    native(of(camera.value()), of(posrot.as_mut_ptr() as usize), time, of(space.value()));
 }
 
 /// X4's IsClass of `object` for `class` through the function its vtable gave (C's call of rc_is_class_fn).

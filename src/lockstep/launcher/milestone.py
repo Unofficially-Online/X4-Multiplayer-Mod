@@ -1550,7 +1550,7 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
         if missing_ship or foreign_owner:
             bad_owner = got['owner'] if foreign_owner else None
             # A player standing on foot (or at a post aboard another ship) can sell their active ship at an NPC wharf
-            # (R-FG9V terran, R-SY4W boron; R-EK6X / R-WLMM dismantled before save -> SAVE_SLOT ship=-), leaving
+            # (terran, boron; dismantled before save -> SAVE_SLOT ship=-), leaving
             # SAVE_SLOT pointing at a ship now owned by that NPC faction, already dismantled, or cleared ('-').
             # Recover via another ship of slot k's company, else a deterministic replacement hull via X4LAN_LateHulls
             # while keeping all saved inventory, library, missions, stories and on-foot position.

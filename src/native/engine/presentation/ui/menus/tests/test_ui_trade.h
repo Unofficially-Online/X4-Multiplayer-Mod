@@ -201,7 +201,7 @@ static void test_ui_trade(void) {
     test_uitrade_acc[1].cents = 12345;
     /* The world: slot 1's ship 0x7001 and the station 0x7004 are the player's (faction 0), slot 2's ship 0x7002 and the station
      * 0x7003 are x4lan_player2's (faction 1); g_PlayerFaction is the player faction. */
-    /* Live uitrade_owner (without uitrade_owner_fn): NULL object, NULL/zeroed vtable (R-CLCD crash), and
+    /* Live uitrade_owner (without uitrade_owner_fn): NULL object, NULL/zeroed vtable (crash), and
      * NULL owner slot must return NULL safely without faulting at [rax+0x1620]. */
     {
         void *(*saved_owner_fn)(void *) = uitrade_owner_fn;

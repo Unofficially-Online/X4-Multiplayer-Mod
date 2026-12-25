@@ -2030,8 +2030,8 @@ def low_priority():
 
 def crash_noted(result, run_dir):
     """A client's crash note that tells of a crash: its X4 did not end with 0 (an exception code such as 0xC0000005, or
-    no exit known), or the note has the last-chance filter's own row (exitwhy.CRASH: a fault nobody handled). Every other
-    row is a diagnostic of a game that went on, whatever its name: first-chance faults that X4 or a guarded read handled,
+    no exit known), or the note has the last-chance filter's own row (exitwhy.CRASH: a fault nobody handled), or it ends
+    inside X4's own crash reporter (exitwhy.hung_reporter). Every other row is a diagnostic of a game that went on, whatever its name: first-chance faults that X4 or a guarded read handled,
     the step watch, the exit notes, a late join's JOIN_*, the leak scan's. This was a list of the harmless names until 24
     Dec, and each new diagnostic turned normal ends into crash reports (five times; the leak scan's rows in 45 of 54).
     A client whose session ended on its page (session_ended: the host left, the player left, a gate stop, the restart
@@ -2053,6 +2053,8 @@ def crash_noted(result, run_dir):
             return True
         if any(exitwhy.CRASH.search(line) for line in lines):
             return True
+        if not any(exitwhy.PROCESS_EXIT.search(line) for line in lines) and exitwhy.hung_reporter('\n'.join(lines)):
+            return True   # X4 stood in its own crash reporter to the note's end, whatever code it ended with
     return False
 
 

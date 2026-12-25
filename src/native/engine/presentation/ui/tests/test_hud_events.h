@@ -210,7 +210,7 @@ static void test_hud_events_native_image(const char *path) {
         }
     }
     assert(hudev_raised[HUDEV_WEAPONS] == 3 && hudev_raised[HUDEV_SHIP] == 3 && thudev_locks == 12);
-    /* Flight control HUD fallback events (R-UWGA): flightControlStarted / flightControlStopped with named=1. */
+    /* Flight control HUD fallback events: flightControlStarted / flightControlStopped with named=1. */
     thudev_own = 2;
     for (int kind = HUDEV_FLIGHT_STARTED; kind <= HUDEV_FLIGHT_STOPPED; kind++, at++) {
         assert(hudev_raise(kind));

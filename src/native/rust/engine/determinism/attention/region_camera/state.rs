@@ -19,10 +19,11 @@ use super::types::{
     MtEmplaceResult, PICK_ROWS, PROBE_SITES, SHAPE_KEYS, SITES, STANDINS, stop,
 };
 
-/// X4's camera offset of an effect (C's rc_effect_native's type: 0x9fcb90).
-pub type EffectFn = extern "C" fn(Opaque, Opaque, Opaque, Opaque) -> Opaque;
-/// X4's GetOffset(camera, posrot) (C's rc_get_offset_native's type).
-pub type GetOffsetFn = extern "C" fn(Opaque, Opaque);
+/// X4's camera offset of an effect: nothing it reads, where to, the effect's time, its owner (C's rc_effect_native's
+/// type: 0x9fcb90).
+pub type EffectFn = extern "C" fn(Opaque, Opaque, f64, Opaque) -> Opaque;
+/// X4's GetOffset(camera, posrot, time, the component it is seen from) (C's rc_get_offset_native's type).
+pub type GetOffsetFn = extern "C" fn(Opaque, Opaque, f64, Opaque);
 /// X4's zone test of a component against a camera (C's rc_zone_test_fn).
 pub type ZoneTestFn = extern "C" fn(Opaque, *mut f32, Opaque);
 /// X4's switch of a traffic object on (C's rc_activate_fn).

@@ -20,7 +20,7 @@ pub const PASS_REGION: i32 = 1;
 /// A joined pass (mass traffic's MT_SYNC).
 pub const PASS_SYNC: i32 = 1;
 /// Milliseconds the passes' waits allow (mass traffic's MT_TIMEOUT_MS).
-pub const PASS_TIMEOUT_MS: u32 = 5000;
+pub const PASS_TIMEOUT_MS: u32 = 60_000;
 
 /// SetEvent on an X4 pass thread's wake event (C's SetEvent(wake)).
 pub fn set_wake(event: Address) {

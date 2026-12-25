@@ -8,6 +8,7 @@
 
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
 extern void x4netm_look(void); /* rust determinism/attention/network_mend: a traffic network's address, one too low */
+extern void x4nones_told(uint64_t numbers, uint32_t call); /* rust determinism/attention/none_saved: whose they were */
 extern void x4lost_lift(void); /* rust players/slots/ship_lost: our floor under the players' hulls stays out of a save */
 #endif
 
@@ -128,8 +129,10 @@ static int join_save_with_tls(const char *file, const char *name, uintptr_t work
     x4netm_look();
 #endif
     unsigned char ok = 0;
-    const int precise = join_precise_on && join_save_call == join_save_native && join_fmt_install();
-    if (precise) {
+    /* the hook stands at every save of ours: it also keeps a number that is none out of X4's formatter */
+    const int hooked = join_save_call == join_save_native && join_fmt_install();
+    const LONG64 nones = join_fmt_none;
+    if (hooked && join_precise_on) {
         join_fmt_thread = GetCurrentThreadId();
     }
     const int sref = join_save_call == join_save_native &&
@@ -156,7 +159,7 @@ static int join_save_with_tls(const char *file, const char *name, uintptr_t work
             memcpy(mine + 0x314, saved_view, 4);
             memcpy(mine + 0x318, saved_rng, 8);
         }
-        if (precise) {
+        if (hooked) {
             join_fmt_thread = 0;
             join_fmt_restore();
         }
@@ -165,6 +168,13 @@ static int join_save_with_tls(const char *file, const char *name, uintptr_t work
         }
         pstk_hold_ms = GetTickCount64(); /* a save holds the step on purpose: no stall mark */
     }
+#if defined(X4_RUST_BRIDGE) && defined(_WIN32)
+    if (join_fmt_none != nones) {
+        x4nones_told((uint64_t)(join_fmt_none - nones), (uint32_t)join_fmt_none_call);
+    }
+#else
+    (void)nones;
+#endif
     return ok != 0;
 }
 static int join_save_with_worker_tls(const char *file, const char *name) {

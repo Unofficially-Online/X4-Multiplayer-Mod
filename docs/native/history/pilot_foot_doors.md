@@ -51,7 +51,7 @@ simulation state only.
 Status (the bodies row): `doors=installed/asks/slot asks/opened/other room/far`; opened counts a trigger nobody else
 stood at, held by a slot's player.
 
-## 23 Dec 2026: Xenon PE teleporter doors sealed after teleport arrival (`R-CMLV`)
+## 23 Dec 2026: Xenon PE teleporter doors sealed after teleport arrival
 
 When a player teleported onto an owned Xenon PE (`ship_xen_m_corvette_02`) sitting in an adjacent zone at attention 6
 (`adjacentzone`, below attention 7 `visible`), `Component::HasGeometry` (0x3e6a10) had not yet run
