@@ -9352,6 +9352,8 @@ pub mod player_controller {
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
+        /// unverified: the time-keyed map of speeds, like transform_cache: get_velocity puts every new answer in, without a lock
+        pub const VELOCITY_CACHE: usize = 0x2e0;
         /// unverified: the ship the PlayerController flies: X4's take (ship vtable slot 1074) sets it to the ship that made it
         pub const CONTROLLED: Field<*mut u8> = Field::at(0x28);
         /// unverified: input action id of the primary fire trigger
@@ -9481,6 +9483,9 @@ pub mod player_controller {
         }
         pub mod function {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: the clear of such a map, no lock; the traffic, the region yields and the wares' import empty maps of their own with it
+            pub const VELOCITY_CACHE_CLEAR: Function =
+                Function::new(0x91ede0, 0x0, c"", c"player_controller.velocity_cache_clear");
             /// unverified: PlayerController constructor from a former navigation controller (runs the transfer constructor 0xea4c00, then stores its own vtable); pin, whole
             pub const CONSTRUCT_FROM: Function =
                 Function::new(0xd83ae0, 0x2f9, c"8dc02f6d8f93ead6ba5f019efcebfcc668721cfb63bf05de76f6c1b44616cd93", c"player_controller.construct_from");
@@ -11640,6 +11645,8 @@ pub mod container {
         pub const DOCK_DOOR_CHECK_SIZE: u32 = 0x16c;
         /// unverified: {begin, end} of the shield recharge groups kept for its children
         pub const SHIELD_GROUPS: usize = 0x5d8;
+        /// unverified: the money two hours of its production need, less what is in store; below 0: to be worked out (0x425260)
+        pub const PRODUCTION_MONEY: usize = 0x938;
         /// unverified: its call of 0x41a910 (comment only)
         pub const STORAGE_FOR_DISPLAY_UPDATE_CALL: u32 = 0x3f9799;
         /// unverified: comment only: call to 0x173c80 inside Container vfunc 85 (the station pays the seller)
@@ -16476,6 +16483,10 @@ pub mod asset_manager {
         pub const LAST_TYPE: u32 = 0xf;
         /// unverified: bytes of one queue record: queue i is at (i * queue_stride + queues) records
         pub const QUEUE_RECORD_SIZE: u32 = 0x28;
+        /// unverified: in a table entry: its u32 of flags
+        pub const ENTRY_FLAGS: u32 = 0x20;
+        /// unverified: flag: the file waits for the loader thread (queue_load sets it; the item load clears it at its end, after a good file went into the cache and on the ready lists, and also when the file could not be read)
+        pub const ENTRY_QUEUED: u32 = 0x40;
         /// unverified: stride of the per-type table records (raw in code)
         pub const TABLE_STRIDE: u32 = 0x18;
         /// unverified: queue flags of the engine's synchronous load (shape_order's SORDER_SYNC_FLAGS) (comment only)
@@ -25683,6 +25694,8 @@ pub mod mission_entry {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
     use super::*;
+    /// checked: u32: the order in which missions became active (SetActiveMission writes it, all 0 when nothing is active); RemoveMission's activate="previous" takes the highest
+    pub const ACTIVE_NUMBER: usize = 0x580;
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;
@@ -25709,6 +25722,8 @@ pub mod mission_manager {
     pub const ACTIVE_ID: usize = 0x78;
     /// checked: the active mission's index in the missions vector (written by the module)
     pub const ACTIVE_INDEX: usize = 0x80;
+    /// checked: u32: the number the next mission to become active gets (SetActiveMission counts it up)
+    pub const ACTIVE_NEXT: usize = 0x88;
     /// checked: comment only: the guidance timer's flag
     pub const GUIDANCE_TIMER_FLAG: usize = 0x8c;
     pub mod global {
@@ -47056,6 +47071,8 @@ pub mod physics_system {
         pub const ACTIVE_BODIES: usize = 0x680;
         /// unverified: the step list of BodyIDs
         pub const STEP_LIST: usize = 0x690;
+        /// unverified: the CRITICAL_SECTION the file lookups enter around the two request maps
+        pub const REQUESTS_LOCK: usize = 0x698;
         /// unverified: request map of shape files (map at +0x6c0, root +8)
         pub const SHAPE_REQUESTS_ROOT: usize = 0x6c8;
         /// unverified: count (+0x28 of the map)

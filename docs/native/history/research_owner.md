@@ -93,3 +93,12 @@ receipt through the inventory family.
 The code regions are pinned by SHA-256 and the ten call sites by their bytes (each use site's rel32 must reach its
 expected target). A refused arming leaves X4 as it is and the status says why; the probe then stops the session,
 since research would otherwise silently go to nobody.
+
+## 25 Dec 2026: the blueprints beside a save
+
+A slot's blueprints stand in its player object alone. While anybody is on foot the gate has the player objects of the slots
+2..N off X4's tree (`pilot_foot_body`), so a save made then has none, and the continue gave the player back what a new one on
+their start has. `gate.research_list(k, 1)` gives the blueprints' ware IDs (with their count and the word 'blueprints', which
+an older gate does not say); the probe writes them in `SAVE_SLOT_BLUEPRINTS` rows of 50 behind the slot's row before every
+save, and `milestone.slot_state` takes them when the save has no object of the player. Measured before the cure: no object of
+player 2 in any of five saves with player 1 on foot, and one in all ten with both seated. Not yet played with the rows.

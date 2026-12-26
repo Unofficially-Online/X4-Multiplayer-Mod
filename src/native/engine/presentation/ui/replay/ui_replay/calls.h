@@ -413,6 +413,19 @@ static uint64_t x4step_count(int which) {
     return 0;
 }
 #endif
+/* X4's UI move; what its menus ask of a container's needs lies in copies of their own until it ends. */
+static void uirep_x4_move(void *self, int outer) {
+    if (!outer) {
+        uirep_fn.ui_move(self);
+        return;
+    }
+    ul_need_ui(1);
+    __try {
+        uirep_fn.ui_move(self);
+    } __finally {
+        ul_need_ui(0);
+    }
+}
 static void uirep_ui_move(void *self) {
     if (ppar_ui_thread_move(self)) {
         return;
@@ -427,7 +440,7 @@ static void uirep_ui_move(void *self) {
     __try {
         const int skipped = driver && x4step_move_skip();
         if (!skipped) {
-            uirep_fn.ui_move(self);
+            uirep_x4_move(self, outer);
         }
         if (driver) {
             x4step_move_finish(skipped);

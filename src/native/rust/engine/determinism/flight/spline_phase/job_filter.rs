@@ -7,7 +7,7 @@ use super::c_api;
 use super::job_count::count_job;
 use super::obstacle_order::sort_obstacles;
 use super::state::STATE;
-use super::types::{DELAY_MAX_MS, WAIT_OBJECT_0};
+use super::types::{DELAY_MAX_MS, PHASE_HOLDS, WAIT_OBJECT_0};
 
 /// native_gate_spline_calc_delay (test only): the worker sleeps at every job's entry, before the hold, as a worker
 /// a busy PC keeps from its processor does.
@@ -24,7 +24,9 @@ fn phase_closed() -> bool {
     c_api::phase_on() != 0 && STATE.phase.event.get().is_some_and(|event| event.wait(0) != WAIT_OBJECT_0)
 }
 
-/// Wait for the phase to open and count a timeout if the job has to run anyway.
+/// Wait for the phase to open and count a timeout if the job has to run anyway. Another player's PC may stand, or this
+/// step's pathing pass: a route worked out meanwhile would read another world than the other PCs' do. Before the first
+/// step and behind the stop nobody opens the phase: one bound then.
 pub fn hold_job() {
     let Some(event) = STATE.phase.event.get() else {
         return;
@@ -33,8 +35,13 @@ pub fn hold_job() {
         return;
     }
     STATE.phase.held.fetch_add(1, Ordering::SeqCst);
-    if event.wait(STATE.phase.hold_ms.get()) != WAIT_OBJECT_0 {
-        STATE.phase.timeouts.fetch_add(1, Ordering::SeqCst); // no frame for that long: it runs, counted
+    let mut holds = 1;
+    while event.wait(STATE.phase.hold_ms.get()) != WAIT_OBJECT_0 {
+        if holds >= PHASE_HOLDS || c_api::stats_active() == 0 || c_api::stats_issued() == 0 {
+            STATE.phase.timeouts.fetch_add(1, Ordering::SeqCst); // it runs, counted
+            return;
+        }
+        holds += 1;
     }
 }
 

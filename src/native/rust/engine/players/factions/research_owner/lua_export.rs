@@ -13,8 +13,8 @@ use super::types::LAST_SLOT;
 const STATUS_BYTES: usize = 1024;
 /// The receipt method's buffer (`char out[1024]`).
 const RECEIPT_BYTES: usize = 1024;
-/// The list method's buffer (`char out[4096]`).
-const LIST_BYTES: usize = 4096;
+/// The list method's buffer (`char out[65536]`): every blueprint of the game fits, some 1,200 of about 35 bytes each.
+const LIST_BYTES: usize = 65536;
 
 /// gate.research_per_faction(1): arms the module; 1 armed (lua_research_per_faction).
 pub fn research_per_faction(lua: &mut Lua) -> i32 {
@@ -58,9 +58,10 @@ pub fn research_receipt(lua: &mut Lua) -> i32 {
 }
 
 /// gate.research_list(k): slot k's research ware IDs and its blueprints' count; nil when unreadable
-/// (lua_research_list).
+/// (lua_research_list). gate.research_list(k, 1): its blueprints' ware IDs, their count and 'blueprints'.
 pub fn research_list(lua: &mut Lua) -> i32 {
     let slot = lua.number(1);
+    let blueprints_asked = lua.number(2) == 1.0;
     let mut out = [0u8; LIST_BYTES];
     let mut count = 0;
     let mut hash = 0;
@@ -70,11 +71,20 @@ pub fn research_list(lua: &mut Lua) -> i32 {
         && slot >= 1.0
         && slot <= f64::from(LAST_SLOT)
         && !c_api::player(x4::float::to_u32_c(slot)).is_null()
-        && read(x4::float::to_u32_c(slot), &mut count, &mut hash, &mut out)
+        && if blueprints_asked {
+            read_blueprints(x4::float::to_u32_c(slot), &mut count, &mut hash, &mut out)
+        } else {
+            read(x4::float::to_u32_c(slot), &mut count, &mut hash, &mut out)
+        }
     {
         let mut blueprints = 0;
         let length = out.iter().position(|&c| c == 0).unwrap_or(LIST_BYTES);
         lua.push_text(&out[..length]);
+        if blueprints_asked {
+            lua.push_number(f64::from(count));
+            lua.push_text(b"blueprints");
+            return 3;
+        }
         if read_blueprints(x4::float::to_u32_c(slot), &mut blueprints, &mut hash, &mut []) {
             lua.push_number(f64::from(blueprints));
         } else {

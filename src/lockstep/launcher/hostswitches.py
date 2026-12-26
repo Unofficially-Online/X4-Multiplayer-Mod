@@ -50,7 +50,7 @@ SIMULATION = {
         'X4MP_OWN_WAKEWHEEL', 'X4MP_PATH_COLLECT', 'X4MP_PILOT_PLACES', 'X4MP_PIPE_CHECKS', 'X4MP_PIPE_FAR', 'X4MP_PIPE_VIEW',
         'X4MP_PLAIN_STAMPS', 'X4MP_PM_FAST',
         'X4MP_PRES_CONTEXT', 'X4MP_PRES_HOOKS', 'X4MP_REGION_DELTA', 'X4MP_RESILIENT_IDS', 'X4MP_SCRIPT_BYPASS',
-        'X4MP_SCRIPT_VM', 'X4MP_SEARCH_BYPASS', 'X4MP_SEARCH_INDEX', 'X4MP_SIM_BYPASS', 'X4MP_SPECULATE',
+        'X4MP_SCRIPT_VM', 'X4MP_SEARCH_BYPASS', 'X4MP_SEARCH_INDEX', 'X4MP_SECTOR_SPEEDS', 'X4MP_SIM_BYPASS', 'X4MP_SPECULATE',
         'X4MP_SPLIT_ATTENTION', 'X4MP_SPREAD_SKIP', 'X4MP_TRAFFIC_NOWAIT', 'X4MP_TRAFFIC_PAR', 'X4MP_TRIG_CACHE',
         'X4MP_UNDOCK_LAST', 'X4MP_V3_CUTS', 'X4MP_V3_PROBE', 'X4MP_WAKE_SPOT'), TWO),
     **dict.fromkeys(('X4MP_FIGHT_MOVE', 'X4MP_PIPE_COPY', 'X4MP_PIPE_EVENTS', 'X4MP_SIM_STORE',
@@ -105,7 +105,8 @@ OWN = frozenset((
     # logs, measurements, comparisons (they only read), and delays a test puts into a helper
     'X4MP_AB', 'X4MP_AB_OF', 'X4MP_BANK_VERIFY', 'X4MP_FIGHT_GUNS_LOG', 'X4MP_GRAVIDAR_SHADOW_VERIFY', 'X4MP_HIT_LOG',
     'X4MP_JOIN_LOOK',
-    'X4MP_OCTREE_TEST_DELAY', 'X4MP_FIGHT_MOVE_SOUND_TEST',
+    'X4MP_OCTREE_TEST_DELAY', 'X4MP_FIGHT_MOVE_SOUND_TEST', 'X4MP_SECTOR_SPEEDS_SOON',
+    'X4MP_TRAFFIC_SUM',
     'X4MP_OWN_PROBE', 'X4MP_PERF_LOG', 'X4MP_PICTURE_TRIPWIRE', 'X4MP_PIPE_COPY_FILE', 'X4MP_PIPE_EVENTS_ASSERT',
     'X4MP_PIPE_EVENTS_CLIENT', 'X4MP_PIPE_EVENTS_DRIVE', 'X4MP_PM_EXHAUSTIVE', 'X4MP_PM_STATS', 'X4MP_PORTABLE_MATH_LOG',
     'X4MP_PRES_CENSUS', 'X4MP_PRES_CENSUS_AT', 'X4MP_RID_WAVE_GEN', 'X4MP_SCRIPT_TIMES', 'X4MP_SECTOR_LEAKS', 'X4MP_WEBMAP_FILE', 'X4MP_SPIKE_FILE', 'X4MP_SPIKE_LOG',
@@ -130,6 +131,10 @@ OWN_DEFAULTS = {
     # Every picture is drawn in one place, as up to 0.29.0.2. The library's own values draw one step in 25 to 32 early, on a
     # helper, where the player's own ship is not at its shown place; measured, that earns no time.
     'X4MP_PICTURE': '0', 'X4MP_PICTURE_WINDOW': '0',
+    # X4's menus and HUD move on X4's own thread, behind our own step (1). The library's own value (4) moves them on a helper
+    # beside the walk of the player's camera; that walk makes the way at an on-foot player's crosshair anew while the menus
+    # read it (a crash). 0 would also put our step back inside X4's menus' move, where no release since 0.29.1 has had it.
+    'X4MP_PIPE_HUD': '1',
 }
 
 NO_LIST = ('switches: no list from the host (an older launcher, or it could not be read): this PC keeps its own; if a part is '

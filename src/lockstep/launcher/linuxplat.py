@@ -32,12 +32,14 @@ import hashlib
 import json
 import os
 import re
+import select
 import shutil
 import tempfile
 import signal
 import struct
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 APP_ID = '392160'
@@ -193,11 +195,10 @@ def verify_native_exe(game_folder):
     if not is_elf64_x86_64(exe):
         raise SystemExit(f'{exe} is not a valid x86-64 ELF64 executable')
     build = native_exe_build(exe)
-    if build is None:
-        bid = read_elf64_build_id(exe) or 'unknown'
-        known = ', '.join(f"{b['name']} (X4 build {b['number']}, Steam build {b['steam']})" for b in NATIVE_LINUX_BUILDS)
-        raise SystemExit(f'{exe} is not a supported native Linux X4 build (size {exe.stat().st_size}, Build ID {bid}; '
-                         f'accepted: {known})')
+    why = game.refusal(exe, build)
+    if why:
+        raise SystemExit(f"{exe} is not the X4 build that is played (size {exe.stat().st_size}, Build ID "
+                         f"{read_elf64_build_id(exe) or 'unknown'}): {why}")
     game.VERIFIED[str(Path(game_folder))] = build
     return build
 
@@ -1102,7 +1103,8 @@ class _Popen(subprocess.Popen):
 
 # The desktop's own clipboard programs (never installed by X4 Online): Wayland's wl-clipboard, else X11's xclip / xsel.
 # The lobby puts a host's invite or join code there and the page's "Join (code from the clipboard)" reads it; without
-# any of them the player types or pastes the code into the page's text box (Wine's clipboard is the desktop's).
+# any of them the X display is asked itself (x11clip.py). Only without that, too, the player has to paste the code into the
+# page's text box (Wine's clipboard is the desktop's), and is told so (clipboard_missing).
 CLIPBOARD_TOOLS = (
     ('WAYLAND_DISPLAY', ['wl-paste', '--no-newline', '--type', 'text'], ['wl-copy', '--type', 'text/plain']),
     ('DISPLAY', ['xclip', '-selection', 'clipboard', '-out'], ['xclip', '-selection', 'clipboard', '-in']),
@@ -1119,11 +1121,26 @@ def clipboard_tool(environ=None, which=shutil.which):
     return None
 
 
+NO_CLIPBOARD = ('X4 Online cannot read the clipboard on this PC. On the Join page, click the box under "Join with a code", press Ctrl+V, '
+                'then press Join. (Or install wl-clipboard or xclip with your system\'s package manager.)')
+
+
+def x11_clipboard(run=subprocess.run, what='get'):
+    """The clipboard's text as the X display has it ('' = empty), None when this PC has no way to ask (x11clip.py). what='probe':
+    only whether it can be asked; the text is not read."""
+    try:
+        done = run([sys.executable, '-I', '-B', str(Path(__file__).with_name('x11clip.py')), what], stdin=subprocess.DEVNULL,
+                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=6)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.decode('utf-8', 'replace') if done.returncode == 0 else None
+
+
 def clipboard_get(run=subprocess.run, tool=None):
-    """The clipboard's text ('' when there is none or no clipboard program)."""
+    """The clipboard's text ('' when there is none or no way to read it)."""
     tool = tool or clipboard_tool()
     if not tool:
-        return ''
+        return x11_clipboard(run) or ''
     try:
         done = run(tool[0], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=3)
     except (OSError, subprocess.SubprocessError):
@@ -1131,18 +1148,54 @@ def clipboard_get(run=subprocess.run, tool=None):
     return done.stdout.decode('utf-8', 'replace') if done.returncode == 0 else ''
 
 
+def clipboard_missing(run=subprocess.run):
+    """What the page says when the clipboard cannot be read on this PC at all, '' when it can: a player with a code on it was told
+    that it is empty (a report of 25 Dec 2026)."""
+    return '' if clipboard_tool() or x11_clipboard(run, 'probe') is not None else NO_CLIPBOARD
+
+
+def clipboard_facts(environ=None):
+    """For a report's machine.json: the desktop's kind, and the program that reads its clipboard ('x11' = x11clip.py, 'none')."""
+    environ = os.environ if environ is None else environ
+    tool = clipboard_tool(environ)
+    return {'session': environ.get('XDG_SESSION_TYPE') or None, 'desktop': environ.get('XDG_CURRENT_DESKTOP') or None,
+            'clipboard': tool[0][0] if tool else 'x11' if x11_clipboard(what='probe') is not None else 'none'}
+
+
 def clipboard_set(text, run=subprocess.run, tool=None):
     """Put text on the clipboard; False when there is no clipboard program or it failed. (wl-copy and xclip stay in
     the background to serve the text: their output is not waited for.)"""
     tool = tool or clipboard_tool()
     if not tool:
-        return False
+        return x11_clipboard_set(text)
     try:
         done = run(tool[1], input=str(text).encode('utf-8'), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                    timeout=3)
     except (OSError, subprocess.SubprocessError):
         return False
     return done.returncode == 0
+
+
+def x11_clipboard_set(text):
+    """The same without a clipboard program: a process of its own hands the text out until another program takes the clipboard."""
+    try:
+        child = subprocess.Popen([sys.executable, '-I', '-B', str(Path(__file__).with_name('x11clip.py')), 'set'], stdin=subprocess.PIPE,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
+    threading.Thread(target=child.wait, name='x11clip', daemon=True).start()   # its end is taken, no zombie
+    ours = False
+    try:
+        child.stdin.write(str(text).encode('utf-8'))
+        child.stdin.close()
+        ready, _, _ = select.select([child.stdout], [], [], 3)
+        ours = bool(ready) and child.stdout.readline() == b'ok\n'
+        child.stdout.close()
+    except (OSError, ValueError):   # it ended before it read the text: no display
+        pass
+    if not ours:
+        child.kill()
+    return ours
 
 
 # ---- the Windows launcher's functions this module replaces on Linux ----
@@ -1168,6 +1221,7 @@ REPLACED = {
     ('instance', 'release_instance_mutex'): ('pid',), ('profile', 'known_documents'): (), ('profile', 'documents'): (),
     ('ownsettings', 'steam_user'): (), ('ownsettings', 'roots'): (), ('x4mem', 'force_seed'): ('pid', 'exe', 'seed', 'memory', 'log'),
     ('steamplay', 'kit_python'): ('kit',), ('lobby', 'clipboard_get'): (), ('lobby', 'clipboard_set'): ('text',),
+    ('lobby', 'clipboard_missing'): (),
     ('session', 'x4_running'): (), ('session', 'other_clients'): ('timeout',), ('steamplay', 'x4_running'): (),
     ('steamplay', 'x4_list'): ('timeout',), ('steamplay', 'running_commands'): ('clients',),
     ('steamplay', 'helper_pids'): ('kit',), ('hangstacks', 'x4_command_lines'): (), ('profile', 'running_profiles'): (),
@@ -1283,6 +1337,7 @@ def install():
     steamplay.kit_python = lambda kit: Path(sys.executable)
     lobby.clipboard_get = clipboard_get
     lobby.clipboard_set = clipboard_set
+    lobby.clipboard_missing = clipboard_missing
     netkit.NO_SECOND_X4 = 'on Linux, one X4 runs in X4\'s Proton prefix at a time'
     modules = {'game': game, 'hangstacks': hangstacks, 'profile': profile, 'session': session, 'steam': steam,
                'steamlib': steamlib, 'steamplay': steamplay}

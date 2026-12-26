@@ -1,6 +1,6 @@
-/* UI lazy, part: the five lazy updates' table and the state every part shares. */
+/* UI lazy, part: the lazy updates' table and the state every part shares. */
 
-/* ---- X4 code: the five lazy updates ---- */
+/* ---- X4 code: the lazy updates ---- */
 
 #include "presentation/ui/replay/ui_lazy/c_shared.h"
 

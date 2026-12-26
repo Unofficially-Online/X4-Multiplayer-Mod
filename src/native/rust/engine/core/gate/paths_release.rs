@@ -52,9 +52,9 @@ const STOP_BUDGET: u32 = 79;
 const STOP_SCHEDULE: u32 = 84;
 /// The timeline snapshot's stop.
 const STOP_TIMELINE: u32 = 89;
-/// The Gravidar's normal wait (C's STEP_WAIT_MS argument).
+/// What the Gravidar asks for itself (C's STEP_WAIT_MS argument; a step waits STEP_PASS_WAIT_MS at least).
 const GRAVIDAR_WAIT_MS: u32 = 1000;
-/// The pass join's normal wait.
+/// What the pass join asks for itself (the same).
 const JOIN_WAIT_MS: u32 = 5000;
 
 /// A stage that may stop the step before the pass: run when armed (and the gate still active where C asks);

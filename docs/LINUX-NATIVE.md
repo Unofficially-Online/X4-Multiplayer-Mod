@@ -2,8 +2,8 @@
 
 > [!NOTE]
 > **Milestone 3 (experimental native Linux ELF64 build)** — `libx4lan_gate_64.so` (Rust `x4` + `engine` + `perf_engine` +
-> `gate` + Linux C glue), `libx4mp_portable_math.so` `LD_PRELOAD` deterministic math wrapper, ELF64 `611726` & `634655`
-> build-table dispatch, and rootless installer/packager. For full playable Windows↔Linux cross-play today on the current
+> `gate` + Linux C glue), `libx4mp_portable_math.so` `LD_PRELOAD` deterministic math wrapper, ELF64 `634655`
+> addresses from the build table, and rootless installer/packager. For full playable Windows↔Linux cross-play today on the current
 > X4 version from Steam (`634655`; older versions are no longer supported), use the **Linux (Steam Proton)** package (`X4-Online-<version>-linux-proton.tar.gz` / `.run`,
 > see `docs/LINUX-PROTON.md`).
 

@@ -78,13 +78,13 @@ pub(super) static BODIES: AtomicU64 = AtomicU64::new(0);
 
 /// A plain read of X4 memory at `at`.
 #[inline(always)]
-fn ld<T: x4::mem::Plain>(at: usize) -> T {
+pub(super) fn ld<T: x4::mem::Plain>(at: usize) -> T {
     Address::new(at).load_plain::<T>()
 }
 
 /// A plain write of X4 memory at `at`.
 #[inline(always)]
-fn st<T: x4::mem::Plain>(at: usize, value: T) {
+pub(super) fn st<T: x4::mem::Plain>(at: usize, value: T) {
     Address::new(at).store_plain::<T>(value)
 }
 
@@ -351,7 +351,7 @@ pub(super) fn beside(child: usize, bank: u32, flags: u32) -> Option<usize> {
 
 /// A specification list's entries (begin, count): inline when the capacity is 4, else behind the first word.
 #[inline(always)]
-fn entries(list: usize) -> (usize, usize) {
+pub(super) fn entries(list: usize) -> (usize, usize) {
     let data = if ld::<u64>(list + n::LIST_CAPACITY) == 4 { list } else { ld::<usize>(list) };
     (data, ld::<u64>(list + n::LIST_COUNT) as usize)
 }

@@ -56,6 +56,7 @@
  *   players/missions/mission_owners/frames.h   the frame rule
  *   players/missions/mission_owners/ai.h       AI frames of a slot's own entities
  *   players/missions/mission_owners/active.h   replayed calls and the active mission per slot
+ *   players/missions/mission_owners/active_order.h  the order in which missions were active
  *   players/missions/mission_owners/join.h     join and continue
  *   players/missions/mission_owners/arming.h   arming
  *   players/missions/mission_owners/status.h   the status row */
@@ -72,6 +73,7 @@
 #include "players/missions/mission_owners/frames.h"
 #include "players/missions/mission_owners/ai.h"
 #include "players/missions/mission_owners/active.h"
+#include "players/missions/mission_owners/active_order.h"
 #include "players/missions/mission_owners/join.h"
 #include "players/missions/mission_owners/arming.h"
 #include "players/missions/mission_owners/status.h"

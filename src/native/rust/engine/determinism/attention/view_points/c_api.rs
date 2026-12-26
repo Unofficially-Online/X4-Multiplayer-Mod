@@ -161,8 +161,7 @@ x4::c_api! {
         fn dead_in_suit(slot: c_uint) -> c_int = "pdeath_slots[slot - 1].state == PDEATH_DEAD && pdeath_slots[slot - 1].in_suit";
         fn seat_ship(slot: c_uint) -> x4_component =
             "pslots[slot].seated && pslots[slot].ship ? x4_component_from_pointer(pslots[slot].ship) : x4_component_none()";
-        fn seat_shipless_walking(slot: c_uint) -> c_int =
-            "pslots[slot].seated && pslots[slot].walking && !pslots[slot].ship";
+        fn walks_shipless(slot: c_uint) -> c_int = "view_walks_shipless(slot)";
         fn seat_runtime(slot: c_uint) -> u64 = "pslots[slot].runtime";
         fn slot_parent(slot: c_uint) -> x4_component = "view_slot_parent(slot)";
         fn local_slot() -> c_uint = "stats.slot";

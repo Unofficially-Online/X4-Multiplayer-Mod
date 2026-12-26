@@ -414,12 +414,21 @@ K.HUD_CDEF={'UniverseID GetPlayerOccupiedShipID(void);','uint32_t GetActivePrima
  'float lockPercent; uint64_t counterMeasureTarget; } WeaponDetails4;',
  'TurretDetails GetTurret(size_t turretnum);','WeaponDetails4 GetWeaponDetails3(size_t weaponnum, bool issecondary);',
  'bool IsHUDRadarActive(void);','bool IsStoryFeatureUnlocked(const char* featureid);'}
+function K.hud_ready(w)
+ if w.ready then return end
+ w.ready=true
+ for _,line in ipairs(K.HUD_CDEF) do pcall(w.ffi.cdef,line) end   -- one at a time: most are declared already
+end
+-- The same for player 1, whose HUD X4 tells itself: the occupied ship's ID (nil: none) and whether they have the radar.
+function K.radar_look(w)
+ K.hud_ready(w)
+ local ship=tostring(w.C.GetPlayerOccupiedShipID()):gsub('U?LL$','')
+ if ship=='0' then return nil end
+ return ship,w.C.IsHUDRadarActive()==true and w.C.IsStoryFeatureUnlocked('x4ep1_gravidar')==true
+end
 function K.hud_look(w)
  local C,ffi=w.C,w.ffi
- if not w.ready then
-  w.ready=true
-  for _,line in ipairs(K.HUD_CDEF) do pcall(ffi.cdef,line) end   -- one at a time: most are declared already
- end
+ K.hud_ready(w)
  local ship=tostring(C.GetPlayerOccupiedShipID()):gsub('U?LL$','')
  if ship=='0' then return nil end
  -- A reader X4 does not give an extension leaves its part out of the text, not the others.
@@ -448,30 +457,52 @@ end
 -- at the load, and it stays there until the script makes another: a slot 2..N's radar had its own ship in the middle and was
 -- turned like player 1's (player report, 25 Dec). So each new ship of a slot 2..N has it made anew by the event X4's own radar
 -- option raises, off and on (hud_events.h kind 6; no setting is written), again until the radar is another one. Not where
--- its player has it off, or the story has not given it yet (radar). Returns tell(tick,ship,new,radar), called at each look
--- with a ship. UI only. Row UI_HUD_RADAR.
+-- its player has it off, or the story has not given it yet (radar). And another player's teleport takes it along, whichever
+-- of them it is (test games: player 1's off player 2's ship, and player 2's off player 1's): then the ship the radar hangs in
+-- (the third of its parents in ids, render_radar.h: map, cockpit, ship; a carrier further up that the other's ship is docked
+-- in does not count) is not the one this player is in, and at the second look in a row it is made anew too (why=left), on
+-- player 1's client as well, whose own new ship X4 sees to itself; after K.RADAR_TRIES of those
+-- without one look at home the client leaves it alone until its player's next ship. Returns tell(tick,ship,new,radar),
+-- called at each look with a ship. UI only. Row UI_HUD_RADAR.
 K.RADAR_TRIES=5
 function K.hud_radar(p,gate,log)
- local due
- local function is()
+ local due,found
+ local away,back=0,0   -- looks in a row without this ship among the radar's parents; times made anew for that
+ local function status()
   local ok,row=pcall(function() return gate.render_radar_status() end)
-  return ok and tostring(row):match(' holomap=(%x+)') or '?'
+  return ok and tostring(row) or ''
+ end
+ local function is() return status():match(' holomap=(%x+)') or '?' end
+ local function look(ship)
+  local row=status()
+  local hung,drawn=row:match(' ids=%x+,%x+,(%x+)'),row:match(' found=(%d+)')
+  local fresh=drawn~=found   -- a radar no picture showed since the last look says nothing
+  found=drawn
+  if not hung or not fresh then return end
+  if hung==string.format('%x',tonumber(ship) or 0) then away,back=0,0 else away=away+1 end
  end
  return function(tick,ship,new,radar)
-  if new then due=radar and {ship=ship,tries=0} or nil end
+  if new then
+   due=radar and {ship=ship,tries=0,why='ship'} or nil
+   away,back=0,0
+  elseif not due then
+   look(ship)
+   if away>=2 and radar and back<K.RADAR_TRIES then due,away,back={ship=ship,tries=0,why='left'},0,back+1 end
+  end
   if not due then return end
   local now=is()
   if due.tries>0 and (now~=due.was or now=='?') or due.tries>=K.RADAR_TRIES then
    log('UI_HUD_RADAR tick='..tick..' slot='..p.own_slot..' ship='..due.ship..' '..(now~=due.was and 'made_anew' or now=='?' and 'told' or 'kept')..
-    ' was='..due.was..' is='..now..' tries='..due.tries)
+    ' was='..due.was..' is='..now..' tries='..due.tries..' why='..due.why)
    due=nil
    return
   end
-  if not p.present(true) then return end
+  local scoped=(p.own_slot or 1)>=2   -- X4's own player is player 1 as it is
+  if scoped and not p.present(true) then return end
   if p.local_mark then p.local_mark(0) end
   pcall(gate.hud_event,6)
   if p.local_mark then p.local_mark(1) end
-  p.present(false)
+  if scoped then p.present(false) end
   due.was,due.tries=now,due.tries+1
  end
 end
@@ -3504,6 +3535,10 @@ function K.session(p)
  local hud_ship,hud_seen,hud_failed
  S.hud_radar=K.hud_radar(p,gate,log)
  local function hud_watch(tick)
+  if p.own_radar and p.own_slot==1 and gate.hud_event and tick%K.HUD_EVERY==0 then
+   local ok,ship,radar=pcall(K.radar_look,p.own_radar)
+   if ok and ship then S.hud_radar(tick,ship,false,radar) end
+  end
   local w=p.hud_weapons
   if not w or not gate.hud_event or (p.own_slot or 1)<2 or not p.present or tick%K.HUD_EVERY~=0 then return end
   if not p.present(true) then return end
@@ -3516,7 +3551,7 @@ function K.session(p)
   if not ok then why,result='look','error:'..tostring(ship)
   else
    why=(ship~=hud_ship and 'ship') or (seen~=hud_seen and 'weapons') or nil
-   if not why then return S.hud_radar(tick,ship) end
+   if not why then return S.hud_radar(tick,ship,false,radar) end
    local kind=(why~='weapons' and flight) and 2 or 1
    local okc,done=pcall(gate.hud_event,kind)
    if okc and done==1 then
@@ -4202,9 +4237,15 @@ function K.session(p)
  -- A person clicked on foot (presentation/ui/menus/ui_compslot.h, talk): the conversation X4's own click starts, as this player's. A
  -- player's stand-in figure (native_gate_ui_replay.xml, cue Avatar) has nothing to say.
  function S.talk_click(tick)
-  local person,wing
-  if gate.ui_compslot_talk then person,wing=gate.ui_compslot_talk() end
+  local person,wing,place
+  if gate.ui_compslot_talk then person,wing,place=gate.ui_compslot_talk() end
   if wing==1 or wing==2 then S.wing_key(tick,wing) end
+  -- A teleport key (ui_compslot/c_kept_teleport.h; X4 has said yes): the way of the map menu's Teleport.
+  if place then
+   local ok,why=false,'no_teleport'
+   if S.teleport then ok,why=S.click(function() S.teleport.request(env.ConvertStringTo64Bit(place)) end) end
+   log('UI_TELEPORT_KEY tick='..tostring(tick)..' target='..place..' result='..(ok and 'asked' or tostring(why)))
+  end
   if not person then return end
   local result='no_conversations'
   if conversation then
@@ -9209,7 +9250,7 @@ function K.script(plan,start,tools)
   -- refusal answers 0), so a click that is refused to a person is refused here.
   --  {tick,'menu_call',MENU,FUNCTION[,arg...]}: that handler, e.g. 'DockedMenu','buttonTrade',false (the dock menu's
   --    "Trade with station"), 'DockedMenu','buttonUndock'. Answers 'called', 'called answer=0' (the block's refusal:
-  --    'blocked'), or what failed.
+  --    'blocked'), or what failed. An argument 'saved:ID' is a saved object, as the map's 'addSelectedComponent' takes one.
   --  {tick,'menu_look',MENU}: read only: on screen or not, its mode, its context menu's mode; for the map's trade
   --    context also the trading ship, the trade computer flag and the amounts set.
   --  {tick,'trade_menu_amount',WARE,AMOUNT}: the open trade menu's amount slider of that ware's row, AMOUNT units into
@@ -9218,7 +9259,9 @@ function K.script(plan,start,tools)
     local menu=tools.menu(e[3])
     if not menu then return 'no_menu' end
     if type(menu[e[4]])~='function' then return 'no_function' end
-    local answer=menu[e[4]](unpack(e,5,#e))
+    local args={unpack(e,5,#e)}
+    for i,arg in ipairs(args) do if type(arg)=='string' and arg:match('^saved:') then args[i]=tools.saved_id(arg:sub(7)) end end
+    local answer=menu[e[4]](unpack(args,1,#e-4))
     if answer==0 then return 'blocked answer=0' end
     return 'called'..(answer~=nil and ' answer='..tostring(answer) or '') end
   -- {tick,'trade_menu_open',STATION}: the trade menu for the station this client's player is docked at: the dock menu's

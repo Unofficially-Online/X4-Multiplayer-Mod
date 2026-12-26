@@ -15,6 +15,7 @@ from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+HAS_PSUTIL = importlib.util.find_spec('psutil') is not None   # the tool sees other processes only through it
 spec = importlib.util.spec_from_file_location('release_check', ROOT / 'tools/dev/release_check.py')
 rc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rc)
@@ -860,6 +861,7 @@ class Pause(unittest.TestCase):
 
 
 class Suites(unittest.TestCase):
+    @unittest.skipUnless(HAS_PSUTIL, 'psutil is not installed on this PC')
     def test_a_suite_running_from_the_tree_holds_the_run(self):
         import subprocess
         with tempfile.TemporaryDirectory() as d:
@@ -994,6 +996,7 @@ class GraftOps(unittest.TestCase):
 
 
 class StaleState(unittest.TestCase):
+    @unittest.skipUnless(HAS_PSUTIL, 'psutil is not installed on this PC')
     def test_a_stopped_runs_state_goes_a_running_ones_stays(self):
         with tempfile.TemporaryDirectory() as d:
             view = Path(d) / 'lanes/c1'
@@ -1009,6 +1012,7 @@ class StaleState(unittest.TestCase):
             self.assertFalse(view.exists())                                       # an empty view folder goes too
             self.assertTrue(rc.clear_stale_state(d, log=lambda s: None))
 
+    @unittest.skipUnless(HAS_PSUTIL, 'psutil is not installed on this PC')
     def test_a_stopped_runs_own_relay_is_stopped(self):
         import subprocess
         with tempfile.TemporaryDirectory() as d:
@@ -1024,6 +1028,7 @@ class StaleState(unittest.TestCase):
                 if relay.poll() is None:
                     relay.kill()
 
+    @unittest.skipUnless(HAS_PSUTIL, 'psutil is not installed on this PC')
     def test_a_live_session_is_never_stopped(self):
         """Its launcher still runs (the 'launcher' pid of the state): a live session, nothing of it touched (5 Dec,
         friendsaves p4a: both X4 of a running session stopped with code 15)."""

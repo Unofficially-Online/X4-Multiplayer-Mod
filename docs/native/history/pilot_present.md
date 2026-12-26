@@ -278,3 +278,14 @@ sound's source unaffected.
 
 Slot 1 at a secondary control post counts as seated for client 1's plan; each player's long-range scan charge ring is
 its own in the scope (scan_long).
+
+## 25 Dec 2026: a stop inside X4's menus
+
+Since the UI move of a client 2..N runs on the helper beside slot 10's picture (`X4MP_PIPE_HUD` 4), the presentation scope is
+one for both threads and has a flag per thread (`pres_opens`, `fpres_opens`), but its saved values exist once. The Leave button
+stopped the gate in the click itself, so on the helper: `pres_stop` gave everything back and took down the helper's flag, and
+the picture's own exit on the frame thread closed the scope a second time. With a company of its own per player that second
+exit read an empty cell, the fault's own clean-up read it again, and X4 closed (a player's game, 0.29.3, step 565,281, in the
+picture of the stop). Now a click on Leave only asks, and the probe's own step on the frame thread stops the gate, as it does for
+every other end; a stop on the helper takes both flags down; and `fpres_leave` with empty cells gives up its flag alone (why
+`left_empty`, counted as `broken`).

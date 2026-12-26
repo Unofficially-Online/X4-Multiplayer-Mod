@@ -47,6 +47,8 @@ typedef struct {
 /* ---- A place event's first player (players/slots/pilot_death.h pvehk_place) ---- */
 
 #define MPP_CUE_STATE 0x180u /* JOIN_CUE_STATE: 1 waiting, 2 active, 3 complete */
+#define MPP_CUE_WANTED X4_OFF_CUE_TARGET_STATE /* the state X4 gives it next; as the state while nothing is due */
+#define MPP_STATE_DISABLED 0u
 #define MPP_STATE_WAITING 1u
 #define MPP_STATE_ACTIVE 2u
 #define MPP_STATE_COMPLETE 3u
@@ -126,6 +128,7 @@ typedef void (*mpp_value_copy_fn)(void *out, void *src);
 #define MPP_FRAME_OUTER_SHIFT 24u
 #define MPP_FRAME_PRES (1u << 29) /* resume this client's presentation at frame leave */
 #define MPP_FRAME_SWITCH_FACTION (1u << 30) /* cross-slot switch suspended the outer slot's faction */
+#define MPP_FRAME_ORDER (1u << 31) /* a Guidance frame: the order of the active missions goes back */
 #define MPP_FRAME_SHOWN 0x80000u /* a nobody's frame of a script shown to a slot (mpp_shown_of above) */
 /* Player 1's offers: a frame of the generic missions manager outside every scope and every slot's
  * generation is slot 1's, so the offers it makes are claimed for slot 1. */
@@ -154,6 +157,9 @@ typedef void (*mpp_value_copy_fn)(void *out, void *src);
 #define MPP_MGR_ACTIVE 0x78u
 #define MPP_MGR_ACTIVE_INDEX 0x80u
 #define MPP_MISSIONS_MAX 4096u
+#define MPP_MGR_ACTIVE_NEXT 0x88u /* u32: the number the next mission to become active gets */
+#define MPP_MISSION_ACTIVE_NUMBER 0x580u /* u32 in the mission: that number, 0 none */
+#define MPP_ORDER_MAX 512u /* more missions than this: the numbers are left alone (counted) */
 
 /* The plot can create an unowned mission well after the research click. */
 #define MPP_ACTOR_WINDOW 900u

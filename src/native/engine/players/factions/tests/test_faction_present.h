@@ -559,6 +559,14 @@ static void test_faction_present(void) {
            !memcmp(before, tfp_arena, sizeof(before)) && !fpres_changed && !fpres_broken);
     fpres_leave();
     assert(!memcmp(before, tfp_arena, sizeof(before)));
+    /* One thread's flag alone is left when the other thread closed the scope both were in (a stop inside the UI move on
+     * its helper): nothing is given back twice, the flag goes. Before 25 Dec this read address 0. */
+    fpres_open = 1;
+    fpres_leave();
+    assert(!fpres_open && fpres_broken == 1 && !strcmp(fpres_why, "left_empty") &&
+           tfp_cell == tfp_faction(0) && !memcmp(before, tfp_arena, sizeof(before)));
+    fpres_broken = 0;
+    fpres_why = "-";
     /* g_PlayerFaction changed inside the scope: counted, everything back all the same. */
     assert(fpres_enter(2) == 1);
     tfp_cell = tfp_faction(2);

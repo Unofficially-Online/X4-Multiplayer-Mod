@@ -241,6 +241,15 @@ class Defaults(unittest.TestCase):
             self.assertIn(name + '="0"', switches.config_lines(joiner))
         self.assertIn('X4MP_PICTURE="4"', switches.config_lines({'X4MP_PICTURE': '4'}))
 
+    def test_every_pc_moves_its_menus_on_x4s_own_thread(self):
+        """The menus' helper is off unless this PC's player asks for it, whatever the host has."""
+        joiner = {}
+        sent = switches.host_list(self.rows.append, {'X4MP_PIPE_HUD': '4'})
+        switches.take(sent, self.rows.append, joiner)
+        self.assertNotIn('X4MP_PIPE_HUD', sent)
+        self.assertIn('X4MP_PIPE_HUD="1"', switches.config_lines(joiner))
+        self.assertIn('X4MP_PIPE_HUD="4"', switches.config_lines({'X4MP_PIPE_HUD': '4'}))
+
     def test_the_hosts_own_value_wins_on_every_pc(self):
         for value in '01':
             joiner = {}
@@ -379,8 +388,8 @@ class Launcher(unittest.TestCase):
         every = lua.eval('(function() local n=0 for _ in pairs(X4LAN_CONFIG.host_switches) do n=n+1 end return n end)()')
         self.assertEqual(dict(lua.globals().env), {'X4MP_PIPE_FAR': '2', 'PATH': 'kept', **switches.OWN_DEFAULTS})
         self.assertEqual(list(lua.globals().logs.values()), [
-            f'[X4LAN] NATIVE_GATE HOST_SWITCHES applied={every} changed=5 '
-            'X4MP_HOLO_MAP_STRIDE=0 X4MP_PICTURE=0 X4MP_PICTURE_WINDOW=0 X4MP_PIPE_FAR=2 X4MP_V3_SCRIPTS=unset'])
+            f'[X4LAN] NATIVE_GATE HOST_SWITCHES applied={every} changed=6 '
+            'X4MP_HOLO_MAP_STRIDE=0 X4MP_PICTURE=0 X4MP_PICTURE_WINDOW=0 X4MP_PIPE_FAR=2 X4MP_PIPE_HUD=1 X4MP_V3_SCRIPTS=unset'])
         self.assertGreater(every, 70)
         lua.execute(self.probe_part())   # the UI's reload in the same game
         self.assertTrue(lua.globals().logs[2].endswith(' changed=0'), lua.globals().logs[2])

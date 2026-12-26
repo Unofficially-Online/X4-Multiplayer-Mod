@@ -149,6 +149,8 @@ x4::c_api! {
             cruise_resolve::speed(at(behaviour), at(speed));
         fn ptrv_cruise_roll(behaviour: *mut u8, unused: *mut f32) -> usize =
             cruise_resolve::roll(at(behaviour), at(unused));
+        fn ptrv_auto_roll(behaviour: *mut u8, unused: *mut f32) -> usize =
+            cruise_resolve::auto_roll(at(behaviour), at(unused));
         fn ptrv_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);
     }
     lua {
@@ -175,6 +177,8 @@ x4::c_api! {
         fn slot_enter(k: c_uint) -> c_int = "pslot_enter(k)";
         fn slot_leave(k: c_uint) -> c_int = "pslot_leave(k)";
         fn roll_assist(k: c_uint) -> c_int = "pslots[k].assist[1] != 0";
+        fn fly_rolls(k: c_uint) -> c_int = "pstk_fly_rolls(k)";
+        fn auto_roll_rva() -> c_uint = "PTRV_AUTO_ROLL";
         fn travel_held() -> Address = "(unsigned char *)uirep_travel_held";
         fn set_travel_held(held: Address) = "(void)(uirep_travel_held = (pslot_slot *)held)";
         fn set_travel_defer(on: c_int) = "(void)(uirep_travel_defer = on)";

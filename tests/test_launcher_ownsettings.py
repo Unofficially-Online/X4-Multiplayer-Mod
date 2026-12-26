@@ -102,9 +102,10 @@ class OwnSettingsTest(unittest.TestCase):
         self.assertEqual(got['uisafemode'], 'false')
         self.assertEqual(got['lodfactor'], '0.25')                 # drawn detail only: the player's own
         self.assertEqual(got['aimassist'], '0')                    # each player's own since 17 Dec (pstk_own_option)
-        for key in ('effectdistance', 'trafficdensity', 'autoroll', 'nosound', 'gamespeed', 'configversion'):
+        self.assertEqual(got['autoroll'], 'false')                 # and since 25 Dec (pilot_stock/c_kept_flight.h)
+        for key in ('effectdistance', 'trafficdensity', 'nosound', 'gamespeed', 'configversion'):
             self.assertNotIn(key, got, key)
-        self.assertTrue({'aimassist', 'forceshootatcursor'}.isdisjoint(ownsettings.SESSION_CONFIG))
+        self.assertTrue({'aimassist', 'forceshootatcursor', 'autoroll'}.isdisjoint(ownsettings.SESSION_CONFIG))
         self.assertTrue(ownsettings.SESSION_CONFIG.isdisjoint({'res_width', 'fullscreen', 'fov', 'hudscale'}))
 
     def test_client_config_still_wins(self):
@@ -207,17 +208,69 @@ class OwnSettingsTest(unittest.TestCase):
 
     def test_enforced_settings_stay_the_sessions(self):
         path = self.prepare()
-        self.play_and_change(path, [('<autosave>false<', '<autosave>true<'), ('<stopshipinmenu>false<', '<stopshipinmenu>true<')],
-                             extra='<autoroll>true</autoroll><gamespeed>4</gamespeed>')
+        self.play_and_change(path, [('<autosave>false<', '<autosave>true<'),
+                                    ('<speaktargetname>false<', '<speaktargetname>true<')],
+                             extra='<emergencyeject>false</emergencyeject><gamespeed>4</gamespeed>')
         path = self.prepare()
         got = values(path / 'config.xml')
-        self.assertEqual((got['autosave'], got['stopshipinmenu']), ('false', 'false'))
-        self.assertNotIn('autoroll', got)
+        self.assertEqual((got['autosave'], got['speaktargetname']), ('false', 'false'))
+        self.assertNotIn('emergencyeject', got)
         self.assertNotIn('gamespeed', got)
-        # autoroll and gamespeed: the import did not write them, X4 does not fill them in, so the player set them
-        self.assertIn('kept the same for every player (not changed): autoroll, autosave, gamespeed, stopshipinmenu',
+        # emergencyeject and gamespeed: the import did not write them, X4 does not fill them in, so the player set them
+        self.assertIn('kept the same for every player (not changed): autosave, emergencyeject, gamespeed, speaktargetname',
                       profile.last_note)
-        self.assertEqual(ownsettings.last_held, ['autoroll', 'autosave', 'gamespeed', 'stopshipinmenu'])
+        self.assertEqual(ownsettings.last_held, ['autosave', 'emergencyeject', 'gamespeed', 'speaktargetname'])
+
+    def test_the_flight_options_are_each_players_own(self):
+        """From the player's own X4 or turned in a multiplayer game: they stay theirs, and nothing is said about them."""
+        (self.own / 'config.xml').write_text(
+            OWN_CONFIG.replace('</root>', '<collisionassist>false</collisionassist><toggleboost2>true</toggleboost2></root>'),
+            encoding='utf-8')
+        path = self.prepare()
+        got = values(path / 'config.xml')
+        self.assertEqual((got['collisionassist'], got['toggleboost2']), ('false', 'true'))
+        self.play_and_change(path, [('<collisionassist>false<', '<collisionassist>true<'),
+                                    ('<toggleboost2>true<', '<toggleboost2>false<')])
+        got = values(self.prepare() / 'config.xml')
+        self.assertEqual((got['collisionassist'], got['toggleboost2']), ('true', 'false'))
+        self.assertEqual(ownsettings.last_held, [])
+
+    def test_stop_ship_in_menus_counts_only_as_set_in_multiplayer(self):
+        """X4 writes its default (a menu stops the ship) into every config.xml: it stays home; the choice made in a
+        multiplayer game is kept, whatever the own X4 says or changes to."""
+        def own(value):
+            (self.own / 'config.xml').write_text(
+                OWN_CONFIG.replace('</root>', f'<stopshipinmenu>{value}</stopshipinmenu></root>'), encoding='utf-8')
+
+        def now():
+            path = self.prepare()
+            self.assertEqual(ownsettings.last_held, [])
+            return path, values(path / 'config.xml')['stopshipinmenu']
+        own('true')
+        path, got = now()
+        self.assertEqual(got, 'false')
+        self.play_and_change(path)                                               # a game that leaves it alone
+        path, got = now()
+        self.assertEqual(got, 'false')
+        self.play_and_change(path, [('<stopshipinmenu>false<', '<stopshipinmenu>true<')])
+        path, got = now()
+        self.assertEqual(got, 'true')
+        own('false')
+        self.play_and_change(path)
+        path, got = now()
+        self.assertEqual(got, 'true')
+        self.play_and_change(path, [('<stopshipinmenu>true<', '<stopshipinmenu>false<')])
+        self.assertEqual(now()[1], 'false')
+
+    def test_auto_roll_turned_in_a_multiplayer_game_is_kept(self):
+        """X4's options menu writes the element; the next start brings it back, off and on again."""
+        path = self.prepare()
+        self.play_and_change(path, [('<autoroll>false<', '<autoroll>true<')])
+        path = self.prepare()
+        self.assertEqual(values(path / 'config.xml')['autoroll'], 'true')
+        self.assertEqual(ownsettings.last_held, [])
+        self.play_and_change(path, [('<autoroll>true<', '<autoroll>false<')])
+        self.assertEqual(values(self.prepare() / 'config.xml')['autoroll'], 'false')
 
     def test_session_settings_x4_fills_in_are_not_the_players(self):
         path = self.prepare()
@@ -529,8 +582,8 @@ class OwnSettingsTest(unittest.TestCase):
 
     def test_held_notice_names_x4s_options(self):
         self.assertIsNone(ownsettings.held_notice([]))
-        text = ownsettings.held_notice(['autoroll', 'gamespeed'])
-        self.assertIn('Auto roll, Game speed', text)
+        text = ownsettings.held_notice(['emergencyeject', 'gamespeed'])
+        self.assertIn('Emergency eject, Game speed', text)
         self.assertIn('the same for every player', text)
         profile.prepare(profile.PROFILES[0], ['x'], root=self.root)      # a start without the import clears it
         self.assertEqual(ownsettings.last_held, [])
@@ -810,12 +863,16 @@ class PrivacyNoticeTests(OwnSettingsTest):
 
 class StopShipInMenuTests(unittest.TestCase):
     def test_every_session_profile_keeps_ships_flying_in_menus(self):
-        """0.24 report: X4's default (on) stopped the ship and its travel drive whenever a player opened the map; the
-        session's value is off on every client, own settings or not (it is in the control path's settings fingerprint)."""
-        root = ElementTree.fromstring(profile.config_xml(1280, 720))
-        self.assertEqual(root.findtext('stopshipinmenu'), 'false')
-        self.assertIn('stopshipinmenu', ownsettings.SESSION_CONFIG)
-        self.assertEqual(ownsettings.FORCED['stopshipinmenu'], 'false')
+        """0.24 report: X4's default (on) stopped the ship and its travel drive whenever a player opened the map. A new
+        profile has it off; since 25 Dec a player may turn it over in a multiplayer game, their own X4's value stays home."""
+        base = profile.config_xml(1280, 720)
+        self.assertEqual(ElementTree.fromstring(base).findtext('stopshipinmenu'), 'false')
+        self.assertFalse(ownsettings.enforced('stopshipinmenu'))
+        x4 = b'<?xml version="1.0"?><root><stopshipinmenu>true</stopshipinmenu></root>'
+        text, _own, _kept = ownsettings.merge_config(base, x4, player=True)
+        self.assertEqual(ElementTree.fromstring(text).findtext('stopshipinmenu'), 'false')
+        text, _tags = ownsettings.without_own_config(base, x4)                   # no own X4: the last multiplayer game's
+        self.assertEqual(ElementTree.fromstring(text).findtext('stopshipinmenu'), 'true')
 
 
 class StickyFullThrottleTests(unittest.TestCase):
@@ -1147,18 +1204,17 @@ class WindowModeTests(unittest.TestCase):
         self.assertNotIn('OneDrive', profile.last_note)
 
     def test_lobby_modified_session_flight_options_never_leak_across_relaunch(self):
-        """A player toggling Auto Roll / Collision Avoidance / Toggle Boost / Stop Ship in Menus / Invert Mouse /
+        """A player toggling Emergency Eject / Speak Target Name / Invert Mouse /
         Yaw Into Roll in the Lobby writes them into the multiplayer profile's config.xml and inputmap.xml; the
         next prepare() must strip every SESSION_CONFIG and SESSION_PARAMS entry, with or without an own profile."""
-        self.own_config('<gamma>1.1</gamma><autoroll>false</autoroll><collisionassist>false</collisionassist>'
-                        '<toggleboost2>true</toggleboost2><stopshipinmenu>true</stopshipinmenu>')
+        self.own_config('<gamma>1.1</gamma><emergencyeject>false</emergencyeject>'
+                        '<speaktargetname>true</speaktargetname>')
         (self.own / 'inputmap.xml').write_text(OWN_INPUTMAP, encoding='utf-8')
         path = self.prepare()
         # Simulate X4 writing Lobby Options changes into the multiplayer profile before exit.
         text = (path / 'config.xml').read_text(encoding='utf-8')
-        text = text.replace('<stopshipinmenu>false</stopshipinmenu>', '<stopshipinmenu>true</stopshipinmenu>')
-        text = text.replace('</root>', '<autoroll>false</autoroll><collisionassist>false</collisionassist>'
-                            '<toggleboost2>true</toggleboost2><emergencyeject>false</emergencyeject>'
+        text = text.replace('<speaktargetname>false</speaktargetname>', '<speaktargetname>true</speaktargetname>')
+        text = text.replace('</root>', '<emergencyeject>false</emergencyeject>'
                             '<fpusecameraforward>true</fpusecameraforward><stickyfullthrottle>true</stickyfullthrottle></root>')
         (path / 'config.xml').write_text(text, encoding='utf-8')
         imap = (path / 'inputmap.xml').read_text(encoding='utf-8')
@@ -1169,11 +1225,10 @@ class WindowModeTests(unittest.TestCase):
         # Relaunch with own profile: none of the session flight options leak, and held notes them.
         again = self.prepare()
         got = values(again / 'config.xml')
-        self.assertEqual(got['stopshipinmenu'], 'false')
-        for tag in ('autoroll', 'collisionassist', 'toggleboost2', 'emergencyeject',
-                    'fpusecameraforward', 'stickyfullthrottle'):
+        self.assertEqual(got['speaktargetname'], 'false')
+        for tag in ('emergencyeject', 'fpusecameraforward', 'stickyfullthrottle'):
             self.assertNotIn(tag, got, tag)
-        for tag in ('autoroll', 'collisionassist', 'toggleboost2', 'stopshipinmenu'):
+        for tag in ('emergencyeject', 'speaktargetname'):
             self.assertIn(tag, ownsettings.last_held)
         imap_out = (again / 'inputmap.xml').read_text(encoding='utf-8')
         for param in ('invert_mouse_yaw', 'invert_mouse_roll', 'yaw_into_roll'):
@@ -1182,10 +1237,9 @@ class WindowModeTests(unittest.TestCase):
         missing = self.tmp / 'nowhere'
         (again / 'config.xml').write_text(
             (again / 'config.xml').read_text(encoding='utf-8').replace(
-                '</root>', '<autoroll>false</autoroll><collisionassist>false</collisionassist></root>'),
+                '</root>', '<emergencyeject>false</emergencyeject></root>'),
             encoding='utf-8')
         no_own = self.prepare(missing)
         got2 = values(no_own / 'config.xml')
-        self.assertEqual(got2['stopshipinmenu'], 'false')
-        self.assertNotIn('autoroll', got2)
-        self.assertNotIn('collisionassist', got2)
+        self.assertEqual(got2['speaktargetname'], 'false')
+        self.assertNotIn('emergencyeject', got2)

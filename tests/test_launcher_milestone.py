@@ -4,6 +4,7 @@ import contextlib
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import os
 from pathlib import Path
@@ -48,6 +49,19 @@ class CollectorTests(unittest.TestCase):
         self.log = []
         self.context = {'session': {'players': 2, 'mode': 'coop'}, 'recipe': {'kind': 'x4ls-play-recipe'}, 'spec': None, 'overlay': 'o'}
         self.keeper = saves.Collector(root / 'run/saves', keep=2, tick_hz=30, log=self.log.append, context=self.context)
+
+    def test_the_blueprint_rows_make_one_list_once_all_parts_are_there(self):
+        self.keeper.line(1, slot_row(541, 2, 502, 1002), self.profiles[1])
+        row = self.keeper.slot_rows[(1, NAME, 541)][2]
+        part = lambda i, wares, slot=2, of=3: self.assertTrue(self.keeper.line(
+            1, f'[X4LAN] NATIVE_GATE SAVE_SLOT_BLUEPRINTS name={NAME} tick=541 slot={slot} part={i}/2 of={of} wares={wares} at=516', self.profiles[1]))
+        part(2, 'mod_engine_AI')
+        part(1, 'error')
+        self.assertNotIn('blueprints', row)          # not all of them: none, the launcher then takes what the session was given
+        part(1, 'bp_b,bp_a')
+        self.assertEqual(row['blueprints'], ['bp_a', 'bp_b', 'mod_engine_AI'])
+        part(1, 'bp_a', slot=3)                      # a slot without a row of its own: heard, not kept
+        self.assertEqual(sorted(self.keeper.slot_rows[(1, NAME, 541)]), [2])
 
     def test_a_persons_save_is_collected_with_who_asked(self):
         body = b'world after player 2 pressed quick save'
@@ -482,8 +496,8 @@ class ContinueTests(unittest.TestCase):
         state = json.loads((self.root / 'new/continued-from.json').read_text())
         self.assertEqual((state['kept_player'], state['removed_players']), ('0000000000069539', ['0000000000160455']))
 
-    def test_an_inventory_not_read_at_the_save_is_the_saved_player_objects_or_refused(self):
-        # an outside reading, 16 Dec: a failed read must not become an empty inventory at Continue
+    def test_an_inventory_not_read_at_the_save_is_the_saved_player_objects_or_said_to_be_lost(self):
+        # an outside reading, 16 Dec: a failed read must not become an empty inventory at Continue without a word
         row1 = {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []}
         failed = {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': None,
                   'inventory_failed': True, 'research': []}
@@ -491,9 +505,13 @@ class ContinueTests(unittest.TestCase):
         block = json.loads((self.root / 'new/session.json').read_text())['continue']
         self.assertEqual(block['slots']['2']['inventory'], [{'ware': 'software_scannerobjectmk3', 'amount': 1}, {'ware': 'weapon_x', 'amount': 3}])
         shutil.rmtree(self.root / 'new')
-        # the row names a player object the save does not hold: nothing true to give back, so no Continue
-        with self.assertRaisesRegex(SystemExit, 'slot 2: its inventory could not be read'):
-            self.prepare(self.milestone(slots={'1': row1, '2': dict(failed, player='00000000000abcde')}))
+        # the row names a player object the save does not hold: nothing true to give back. Refused until 25 Dec (main: only what
+        # X4 itself could not load is refused): begun without, and said
+        logs = []
+        self.prepare(self.milestone(slots={'1': row1, '2': dict(failed, player='00000000000abcde')}), log=logs.append)
+        block = json.loads((self.root / 'new/session.json').read_text())['continue']
+        self.assertEqual(block['slots']['2']['inventory'], [])
+        self.assertTrue(any('slot 2: its inventory could not be read when this game was saved: it begins with none' in line for line in logs), logs)
 
     def test_a_slots_throttle_goes_to_the_session(self):
         slots = {'1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []},
@@ -567,6 +585,35 @@ class ContinueTests(unittest.TestCase):
         self.assertEqual(block['slots']['2'], {'inventory': [{'ware': 'software_scannerobjectmk3', 'amount': 1}, {'ware': 'weapon_x', 'amount': 3}],
                                                'blueprints': ['module_ter_pier_01'], 'research': ['research_radioreceiver']})
         self.assertEqual(json.loads((self.root / 'new/session.json').read_text())['hulls'], {'2': '000000000003ce11'})
+
+    def test_a_save_made_while_somebody_walked_keeps_the_blueprints(self):
+        """25 Dec, own companies: the gate has the player objects of the slots 2..N off X4's tree while anybody is on foot, so
+        such a save has none, and with it none of their blueprints: a Resync gave them back what a new player has."""
+        rows = {'1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []},
+                '2': {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': [], 'research': ['research_x']}}
+        text = save_text(2, slot2_owner='x4lan_player2')
+        given = {'slots': {'2': {'inventory': [], 'blueprints': ['bp_bought', 'bp_start'], 'research': ['research_x']}}}
+        for name, block, kit, saved, want in (
+                ('in the save', given, ['bp_start'], text, ['module_ter_pier_01']),
+                ('its row has them', given, ['bp_start'], self.off_the_tree(text), ['bp_bought', 'bp_learned', 'bp_start']),
+                ('the session was continued itself', given, ['bp_start'], self.off_the_tree(text), ['bp_bought', 'bp_start']),
+                ('a first session', None, ['bp_start'], self.off_the_tree(text), ['bp_start'])):
+            with self.subTest(name):
+                self.setUp()
+                rows['2'].pop('blueprints', None)
+                if name in ('its row has them', 'in the save'):   # the save's own object first
+                    rows['2']['blueprints'] = ['bp_bought', 'bp_learned', 'bp_start']
+                session = {**json.loads(json.dumps(FIRST)), 'mode': 'factions'}
+                session['slots']['2']['kit'] = {**(session['slots']['2'].get('kit') or {}), 'blueprints': kit}
+                if block:
+                    session['continue'] = block
+                logs = []
+                with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+                    self.prepare(self.milestone(saved, slots=rows, session=session, recipe=dict(RECIPE, mode='factions')), log=logs.append)
+                got = json.loads((self.root / 'new/session.json').read_text())['continue']['slots']['2']
+                self.assertEqual((sorted(got['blueprints']), got['research']), (want, ['research_radioreceiver'] if name == 'in the save' else ['research_x']))
+                self.assertNotIn('blueprints_as', got)
+                self.assertTrue(any(f'{len(want)} blueprint(s) as ' in line for line in logs), logs)
 
     def test_a_continued_factions_game_tops_up_each_company_once_with_its_starts_library(self):
         """18 Dec: in own-company games players 2..N held their start's blueprints without X4's defaults for a new game
@@ -1217,8 +1264,9 @@ class ContinueTests(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'has no ship there'):
             self.prepare(self.milestone(save_text(2, p1_in_ship=False)))
         self.setUp()
-        with self.assertRaisesRegex(SystemExit, 'belongs to argon'):
-            self.prepare(self.milestone(save_text(2, slot2_owner='argon')))
+        with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):   # no game data for a new ship
+            with self.assertRaisesRegex(SystemExit, 'belongs to argon'):
+                self.prepare(self.milestone(save_text(2, slot2_owner='argon')))
         self.setUp()
         path = self.milestone()
         with gzip.open(path, 'ab') as f:
@@ -1245,9 +1293,14 @@ class ContinueTests(unittest.TestCase):
         session = json.loads((self.root / 'new/session.json').read_text())
         self.assertEqual((result['outcome'], session['players'], session['hulls']), ('ready', 1, {}))
         self.assertEqual(calls[0][calls[0].index('--players') + 1], '1')
-        self.setUp()
-        with self.assertRaisesRegex(SystemExit, 'another slot'):
-            self.prepare(self.milestone(slots={'2': {'player': None, 'ship': '0000000000069534', 'walking': False, 'inventory': [], 'research': []}}))
+        self.setUp()   # another player's ship, and no game data for a new one
+        named = {'2': {'player': None, 'ship': '0000000000069534', 'walking': False, 'inventory': [], 'research': []}}
+        with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+            with self.assertRaisesRegex(SystemExit, 'another slot'):
+                self.prepare(self.milestone(save_text(1), slots=named))
+        self.setUp()   # its saved player sits in its own: that one
+        self.prepare(self.milestone(slots=named))
+        self.assertEqual(json.loads((self.root / 'new/session.json').read_text())['hulls']['2'], '000000000003ce11')
 
     WRECK = ('owner="{0}" id="[0x3ce11]"', 'state="wreck" owner="{0}" id="[0x3ce11]"')
 
@@ -1313,6 +1366,208 @@ class ContinueTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'was destroyed before the save'):
                 self.prepare(self.milestone(self.wrecked(save_text(2)), recipe=dict(RECIPE, open=[2]), slots=never), players=2)
 
+    @staticmethod
+    def owned(ship, owner, pilot=None, macro='ship_arg_s_fighter_01_a_macro', state='', cockpit=True):
+        """A ship of OWNER beside the others, in X4's line shape; pilot: who holds its helm ('aipilot', 'playerpilot')."""
+        return (f'<component class="ship_s" macro="{macro}" {state}owner="{owner}" id="[{ship}]">\n<offset/>\n'
+                + (f'<control>\n<post id="defence" component="[0x9]"/>\n<post id="{pilot}" component="[0x9]"/>\n</control>\n' if pilot else '')
+                + ('<connections>\n<connection connection="con_cockpit">\n<component class="cockpit" macro="cockpit_x_macro" connection="ship"/>\n'
+                   '</connection>\n</connections>\n' if cockpit else '') + '</component>\n')
+
+    def test_who_sat_in_a_ship_that_was_sold_begins_in_another_of_their_own(self):
+        """main, 25 Dec: a player who sat in a ship that is sold or given away gets another ship of their own first, a new one only
+        when they have none; who lost it by a shot gets a new one. Nobody is put into a working ship of a company all share."""
+        at = '<connection connection="ships">\n'
+        ours, taken = 'x4lan_player2', 'terran'
+        work, free, late = self.owned('0x4aa10', '{0}', 'aipilot'), self.owned('0x4bb20', '{0}'), milestone.late_hull(2)
+        no_ship = [self.owned('0x4aa11', '{0}', state='state="wreck" '), self.owned('0x4aa12', '{0}', state='state="construction" '),
+                   self.owned('0x4aa13', '{0}', macro='ship_gen_s_lasertower_01_a_macro'), self.owned('0x4aa14', '{0}', cockpit=False),
+                   self.owned('0x4aa15', 'x4lan_player3'), self.owned('0x4aa16', 'argon')]
+        cases = [('factions', taken, work + free, '000000000004bb20'), ('factions', 'x4lan_player3', free, '000000000004bb20'),
+                 ('factions', taken, work, '000000000004aa10'), ('factions', taken, ''.join(no_ship), late), ('factions', taken, '', late),
+                 ('coop', taken, work + free, '000000000004bb20'), ('coop', taken, work, late), ('factions', 'wreck', work + free, late)]
+        for mode, owner, spare, ship in cases:
+            with self.subTest(mode=mode, owner=owner, spare=spare.count('class="ship_'), ship=ship):
+                self.setUp()
+                own = ours if mode == 'factions' else 'player'
+                text = self.wrecked(save_text(2, slot2_owner=own), own) if owner == 'wreck' else save_text(2, slot2_owner=owner)
+                text = text.replace(at, at + spare.replace('{0}', own), 1)
+                first = {**json.loads(json.dumps(FIRST)), 'mode': mode}
+                result, session, logs = self.with_hull(self.milestone(text, session=first, recipe=dict(RECIPE, mode=mode)))
+                self.assertEqual((result['outcome'], session['hulls']['2']), ('ready', ship))
+                self.assertEqual(session.get('late_slots'), [2] if ship == late else None)
+                block = session['continue']['slots']['2']
+                self.assertEqual(block['inventory'], [{'ware': 'weapon_x', 'amount': 4}])
+                self.assertFalse({'foot', 'put_back', 'suit', 'throttle', 'post'} & set(block))   # at its helm, at rest
+                if ship != late:
+                    self.assertEqual(session['slots']['2']['ship'], 'ship_arg_s_fighter_01_a_macro')
+                    self.assertTrue(any(f'belongs to {owner} (in it at save); continuing with owned ship {ship}' in line for line in logs), logs)
+
+    def test_another_ship_is_one_nobody_flies_then_one_near_then_the_first(self):
+        ship = lambda helm=False, sector='a', cockpit=True: {'helm': helm, 'sector': sector, 'cockpit': cockpit}
+        pick = milestone._another_ship
+        self.assertEqual(pick({'1': ship(True), '3': ship(), '2': ship(sector='b')}, 'a'), '3')
+        self.assertEqual(pick({'2': ship(), '1': ship()}, 'a'), '1')
+        self.assertEqual(pick({'1': ship(True, 'b'), '2': ship(True)}, 'a'), '2')
+        self.assertEqual(pick({'1': ship(cockpit=False), '2': ship(True)}, 'a', seat=True), '2')
+        self.assertIsNone(pick({'2': ship(True)}, 'a', seat=True, shared=True))
+        self.assertEqual(pick({'2': ship(True)}, 'a', shared=True), '2')   # they stand on foot: it is theirs by name only
+        self.assertIsNone(pick({}))
+
+    def test_a_ship_taken_over_under_its_seated_player_costs_a_ship_not_the_game(self):
+        """25 Dec, a test game: player 2 sat in their ship when it went over to argon (X4 can do that by boarding); the Resync's
+        save was refused by the host's own launcher, and the other player waited for a game that never opened."""
+        result, session, logs = self.with_hull(self.milestone(save_text(2, slot2_owner='argon')))
+        self.assertEqual((result['outcome'], session['hulls']['2'], session['late_slots']), ('ready', milestone.late_hull(2), [2]))
+        self.assertNotIn('fresh', session['continue'])
+        self.assertEqual(session['continue']['slots']['2']['inventory'], [{'ware': 'weapon_x', 'amount': 4}])
+        self.assertTrue(any('belongs to argon (in it at the save); spawning replacement' in line for line in logs), logs)
+        self.setUp()   # another player's company took it, and player 2 still sits in it
+        result, session, logs = self.with_hull(self.milestone(save_text(2, slot2_owner='x4lan_player3')))
+        self.assertEqual((result['outcome'], session['hulls']['2'], session['late_slots']), ('ready', milestone.late_hull(2), [2]))
+        self.assertTrue(any('belongs to x4lan_player3 (in it at the save); spawning replacement' in line for line in logs), logs)
+
+    def test_no_way_a_slots_ship_can_go_refuses_the_save(self):
+        """25 Dec (main: 'a save may be refused only when X4 itself could not load it'): every other way to a save of which the
+        launcher said that slot 2 has no ship. A new one at whose helm it begins, what it carried kept; said in the log."""
+        one = {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []}
+        away = {'player': None, 'ship': '000000000003ce11', 'walking': False, 'inventory': None, 'research': []}
+        there = {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': [{'ware': 'weapon_x', 'amount': 4}], 'research': []}
+        open2 = dict(RECIPE, open=[2])
+        cases = [('parked, boarded, its player away', save_text(1, slot2_owner='argon'),
+                  away, RECIPE, 'belongs to argon (its player was away)'),
+                 ('parked, boarded, never joined', save_text(1, slot2_owner='argon'), away, open2, 'belongs to argon (never joined)'),
+                 ('its faction is gone', save_text(2, slot2_owner='ownerless'), there, RECIPE, 'belongs to ownerless (in it at the save)'),
+                 ('player 1 flies it now', save_text(1), dict(away, ship='0000000000069534'), RECIPE,
+                  'is flown by another player (its player was away)'),
+                 ('no row and no player object', save_text(1), None, RECIPE, 'had no ship at save (its player was away)')]
+        for name, text, row, recipe, said in cases:
+            with self.subTest(name):
+                self.setUp()
+                slots = {'1': one, **({'2': row} if row else {})}
+                result, session, logs = self.with_hull(self.milestone(text, slots=slots, recipe=recipe), players=2)
+                self.assertEqual((result['outcome'], session['hulls']['2'], session['late_slots']), ('ready', milestone.late_hull(2), [2]))
+                self.assertTrue(any(said in line and 'spawning replacement' in line for line in logs), logs)
+
+    def test_a_ship_another_player_flies_stays_with_them(self):
+        """In one company any player may take any ship: player 2 on foot, and player 1 flies the ship player 2 left ('another
+        slot's too' for everybody until 25 Dec). Player 1 keeps it, player 2 gets another one of the company's."""
+        logs = []
+        result, _ = self.prepare(self.walking_sold_save('player', mode='coop', slot2_row_ship='0000000000069534'), log=logs.append)
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual((result['outcome'], session['player_ship'], session['hulls']['2']), ('ready', '0000000000069534', '000000000003ce11'))
+        self.assertEqual(session['continue']['slots']['2']['foot']['room'], '0000000000000078')
+        self.assertTrue(any('is flown by another player (on foot at save); continuing with owned ship 000000000003ce11' in line
+                            for line in logs), logs)
+
+    def riding(self, own, room):
+        """The save with player 1 a guest aboard the ship player 2 flies, in a room of it or in its cockpit."""
+        text = save_text(2, p1_in_ship=False, p1_last='[0x69534]', slot2_owner=own)
+        a = text.index('<component class="player" macro="character_player_discover_macro" connection="room" name=')
+        b = text.index('</component>', a) + len('</component>\n')
+        guest, text = text[a:b], text[:a] + text[b:]
+        if room:
+            guest = ('<component class="room" macro="room_ter_corridor_01_macro" connection="space" id="[0x7a]">\n<connections>\n'
+                     '<connection connection="room">\n' + guest + '</connection>\n</connections>\n</component>\n')
+        at = text.rindex('<component class="player"', 0, text.index('id="[0x160455]"'))
+        return text[:at] + guest + text[at:]
+
+    def off_the_tree(self, text, player='0x160455'):
+        """The save without that player object: the gate has taken it off X4's tree, as it does with all of the slots 2..N
+        while anybody is on foot; what names it stays."""
+        a = text.rindex('<component class="player"', 0, text.index(f'id="[{player}]"'))
+        lines, depth, end = text[a:].splitlines(keepends=True), 0, a
+        for line in lines:
+            depth += line.lstrip().startswith('<component') and not line.rstrip().endswith('/>')
+            depth -= line.strip() == '</component>'
+            end += len(line)
+            if not depth:
+                break
+        return text[:a] + text[end:]
+
+    def test_a_test_refuses_the_saves_it_names(self):
+        save = self.milestone(save_text(2))
+        with mock.patch.dict(os.environ, {'X4LS_TEST_REFUSE_SAVE': Path(save).name[:6]}), self.assertRaisesRegex(SystemExit, 'refused by a test'):
+            self.prepare(save)
+        with mock.patch.dict(os.environ, {'X4LS_TEST_REFUSE_SAVE': 'no such name'}):
+            self.assertEqual(self.prepare(save)[0]['outcome'], 'ready')
+
+    def test_who_sits_at_the_helm_keeps_the_ship_and_a_guest_is_a_guest(self):
+        """25 Dec: the host stood (or sat) aboard the ship another player flies when somebody pressed Resync, or the ship the host
+        flew last was flown by that player now: 'another slot's too', and nobody came back. Nobody loses a ship by it."""
+        one = lambda ship, walking: {'player': '0000000000069539', 'ship': ship, 'walking': walking, 'inventory': None, 'research': []}
+        two = {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': [], 'research': []}
+        moves = '<movement forceposition="0" player="1" class="player">'
+        for mode, own in (('coop', 'player'), ('factions', 'x4lan_player2')):
+            first = {**json.loads(json.dumps(FIRST)), 'mode': mode}
+            outside = save_text(2, p1_in_ship=False, p1_last='[0x3ce11]', slot2_owner=own)
+            cases = [('on a station, its last ship flown by player 2', outside, ship, True, '0000000000000078') for ship in ('000000000003ce11', '0000000000069534')]
+            cases += [(f'aboard, room {room}, walking {walking}', self.riding(own, room), '0000000000069534', walking, '000000000000007a' if room else None)
+                      for room in (True, False) for walking in (True, False)]
+            # The same with nobody's object of the slots 2..N in the save, as X4 writes it while the guest stands (gr-0294b-c-p1)
+            cases += [(name + ', the pilot off the tree', self.off_the_tree(text), *rest) for name, text, *rest in cases]
+            for name, text, ship, walking, room in cases:
+                with self.subTest(mode=mode, case=name):
+                    self.setUp()
+                    logs = []
+                    result, _ = self.prepare(self.milestone(text, slots={'1': one(ship, walking), '2': two}, session=first,
+                                                            recipe=dict(RECIPE, mode=mode)), log=logs.append)
+                    session = json.loads((self.root / 'new/session.json').read_text())
+                    self.assertEqual((result['outcome'], session['player_ship'], session['hulls'], session.get('late_slots')),
+                                     ('ready', '0000000000069534', {'2': '000000000003ce11'}, None))
+                    self.assertTrue(any(('player 2 flies ship_ter_s_fighter_01_a_macro' in line or "x4lan_player2's now" in line)
+                                        and 'it stays theirs' in line for line in logs), logs)
+                    self.assertTrue(any(f'slot 1 walks where it stood (room {room}' in line for line in logs), logs)
+                    with gzip.open(self.root / 'new' / milestone.SESSION_SAVE, 'rt', encoding='utf-8') as f:
+                        copy = f.read()
+                    fighter = copy[copy.index('id="[0x3ce11]"'):]
+                    self.assertNotIn(moves, fighter[:fighter.index('<connections>')])   # player 2's: no controller of X4's player for it
+        self.setUp()   # player 2 has no row, and player 1's names the ship: player 1 flies it, player 2 gets another
+        result, session, _ = self.with_hull(self.milestone(self.riding('player', False), slots={'1': one('000000000003ce11', False)}))
+        self.assertEqual((result['outcome'], session['player_ship'], session['hulls']['2']), ('ready', '000000000003ce11', milestone.late_hull(2)))
+
+    def test_a_guest_in_a_parked_ship_does_not_get_it(self):
+        """26 Dec, a test game: the host stood in player 2's docked ship and player 2 beside it on the dock when Resync was pressed:
+        the ship was the host's behind it, and player 2 had the host's own, 190 km away. Refused up to 0.29.3.1."""
+        row = lambda player, ship, walking=True: {'player': player, 'ship': ship, 'walking': walking, 'inventory': [], 'research': []}
+        two = row('0000000000160455', '000000000003ce11')
+        moves = '<movement forceposition="0" player="1" class="player">'
+        for own, room, tree, walking in ((o, r, t, w) for o in ('player', 'x4lan_player2') for r in (True, False) for t in (True, False)
+                                         for w in (True, False)):   # (on foot, or in a guest's seat)
+            mode = 'coop' if own == 'player' else 'factions'
+            text = self.riding(own, room) if tree else self.off_the_tree(self.riding(own, room))   # player 2's object in the save or not
+            with self.subTest(mode=mode, room=room, tree=tree, walking=walking):
+                self.setUp()
+                logs = []
+                save = self.milestone(text, slots={'1': row('0000000000069539', '0000000000069534', walking), '2': two},
+                                      session={**json.loads(json.dumps(FIRST)), 'mode': mode}, recipe=dict(RECIPE, mode=mode))
+                result, _ = self.prepare(save, log=logs.append)
+                session = json.loads((self.root / 'new/session.json').read_text())
+                self.assertEqual((result['outcome'], session['player_ship'], session['hulls'], session.get('late_slots')),
+                                 ('ready', '0000000000069534', {'2': '000000000003ce11'}, None), logs)
+                self.assertTrue(any(('player 2 left ship_ter_s_fighter_01_a_macro, player 1 is a guest aboard' in line or "x4lan_player2's now" in line)
+                                    and 'it stays theirs' in line for line in logs), logs)
+                self.assertFalse(any('flown by another player' in line for line in logs), logs)
+                with gzip.open(self.root / 'new' / milestone.SESSION_SAVE, 'rt', encoding='utf-8') as f:
+                    copy = f.read()
+                fighter = copy[copy.index('id="[0x3ce11]"'):]
+                self.assertNotIn(moves, fighter[:fighter.index('<connections>')])
+        for own in ('player', 'x4lan_player2'):   # player 1 has no ship at all: one of their company's or a new one, never the friend's
+            with self.subTest('no ship of their own', own=own):
+                self.setUp()
+                mode = 'coop' if own == 'player' else 'factions'
+                text = self.off_the_tree(self.riding(own, True))
+                save = self.milestone(text, slots={'1': row('0000000000069539', None), '2': two},
+                                      session={**json.loads(json.dumps(FIRST)), 'mode': mode}, recipe=dict(RECIPE, mode=mode))
+                result, session, _ = self.with_hull(save)
+                self.assertEqual((result['outcome'], session['hulls']['2']), ('ready', '000000000003ce11'))
+                self.assertNotEqual(session['player_ship'], '000000000003ce11')
+        self.setUp()   # player 1 flew it last themselves (their row names it too): theirs, player 2 gets another
+        save = self.milestone(self.off_the_tree(self.riding('player', True)), slots={'1': row('0000000000069539', '000000000003ce11'), '2': two})
+        result, session, _ = self.with_hull(save)
+        self.assertEqual((result['outcome'], session['player_ship']), ('ready', '000000000003ce11'))
+        self.assertNotEqual(session['hulls']['2'], '000000000003ce11')
+
     def test_a_wreck_is_no_way_home_for_a_player_in_the_suit(self):
         ship = lambda **more: {'class': 'ship_m', 'owner': 'x4lan_player2', **more}
         first, left = {'hulls': {'2': '[0x2]'}}, {'home': '[0x1]'}
@@ -1341,10 +1596,11 @@ class ContinueTests(unittest.TestCase):
             with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
                 with self.assertRaisesRegex(SystemExit, 'is not a ship of the save' if ship else 'its player had just died and no replacement'):
                     self.prepare(self.milestone(save_text(1), slots=rows))
-        self.setUp()   # the row names a ship that is gone, but its player sits in one of the save: the two disagree, not continued
+        self.setUp()   # the row names a ship that is gone, but its player sits in one of the save: the save says who sits where
         rows['2']['ship'] = '00000000000abcde'
-        with self.assertRaisesRegex(SystemExit, 'ship 00000000000abcde is not a ship of the save'):
-            self.with_hull(self.milestone(save_text(2), slots=rows))
+        result, session, logs = self.with_hull(self.milestone(save_text(2), slots=rows))
+        self.assertEqual((result['outcome'], session['hulls']['2'], session.get('late_slots')), ('ready', '000000000003ce11', None))
+        self.assertTrue(any('slot 2: its row names ship 00000000000abcde, its saved player sits in another' in line for line in logs), logs)
         self.setUp()   # its slot open for a hot join, and joined: no new player, and not left out
         result, session, _ = self.with_hull(self.milestone(save_text(1), recipe=dict(RECIPE, open=[2]), slots=rows))
         self.assertEqual((result['outcome'], session['players'], session['late_slots']), ('ready', 2, [2]))
@@ -1517,10 +1773,13 @@ class ContinueTests(unittest.TestCase):
         result, _ = self.prepare(self.three('000000000003ce11', '000000000003ce50'))
         session = json.loads((self.root / 'new/session.json').read_text())
         self.assertEqual((result['outcome'], session['hulls']), ('ready', {'2': '000000000003ce11', '3': '000000000003ce50'}))
-        self.setUp()   # the rows' ships swapped (slot 2 named slot 3's and back): two pilots would get each other's ship and cargo
-        with self.assertRaisesRegex(SystemExit, "slot 2: its row names ship 000000000003ce50, its saved player sits in 000000000003ce11"):
-            self.prepare(self.three('000000000003ce50', '000000000003ce11'))
-        self.assertFalse((self.root / 'new/session.json').exists())
+        self.setUp()   # the rows' ships swapped (slot 2 named slot 3's and back): two pilots would get each other's ship and cargo.
+        # The save's own world says who sits where (refused until 25 Dec)
+        logs = []
+        result, _ = self.prepare(self.three('000000000003ce50', '000000000003ce11'), log=logs.append)
+        session = json.loads((self.root / 'new/session.json').read_text())
+        self.assertEqual((result['outcome'], session['hulls']), ('ready', {'2': '000000000003ce11', '3': '000000000003ce50'}))
+        self.assertTrue(any('slot 2: its row names ship 000000000003ce50, its saved player sits in another' in line for line in logs), logs)
 
     def walking_sold_save(self, slot2_owner='terran', extra_ships=(), mode='factions', ship_present=True,
                           slot2_row_ship='000000000003ce11', slot2_was_late=False):
@@ -1653,6 +1912,84 @@ class ContinueTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, 'belongs to terran'):
                 self.prepare(self.walking_sold_save('terran', extra_ships=p1_spare, mode='factions'))
 
+    def test_a_load_gives_no_ship_of_a_player_to_another_one(self):
+        """26 Dec, the one rule: a ship that is player k's in the save stays theirs, whoever stands or sits in it, their own player at
+        its helm, on the dock beside it, out in the spacesuit or not in the game; who has none of their own gets one."""
+        host, friend, third = '0000000000069539', '0000000000160455', '0000000000160999'
+        ship, own, suit = '000000000003ce11', '0000000000069534', '00000000001968fd'
+        row = lambda player, of, walking: {'player': player, 'ship': of, 'walking': walking, 'inventory': [], 'research': []}
+
+        def suited(company, room):   # player 2 out in the suit beside their ship, player 1 in it
+            text = save_text(2, p1_in_ship=False, p1_last='[0x69534]', slot2_owner=company, slot2_suit=True)
+            guest = self.riding(company, room)
+            start = guest.index('<component class="room"' if room else '<component class="player"', guest.index('id="[0x3ce18]"'))
+            guest = guest[start:guest.rindex('<component class="player"', 0, guest.index('id="[0x160455]"'))]
+            a = text.index('<component class="player" macro="character_player_discover_macro" connection="room" name=')
+            text = text[:a] + text[text.index('</component>', a) + len('</component>\n'):]
+            at = text.index('<connection connection="player">\n', text.index('id="[0x3ce18]"')) + len('<connection connection="player">\n')
+            return text[:at] + guest + text[at:]
+        friends = {'at its helm': (row(friend, ship, False), self.riding), 'on the dock': (row(friend, ship, True), self.riding),
+                   'out in the suit': (row(friend, suit, False), suited), 'not in the game': (row(None, ship, False), self.riding),
+                   'out in the suit, not their start ship': (row(friend, suit, False), suited)}
+        for (where, (two, text_of)), company, room, walking, has, tree in itertools.product(
+                friends.items(), ('player', 'x4lan_player2'), (True, False), (True, False), (True, False), (True, False)):
+            if tree and where == 'not in the game':
+                continue
+            mode = 'coop' if company == 'player' else 'factions'
+            with self.subTest(friend=where, mode=mode, room=room, walking=walking, has=has, tree=tree):
+                self.setUp()
+                text = text_of(company, room) if tree else self.off_the_tree(text_of(company, room))
+                if not has:   # player 1's own ship is a wreck
+                    text = text.replace('owner="player" id="[0x69534]"', 'owner="player" state="wreck" id="[0x69534]"')
+                first = {**json.loads(json.dumps(FIRST)), 'mode': mode}
+                if where == 'out in the suit':
+                    first['hulls'] = {'2': ship}
+                save = self.milestone(text, slots={'1': row(host, own if has else None, walking), '2': two}, session=first,
+                                      recipe=dict(RECIPE, mode=mode))
+                result, session, _ = self.with_hull(save)
+                two_has = session['continue']['slots']['2'].get('suit') or session['hulls']['2']
+                if not tree and 'not their start ship' in where:   # nothing in the save says which ship the suit left: no way home
+                    self.assertEqual(two_has, suit)
+                else:
+                    self.assertEqual((result['outcome'], two_has), ('ready', ship))
+                self.assertEqual(session['player_ship'], own if has else milestone.late_hull(1))
+                self.assertEqual(session.get('late_slots'), None if has else [1])
+        for room, walking, flew in itertools.product((True, False), (True, False), ('000000000000abcd', None)):
+            with self.subTest('a ship of their company that no row names', room=room, walking=walking, flew=flew):
+                self.setUp()
+                save = self.milestone(self.off_the_tree(self.riding('x4lan_player2', room)), slots={'1': row(host, own, walking), '2': row(friend, flew, True)},
+                                      session={**json.loads(json.dumps(FIRST)), 'mode': 'factions'}, recipe=dict(RECIPE, mode='factions'))
+                result, session, _ = self.with_hull(save)
+                self.assertEqual((result['outcome'], session['player_ship'], session['hulls']), ('ready', own, {'2': ship}))
+        with self.subTest('player 1 on a station'):   # X4 says player 1 flew it last, their row another: player 2, in the suit, left it
+            self.setUp()
+            text = self.off_the_tree(save_text(2, p1_in_ship=False, p1_last='[0x3ce11]', slot2_suit=True))
+            save = self.milestone(text, slots={'1': row(host, own, True), '2': row(friend, suit, False)},
+                                  session={**json.loads(json.dumps(FIRST)), 'hulls': {'2': ship}})
+            result, session, _ = self.with_hull(save)
+            self.assertEqual((result['outcome'], session['player_ship'], session['continue']['slots']['2'].get('suit')), ('ready', own, ship))
+        for flies in (True, False):   # player 1 flew player 2's start ship last (swapped in the game): theirs, no new one far away
+            with self.subTest('swapped before', flies=flies):
+                self.setUp()
+                text = self.riding('player', True)
+                save = self.milestone(text if flies else self.off_the_tree(text), slots={'1': row(host, own, True), '2': row(friend, ship, not flies)},
+                                      session={**json.loads(json.dumps(FIRST)), 'player_ship': ship, 'hulls': {'2': own}})
+                result, session, _ = self.with_hull(save)
+                self.assertEqual((result['outcome'], session['player_ship'], session['hulls'], session.get('late_slots')),
+                                 ('ready', own, {'2': ship}, None))
+        for two, three in ((row(friend, ship, True), row(third, ship, True)), (row(friend, suit, False), row(third, None, True))):
+            with self.subTest('three players', two=two['ship']):   # two flew the same one last; or the third has none, and the suit's is free
+                self.setUp()
+                first = {**json.loads(json.dumps(FIRST)), 'players': 3}
+                first['hulls'] = {'2': ship, '3': '000000000016fbe2'}
+                first['slots']['3'] = json.loads(json.dumps(first['slots']['2']).replace('"slot": 2', '"slot": 3').replace('_P2', '_P3'))
+                text = self.off_the_tree(self.riding('player', True) if two['ship'] == ship else suited('player', True))
+                save = self.milestone(text, slots={'1': row(host, own, True), '2': two, '3': three}, session=first, recipe=dict(RECIPE, players=3))
+                result, session, _ = self.with_hull(save)
+                self.assertEqual((result['outcome'], session['player_ship']), ('ready', own))
+                self.assertEqual(session['continue']['slots']['2'].get('suit') or session['hulls']['2'], ship)
+                self.assertEqual(session['hulls']['3'], milestone.late_hull(3))
+
     def test_a_ship_given_to_another_player_stays_theirs(self):
         """25 Dec: player 2 stood on foot and gave the ship they flew last to player 3 (refused for everybody until then) or
         to player 1 (the continue took it back): the continue leaves it with its new owner and gives player 2 one of their
@@ -1766,11 +2103,12 @@ class ContinueTests(unittest.TestCase):
         self.assertTrue(any('had no ship at save (sold or dismantled) (on foot at save, no other owned ships); spawning replacement'
                             in line for line in logs), logs)
 
-        # Corrupt/missing row (NO SAVE_SLOT row and NO saved player object): STILL strictly refused!
+        # Corrupt/missing row (NO SAVE_SLOT row and NO saved player object): a new ship too; refused where none can be made
         self.setUp()
         rows_missing = {'1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []}}
-        with self.assertRaisesRegex(SystemExit, 'slot 2: the milestone names no ship for it \\(no SAVE_SLOT row and no saved player object\\)'):
-            self.prepare(self.milestone(save_text(1), slots=rows_missing))
+        with mock.patch.object(milestone, 'game_data_root', lambda *args, **kw: None):
+            with self.assertRaisesRegex(SystemExit, 'slot 2: the milestone names no ship for it \\(no SAVE_SLOT row and no saved player object and no'):
+                self.prepare(self.milestone(save_text(1), slots=rows_missing))
 
     def test_player1_walking_with_no_ship_continues_where_they_stood(self):
         """If slot 1 stood on foot in a walkable room and sold/dismantled its last controlled ship (SAVE_SLOT ship=-,
@@ -1791,6 +2129,14 @@ class ContinueTests(unittest.TestCase):
             else:
                 self.assert_player1_stands_with_a_new_ship(session)
             self.assertTrue(any('slot 1 walks where it stood (room 0000000000000078), its ship' in line for line in logs), logs)
+        for row in (None, {**rows['1'], 'walking': False}):   # no row, or one that says seated: refused until 25 Dec
+            self.setUp()
+            logs = []
+            with self.new_ship():
+                result, _ = self.prepare(self.milestone(now, slots={'2': rows['2'], **({'1': row} if row else {})}), log=logs.append)
+            self.assertEqual(result['outcome'], 'ready')
+            self.assert_player1_stands_with_a_new_ship(json.loads((self.root / 'new/session.json').read_text()))
+            self.assertTrue(any('player 1 stands on foot in the save: as the save has it' in line for line in logs), logs)
 
 
 class HostTests(unittest.TestCase):

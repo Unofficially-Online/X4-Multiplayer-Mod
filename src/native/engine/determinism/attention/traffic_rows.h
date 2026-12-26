@@ -29,13 +29,16 @@
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_traffic_views          'view' (default): the pass writes; 'observe' | 'block'
  *   native_gate_traffic_rows           diagnostic: the queue rows
+ *   X4MP_TRAFFIC_SUM                   0 leaves out the sums of members.h and lanes.h (default on)
  *   native_gate_viewpoint_policy_rows  diagnostic: where the rows go
  * No stop reason of its own (the region camera's). */
 
 /* Parts, in determinism/attention/traffic_rows/, in include order (each needs only the ones above it):
  *   queue.h          queue rows (diagnostic) and the network walk
+ *   members.h        the running sum over every network's members (traffic_members=)
  *   pass.h           the pass over every view point, with its join watch
  *   restart.h        a join's traffic restart and the ready check
+ *   lanes.h          the running sum over the lanes of every object switched on (traffic_lanes=)
  *   render_queues.h  the render pass's queues
  *   switch_rows.h    what a switch-on built (rows, diagnostic)
  *   settle.h         a craft's new target, put right behind the step's orders
@@ -52,7 +55,11 @@ static int tp_ours(void) {
 static int tp_skip(int ours) {
     return ours ? tp_mode == TP_OBSERVE : tp_mode == TP_VIEW;
 }
+static void tp_members_reset(void); /* members.h */
+static void tp_lanes_reset(void);   /* lanes.h */
 static void tp_reset(void) {
+    tp_members_reset();
+    tp_lanes_reset();
     tp_mode = TP_OFF;
     tp_thread = tp_render_state.skip = tp_render_state.only = 0;
     tp_render_state.calls = tp_render_state.held = tp_render_state.full = 0;
@@ -68,8 +75,10 @@ static void tp_reset(void) {
 }
 
 #include "determinism/attention/traffic_rows/queue.h"
+#include "determinism/attention/traffic_rows/members.h"
 #include "determinism/attention/traffic_rows/pass.h"
 #include "determinism/attention/traffic_rows/restart.h"
+#include "determinism/attention/traffic_rows/lanes.h"
 #include "determinism/attention/traffic_rows/render_queues.h"
 #include "determinism/attention/traffic_rows/switch_rows.h"
 #include "determinism/attention/traffic_rows/settle.h"

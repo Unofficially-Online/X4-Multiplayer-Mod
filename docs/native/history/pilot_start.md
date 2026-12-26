@@ -45,6 +45,9 @@ start only asked whether the room exists.
   when the player is where it was. The probe writes PLAYER_PUT for each and one chat line for a player put into its ship.
 - The launcher leaves such a place out before anybody loads (put_back in the continue block); this is the same question
   once more, in the step, for what the launcher does not see.
+- 0.29.3 asked a STATION's owner, too, against the first of these lines: the class pfslot_ship_of looks for (0x70) is whatever
+  can be controlled, a station as well. Who had stood in a station of another faction sat in their own ship behind a load,
+  with "stranger". Only a real ship (class 0x75) is asked now.
 
 The same seat by the player's own word (the second /unstuck): pstart_seat_ask, from any room of any ship or station. It
 goes the way of a click on the seat of another ship (pfslot_reseat), not X4's sit-down in the seat's ship, because that one

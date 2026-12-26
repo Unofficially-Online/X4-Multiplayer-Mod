@@ -133,6 +133,7 @@ pub fn arm(mode: i32) -> bool {
     stage(c"armed");
     c::lookup_loaded.set(0);
     c::lookup_absent.set(0);
+    c::lookup_late.set(0);
     c::lookup_missed_tick.set(u64::MAX);
     if mode == SYNC {
         lookup(true);

@@ -1,4 +1,4 @@
-/* UI lazy, C data in both builds: the five lazy updates (rva, stolen bytes, pin). */
+/* UI lazy, C data in both builds: the lazy updates (rva, stolen bytes, pin). */
 static const struct {
     uint32_t rva, stolen, pin_size;
     const char *sha, *name;
@@ -8,4 +8,7 @@ static const struct {
         {0x4d8110u, 5u, 0x40u, "43aa700d29d4015a81690be9b8847b50f6db872c42dd133e7029fc69430027b4", "units"},
         {0x4280e0u, 7u, 0x60u, "28158cae28c0e6a97f4b43565063d3cd89b8825a3ffa6444ea0f9f59bba6fbcd", "build"},
         {0xdcaa00u, 5u, 0x8au, "08d888bafa3fa417939add8ff0ad7c4611cba9f19590235c1bbb61ba648fb58c", "map"},
+        {0x3ad660u, 5u, 0x31u, "d9d611ac1e07891b1d03dc17ea064cc7f3495cf705ace65045925963fea97690", "note"},
+        {0x420aa0u, 5u, 0xa6u, "d9adda9b0ad0720f4a9c52d65d4241f0125234b695247f151a84af4ba288c3b6", "need"},
+        {0x425260u, 5u, 0x31u, "b6dc6ff2203e3d0d927ab062bb52b72dd4015bbfea4f7cd8b943675883c6213d", "money"},
 };

@@ -17,6 +17,7 @@ fn status_hidden(row: &mut Row) {
     row.i64("hidden", value(&STATE.hidden));
     row.i64("shown", value(&STATE.shown));
     row.i64("cameras", value(&STATE.cameras));
+    row.i64("again", value(&STATE.camera_again));
     row.i64("passes", value(&STATE.passes));
     row.key("ends");
     row.append_i64(value(&STATE.skipped));

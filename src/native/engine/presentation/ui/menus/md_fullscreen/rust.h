@@ -82,6 +82,8 @@ volatile int64_t *x4mfs_state_mfs_full(void);
 #define mfs_full (*x4mfs_state_mfs_full())
 volatile int64_t *x4mfs_state_mfs_camera_full(void);
 #define mfs_camera_full (*x4mfs_state_mfs_camera_full())
+volatile int64_t *x4mfs_state_mfs_camera_again(void);
+#define mfs_camera_again (*x4mfs_state_mfs_camera_again())
 volatile int64_t *x4mfs_state_mfs_key_recorded(void);
 #define mfs_key_recorded (*x4mfs_state_mfs_key_recorded())
 volatile int64_t *x4mfs_state_mfs_key_applied(void);
@@ -108,6 +110,10 @@ static inline mfs_t *mfs_find(const uint8_t *cutscene) {
 unsigned x4mfs_mfs_live_owner(void);
 static inline unsigned mfs_live_owner(void) {
     return x4mfs_mfs_live_owner();
+}
+unsigned x4mfs_mfs_stream_owner(void);
+static inline unsigned mfs_stream_owner(void) {
+    return x4mfs_mfs_stream_owner();
 }
 int x4mfs_mfs_before(void);
 static inline int mfs_before(void) {

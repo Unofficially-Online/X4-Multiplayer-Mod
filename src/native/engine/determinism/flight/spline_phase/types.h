@@ -21,6 +21,7 @@
 #define SCW_STEER_LOCK 0x3d74998u
 #define SCW_STEER_COUNT 0x3d74a08u
 #define SCW_PHASE_WAIT_MS 10000u
+#define SCW_PHASE_HOLDS 15u /* of them while steps run: longer than the relay waits for anybody (120 s) */
 #define SCW_DRAIN_MS 25000u
 #define SCW_DELAY_MAX_MS 200u
 #define SCW_ENTRIES 2u

@@ -91,7 +91,10 @@ MOVE_SILENT_S = 1.0
 MOVE_ASK_S = 0.25        # the ping again while it is unanswered; the same number for MOVE_ASKS_S (a slow path's answer counts)
 MOVE_ASKS_S = 5.0
 MOVE_ROW_S = 10.0        # a refused port is named at most this often per slot
-ALIVE_QUIET_S = 10.0     # five of the launcher's beats missed: its X4 is gone (or its PC: the old silence)
+ALIVE_QUIET_S = 10.0     # five of the launcher's beats missed: its PC is gone, or its connection is
+# An X4 that ended is said by its launcher at once (NGALIVE ..|0), so a launcher that went quiet itself is a lost connection
+# or a PC that is off. A router that comes back needs 20 s and more: such a slot is waited for twice the stall drop's bound.
+SILENT_BOUNDS = 2
 
 
 def percentile(values, fraction):
@@ -345,6 +348,7 @@ class AdaptiveBarrier(Barrier):
         self.nonce = 0
         self.next_ping = {s: 0.0 for s in self.slots}
         self.heard = {}                       # slot -> when its report address was last heard (a report, a pong)
+        self.ears_from = float('-inf')        # when somebody was heard again after ALIVE_QUIET_S of nobody (mute)
         self.newest = {}                      # slot -> the newest step it reported
         self.moving = {}                      # slot -> the new port being asked: (address, nonce, first asked, last asked)
         self.moves, self.move_said = [], {}   # (slot, step, silent s) of every followed port; slot -> when a refusal was named
@@ -483,7 +487,7 @@ class AdaptiveBarrier(Barrier):
             if slot in self.peers and self.peers[slot] != address:
                 return self.move(slot, tick, row, address, now)
             self.peers[slot] = address
-            self.heard[slot] = now
+            self.hear(slot, now)
             self.version = VERSION
             if slot in self.dropped:
                 said = [(address, self.sync_text(slot)+SYNC_KICKED)] if slot in self.kicked else []   # the host removed it
@@ -548,7 +552,8 @@ class AdaptiveBarrier(Barrier):
             return
         if self.peers[slot] in self.parts_on:
             self.parts_on.add(address)
-        self.peers[slot], self.heard[slot] = address, now
+        self.peers[slot] = address
+        self.hear(slot, now)
         self.moves.append((slot, self.newest.get(slot, -1), round(silent, 3)))
         self.notices.append(f'NATIVE_GATE PORT_MOVED slot={slot} tick={self.newest.get(slot, -1)} silent_ms={silent*1000:.0f} '
                             f'moves={sum(1 for m in self.moves if m[0] == slot)} at={self.wall_at()}')
@@ -579,7 +584,7 @@ class AdaptiveBarrier(Barrier):
             self.late_pongs += 1
             return []
         self.pongs += 1
-        self.heard[slot] = now
+        self.hear(slot, now)
         self.rtt.add(slot, now, (now-sent[1])*1000.0, held)
         return []
 
@@ -1071,6 +1076,9 @@ class AdaptiveBarrier(Barrier):
                                         f'drop_after_s={bound:g} at={self.wall_at()}')
             elif s in self.left:   # NGLEAVE: no wait
                 gone.append(s)
+            elif self.mute(s, now):   # the others waited that long already, for another player whose line went with this one
+                gone.append(s)
+                why[s] = 'silent'
             elif waited >= self.stall_drop and not self.busy_holds(s, tick, now, waited):
                 bound, why[s] = self.drop_bound(s, now-waited, now)
                 if waited >= bound:
@@ -1190,10 +1198,27 @@ class AdaptiveBarrier(Barrier):
         alive = heard is not None and now-heard < ALIVE_QUIET_S
         return max(self.stall_drop, self.load_alive_drop if alive else LOAD_DROP_S), alive
 
+    def hear(self, slot, now):
+        """slot was heard. After a time in which nobody at all was heard (the relay's own line was gone) every player's silence
+        counts anew: the first one back must not cost the others their place (mute)."""
+        if self.heard and now-max(self.heard.values()) > ALIVE_QUIET_S:
+            self.ears_from = now
+        self.heard[slot] = now
+
+    def mute(self, slot, now):
+        """Nothing was heard of slot for the silent bound, not from its gate nor from its launcher, which had spoken before. Two
+        players whose lines go in one moment often have their last reports a step or two apart: without this the wait began anew
+        for each of them (25 Dec: 15 s and 15 s in a game of three, 0.29.3)."""
+        alive = self.alive_at.get(slot)
+        if not self.busy_drop or alive is None:
+            return False
+        # a second more than the bound: a player alone out there is let go by the wait itself, after the bound as it is said
+        return now-max(alive, self.heard.get(slot, alive), self.ears_from) > 1+min(max(self.stall_drop, self.busy_drop), SILENT_BOUNDS*self.stall_drop)
+
     def drop_bound(self, slot, since, now):
         """(seconds the others wait for slot, why) at a stall that began at `since`, after the stall drop's bound:
         'busy' its launcher said within ALIVE_QUIET_S that its X4 lives (a long step, a save, a cold disk: the busy bound);
-        'silent' it had said so and went quiet (its X4 exited or crashed: the stall drop's bound); 'grace' it never said so
+        'silent' it had said so and went quiet (its connection or its PC is gone: SILENT_BOUNDS stall drops); 'grace' it never said so
         and the stall began within the grace after the plan (the busy bound); None otherwise (the stall drop's bound, as
         before). The host's slot is no different: its bound is never shorter than a joiner's."""
         if not self.busy_drop:
@@ -1201,7 +1226,7 @@ class AdaptiveBarrier(Barrier):
         longer = max(self.stall_drop, self.busy_drop)
         heard = self.alive_at.get(slot)
         if heard is not None:
-            return (longer, 'busy') if now-heard < ALIVE_QUIET_S else (self.stall_drop, 'silent')
+            return (longer, 'busy') if now-heard < ALIVE_QUIET_S else (min(longer, SILENT_BOUNDS*self.stall_drop), 'silent')
         if self.grace and self.plan_at is not None and since < self.plan_at+self.grace:
             return longer, 'grace'
         return self.stall_drop, None

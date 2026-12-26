@@ -21,7 +21,9 @@ mod text_parse;
 mod types;
 
 pub(crate) use keys_compute::PassKeyReader;
-pub(crate) use reverse_find::{Found as PortableFound, find_by_portable_check, visit_sorted};
+pub(crate) use reverse_find::{
+    Found as PortableFound, Matches as PortableMatches, find_by_portable_check, visit_sorted,
+};
 pub(crate) use steps_find::{proof, report};
 
 /// Portable key of `runtime` (saved ID, else created ID, else 0 — matching C's `world_identity_portable`)

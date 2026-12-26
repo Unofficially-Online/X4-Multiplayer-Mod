@@ -70,6 +70,10 @@ pub const ANSWER_SITES: [AnswerSite; 3] = [
     },
 ];
 
+/// The character class's table and the byte offset in it of slot 31: a motion's whole length (class, motion). Only
+/// called, never swapped.
+pub const LENGTH_ENTRY: (u32, usize) = (character_base_class::global::VTABLE.rva, Slot(31).offset());
+
 /// The vtable entry's RVA of an answer.
 pub fn answer_entry(site: &AnswerSite) -> u32 {
     character_base_class::global::VTABLE.rva + site.slot.offset() as u32

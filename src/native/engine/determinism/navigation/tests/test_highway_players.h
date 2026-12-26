@@ -37,6 +37,26 @@ static void tdhwp_leave_scene(void *scene, void *ship) {
         memcpy((unsigned char *)ship + X4_OFF_COMPONENT_PARENT, &scene, 8);
     }
 }
+/* X4's own hand-over of a ship to the scene's traffic. */
+static void *tdhwp_handed[2];
+static void tdhwp_add_scene(void *scene, void *ship) {
+    tdhwp_handed[0] = scene;
+    tdhwp_handed[1] = ship;
+}
+/* The ship each player is aboard, for hwp_aboard. */
+static unsigned char *tdhwp_aboard[PILOT_SLOTS + 1];
+static unsigned char *tdhwp_aboard_ship(unsigned k) {
+    return tdhwp_aboard[k];
+}
+/* X4's class question of a ship's and a room's vtable. */
+static unsigned char tdhwp_is_ship(void *self, int cls) {
+    (void)self;
+    return cls == PFSLOT_SHIP_CLASS;
+}
+static unsigned char tdhwp_is_room(void *self, int cls) {
+    (void)self;
+    return cls == X4_CLASS_ID_ROOM;
+}
 static void test_highway_players(void) {
     static unsigned char highway[0x700], other_highway[0x700], scene[0x100], booster[0x100],
             controller[0x100], zone[0x100];
@@ -460,6 +480,7 @@ static void test_highway_players(void) {
         char row[1024];
         hwp_installed = 1;
         hwp_fn.leave_scene = tdhwp_leave_scene;
+        hwp_hand_installed = 1; /* its site is tested below */
         hwp_takes = hwp_freed = hwp_left = 0;
         tdhwp_left_scenes = 0;
         memset(hwp_records, 0, sizeof(hwp_records));
@@ -507,6 +528,7 @@ static void test_highway_players(void) {
         assert(hwp_takes == 3 && hwp_left == 1 && tdhwp_left_scenes == 2);
         TDHWP_PUT(ships[k], X4_OFF_COMPONENT_PARENT, zone);
         hwp_fn.leave_scene = saved_leave;
+        hwp_hand_installed = 0;
         hwp_takes = hwp_freed = hwp_left = 0;
         memset(hwp_records, 0, sizeof(hwp_records));
         memset(tdhwp_ships, 0, sizeof(tdhwp_ships));
@@ -551,6 +573,99 @@ static void test_highway_players(void) {
                hwp_stale == stale + 1 && hwp_full == full + 2);
         TDHWP_PUT(ships[3], X4_OFF_COMPONENT_PARENT, zone);
         memset(hwp_records, 0, sizeof(hwp_records));
+    }
+    /* a player's change of parent gives the ship they left to the traffic: not while they only leave the tree and
+     * their seat goes on (GitHub 49, somebody on foot) */
+    {
+        const hwp_leave_fn saved_hand = hwp_hand_native;
+        const LONG64 kept = hwp_kept_out;
+        char row[1024];
+        hwp_hand_native = tdhwp_add_scene;
+        tdhwp_handed[0] = tdhwp_handed[1] = NULL;
+        hwp_hand_installed = 1;
+        hwp_park(1);
+        hwp_hand(scene, ships[2]);
+        assert(!tdhwp_handed[0] && !tdhwp_handed[1] && hwp_kept_out == kept + 1);
+        hwp_park(0);
+        hwp_hand(scene, ships[2]);
+        assert(tdhwp_handed[0] == scene && tdhwp_handed[1] == ships[2] && hwp_kept_out == kept + 1);
+        /* into a suit by the airlock: they were parked before their seat ended, so it comes then, once */
+        unsigned char *none = NULL;
+        const LONG64 given = hwp_given;
+        tdhwp_handed[0] = tdhwp_handed[1] = NULL;
+        TDHWP_PUT(ships[2], X4_OFF_COMPONENT_PARENT, highway);
+        hwp_hand_installed = 0; /* X4's own call did it at the park */
+        hwp_player_left(ships[2]);
+        hwp_hand_installed = 1;
+        hwp_player_left(NULL);
+        TDHWP_PUT(ships[2], X4_OFF_COMPONENT_PARENT, zone); /* not on a highway */
+        hwp_player_left(ships[2]);
+        TDHWP_PUT(ships[2], X4_OFF_COMPONENT_PARENT, scene); /* traffic already */
+        hwp_player_left(ships[2]);
+        TDHWP_PUT(ships[2], X4_OFF_COMPONENT_PARENT, highway);
+        TDHWP_PUT(highway, HWP_SCENE, none); /* nobody is near: no scene, no traffic */
+        hwp_player_left(ships[2]);
+        TDHWP_PUT(highway, HWP_SCENE, scene);
+        assert(!tdhwp_handed[0] && !tdhwp_handed[1] && hwp_given == given);
+        hwp_player_left(ships[2]);
+        assert(tdhwp_handed[0] == scene && tdhwp_handed[1] == ships[2] && hwp_given == given + 1);
+        /* two players aboard, whoever flies: the first to go, by a teleport or the airlock, leaves the ship out of the
+         * traffic, the last one gives it, once */
+        memset(tdhwp_aboard, 0, sizeof(tdhwp_aboard));
+        hwp_aboard_ship = tdhwp_aboard_ship;
+        for (unsigned road = 0; road < 4; road++) {
+            const unsigned stays = road & 1u ? 1 : 3;
+            const LONG64 out_of = hwp_kept_out, by_us = hwp_given;
+            tdhwp_handed[0] = tdhwp_handed[1] = NULL;
+            tdhwp_aboard[stays] = ships[2];
+            hwp_hand(scene, ships[2]);
+            hwp_player_left(ships[2]);
+            assert(!tdhwp_handed[1] && hwp_kept_out == out_of + 1 && hwp_given == by_us);
+            tdhwp_aboard[stays] = ships[4]; /* in a ship docked aboard, or elsewhere: gone, as in X4 */
+            if (road < 2) {
+                hwp_hand(scene, ships[2]);
+            } else {
+                hwp_player_left(ships[2]);
+            }
+            assert(tdhwp_handed[0] == scene && tdhwp_handed[1] == ships[2] && hwp_kept_out == out_of + 1 &&
+                   hwp_given == by_us + (road < 2 ? 0 : 1));
+            tdhwp_aboard[stays] = NULL;
+        }
+        hwp_aboard_ship = NULL;
+        /* the same from the players' own places: slot 3 parked (its place is kept) in a room of a fighter that is
+         * docked in a room of ship 2 */
+        {
+            static void *ship_vt[0x11e8 / 8 + 1], *room_vt[0x11e8 / 8 + 1];
+            static unsigned char carrier[0x100], bay[0x100], fighter[0x100], cockpit[0x100], player[0x100];
+            void *const svt = ship_vt, *const rvt = room_vt;
+            const pslot_slot was = pslots[3];
+            ship_vt[0x11e8 / 8] = (void *)tdhwp_is_ship;
+            room_vt[0x11e8 / 8] = (void *)tdhwp_is_room;
+            memcpy(carrier, &svt, 8);
+            memcpy(fighter, &svt, 8);
+            memcpy(bay, &rvt, 8);
+            memcpy(cockpit, &rvt, 8);
+            TDHWP_PUT(carrier, X4_OFF_COMPONENT_PARENT, highway);
+            TDHWP_PUT(bay, X4_OFF_COMPONENT_PARENT, carrier);
+            TDHWP_PUT(fighter, X4_OFF_COMPONENT_PARENT, bay);
+            TDHWP_PUT(cockpit, X4_OFF_COMPONENT_PARENT, fighter);
+            TDHWP_PUT(player, X4_OFF_COMPONENT_PARENT, cockpit);
+            pslots[3].player = player;
+            pslots[3].seated = 1;
+            assert(hwp_aboard(fighter) && !hwp_aboard(carrier) && !hwp_aboard(NULL));
+            TDHWP_PUT(player, X4_OFF_COMPONENT_PARENT, bay);
+            assert(hwp_aboard(carrier) && !hwp_aboard(fighter));
+            pslots[3].seated = 0; /* nobody's place any more */
+            assert(!hwp_aboard(carrier));
+            pslots[3] = was;
+        }
+        TDHWP_PUT(ships[2], X4_OFF_COMPONENT_PARENT, zone);
+        hwp_hand_installed = 0;
+        hwp_kept_out = 7;
+        hwp_given = 3;
+        assert(hwp_status(row, sizeof(row)) && strstr(row, " hand=0 kept_out=7 given=3 "));
+        hwp_kept_out = hwp_given = 0;
+        hwp_hand_native = saved_hand;
     }
     /* the sites on a region of the image's shape: ours by CAS, the trampolines (context moves, the rule), the
      * tick check, another module's view of a pinned range reads X4's calls, X4's bytes back */
@@ -606,8 +721,50 @@ static void test_highway_players(void) {
         region[hwp_sites[3].site + 1] ^= 1;
         hwp_check_why = "-";
         assert(hwp_check());
+        /* the hand-over's site: X4's call until a player takes a ship, then ours; X4's to another module's pin */
+        {
+            unsigned char call[5], *const site = region + HWP_HAND_SITE;
+            int32_t rel;
+            void *to = NULL;
+            hwp_hand_call(X4P(HWP_ADD_SCENE), call);
+            memset(site, 0xcc, 5);
+            assert(!hwp_hand_intact() && !hwp_hand_install() && !hwp_hand_installed && !strcmp(hwp_why, "hand"));
+            assert(!hwp_take_begin(2, ships[2])); /* not X4's call there: no seat */
+            hwp_take_end();
+            hwp_why = "-";
+            memcpy(site, call, 5);
+            assert(hwp_hand_intact() && hwp_take_begin(2, ships[2]) && hwp_hand_installed && hwp_hand_intact());
+            hwp_take_end();
+            memcpy(&rel, site + 1, 4);
+            unsigned char *const t = site + 5 + rel;
+            assert(site[0] == 0xe8 && t == hwp_page + HWP_HAND_TRAMP && t[0] == 0xff && t[1] == 0x25);
+            memcpy(&to, t + 6, 8);
+            assert(to == (void *)hwp_hand && hwp_hand_install() && hwp_check());
+            unsigned char view[0x20];
+            memcpy(view, site - 8, sizeof(view));
+            hwp_original_view(HWP_HAND_SITE - 8, view, sizeof(view));
+            assert(memcmp(site, call, 5) && !memcmp(view + 8, call, 5));
+            site[2] ^= 1;
+            assert(!hwp_check() && !strcmp(hwp_check_why, "hand_lost"));
+            site[2] ^= 1;
+            hwp_check_why = "-";
+            assert(hwp_check());
+        }
+        /* bytes that are not ours at the stop: the hand-over's site cannot be put back, and the stop sees it */
+        region[HWP_HAND_SITE + 2] ^= 1;
         hwp_uninstall();
-        assert(!hwp_installed);
+        assert(hwp_installed && hwp_hand_installed && !strcmp(hwp_why, "restore"));
+        region[HWP_HAND_SITE + 2] ^= 1;
+        hwp_why = "-";
+        hwp_hand_uninstall();
+        hwp_installed = 0;
+        /* a park puts the site in place by itself: a player on foot who never took a ship */
+        assert(hwp_install() && !hwp_hand_installed);
+        hwp_park(1);
+        hwp_park(0);
+        assert(hwp_hand_installed && !hwp_parking);
+        hwp_uninstall();
+        assert(!hwp_installed && !hwp_hand_installed && hwp_hand_intact());
         for (unsigned i = 0; i < HWP_SITES; i++) {
             unsigned char o[5];
             hwp_original(i, o);

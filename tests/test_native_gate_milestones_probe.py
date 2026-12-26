@@ -1,6 +1,7 @@
 """The probe's milestone saves and a continued session's restore (native_gate_milestones, native_gate_continue;
 tools/dev/native_gate_probe.lua). Synthetic: LuaJIT with a stand-in gate, X4 and MD events; no X4."""
 from pathlib import Path
+import re
 import sys
 import unittest
 
@@ -301,6 +302,50 @@ class MilestoneProbeTests(unittest.TestCase):
         self.lua.execute("save_text='done|961" + DONE + "'")
         self.to(962)
         self.assertTrue(self.rows('PLAYER_SAVE saved name=My_save__3-t961 tick=961'), self.rows('PLAYER_SAVE'))
+
+    def test_a_live_stream_is_closed_for_a_save_the_others_wait_for(self):
+        """A live stream is a cutscene of every client's world, and X4 saves nothing during one. For a Resync's save the
+        streamer's own client (here client 2) presses X4's stop key at each refused try; another player's stream is
+        only named in the row, a scene that is no stream and a person's own save wait as before (synthetic: a stand-in gate)."""
+        def session(stream, file, name):
+            self.setUp()
+            self.player_session()
+            self.lua.execute(f"""local gate=package.loadlib('gate')();pressed={{}}
+              gate.md_fullscreen_owner=function(...) if select('#',...)==0 then return {stream or 1} end;assert(...==1);return {stream} end
+              gate.pilot_stock_local=function(kind,id,value) pressed[#pressed+1]=kind..':'..id..':'..value;return 1 end""")
+            self.to(100)
+            self.lua.execute(f"events['X4LAN_Saves.Request'](nil,'{1 if file == 'desync' else 2}|{file}|{name}');events['X4LAN_Saves.RequestTime'](nil,10)")
+            self.to(361)
+            self.lua.execute("save_text='failed|361|0|-|0|is_saving_possible_9'")
+            self.to(362)
+            return list(self.lua.globals().pressed.values()), [n for n in self.lua.globals().notices.values() if 'waits for' in n]
+        self.assertEqual(session(2, 'desync', 'desync'), (['action:165:0'], []))
+        self.assertTrue(self.rows('STREAM_CLOSE why=desync save=361 slot=2 pressed=1 at=362'), self.rows('STREAM_CLOSE'))
+        for tick in range(381, 482, 20):   # it stays: pressed again at each try, and said once from the sixth on
+            self.to(tick)
+            self.lua.execute(f"save_text='failed|{tick}|0|-|0|is_saving_possible_9'")
+            self.to(tick+1)
+        self.assertEqual(len(self.rows('STREAM_CLOSE')), 7)
+        self.assertEqual(len([n for n in self.lua.globals().notices.values() if 'waits for' in n]), 1)
+        self.assertEqual(session(1, 'desync', 'desync'), ([], []))
+        self.assertTrue(self.rows('STREAM_CLOSE why=desync save=361 slot=1 pressed=- at=362'), self.rows('STREAM_CLOSE'))
+        pressed, said = session(0, 'desync', 'desync')   # a call: it is waited for, and said
+        self.assertEqual((pressed, len(said), self.rows('STREAM_CLOSE')), ([], 1, []))
+        pressed, said = session(1, 'save_003', 'My_save')   # a person's own save closes nobody's stream
+        self.assertEqual((pressed, len(said), self.rows('STREAM_CLOSE')), ([], 1, []))
+
+    def test_a_live_stream_is_closed_before_a_joiners_save(self):
+        """From the save's order to its step T each step looks: a stream that shows up between (one of its shots had just
+        ended) is closed too, at most every tenth step; behind T nothing is pressed (synthetic)."""
+        self.player_session()
+        self.lua.execute("""local gate=package.loadlib('gate')();pressed={};stream=0
+          gate.md_fullscreen_owner=function(which) return which==1 and stream or 0 end
+          gate.pilot_stock_local=function(kind,id,value) pressed[#pressed+1]=at;return 1 end
+          X4LAN_STREAM.save=140
+          for t=100,160 do at=t;if t==103 then stream=2 elseif t==115 then stream=0 elseif t==150 then stream=2 end;X4LAN_STREAM.look(t) end""")
+        self.assertEqual(list(self.lua.globals().pressed.values()), [103, 113])
+        self.assertEqual(self.lua.eval('X4LAN_STREAM.save'), None)
+        self.assertEqual(len(self.rows('STREAM_CLOSE why=join save=140 slot=2 pressed=1')), 2, self.rows('STREAM_CLOSE'))
 
     def test_the_desync_save_is_tried_again_every_20_steps_and_said_on_every_client(self):
         """9 Dec: the restart's save after a desync met a spoken comm line (X4's reason 9) at every try 300 steps apart and
@@ -770,6 +815,35 @@ class MilestoneProbeTests(unittest.TestCase):
         rows = self.rows('SAVE_SLOT name=periodic-t300 tick=300')
         self.assertTrue(any(' slot=1 ' in r and ' post=- aboard=- at=' in r for r in rows), rows)
         self.assertTrue(any(' slot=2 ' in r and ' post=gunnercontrol aboard=- at=' in r for r in rows), rows)
+
+    def test_a_saves_rows_name_the_blueprints_of_a_slots_own_library(self):
+        """Own companies, 25 Dec: a save made while anybody is on foot has no player object of the slots 2..N, so their
+        blueprints stand in rows behind the slot's own, 50 in each."""
+        self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=300;"
+                         "LONG=string.rep('x',47);stand_in.research_list=function(k,what) assert(k>=2);if what~=1 then return '',0 end;"
+                         "local t={};for i=1,119 do t[i]='bp_'..i end;t[120]=LONG;return table.concat(t,','),COUNT or 120,'blueprints' end")
+        self.start()
+        self.to(270)
+        rows = self.rows('SAVE_SLOT_BLUEPRINTS name=periodic-t300 tick=300')
+        self.assertEqual([re.search(r' slot=(\d) part=(\S+) of=(\d+) ', r).groups() for r in rows], [('2', f'{i}/3', '119') for i in (1, 2, 3)])
+        self.assertIn(' wares=bp_1,bp_2,', rows[0])
+        self.assertTrue(re.search(r',bp_119 at=\d+$', rows[2]), rows[2])
+        at = [i for i, x in enumerate(self.lua.globals().logs.values()) if 'SAVE_SLOT name=periodic-t300 tick=300 slot=2' in x or 'SAVE_SLOT_BLUEPRINTS' in x]
+        self.assertEqual(len(at), 4)
+        self.assertIn('SAVE_SLOT name=', list(self.lua.globals().logs.values())[at[0]])   # the slot's row first
+
+    def test_blueprints_that_were_not_all_read_are_an_error_and_an_older_gate_writes_none(self):
+        for answer, want in (("'bp_1,bp_2',3,'blueprints'", ' part=1/1 of=2 wares=error '), ("'research_x',7", None), ("'',0,'blueprints'", None), ("nil", None)):
+            with self.subTest(answer):
+                self.setUp()
+                self.lua.execute("X4LAN_CONFIG.native_gate_milestones={save=true,watch={}};X4LAN_CONFIG.native_gate_save_every=300;"
+                                 "stand_in.research_list=function(k,what) return %s end" % answer)
+                self.start()
+                self.to(270)
+                rows = self.rows('SAVE_SLOT_BLUEPRINTS')
+                self.assertEqual(len(rows), 1 if want else 0, rows)
+                if want:
+                    self.assertIn(want, rows[0])
 
     def test_bad_config_is_refused_at_load(self):
         for value in ("{save=true}", "{save=1,watch={{'a',1,2}}}", "{save=true,watch={{'a b',1,2}}}", "{save=true,watch={{'a',1,9}}}"):
@@ -1251,6 +1325,32 @@ class MilestoneProbeTests(unittest.TestCase):
         self.lua.execute("events['X4LAN_Milestones.OwnersEnd'](nil,0);events['X4LAN_Milestones.Match'](nil,'1:2')")
         self.to(32)
         self.assertTrue(any('mission_claimed=0 mission_refused=1' in row and 'offer_over=0' in row for row in self.rows('SAVE_OWNERS_FAILED restored')))
+
+    def test_an_upkeep_task_that_x4_ended_since_the_load_is_no_loss(self):
+        # 25 Dec, a game of the busy save, each Resync: its three missions were 'Acquire Captain' (main type
+        # 'upkeep_hirenpc'), and X4 ends such a task as soon as somebody sits at that ship's helm. Three claims of cues
+        # that are gone, and 'the missions are not as they were saved' on every player's screen. Only an upkeep task, and
+        # only with the gate's own word that its cue is gone.
+        for kind, raises, loud in (('upkeep_hirenpc', 1, False), ('upkeep_hirenpc', 0, True), ('fight', 1, True)):
+            self.setUp()
+            self.lua.execute("X4LAN_CONFIG.native_gate_continue={name='c1-t3600',missions={1,2}};notices={};"
+                             "GetNumMissions=function() return 2 end;"
+                             f"GetMissionDetails=function(i) return 20+i,'m','',0,'',i==1 and 'plot' or '{kind}' end;"
+                             "owners={['21']=1};lost=0;stand_in.mpp_owner=function(id) return owners[tostring(id)] or 0 end;"
+                             f"stand_in.mpp_claim=function(k,id) if tostring(id)=='22' then lost=lost+{raises} return 0 end return 1 end;"
+                             "stand_in.mpp_status=function() return 'armed=1 owners=3 hash=00000000000000aa claims=3 gone='..lost end")
+            self.start()
+            self.to(2)
+            self.lua.execute("events['X4LAN_Milestones.OwnersEnd'](nil,0);for _,m in ipairs({'1:1','2:2'}) do "
+                             "events['X4LAN_Milestones.Match'](nil,m) end")
+            self.to(32)
+            [row] = [row for row in self.rows('restored') if 'mission_claimed' in row]
+            self.assertIn(f'mission_claimed=1 mission_refused={int(loud)}', row)
+            self.assertIn(f'mission_over={int(not loud)}', row)
+            [row] = self.rows('CONTINUE_MISSIONS')
+            self.assertEqual('CONTINUE_MISSIONS_FAILED' in row, loud)
+            self.assertIn('wrong=2:2:0' if loud else 'right=1 given=0 wrong=-', row)
+            self.assertTrue(row.endswith(f'over={int(not loud)}'), row)
 
     def test_raw_mission_offers_recovers_p2_offers_hidden_from_p1_at_continue_tick_2(self):
         # Finding #6: at continue tick 2 (before P_2..N exist), GetCurrentMissionOffers is filtered to P_1

@@ -172,7 +172,7 @@ static struct {
 static noct_slot1_fn noct_slot1_original;
 static noct_lookup_fn noct_lookup_original;
 static noct_append_fn noct_append_original;
-static HANDLE noct_snap_event; /* manual reset; set when a join has taken its snapshots */
+static HANDLE noct_snap_event; /* manual reset; set when a join has taken its snapshots, reset by the next request */
 static unsigned char *noct_snap_scratch; /* NOCT_SNAP_PARTS entries */
 static const char *noct_stage = "idle";
 /* Builds, under noct_lock: what the builder thread holds and whether the builds are closed ('sync');

@@ -152,6 +152,22 @@ class Beats(unittest.TestCase):
         self.assertTrue(fakes.wait_for(lambda: len(logs) >= 2, 5))
         beat.stop()
 
+    def test_a_shorter_period_counts_for_the_wait_that_runs(self):
+        master = fakes.FakeMaster()
+        game = master.api_create_game('x', False, 'rel-1', 2, 'a' * 64)
+        client = master.module().MasterClient('http://master.example.org:47100')
+        beat = netplay.Heartbeat(client, game['game_id'], game['secret'], (fakes.MasterError,), log=lambda text: None, interval=60)
+        beat.every(0.05)
+        self.assertTrue(fakes.wait_for(lambda: beat.beats >= 2, 5))
+        beat.every(60)
+        time.sleep(0.2)
+        beats = beat.beats
+        time.sleep(0.3)
+        self.assertEqual(beat.beats, beats)
+        beat.stop()
+        beat.thread.join(2)
+        self.assertFalse(beat.thread.is_alive())
+
     def test_a_watched_game_is_over_when_it_ended_or_is_not_known(self):
         master = fakes.FakeMaster()
         client = master.module().MasterClient('http://master.example.org:47100')
@@ -496,6 +512,78 @@ class ContinuedByAnyPlayer(FlowCase):
         self.assertEqual((mine.slot, mine.host_slot, mine.stand_in), (2, 2, ()))
         self.assertEqual((theirs.slot, theirs.host_slot), (1, 2))
         self.assertEqual(master.games[next(iter(master.games))].get('stand_in'), ())
+
+    def with_older_saves(self, name, refused, rejoin=None):
+        """A host whose game has three saves (a named one at tick 9000, autosaves at 8000 and 7000), one with other mods and one
+        with another player; the ones at the ticks of refused cannot be continued."""
+        from lockstep.launcher import netkit
+        host, save_id = self.continuing(name, fakes.network(fakes.FakeMaster(), fakes.FakeNat(reachable=False)), 'Ana', 1)
+        saves = self.root / name / 'runs/r1/saves'
+        newest = json.loads((saves / 'player/mine-t9000.json').read_text())
+        for tick, players, mods in ((8000, 2, []), (7800, 2, ['another evening']), (7500, 3, []), (7400, 3, []), (7000, 2, [])):
+            body = f'the save at {tick}'.encode()
+            (saves / f'c1-t{tick}.xml.gz').write_bytes(body)
+            (saves / f'c1-t{tick}.json').write_text(json.dumps(dict(
+                newest, kind='periodic', recipe={'open': [], 'mods': mods}, name=f'c1-t{tick}', tick=tick, file=f'c1-t{tick}.xml.gz', sha256=hashlib.sha256(body).hexdigest(),
+                session=dict(newest['session'], players=players), game=dict(newest['game'], played_ticks=tick))))
+        files, asked = host.backend.continue_session(None, None, None), []
+
+        def made(saved, progress, cancelled):
+            asked.append(saved['tick'])
+            if saved['tick'] in refused:
+                error = netkit.KitError(f"slot 2: ship 0000000000000abc is another slot's too (save: {saved['save'].name})")
+                error.save = saved['save'].name
+                raise error
+            return files
+        host.backend.continue_session = made
+        if rejoin is not None:
+            host.config.rejoin = rejoin
+        return host, save_id, asked
+
+    def test_a_save_that_cannot_be_continued_names_the_newest_one_that_can(self):
+        # 25 Dec, two players: the refused save was offered first five times
+        host, save_id, asked = self.with_older_saves('ana', (9000, 8000))
+        host.request(f'CONTINUE|0|{save_id}|')
+        self.wait_phase(host, 'error')
+        self.assertEqual(asked, [9000, 8000, 7000])   # the save of another count of players or with other mods is not one of them
+        lines = host.state.lines
+        self.assertEqual(lines[0], 'The saved game cannot be continued:')
+        self.assertIn("another slot's too", lines[1])
+        self.assertRegex(lines[2], r"^An earlier save of this game can be continued: .+, 0:03 played\. Choose it in the list of this game's saves\.$")
+        game = self.fields(host)['saved_games'][0]
+        self.assertEqual([(row['played'], 'could not be continued' in row['note']) for row in game['list']],
+                         [('0:04', False)] * 3 + [('0:03', False), ('0:05', True), ('0:04', True)])   # none tidied away
+
+    def test_the_round_after_a_resync_goes_on_from_the_save_before_a_refused_one(self):
+        host, save_id, asked = self.with_older_saves('ana', (9000,), rejoin={'role': 'host', 'slot': 1})
+        host.request(f'CONTINUE|0|{save_id}||slot=1')
+        self.wait_phase(host, 'hosting')
+        self.assertEqual(asked, [9000, 8000])
+        self.assertEqual(host.job.saved['tick'], 8000)
+        self.assertIn('The newest save could not be continued. The game goes on from an earlier one: ', json.dumps(self.fields(host)))
+
+    def test_no_save_can_be_continued_or_the_kit_is_the_cause(self):
+        host, save_id, asked = self.with_older_saves('ana', (9000, 8000, 7000), rejoin={'role': 'host', 'slot': 1})
+        host.request(f'CONTINUE|0|{save_id}||slot=1')
+        self.wait_phase(host, 'error')
+        self.assertEqual((asked, len(host.state.lines)), ([9000, 8000, 7000], 3))
+        from lockstep.launcher import netkit
+        tried = []
+
+        def broken(saved, progress, cancelled):
+            tried.append(saved['tick'])
+            raise netkit.KitError('the gate library is missing')
+        other, save_id, _ = self.with_older_saves('tobi', ())
+        other.backend.continue_session = broken
+        other.request(f'CONTINUE|0|{save_id}|')
+        self.wait_phase(other, 'error')
+        self.assertEqual((tried, other.state.lines[1]), ([9000], 'the gate library is missing'))
+        third, save_id, asked = self.with_older_saves('mia', (9000,))   # a third player with a start of their own asked for
+        made = third.backend.continue_session
+        third.backend.continue_session = lambda saved, progress, cancelled, **more: made(saved, progress, cancelled)
+        third.request(f'CONTINUE|0|{save_id}||players=3')
+        self.wait_phase(third, 'error')
+        self.assertEqual((asked, third.refused_saves), ([9000], set()))
 
     def test_player_2_continues_alone_on_its_own_relay(self):
         master = fakes.FakeMaster()
@@ -1430,11 +1518,13 @@ class SameDlcs(FlowCase):
         self.assertIn('X4LS_DLC_OFF', joiner.state.lines[1])
         self.assertEqual(self.builds, [])
 
-    def test_an_extra_dlc_stops_the_join(self):
-        joiner = self.joined({**self.HOST_DLCS, 'ego_dlc_ventures': '900'})
-        self.wait_phase(joiner, 'error', 20)
-        self.assertIn('does not use: Ventures', joiner.state.lines[0])
-        self.assertIn('turn them off for X4 in Steam', joiner.state.lines[1])
+    def test_an_extra_dlc_is_left_out_and_joins(self):
+        # report of 25 Dec: a joiner with the Hyperion and Envoy packs was sent to Steam to switch them off
+        joiner = self.joined({**self.HOST_DLCS, 'ego_dlc_mini_01': '900', 'ego_dlc_mini_02': '900'})
+        self.wait_phase(joiner, 'waiting', 20)
+        self.assertEqual(len(self.builds), 1)
+        self.assertTrue(any('runs without Hyperion Pack, Envoy Pack' in line for line in joiner.logs), joiner.logs)
+        self.assertTrue(any('prepared games equal: yes' in line for line in joiner.logs), joiner.logs)   # the DLCs among it
 
     def test_another_dlc_version_stops_the_join(self):
         joiner = self.joined({'ego_dlc_split': '900', 'ego_dlc_boron': '910'})
@@ -1543,6 +1633,20 @@ class HostStarts(FlowCase):
         away = self.fields(host)['away'][0]
         self.assertEqual((away['slot'], away['step']['what'], away['step']['why']),
                          (2, 'error', 'X4 did not start with the session.'))
+
+    def test_a_wrong_code_is_said_on_the_page_and_no_problem_report_is_sent(self):
+        joiner = self.flow('joiner', fakes.network(fakes.FakeMaster()))
+        joiner.auto_report = mock.Mock()
+        for text, says in (('', 'The clipboard is empty'), ('just words', 'neither a join code')):
+            joiner.backend.clipboard = text
+            joiner.request('JOIN')
+            self.wait_phase(joiner, 'error', 20)
+            self.assertTrue(fakes.wait_for(lambda says=says: says in ' '.join(joiner.state.lines), 10), joiner.state.lines)
+            joiner.request('CANCEL')
+        joiner.auto_report.assert_not_called()
+        joiner.request('JOINCODE|k7qx3fna')   # a code of no game: that one is told
+        self.assertTrue(fakes.wait_for(lambda: joiner.auto_report.called, 20))
+        joiner.auto_report.assert_called_with('error')
 
 
 class JoinWithMaster(FlowCase):
@@ -1789,6 +1893,11 @@ class JoinWithMaster(FlowCase):
         self.assertIn('another release', joiner.state.lines[0])
         self.assertIn('same release', joiner.state.lines[1])
         self.assertEqual(master.called('join'), [])                 # refused before it took a slot
+        for mine, theirs, says in (('0.29.3', '0.29.3.1', "install the host's"), ('0.29.3.1', '0.29.3', 'the host has the older one')):
+            job = netjoin.JoinJob.__new__(netjoin.JoinJob)
+            job.flow = mock.Mock(config=mock.Mock(release=mine))
+            with self.subTest(mine), self.assertRaisesRegex(netplay.JobFailed, says):   # the older one updates, whoever it is
+                job.check_release({'release': theirs})
 
     def test_a_host_built_with_another_gate_is_refused_after_the_download(self):
         master, host, game = self.hosted()
@@ -2316,6 +2425,12 @@ class HandOver(FlowCase):
         helper.request('JOIN')
         self.assertEqual(helper.state.phase, 'error')
         self.assertIsNone(helper.take_handover())
+        helper.backend.clipboard = ''   # empty; and not to be read on this PC: the page says which (25 Dec 2026)
+        helper.request('JOIN')
+        self.assertIn('The clipboard is empty', ' '.join(helper.state.lines))
+        helper.backend.clipboard_missing = lambda: 'cannot read the clipboard on this PC'
+        helper.request('JOIN')
+        self.assertIn('cannot read the clipboard', ' '.join(helper.state.lines))
         helper.listing['lan'] = [{'ip': '192.168.10.9', 'candidates': ['192.168.10.9', '10.1.2.3'], 'code': '-',
                                   'tcp_port': 47001, 'release': self.RELEASE}]
         helper.request('JOINLAN|1')

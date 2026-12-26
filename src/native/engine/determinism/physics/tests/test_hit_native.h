@@ -595,6 +595,18 @@ static void test_hit_native(void) {
     memcpy(weapon_npc + 0x318, &aim_at, 8);
     const uint64_t rays = hitn_log_rays, rays_digest = hitn_log_rays_digest;
     call((void *)0x5157, result, origin, ray);
+#ifndef X4MP_RUST_HIT_NATIVE
+    { /* the shot's row for a desync's report, with the log or without: once a projectile */
+        hitn_projectile fresh;
+        memset(&fresh, 0, sizeof(fresh));
+        const uint64_t seen = hitn_shots_seen;
+        hitn_shot_keep(&fresh, b1.object, ray, 10);
+        hitn_shot_keep(&fresh, b1.object, ray, 11);
+        const hitn_shot_kept *k = &hitn_shots_kept[seen % HITN_SHOTS_KEPT];
+        assert(hitn_shots_seen == seen + 1 && k->step == 10 && k->gun == 0xc001 && k->target == 0xa001 &&
+               !memcmp(k->direction, ray, 12));
+    }
+#endif
     /* One row for the blanked hit; the ship here has no body, so its poses read 0; no helper cast it. */
     int log_bytes = hitn_log_text(log_text, sizeof(log_text));
     /* Before it, the shot's own row; every ray counts in the digest. */

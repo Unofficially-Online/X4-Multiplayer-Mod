@@ -272,6 +272,161 @@
         mpp_course_raise_test = NULL;
         mpp_armed = armed_was;
     }
+    /* The mission under a course goes (completed, failed, aborted): X4 takes the one that was active before it, or
+     * none, and the course goes on over that. A mission made in the same frame takes the place from the course. */
+    {
+        static const struct {
+            uint64_t before[3], after[3], picked, shown; /* 83 goes, 84 is the course */
+            unsigned left;
+        } go[4] = {
+                {{82, 83, 84}, {82, 84}, 0, 84, 2}, /* X4 takes none */
+                {{81, 83, 84}, {81, 84}, 81, 84, 2}, /* ...the one before it */
+                {{83, 84, 0}, {84, 85}, 85, 85, 2}, /* ...a new one */
+                {{82, 83, 84}, {82, 83, 84}, 0, 0, 3}, /* 83 stays, only not active: the simulation moved on */
+        };
+        const int armed_was = mpp_armed;
+        mpp_armed = 1;
+        mpp_a1_known = 1;
+        script_rng_current = NULL;
+        for (unsigned i = 0; i < 4; i++) {
+            const int goes_on = i < 2;
+            uintptr_t missions[2] = {(uintptr_t)list, 0};
+            for (unsigned slot = 1; slot < 3; slot++) { /* the host on client 1, player 2 on client 2 */
+                const LONG64 kept_was = mpp_course_kept;
+                const uint64_t held = slot == 1 ? 84u : 0u; /* X4's value between the frames is client 1's display */
+                for (unsigned n = 0; n < 3; n++) {
+                    memcpy(list + n * UIMIS_MISSION_SIZE, &go[i].before[n], 8);
+                }
+                missions[1] = missions[0] + (go[i].before[2] ? 3u : 2u) * UIMIS_MISSION_SIZE;
+                memcpy(manager + UIMIS_MISSIONS, missions, 16);
+                tmo_local_slot = slot;
+                memset(mpp_active, 0, sizeof(mpp_active));
+                memset(mpp_course, 0, sizeof(mpp_course));
+                mpp_active[slot] = mpp_course_base[slot] = 83;
+                mpp_course[slot] = 84;
+                mpp_a1_left = held;
+                TMO_SET(held, 0);
+                if (slot == 1) {
+                    assert(mpp_a1_enter(1) == MPP_FRAME_A1);
+                } else {
+                    mpp_active_enter(2, 0);
+                }
+                assert(TMO_ACTIVE(83, 1) || i == 2);
+                for (unsigned n = 0; n < go[i].left; n++) {
+                    memcpy(list + n * UIMIS_MISSION_SIZE, &go[i].after[n], 8);
+                }
+                missions[1] = missions[0] + go[i].left * UIMIS_MISSION_SIZE;
+                memcpy(manager + UIMIS_MISSIONS, missions, 16);
+                TMO_SET(go[i].picked, 0);
+                if (slot == 1) {
+                    mpp_a1_leave();
+                } else {
+                    mpp_active_leave(2, 1);
+                }
+                assert(mpp_active[slot] == go[i].picked);
+                assert(mpp_course_kept == kept_was + goes_on);
+                if (slot == 1) {
+                    assert(mpp_a1_left == go[i].shown); /* X4's value between the frames is the host's display */
+                } else {
+                    mpp_active_enter(2, 1);
+                    assert(!memcmp(manager + MPP_MGR_ACTIVE, &go[i].shown, 8)); /* what player 2's screen reads */
+                    mpp_active_leave(2, 0);
+                }
+            }
+        }
+        /* another client has no course of slot 2's: nothing is kept, nothing is drawn */
+        const LONG64 kept_was = mpp_course_kept;
+        const uintptr_t all[2] = {(uintptr_t)list, (uintptr_t)list + 3 * UIMIS_MISSION_SIZE};
+        memcpy(manager + UIMIS_MISSIONS, all, 16);
+        tmo_local_slot = 1;
+        memset(mpp_course, 0, sizeof(mpp_course));
+        mpp_active[2] = 83;
+        mpp_active_enter(2, 0);
+        const uint64_t gone = 81;
+        memcpy(list + UIMIS_MISSION_SIZE, &gone, 8);
+        TMO_SET(0, 0);
+        mpp_active_leave(2, 1);
+        assert(!mpp_active[2] && mpp_course_kept == kept_was && !mpp_course[2]);
+        for (unsigned i = 0; i < 3; i++) {
+            const uint64_t id = 82u + i;
+            memcpy(list + i * UIMIS_MISSION_SIZE, &id, 8);
+        }
+        mpp_armed = armed_was;
+    }
+    /* A Guidance frame leaves the order in which missions were active as it found it (activate="previous" reads it);
+     * the course made in it has no number. Any other frame's changes stay. */
+    {
+        static _Alignas(16) unsigned char course_cue[0x200], script[0x80];
+        const uintptr_t script_at = (uintptr_t)script, missions = (uintptr_t)list;
+        const uint64_t length = 8, capacity = 15;
+        const int armed_was = mpp_armed;
+        const LONG64 back_was = mpp_order_back, left_was = mpp_order_left;
+        memset(course_cue, 0, sizeof(course_cue));
+        memset(script, 0, sizeof(script));
+        memcpy(course_cue + UIMIS_DEFINITION_MODULE, &script_at, 8);
+        memcpy(script + UIMIS_MODULE_NAME, "Guidance", 9);
+        memcpy(script + UIMIS_MODULE_NAME + X4_OFF_STD_STRING_SIZE, &length, 8);
+        memcpy(script + UIMIS_MODULE_NAME + X4_OFF_STD_STRING_CAPACITY, &capacity, 8);
+#define TMO_NUMBER(i, n) memcpy(list + (i) * UIMIS_MISSION_SIZE + MPP_MISSION_ACTIVE_NUMBER, &(uint32_t){n}, 4)
+#define TMO_NUMBER_IS(i, n) \
+    (!memcmp(list + (i) * UIMIS_MISSION_SIZE + MPP_MISSION_ACTIVE_NUMBER, &(uint32_t){n}, 4))
+#define TMO_NEXT(n) memcpy(manager + MPP_MGR_ACTIVE_NEXT, &(uint32_t){n}, 4)
+#define TMO_NEXT_IS(n) (!memcmp(manager + MPP_MGR_ACTIVE_NEXT, &(uint32_t){n}, 4))
+#define TMO_COUNT(n) memcpy(manager + UIMIS_MISSIONS + 8, &(uintptr_t){missions + (n) * UIMIS_MISSION_SIZE}, 8)
+        mpp_armed = 1;
+        script_rng_current = NULL;
+        tmo_local_slot = 1;
+        memset(mpp_active, 0, sizeof(mpp_active));
+        memset(mpp_course, 0, sizeof(mpp_course));
+        mpp_a1_known = 1;
+        mpp_active[1] = mpp_a1_left = 83;
+        memcpy(manager + UIMIS_MISSIONS, &missions, 8);
+        TMO_COUNT(2); /* 82 (number 4) and 83 (7), which is active */
+        TMO_NUMBER(0, 4);
+        TMO_NUMBER(1, 7);
+        TMO_NEXT(8);
+        TMO_SET(83, 1);
+        tmo_active_own_slot = 1; /* 84 has no cue here: it stands for player 1's own course */
+        tmo_active_own_id = 84;
+        mpp_active_own_test = tmo_active_own;
+        /* the course 84 is made and takes the place */
+        c = mpp_frame_enter(course_cue);
+        assert((c & MPP_FRAME_ORDER) && (c & MPP_FRAME_A1) && mpp_a1_guidance);
+        TMO_COUNT(3);
+        TMO_NUMBER(2, 8);
+        TMO_NEXT(9);
+        TMO_SET(84, 2);
+        mpp_frame_leave(c);
+        assert(mpp_course[1] == 84 && mpp_active[1] == 83);
+        assert(TMO_NUMBER_IS(0, 4) && TMO_NUMBER_IS(1, 7) && TMO_NUMBER_IS(2, 0) && TMO_NEXT_IS(8));
+        assert(mpp_order_back == back_was + 1);
+        /* it ends, nothing is active: X4 writes 0 into every number */
+        c = mpp_frame_enter(course_cue);
+        assert(c & MPP_FRAME_ORDER);
+        TMO_COUNT(2);
+        TMO_NUMBER(0, 0);
+        TMO_NUMBER(1, 0);
+        TMO_SET(0, 0);
+        mpp_frame_leave(c);
+        assert(TMO_NUMBER_IS(0, 4) && TMO_NUMBER_IS(1, 7) && TMO_NEXT_IS(8) && mpp_active[1] == 83);
+        assert(mpp_order_back == back_was + 3 && mpp_order_left == left_was);
+        /* another script's frame: its change stays */
+        memcpy(script + UIMIS_MODULE_NAME, "Guidelet", 9);
+        c = mpp_frame_enter(course_cue);
+        assert(!(c & MPP_FRAME_ORDER));
+        TMO_NUMBER(0, 8);
+        TMO_NEXT(9);
+        mpp_frame_leave(c);
+        assert(TMO_NUMBER_IS(0, 8) && TMO_NEXT_IS(9) && mpp_order_back == back_was + 3);
+        TMO_COUNT(3);
+        mpp_active_own_test = NULL;
+        mpp_armed = armed_was;
+#undef TMO_COUNT
+#undef TMO_NEXT_IS
+#undef TMO_NEXT
+#undef TMO_NUMBER_IS
+#undef TMO_NUMBER
+    }
     mpp_course_test = NULL;
     mpp_mission_owner_test = NULL;
     mpp_local_slot_test = NULL;

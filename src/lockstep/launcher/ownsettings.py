@@ -99,7 +99,7 @@ SESSION_CONFIG = frozenset({
     'nosound', 'speaktargetname',
     # flight and combat options X4 reads in the replayed player control path (players/input/pilot_stock.h pstk_settings_using
     # fingerprints them into the per-tick receipt: differing values are a desync at the first tick) or in the death path
-    'autoroll', 'stopshipinmenu', 'collisionassist', 'toggleboost2', 'emergencyeject', 'fpusecameraforward',
+    'emergencyeject', 'fpusecameraforward',
     # sticky full throttle (config.xml only, no menu line): PlayerController::vfunc33 0xd97e80, the step of every slot's
     # ship, reads it and then holds the throttle setpoint at full after a short full-throttle input (9 Dec sweep): a
     # player's own value would run on every slot's ship on that PC alone. Never imported: X4's default (off) everywhere.
@@ -134,13 +134,27 @@ SESSION_CONFIG = frozenset({
 #   player's own PC and travels in the record (the manual and assist bits, players/input/pilot_aim); on the replayed
 #   path X4's aim reads the record's bits in their place (native_gate_pilot_aim_own_options: neither held nor in the
 #   receipt, pilot_stock/settings.h pstk_own_option).
+# - autoroll (0x2f4b9be) (25 Dec, a player asked for it off, the owner: each player's own): the player's own PC puts the
+#   choice into every record, and every PC flies that player's ship by it from the step the record is applied
+#   (players/input/pilot_stock/c_kept_flight.h). Without the element X4's default holds: on.
+# - collisionassist (0x2f4b9cc): the same road (X4 reads it at the end of the same flight, 0xd96dc0, and nowhere else but
+#   the options menu and the HUD's sign). X4's default: on.
+# - toggleboost2 (0x38f52d7): the same road (X4's handler of the boost key 0xd870b0 asks it, and that handler runs on
+#   every PC when a player's key is replayed). X4's default: off, boost while the key is held.
+# - stopshipinmenu (0x2f4b9bf, "Maintain Speed in Menus" the other way round): the same road; what comes over: below.
 FORMER_SESSION_CONFIG = frozenset({'togglemouselook', 'gamepadmode', 'improvedcontrollermode', 'orderqueue',
-                                   'aimassist', 'forceshootatcursor'})
-# profile.config_xml: a menu keeps the ship flying; the target's name is not read aloud (speaktargetname, X4's default on:
+                                   'aimassist', 'forceshootatcursor', 'autoroll', 'collisionassist',
+                                   'toggleboost2', 'stopshipinmenu'})
+# Each player's own, but only as set in multiplayer; the value of the own X4 stays home (merge_config, apply). X4's
+# default lets a menu stop the ship, and X4 writes that into every config.xml, chosen or not; in a session ships have flown
+# on under menus since 0.24 (profile.config_xml's base), so taking it over would stop the ship of nearly every player who
+# never asked for that. A change made in X4's options in a multiplayer game is kept like every other.
+MULTIPLAYER_ONLY = frozenset({'stopshipinmenu'})
+# profile.config_xml: the target's name is not read aloud (speaktargetname, X4's default on:
 # U::Player 0x705b80 queues that line on the player's computer only when THIS PC's input steers by mouse (input +0x9053)
 # or the player stands, so the line, the computer's busy state and the MD instances its end makes were on one PC only:
 # rid split at tick 16095 on 9 Dec, the gate answers the option off as well, lockstep_speech_local.h).
-FORCED = {'autosave': 'false', 'uisafemode': 'false', 'stopshipinmenu': 'false', 'speaktargetname': 'false'}
+FORCED = {'autosave': 'false', 'uisafemode': 'false', 'speaktargetname': 'false'}
 # The launcher base's window settings (profile.config_xml: a test client's windowed 1280x720, no antialiasing, no vsync,
 # the mouse not confined). A player's import leaves them out: a setting the own config.xml lacks then has X4's default,
 # as in the player's own X4. Live 3 Dec 2026 (0.25.2): a player's own config said fullscreen and no resolution (X4's
@@ -154,7 +168,7 @@ BASE_WINDOW = frozenset({'fullscreen', 'borderless', 'res_width', 'res_height', 
 WINDOW_MODE = frozenset({'fullscreen', 'borderless'})
 # The base's defaults a player's own value replaces (profile.config_xml): written from the base when the own config has
 # none, and then not carried as a setting of the multiplayer profile unless the player changed it in a game.
-BASE_DEFAULTS = frozenset({'orderqueue'})
+BASE_DEFAULTS = frozenset({'orderqueue', 'stopshipinmenu'})
 
 # inputmap.xml <config><param name=...> entries that stay the session's (taken out: X4's default then). Yaw into roll and
 # the inverted mouse roll (input+0x905c) enter the stock control path's settings fingerprint (probes of 1 Dec,
@@ -198,9 +212,9 @@ last_held = []   # the enforced settings the player changed in the last multipla
 # The names X4's options menu gives the enforced settings a player can change there (the page's notice).
 HELD_NAMES = {'autosave': 'Autosave', 'autosaveintervalfactor': 'Autosave interval', 'uisafemode': 'Protected UI mode',
               'effectdistance': 'Effect distance', 'chardensity': 'Character density', 'trafficdensity': 'Traffic density',
-              'gamespeed': 'Game speed', 'nosound': 'Sound off', 'speaktargetname': 'Speak target name', 'autoroll': 'Auto roll',
-              'stopshipinmenu': 'Stop ship in menus', 'aimassist': 'Aim assist', 'collisionassist': 'Collision avoidance',
-              'toggleboost2': 'Toggle boost', 'forceshootatcursor': 'Shoot at the cursor', 'emergencyeject': 'Emergency eject',
+              'gamespeed': 'Game speed', 'nosound': 'Sound off', 'speaktargetname': 'Speak target name',
+              'aimassist': 'Aim assist',
+              'forceshootatcursor': 'Shoot at the cursor', 'emergencyeject': 'Emergency eject',
               'fpusecameraforward': 'First person: camera forward', 'orderqueue': 'Order queue',
               # SESSION_PARAMS (inputmap.xml)
               'invert_mouse_yaw': 'Invert mouse yaw',
@@ -383,7 +397,7 @@ def without_own_config(base_text, kept_data):
         config_elements(kept_data)
     except (TypeError, ValueError):
         kept_data = None
-    text, tags, _ = merge_config(base_text, kept_data or b'<root/>', player=True)
+    text, tags, _ = merge_config(base_text, kept_data or b'<root/>', player=True, own_x4=False)
     return text, tags
 
 
@@ -435,16 +449,19 @@ def session_config_then(stamp):
     return frozenset(then) if isinstance(then, list) else SESSION_CONFIG | FORMER_SESSION_CONFIG
 
 
-def merge_config(base_text, own_data, kept_data=None, player=False, stamp=None):
+def merge_config(base_text, own_data, kept_data=None, player=False, stamp=None, own_x4=True):
     """config.xml text: the launcher's base (profile.config_xml), then the previous multiplayer config's elements that the
     own profile does not have (kept_data: a setting made only in multiplayer stays), then every own element (the own
     profile's value always wins), all but SESSION_CONFIG; FORCED last. Returns (text, [own tags], [kept tags]).
     player (own_data is the player's own config.xml): the base's BASE_WINDOW settings are left out (X4's default where
     the own config has none), and so is a kept one that the last start (stamp: the STAMP) wrote from the base, unchanged
     since: 0.25.2 wrote the base's 1280x720 under an own fullscreen. A start since writes none from the base, and its
-    STAMP names what came from the multiplayer config ('carried'): one the player set in a game stays."""
+    STAMP names what came from the multiplayer config ('carried'): one the player set in a game stays.
+    own_x4 (own_data is of the player's own X4, not of the last multiplayer game): its MULTIPLAYER_ONLY settings stay
+    out."""
+    stay_home = SESSION_CONFIG | (MULTIPLAYER_ONLY if own_x4 else frozenset())
     base = config_elements(base_text.encode('utf-8'))
-    own = [(tag, el) for tag, el in config_elements(own_data) if tag not in SESSION_CONFIG]
+    own = [(tag, el) for tag, el in config_elements(own_data) if tag not in stay_home]
     mine = {tag for tag, _ in own}
     stamp = stamp if isinstance(stamp, dict) else {}
     wrote = stamp.get('wrote') if isinstance(stamp.get('wrote'), dict) else {}
@@ -722,7 +739,8 @@ def apply(folder, own, kept=None, extra=(), build=None):
         except (OSError, ValueError):
             own_config = None
     privacy = privacy_state(own_config, kept.get(CONFIG), previous)
-    own_values = {tag: value for tag, value in config_values(own_config).items() if not enforced(tag)}
+    own_values = {tag: value for tag, value in config_values(own_config).items()
+                  if not enforced(tag) and tag not in MULTIPLAYER_ONLY}
     # an override wins while the own profile still has the value it was made against; a newer single-player change
     # of the same setting wins over it (and ends it)
     overrides = {tag: o for tag, o in changed.items() if same_value(own_values.get(tag), o.get('own'))}

@@ -69,6 +69,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_full), volatile int64
 _Static_assert(_Generic(&(mfs_full), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mfs_full: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_camera_full), volatile int64_t), "c_api.rs state mfs_camera_full: not the C type");
 _Static_assert(_Generic(&(mfs_camera_full), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mfs_camera_full: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mfs_camera_again), volatile int64_t), "c_api.rs state mfs_camera_again: not the C type");
+_Static_assert(_Generic(&(mfs_camera_again), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mfs_camera_again: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_key_recorded), volatile int64_t), "c_api.rs state mfs_key_recorded: not the C type");
 _Static_assert(_Generic(&(mfs_key_recorded), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mfs_key_recorded: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_key_applied), volatile int64_t), "c_api.rs state mfs_key_applied: not the C type");
@@ -87,6 +89,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_key_raises), volatile
 _Static_assert(_Generic(&(mfs_key_raises), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mfs_key_raises: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_find), mfs_t *(const uint8_t *cutscene)), "c_api.rs function mfs_find: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_live_owner), unsigned (void)), "c_api.rs function mfs_live_owner: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mfs_stream_owner), unsigned (void)), "c_api.rs function mfs_stream_owner: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_before), int (void)), "c_api.rs function mfs_before: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_after), void (int marked, unsigned owner)), "c_api.rs function mfs_after: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mfs_enter), void (void *cutscene)), "c_api.rs function mfs_enter: not the C prototype");

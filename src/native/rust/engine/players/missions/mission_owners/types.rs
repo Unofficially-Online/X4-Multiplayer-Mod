@@ -36,6 +36,8 @@ pub const DEPTH: u32 = 24;
 pub const SLOT_MASK: u32 = 0x0f;
 /// A static cue claimed by the first player whose place event made it fire, until it waits again (MPP_SLOT_ONCE).
 pub const SLOT_ONCE: u32 = 0x10;
+/// The state X4 asks for when a cue is reset: it is disabled and waits again in the same call (MPP_STATE_DISABLED).
+pub const STATE_DISABLED: u32 = 0;
 
 /// One claim: the cue's runtime ID and the slot that owns it (C: mpp_owner_rec).
 #[repr(C)]
@@ -247,6 +249,8 @@ pub const FRAME_AI_SHOW: u32 = 0x10000;
 pub const FRAME_SWITCH: u32 = 0x20000;
 /// ...and, for slot 1, entered slot 1's simulation active mission (MPP_FRAME_SWITCH_A1).
 pub const FRAME_SWITCH_A1: u32 = 0x40000;
+/// A Guidance frame: the order of the active missions goes back (MPP_FRAME_ORDER).
+pub const FRAME_ORDER: u32 = 1 << 31;
 /// A nobody's frame of a script shown to a slot (MPP_FRAME_SHOWN).
 pub const FRAME_SHOWN: u32 = 0x80000;
 /// Where FRAME_AI_SHOW's slot sits (MPP_FRAME_AI_SHOW_SHIFT).
@@ -300,6 +304,8 @@ pub const AI_ABOARD_DEPTH: u32 = 4;
 
 /// A missions vector longer than this is read as empty (MPP_MISSIONS_MAX).
 pub const MISSIONS_MAX: usize = 4096;
+/// More missions than this: their numbers are left alone (MPP_ORDER_MAX).
+pub const ORDER_MAX: usize = 512;
 /// A vector's end pointer follows its begin.
 pub const VECTOR_END: usize = 8;
 

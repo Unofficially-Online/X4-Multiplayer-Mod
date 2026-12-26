@@ -84,7 +84,7 @@ static const char *ptele_enter_room(unsigned k, unsigned char *old, ptele_delive
     }
     if (parent) {
         (void)read_local(s->player + 0x1ec, &level, 4);
-        const char *off = pfbody_call(s, NULL, &fault);
+        const char *off = pfbody_park_call(s, &fault);
         if (fault) {
             return "teleport_fault";
         }

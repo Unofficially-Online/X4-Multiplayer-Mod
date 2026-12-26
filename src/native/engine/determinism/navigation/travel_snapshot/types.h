@@ -20,7 +20,7 @@
 #define TSNAP_BATCHES_END 0x188
 #endif
 
-#define TSNAP_WAIT_MS 2000u
+#define TSNAP_WAIT_MS 30000u
 typedef void (*tsnap_job_fn)(void *, void *);
 
 #endif

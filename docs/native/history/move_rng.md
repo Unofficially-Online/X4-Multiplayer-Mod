@@ -114,3 +114,19 @@ no longer asked by the play note and is kept for its tests.
 
 The module became an umbrella and five parts (move, body_clock, plays, answers, status), text only. The parts are
 contiguous cuts of the old file, so the keyed Move's rows sit in move.h and the clock's rows text in status.h.
+
+## 25 Dec: a clip of the load by its whole length
+
+The load rule (`native_gate_body_clock_load`) gives every clip that already ran at the load the same start on every
+PC and took its length as X4's elapsed + remaining. In 5 of about 30 Resyncs with station people near, the digest of
+those lengths was not the same on two PCs, with the same people, clips and starts; one person's next clip then came 14
+steps apart (31 and 45), in other games one step or more.
+
+X4 plays a clip of the load through vfunc 17 in a boot frame, on the process's own word, and starts it at a random
+place. Its remaining time is set to the whole length at the play and is only brought up to date when the character is
+stepped: a PC whose picture stepped the body before the first ask of the simulation then answered the length less its
+own random place, one that had not answered the whole length. The rule now asks X4 for the length itself: slot 31 of
+the character class (class, motion), found through the class's table and called only when its bytes are the known ones
+(without the asset manager's place and the call's). Otherwise X4's sum stands as before. Status
+`length=<known>/<clips of the load that took it> moved_before=<of them, those a picture of this PC had moved>`: the
+last number is each PC's own.

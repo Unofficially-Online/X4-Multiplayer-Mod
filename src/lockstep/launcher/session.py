@@ -69,6 +69,7 @@ LOADED_EXTENSIONS_ROW = re.compile(r'NATIVE_GATE LOADED_EXTENSIONS count=(\d+) e
 # is said gone (Alive.gone: NGALIVE with 0): the relay drops it at once, not after its stall bound (18 Dec, ch1b: 15 s).
 ALIVE_EVERY_S = 2.0
 BUSY_NOTICE = re.compile(r'NATIVE_GATE BUSY slot=(\d+) .*? drop_after_s=(\S+)')
+BUSY_SILENT = ' why=silent '   # nothing is heard of that PC: its connection or the PC itself is gone (native_gate_adaptive.SILENT_BOUNDS)
 CRASH_ROW = re.compile(rb'NATIVE_GATE CRASH ')   # the crash note's last-chance line (lockstep_crash_note.h): X4 is ending
 RELAY_FAILED = re.compile(r'^NATIVE_GATE tick=\d+ failure=(?!none\b)\S+')
 # The probe's session end (native_gate_probe.lua, mp_menu: docs/MULTIPLAYER-PAGE.md, "When the session ends"): that X4 is
@@ -2694,10 +2695,12 @@ def monitor_play(o, run_dir, relay, clients, log, from_end=False, log_from=None)
                         log(f'relay: {line}')
                         busy = BUSY_NOTICE.search(line) if notice.group(1) == 'BUSY' else None
                         if busy:
-                            log(f'waiting for player {busy.group(1)}: its game is busy (its X4 runs, a step takes long); '
-                                f'the game goes on when it is back, and without it only after {busy.group(2)} s')
+                            log(f'waiting for player {busy.group(1)}: '
+                                + ('nothing is heard of its PC (its connection is gone, or the PC); ' if BUSY_SILENT in line else
+                                   'its game is busy (its X4 runs, a step takes long); ')
+                                + f'the game goes on when it is back, and without it only after {busy.group(2)} s')
                             stall = BUSY_TICK.search(line)
-                            if hang_mode and (int(busy.group(1)), stall and stall.group(1)) not in hang_taken:
+                            if hang_mode and BUSY_SILENT not in line and (int(busy.group(1)), stall and stall.group(1)) not in hang_taken:
                                 hang_taken.add((int(busy.group(1)), stall and stall.group(1)))
                                 hang_evidence(run_dir, clients, int(busy.group(1)), stall.group(1) if stall else 'x', hang_mode, log)
                 if armed_at and time.time() - reported >= 60:

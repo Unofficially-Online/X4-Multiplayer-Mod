@@ -313,6 +313,12 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_course_unheard), vola
 _Static_assert(_Generic(&(mpp_course_unheard), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_course_unheard: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_course_ended), volatile int64_t), "c_api.rs state mpp_course_ended: not the C type");
 _Static_assert(_Generic(&(mpp_course_ended), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_course_ended: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_course_kept), volatile int64_t), "c_api.rs state mpp_course_kept: not the C type");
+_Static_assert(_Generic(&(mpp_course_kept), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_course_kept: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_order_back), volatile int64_t), "c_api.rs state mpp_order_back: not the C type");
+_Static_assert(_Generic(&(mpp_order_back), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_order_back: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_order_left), volatile int64_t), "c_api.rs state mpp_order_left: not the C type");
+_Static_assert(_Generic(&(mpp_order_left), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_order_left: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_local_slot_test), unsigned (*)(void)), "c_api.rs state mpp_local_slot_test: not the C type");
 _Static_assert(_Generic(&(mpp_local_slot_test), unsigned (*volatile (*))(void): 1, default: 0) == 0, "c_api.rs state mpp_local_slot_test: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_hud_refresh_test), void (*)(void)), "c_api.rs state mpp_hud_refresh_test: not the C type");

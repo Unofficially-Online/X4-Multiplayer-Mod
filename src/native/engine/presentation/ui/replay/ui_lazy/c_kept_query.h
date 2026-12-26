@@ -61,7 +61,7 @@ static void ul_record(unsigned target, const void *container, const uint32_t *ch
     if (container && read_local((const unsigned char *)container + 8, &runtime, 8) && runtime) {
         key = world_identity_key(runtime, &klass);
     }
-    if (!key && lua) {
+    if (!key && lua && target != UL_NOTE) {   /* a waiting build has no key of its own */
         ++ul_unmapped;
     }
     if (!ul_ring) {
@@ -84,7 +84,9 @@ static void ul_record(unsigned target, const void *container, const uint32_t *ch
     InterlockedExchange64(&r->ready, index);
 }
 /* The container's state that decides the call's work, for the rows: the time it was last brought to, the next
- * trade update, or the cached unit total and its pending flag. */
+ * trade update, the wares a waiting build's note holds, the wares in the table of its needs (all bits: none) with the
+ * table's byte "up to date" above them, the money its production needs as it is kept, or the cached unit total and
+ * its pending flag. */
 static uint64_t ul_state_of(unsigned target, const void *container) {
     const unsigned char *c = container;
     uint64_t v = 0;
@@ -101,6 +103,21 @@ static uint64_t ul_state_of(unsigned target, const void *container) {
         read_local(c + 0xa58, &v, 8);
     } else if (target == UL_MAP) {
         v = 0;
+    } else if (target == UL_NOTE) {
+        const unsigned char *note = NULL;
+        if (read_local(c + 0x340, &note, 8) && note) {
+            read_local(note + 0x28, &v, 8);
+        }
+    } else if (target == UL_NEED) {
+        const unsigned char *table = NULL;
+        if (!read_local(c + X4_OFF_CONTAINER_NEEDS, &table, 8) || !table) {
+            return UINT64_MAX;
+        }
+        read_local(table + X4_OFF_WARE_AMOUNTS_COUNT, &v, 8);
+        read_local(c + X4_OFF_CONTAINER_NEEDS_CURRENT, &pending, 1);
+        v |= (uint64_t)pending << 32;
+    } else if (target == UL_MONEY) {
+        read_local(c + X4_OFF_CONTAINER_PRODUCTION_MONEY, &v, 8);
     } else {
         read_local(c + 0x680, &total, 4);
         read_local(c + 0x684, &pending, 1);

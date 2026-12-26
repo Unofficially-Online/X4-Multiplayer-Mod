@@ -46,6 +46,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(ptrv_post_rule), size_t (
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptrv_activity), int (unsigned k)), "c_api.rs function ptrv_activity: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptrv_cruise_speed), size_t (uint8_t *behaviour, float *speed)), "c_api.rs function ptrv_cruise_speed: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptrv_cruise_roll), size_t (uint8_t *behaviour, float *unused)), "c_api.rs function ptrv_cruise_roll: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(ptrv_auto_roll), size_t (uint8_t *behaviour, float *unused)), "c_api.rs function ptrv_auto_roll: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(ptrv_status), int (char *out, size_t capacity)), "c_api.rs function ptrv_status: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_travel), int(lua_State *)), "c_api.rs lua lua_pilot_travel: not a Lua method");
 _Static_assert(__builtin_types_compatible_p(__typeof__(lua_pilot_travel_status), int(lua_State *)), "c_api.rs lua lua_pilot_travel_status: not a Lua method");

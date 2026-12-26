@@ -97,6 +97,7 @@ fn settings(row: &mut Row) {
     row.key("lookup").append_int(c::lookup_installed.get());
     row.append_text("/").append_i64(c::lookup_absent.get());
     row.append_text("/").append_i64(c::lookup_loaded.get());
+    row.u64("late", c::lookup_late.get());
     row.key("keep").append_int(c::keep_on.get());
     row.append_text(":").append_uint(c::keep_count.get());
     row.append_text(":").append_u64(c::keep_touches.get());

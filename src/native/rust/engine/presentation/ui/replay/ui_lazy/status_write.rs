@@ -4,12 +4,14 @@ use x4::{Ordering, Row, crt};
 
 use super::c_api;
 use super::state::STATE;
-use super::types::{MODE_NAMES, Site, TARGET_BUILD, TARGET_LETTERS};
+use super::types::{
+    MODE_NAMES, Site, TARGET_BUILD, TARGET_LETTERS, TARGET_MONEY, TARGET_NEED, TARGET_NOTE, TARGETS,
+};
 
 /// Read the published count before starting a row, then check this slot's index separately.
 /// A reused slot may be in range before its writer has finished publishing the observation.
 pub fn observation<'a>(index: u64, begin: impl FnOnce() -> Row<'a>) -> i32 {
-    use super::types::{CHAIN, RING, TARGETS};
+    use super::types::{CHAIN, RING};
 
     let count = c_api::published_rows();
     let mut row = begin();
@@ -100,6 +102,18 @@ pub fn write_status(row: &mut Row) -> i32 {
         }
         row.append_u64(STATE.display_target.at(i));
     }
+    for (name, target) in [("note", TARGET_NOTE as usize), ("need", TARGET_NEED as usize)] {
+        row.key(name).append_u64(lua[target]).append_text("/").append_u64(sim[target]).append_text("/");
+        row.append_i64(other(target)).append_text("/").append_u64(STATE.display_target.at(target));
+    }
+    row.u64("needcopies", c_api::need_copies());
+    row.u64("needcopyus", c_api::need_copy_us());
+    row.u64("neednone", c_api::need_none());
+    let money = TARGET_MONEY as usize;
+    row.key("money").append_u64(lua[money]).append_text("/").append_u64(sim[money]).append_text("/");
+    row.append_i64(other(money)).append_text("/").append_u64(STATE.display_target.at(money));
+    row.u64("moneylooks", c_api::money_looks());
+    row.u64("moneyus", c_api::money_us());
     row.end()
 }
 
@@ -114,7 +128,7 @@ fn order(p: &Site, q: &Site) -> i32 {
     if p.c1 < q.c1 { -1 } else { i32::from(p.c1 > q.c1) }
 }
 
-/// UI_LAZY_CALLERS: one token per call site in a fixed order, 'c|t|u:caller/above=count'.
+/// UI_LAZY_CALLERS: one token per call site in a fixed order, 'c|t|u|b|m|n|w|p:caller/above=count'.
 pub fn write_callers(row: &mut Row) -> i32 {
     STATE.sorted.with_mut(|sorted| {
         let mut n = 0usize;
@@ -132,7 +146,7 @@ pub fn write_callers(row: &mut Row) -> i32 {
         while i < n && row.fits() {
             let site = sorted[i];
             row.word("");
-            let target = if site.target < 5 { site.target as usize } else { 0 };
+            let target = if usize::from(site.target) < TARGETS { usize::from(site.target) } else { 0 };
             row.append_char(TARGET_LETTERS[target]).append_text(":").append_hex(site.c0).append_text("/");
             row.append_hex(site.c1).append_text("=").append_uint(site.count);
             i += 1;

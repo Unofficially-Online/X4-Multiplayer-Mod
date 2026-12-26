@@ -78,6 +78,10 @@ size_t x4ptrv_ptrv_cruise_roll(uint8_t *behaviour, float *unused);
 static inline size_t ptrv_cruise_roll(uint8_t *behaviour, float *unused) {
     return x4ptrv_ptrv_cruise_roll(behaviour, unused);
 }
+size_t x4ptrv_ptrv_auto_roll(uint8_t *behaviour, float *unused);
+static inline size_t ptrv_auto_roll(uint8_t *behaviour, float *unused) {
+    return x4ptrv_ptrv_auto_roll(behaviour, unused);
+}
 int x4ptrv_ptrv_status(char *out, size_t capacity);
 static inline int ptrv_status(char *out, size_t capacity) {
     return x4ptrv_ptrv_status(out, capacity);

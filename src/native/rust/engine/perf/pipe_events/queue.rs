@@ -455,7 +455,7 @@ fn tell_types(section: u64) {
         row.append_text("\r\n");
         let length = row.len();
         if length < buffer.len() {
-            crate::diagnostics::crash_note::note_write::write(&buffer[..length]);
+            crate::diagnostics::crash_note::note_aside::write(&buffer[..length]);
         }
     }
 }
@@ -479,7 +479,7 @@ fn tell(section: u64, count: usize) {
         row.append_text("\r\n");
         let length = row.len();
         if length < buffer.len() {
-            crate::diagnostics::crash_note::note_write::write(&buffer[..length]);
+            crate::diagnostics::crash_note::note_aside::write(&buffer[..length]);
         }
     }
 }

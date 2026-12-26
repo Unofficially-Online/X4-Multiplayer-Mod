@@ -154,6 +154,7 @@ static int pres_enter(void) {
     if (pres_settings_hook) {
         pres_settings_hook(1);
     }
+    pstk_fly_show(); /* and its own flight options, for the options menu and the HUD */
     fpres_enter(pres_slot); /* last in, first out: and its own faction as the player faction */
     return 1;
 }
@@ -165,6 +166,7 @@ static void pres_leave(void) {
         return;
     }
     fpres_leave();
+    pstk_fly_shown();
     if (pres_settings_hook) {
         pres_settings_hook(0);
     }

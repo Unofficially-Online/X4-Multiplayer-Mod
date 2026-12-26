@@ -14,7 +14,7 @@ use x4::data::{component, navigation_agent, navigation_controller, pathing_agent
 use x4::{Address, Row, gate, image};
 
 use super::state::STATE;
-use crate::diagnostics::crash_note::note_write;
+use crate::diagnostics::crash_note::note_aside;
 
 /// So far from the middle of what it flies in, in metres along one axis, no ship has anything to do.
 const FAR: f32 = 1e6;
@@ -240,7 +240,7 @@ fn tell(own: Address, cheap: u8, time: f64, was: &Before, place: &Four, speed: &
     row.append_text("\r\n");
     let length = row.len();
     if length != 0 && length < buffer.len() {
-        note_write::write(&buffer[..length]);
+        note_aside::write(&buffer[..length]); // the pass waits for this thread: never for the disk
     }
 }
 

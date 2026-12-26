@@ -364,7 +364,9 @@ def linux_os():
     for line in text.splitlines():
         if line.startswith('PRETTY_NAME='):
             pretty = line.split('=', 1)[1].strip().strip('"')
-    return {'system': platform.system(), 'name': pretty, 'kernel': platform.release(), 'machine': platform.machine()}
+    from . import linuxplat
+    return {'system': platform.system(), 'name': pretty, 'kernel': platform.release(), 'machine': platform.machine(),
+            **(safe(linuxplat.clipboard_facts, default={}) or {})}
 
 
 def windows_locale():

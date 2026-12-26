@@ -16,6 +16,7 @@
 //! Leak-free by construction: a pass is X4's own while the world is not live and for SETTLE_TICKS after (a load,
 //! Resync or join: bw_load_skips), and a subtree is deferred only while the specifications below the pass's deferred
 //! subtrees fit the after-join queues (walk::admit; the others run X4's body in place: bw_handed_back).
+pub(crate) mod speeds;
 mod walk;
 mod x4_needs;
 pub(crate) mod zones;
@@ -724,6 +725,7 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("bw_pose_asks", asks);
     row.u64("bw_pose_wait_ns", wait_ns);
     crate::perf::pose_guard::fields(row);
+    speeds::fields(row);
 }
 
 /// Cache-line-aligned `AtomicU64` preventing false sharing between `Work.live` and `Work.next`.

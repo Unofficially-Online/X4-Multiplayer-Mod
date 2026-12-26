@@ -945,6 +945,7 @@ x4::c_api! {
         fn add_dropped() -> u64 = "++noct_snap_dropped";
         fn add_gone() -> u64 = "++noct_snap_gone";
         fn add_live() -> u64 = "++noct_snap_live";
+        fn live_note(builder: Address) = "noct_live_note(builder)";
         fn add_used() -> u64 = "++noct_snap_used";
         fn add_wait() -> u64 = "++noct_snap_waits";
         fn add_captured() -> u64 = "++noct_snap_captured";

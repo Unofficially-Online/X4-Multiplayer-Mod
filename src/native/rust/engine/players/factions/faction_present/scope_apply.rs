@@ -190,6 +190,13 @@ pub fn leave() {
     if c_api::open() == 0 {
         return;
     }
+    if STATE.cell_open.get().is_null() {
+        // The other thread's exit gave everything back already: only this thread's flag is left.
+        c_api::set_open(0);
+        STATE.why.set(CText::of(c"left_empty"));
+        STATE.broken.fetch_add(1, Ordering::SeqCst);
+        return;
+    }
     player_back();
     STATE.left.fetch_add(1, Ordering::SeqCst);
     let (cell, own, anchor) = (STATE.cell_open.get(), STATE.own.get(), STATE.anchor_open.get());

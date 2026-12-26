@@ -13,7 +13,8 @@ use super::c_api;
 use super::state::STATE;
 use super::types::{CAMERAS, HIDE_PRIORITY, Scene, TREE_STACK, TREE_STEPS};
 
-/// The scene's entry has hidden this camera already (C: mfs_has_camera).
+/// A camera at this address was hidden for this scene before. Not that it is hidden now: X4 makes a shot's cameras
+/// anew and may give them the address of an earlier shot's (C: mfs_has_camera).
 fn has_camera(scene: &Scene, wanted: Address) -> bool {
     (0..scene.cameras.get() as usize).any(|i| scene.camera.at(i) == wanted)
 }
@@ -21,15 +22,19 @@ fn has_camera(scene: &Scene, wanted: Address) -> bool {
 /// One camera of the scene draws nothing here: an entry above the shot's own in its activity tree; `vtable` is
 /// the class the camera must be (C: mfs_hide_camera).
 fn hide_camera(scene: &Scene, wanted: Address, vtable: &Global) {
-    if wanted.is_null() || has_camera(scene, wanted) {
+    if wanted.is_null() {
         return;
     }
     if wanted.read::<Address>() != Some(image::address_in(STATE.base.get(), vtable.rva)) {
         return;
     }
-    if scene.cameras.get() as usize >= CAMERAS {
-        STATE.camera_full.fetch_add(1, SeqCst);
+    let Some(active) = wanted.offset(camera::ACTIVE).read::<u8>() else {
         return;
+    };
+    let known = has_camera(scene, wanted);
+    let full = scene.cameras.get() as usize >= CAMERAS;
+    if active == 0 && (known || full) {
+        return; // off, and no picture asks it again
     }
     let (rng, word) = c_api::rng_hold();
     let entry = c_api::insert(wanted.offset(camera::ACTIVITY_TREE));
@@ -45,10 +50,16 @@ fn hide_camera(scene: &Scene, wanted: Address, vtable: &Global) {
     if entry.is_null() {
         return;
     }
-    let n = scene.cameras.get();
-    scene.camera.set_at(n as usize, wanted);
-    scene.cameras.set(n + 1);
     STATE.cameras.fetch_add(1, SeqCst);
+    if known {
+        STATE.camera_again.fetch_add(1, SeqCst);
+    } else if full {
+        STATE.camera_full.fetch_add(1, SeqCst);
+    } else {
+        let n = scene.cameras.get();
+        scene.camera.set_at(n as usize, wanted);
+        scene.cameras.set(n + 1);
+    }
 }
 
 /// Every camera the scene's shots made so far: the shots' tree in any order; a shot is the scene's own by its

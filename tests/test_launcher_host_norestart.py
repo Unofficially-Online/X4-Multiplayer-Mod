@@ -167,8 +167,28 @@ class InstallInPlace(unittest.TestCase):
         self.assertIsNone(self.page.capture_refusal(self.overlay, session.SESSION_SEED))
         with mock.patch.object(netlobby.mods, 'key', return_value='a-mod'):
             self.assertIn('mods', self.page.capture_refusal(self.overlay, session.SESSION_SEED))
+        with mock.patch.object(self.page, 'dlcs_left_out', return_value=('ego_dlc_mini_01', 'ego_dlc_mini_02')):
+            self.assertEqual(self.page.capture_refusal(self.overlay, session.SESSION_SEED),
+                             'this X4 runs without Hyperion Pack, Envoy Pack')
         self.page.proc = Alive(False)
         self.assertEqual(self.page.capture_refusal(self.overlay, session.SESSION_SEED), 'no X4 of this lobby runs')
+
+    def test_the_dlcs_this_x4_runs_without(self):
+        def dlc(root, *names):
+            for name in names:
+                (root / 'extensions' / name).mkdir(parents=True, exist_ok=True)
+                (root / 'extensions' / name / 'content.xml').write_text(f'<content id="{name}" version="900"/>')
+            return root
+        page = self.page
+        page.install = dlc(self.folder.path / 'installed', 'ego_dlc_split', 'ego_dlc_mini_01')
+        page.view = dlc(self.folder.path / 'its-view', 'ego_dlc_split')
+        self.assertEqual(page.dlcs_left_out(), ('ego_dlc_mini_01',))   # the last game was made without; or turned on since
+        self.assertIn('Hyperion Pack', page.capture_refusal(self.overlay, session.SESSION_SEED))
+        dlc(page.view, 'ego_dlc_mini_01')
+        self.assertEqual(page.dlcs_left_out(), ())
+        self.assertIsNone(page.capture_refusal(self.overlay, session.SESSION_SEED))
+        page.view = self.folder.path / 'no-view'
+        self.assertEqual(page.dlcs_left_out(), ())
 
 
 class SameX4Capture(unittest.TestCase):

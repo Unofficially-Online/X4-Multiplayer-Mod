@@ -70,6 +70,7 @@ pub fn arm() -> bool {
         &STATE.gone,
         &STATE.full,
         &STATE.camera_full,
+        &STATE.camera_again,
     ] {
         counter.store(0, SeqCst);
     }

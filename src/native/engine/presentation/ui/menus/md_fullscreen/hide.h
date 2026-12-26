@@ -4,7 +4,8 @@
 
 /* ---- Another slot's scene on this client ---- */
 
-/* The scene's entry has hidden this camera already. */
+/* A camera at this address was hidden for this scene before. Not that it is hidden now: X4 makes a shot's
+ * cameras anew and may give them the address of an earlier shot's. */
 static int mfs_has_camera(const mfs_t *e, const unsigned char *camera) {
     for (unsigned i = 0; i < e->cameras; i++) {
         if (e->camera[i] == camera) {
@@ -17,13 +18,14 @@ static int mfs_has_camera(const mfs_t *e, const unsigned char *camera) {
 static void mfs_hide_camera(mfs_t *e, unsigned char *camera, uintptr_t vtable) {
     uintptr_t at = 0;
     uint64_t word = 0;
-    if (!camera || mfs_has_camera(e, camera) || !read_local(camera, &at, 8) ||
-        at != (uintptr_t)(X4B(mfs_base, vtable))) {
+    unsigned char active = 0;
+    if (!camera || !read_local(camera, &at, 8) || at != (uintptr_t)(X4B(mfs_base, vtable)) ||
+        !read_local(camera + MFS_ACTIVE, &active, 1)) {
         return;
     }
-    if (e->cameras >= MFS_CAMERAS) {
-        InterlockedIncrement64(&mfs_camera_full);
-        return;
+    const int known = mfs_has_camera(e, camera), full = e->cameras >= MFS_CAMERAS;
+    if (!active && (known || full)) {
+        return; /* off, and no picture asks it again */
     }
     uint64_t *const rng = pres_rng_hold(&word);
     void *key = (void *)mfs_key;
@@ -41,8 +43,14 @@ static void mfs_hide_camera(mfs_t *e, unsigned char *camera, uintptr_t vtable) {
     if (!entry) {
         return;
     }
-    e->camera[e->cameras++] = camera;
     InterlockedIncrement64(&mfs_cameras);
+    if (known) {
+        InterlockedIncrement64(&mfs_camera_again);
+    } else if (full) {
+        InterlockedIncrement64(&mfs_camera_full);
+    } else {
+        e->camera[e->cameras++] = camera;
+    }
 }
 /* Every camera the scene's shots made so far: the shots' tree, in any order; a shot is the scene's own by its
  * playback. */

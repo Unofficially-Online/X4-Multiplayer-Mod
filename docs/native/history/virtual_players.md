@@ -22,7 +22,7 @@ the swap primitives the later steps use, and a read-only live mode.
   state of the capturing client. Never swapped; the record carries what the device stage produced.
 - LOCAL: this client's UI share of the controls (`0x2f4b7e0/7e4`, `0x2f4b829`).
 - OPTION: user options that change simulation (autoroll, stop ship in menus, aim assist, collision avoidance assist):
-  per machine.
+  per machine. Auto roll is each player's own since 25 Dec (`pilot_stock/c_kept_flight.h`).
 - SHARED: MD input locks (`0x1132900`): world state, the same for every slot.
 - CONFIG: read-only tables (`0xd94700` coefficients, `0x3d19b10..` flight settings).
 - Identity (observed, never swapped): the universe's player, its PlayerController (vtable `0x2c39488`), the

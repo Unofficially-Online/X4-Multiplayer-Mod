@@ -42,10 +42,8 @@ pub(super) fn living(runtime: u64) -> Address {
 pub enum Resolved {
     /// The object, the identities equal.
     Found(Address),
-    /// Gone (the same on every client).
+    /// Gone (the same on every client): also when the sender's ID names another object here.
     Gone,
-    /// The identities differ: stop.
-    Mismatch,
 }
 
 /// Combine saved and created portable-check lookups; returns `Some(runtime)` only when a single unique ID matches.
@@ -63,14 +61,22 @@ fn combine_portable_matches(
     }
 }
 
-/// Resolve a shifted runtime ID uniquely by its portable check across saved and created tables (split-attention only).
+/// The one living object of this PC with the portable check `check`, by both tables; its runtime ID.
+fn runtime_by_check(check: u32) -> Option<u64> {
+    use crate::determinism::creation::{world_created, world_identity};
+    let here = |runtime| !living(runtime).is_null();
+    combine_portable_matches(
+        world_identity::find_by_portable_check(check, here),
+        world_created::find_by_portable_check(check, here),
+    )
+}
+
+/// Resolve a shifted runtime ID uniquely by its portable check across saved and created tables.
 fn resolve_portable_by_check(check: u32) -> Option<(u64, Address)> {
     if check == 0 {
         return None;
     }
-    let saved = crate::determinism::creation::world_identity::find_by_portable_check(check);
-    let created = crate::determinism::creation::world_created::find_by_portable_check(check);
-    let alt_rt = combine_portable_matches(saved, created)?;
+    let alt_rt = runtime_by_check(check)?;
     let alt_obj = living(alt_rt);
     if alt_obj.is_null() || refs_encode::check_of(alt_rt) != check {
         return None;
@@ -78,17 +84,11 @@ fn resolve_portable_by_check(check: u32) -> Option<(u64, Address)> {
     Some((alt_rt, alt_obj))
 }
 
-/// C's `x4replay_runtime_by_check` (ui_replay/apply.h, built as C by default): the one object with this saved identity in
+/// C's `x4replay_runtime_by_check` (ui_replay/apply.h, built as C by default): the one living object with this identity in
 /// the saved and the created tables together, 0 when there is none or more than one.
 mod to_c {
-    use crate::determinism::creation::{world_created, world_identity};
-
     x4::c_api_function! {
-        [] x4replay runtime_by_check(check: u32) -> u64 = super::combine_portable_matches(
-            world_identity::find_by_portable_check(check),
-            world_created::find_by_portable_check(check),
-        )
-        .unwrap_or(0)
+        [] x4replay runtime_by_check(check: u32) -> u64 = super::runtime_by_check(check).unwrap_or(0)
     }
 }
 
@@ -113,22 +113,17 @@ pub fn resolve(bytes: &[u8; REF]) -> (Resolved, u64, Address) {
             return (Resolved::Found(object), runtime, object);
         }
     }
-    // Split-attention portable fallback: when X4MP_SPLIT_ATTENTION=2 is active and a runtime ID shifted
-    // across disjoint bubbles, resolve the component uniquely by its portable identity check.
-    // A journal replay (test only) does the same: another build gives the recorded objects other runtime IDs; what it
-    // does not find is gone, the same on every client that replays.
-    let replay = crate::core::net::adaptive::replays();
+    // The sender's runtime ID does not name the object here: its portable identity does. In every game, for one shot
+    // made a step apart shifts the IDs of all later objects on one PC while the worlds are alike; with sector loading on
+    // it is the rule. A journal replay (test only) does the same: another build gives the recorded objects other runtime
+    // IDs. What is not found is gone, the same on every client: at the sender nothing has that ID any more, though it may
+    // name a stranger here.
     if check != 0
-        && (replay || apart)
         && let Some((alt_rt, alt_obj)) = resolve_portable_by_check(check)
     {
         return (Resolved::Found(alt_obj), alt_rt, alt_obj);
     }
-    if object.is_null() || replay || apart {
-        (Resolved::Gone, runtime, Address::NULL)
-    } else {
-        (Resolved::Mismatch, runtime, object)
-    }
+    (Resolved::Gone, runtime, Address::NULL)
 }
 
 /// The reference at `at` in an event's data.
@@ -153,17 +148,9 @@ enum Ran {
 }
 
 /// The soft target's set or clear on a component, the cycling hint kept as this client's UI left it.
-fn run_target(code: u32, data: &[u8], why: Why) -> Ran {
-    let (resolved, _, object) = resolve(reference_at(data, 0));
+fn run_target(code: u32, data: &[u8]) -> Ran {
+    let (resolved, ..) = resolve(reference_at(data, 0));
     let object = match resolved {
-        Resolved::Mismatch => {
-            if !object.is_null() && !in_world(object) {
-                STATE.stale.fetch_add(1, Ordering::SeqCst);
-                return Ran::Applied;
-            }
-            why.set(MISMATCH);
-            return Ran::Stop;
-        }
         Resolved::Gone => {
             STATE.stale.fetch_add(1, Ordering::SeqCst);
             return Ran::Applied;
@@ -227,10 +214,6 @@ fn run_call(slot: u32, data: &[u8], why: Why) -> Ran {
                 let (resolved, runtime, object) = resolve(reference_at(data, at));
                 at += REF;
                 match resolved {
-                    Resolved::Mismatch => {
-                        why.set(MISMATCH);
-                        return Ran::Stop;
-                    }
                     Resolved::Gone => return Ran::Gone,
                     Resolved::Found(..) => {
                         a[i] = if letter == b'C' { object.value() as u64 } else { runtime };
@@ -299,7 +282,7 @@ fn run_native(slot: u32, code: u32, data: &[u8], why: Why) -> bool {
             }
             Ran::Applied
         }
-        op::TARGET_SET | op::TARGET_CLEAR => run_target(code, data, why),
+        op::TARGET_SET | op::TARGET_CLEAR => run_target(code, data),
         op::CALL => run_call(slot, data, why),
         op::PLAN_EVENT => {
             if c_api::plan_run(slot, data, why) {
@@ -342,9 +325,6 @@ pub fn run_section(slot: u32, entry: &Staged, why: Why) -> bool {
     true
 }
 
-/// The stop reason of an identity that differs (C's literal).
-const MISMATCH: CText = CText::of(c"ui_ref_mismatch");
-
 #[cfg(test)]
 mod portable_fallback_tests {
     use super::combine_portable_matches;
@@ -353,8 +333,14 @@ mod portable_fallback_tests {
     /// A unique match across either saved or created portable tables resolves the shifted runtime ID.
     #[test]
     fn unique_portable_match_resolves_shifted_runtime_id() {
-        assert_eq!(combine_portable_matches(PortableFound::One(0x1056), PortableFound::Nothing), Some(0x1056));
-        assert_eq!(combine_portable_matches(PortableFound::Nothing, PortableFound::One(0x2056)), Some(0x2056));
+        assert_eq!(
+            combine_portable_matches(PortableFound::One(0x1056), PortableFound::Nothing),
+            Some(0x1056)
+        );
+        assert_eq!(
+            combine_portable_matches(PortableFound::Nothing, PortableFound::One(0x2056)),
+            Some(0x2056)
+        );
         assert_eq!(
             combine_portable_matches(PortableFound::One(0x3056), PortableFound::One(0x3056)),
             Some(0x3056)

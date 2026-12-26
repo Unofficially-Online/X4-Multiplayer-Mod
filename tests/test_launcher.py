@@ -233,7 +233,7 @@ class Views(unittest.TestCase):
             exe = Path(tmp) / 'X4.exe'
             exe.write_bytes(b'\0' * 64)
             self.assertIsNone(game.exe_build(exe))
-            with self.assertRaisesRegex(SystemExit, 'not an X4 build the gate accepts'):
+            with self.assertRaisesRegex(SystemExit, 'not the X4 build that is played'):
                 game.verify_exe(tmp)
         old, new = (game.build_name(b) for b in game.BUILDS[:2])
         self.assertIsNone(game.build_refusal(new, new))

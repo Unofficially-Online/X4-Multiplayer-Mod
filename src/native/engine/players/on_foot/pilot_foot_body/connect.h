@@ -87,6 +87,16 @@ static const char *pfbody_guarded(pslot_slot *s, void *target, int *fault, pfbod
 static const char *pfbody_call(pslot_slot *s, void *target, int *fault) {
     return pfbody_guarded(s, target, fault, NULL, NULL);
 }
+/* P_k off the tree while its seat goes on: to X4 the player has left the ship, and it would give a ship on a highway
+ * to the highway's traffic, where the player's controls find no way out. The ship keeps its player: that one call of
+ * X4's is left out. */
+static void hwp_park(int on); /* determinism/navigation/highway_players.h */
+static const char *pfbody_park_call(pslot_slot *s, int *fault) {
+    hwp_park(1);
+    const char *why = pfbody_call(s, NULL, fault);
+    hwp_park(0);
+    return why;
+}
 /* P_k into its seat's room, in its scope. */
 static int pfbody_connect_slot(unsigned k) {
     pslot_slot *s = &pslots[k];
@@ -190,7 +200,7 @@ static int pfbody_disconnect_slot_as(unsigned k, int place) {
     }
     int level_in = -1;
     (void)read_local(s->player + 0x1ec, &level_in, 4);
-    const char *why = pfbody_call(s, NULL, &fault);
+    const char *why = place ? pfbody_park_call(s, &fault) : pfbody_call(s, NULL, &fault);
     unsigned char *parent = pfbody_parent(s);
     if (!fault && !parent) {
         *(unsigned char *volatile *)(s->player + 0x70) = s->room;

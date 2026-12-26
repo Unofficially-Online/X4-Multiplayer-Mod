@@ -154,6 +154,10 @@ const char *x4pfbody_pfbody_call(pslot_slot *s, void *target, int *fault);
 static inline const char *pfbody_call(pslot_slot *s, void *target, int *fault) {
     return x4pfbody_pfbody_call(s, target, fault);
 }
+const char *x4pfbody_pfbody_park_call(pslot_slot *s, int *fault);
+static inline const char *pfbody_park_call(pslot_slot *s, int *fault) {
+    return x4pfbody_pfbody_park_call(s, fault);
+}
 const char *x4pfbody_pfbody_guarded(pslot_slot *s, void *target, int *fault, void (*deliver)(void *, void *), void *context);
 static inline const char *pfbody_guarded(pslot_slot *s, void *target, int *fault, void (*deliver)(void *, void *), void *context) {
     return x4pfbody_pfbody_guarded(s, target, fault, deliver, context);

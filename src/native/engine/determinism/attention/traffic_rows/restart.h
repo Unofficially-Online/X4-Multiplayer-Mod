@@ -186,6 +186,7 @@ static char tq_check(void *network, void *zone) {
         if (at && stats.issued == (uint64_t)at) {
             tp_rebuild_mark(network, zone);
         }
+        tp_members_note(network, zone, (uint64_t)at);
     }
     /* This update's objects on, for a saver's package (tp_active_state). */
     tp_active_note_network(network, zone);

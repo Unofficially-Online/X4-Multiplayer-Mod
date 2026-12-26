@@ -1241,7 +1241,7 @@ class SessionPage(unittest.TestCase):
             7, 'session', ['You are player 2 of 3.'], code='K7QX-3FNA', network={'mode': 'relay', 'ping_ms': 81.6},
             players=[{'slot': 1, 'ready': True, 'host': True}, {'slot': 2, 'ready': True}])
         lua.execute("cfg = {slot = 'p2', native_gate_tick_hz = 30, host = '127.0.0.1', port = 47000, lobby = {files = {}, session = true}}")
-        install = lua.execute(MP_BLOCK + '\nreturn mp_menu.install')
+        install, tick = lua.execute(MP_BLOCK + '\nreturn mp_menu.install,mp_menu.tick')
         install()
         g.menu.submenuHandler('x4lan_mp')
         drawn = fake.Drawn(lua, g)
@@ -1265,6 +1265,8 @@ class SessionPage(unittest.TestCase):
         self.assertEqual(g.stops, 0)
         drawn.press('Leave the game')
         fake.Drawn(lua, g).press('Leave')
+        self.assertEqual(g.stops, 0)   # not in the click: the probe's own next step stops the gate
+        tick()
         self.assertEqual(g.stops, 1)
         requests = fake.lua_list(g.requests)
         self.assertEqual([r for r in requests if r.startswith('[X4LAN] LOBBY REQUEST')],

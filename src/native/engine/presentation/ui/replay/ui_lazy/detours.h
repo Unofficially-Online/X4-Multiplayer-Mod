@@ -1,4 +1,4 @@
-/* UI lazy, part: the five detours X4 calls in place of its lazy updates.
+/* UI lazy, part: the detours X4 calls in place of its lazy updates.
  * A UI query is skipped ('block', 'key'). In 'key' the simulation's cargo, trade and unit updates run
  * with the RNG word keyed per container. */
 
@@ -40,6 +40,8 @@ static uint64_t *ul_key_word(unsigned target, const void *container, uint64_t bi
 static unsigned char *ul_trampoline(unsigned i) {
     return ul_page + UL_STUB * i;
 }
+#include "x4/ui_lazy/needs.h"
+#include "x4/ui_lazy/money.h"
 static void ul_cargo(void *container, double now, uint64_t force) {
     uint64_t bits, seed = 0;
     memcpy(&bits, &now, 8);
@@ -47,6 +49,7 @@ static void ul_cargo(void *container, double now, uint64_t force) {
     if (ul_ui_query(UL_CARGO, container, bits, force & 0xff)) {
         return;
     }
+    ul_need_simulation(); /* the update settles the shortages against the table */
     const int in_step = ul_replayed != replayed_before;
     if (in_step) {
         ++ul_replayed_depth;
@@ -73,6 +76,7 @@ static uint64_t ul_trade(void *container, uint64_t force, uint64_t a3, uint64_t 
     if (ul_ui_query(UL_TRADE, container, force & 0xff, a3 & 0xff)) {
         return 0;
     }
+    ul_need_simulation(); /* the offers are made against the table */
     const int in_step = ul_replayed != replayed_before;
     if (in_step) {
         ++ul_replayed_depth;
@@ -157,5 +161,46 @@ static void ul_map(void *behavior, void *ship) {
     ++ul_map_passed;
     ((ul_map_fn)(void *)ul_trampoline(UL_MAP))(behavior, ship);
 }
-static void *const ul_entries[UL_TARGETS] = {(void *)ul_cargo, (void *)ul_trade, (void *)ul_units,
-                                             (void *)ul_build, (void *)ul_map};
+/* A waiting build's note of the second since when it lacks each ware. X4 writes it whenever anybody asks a price,
+ * and the price rises with that time: only the simulation's question writes it, the same on every client. */
+static void ul_note(void *build, void *wares, double now) {
+    uint64_t bits, id = 0;
+    memcpy(&bits, &now, 8);
+    read_local((const unsigned char *)build + 8, &id, 8);
+    if (!ul_ui_query(UL_NOTE, build, bits, id)) {
+        ((ul_note_fn)(void *)ul_trampoline(UL_NOTE))(build, wares, now);
+    }
+}
+/* The table of the wares a container needs. The container's update drops every shortage whose ware is not in the
+ * table, so a menu that fills it first keeps shortages (and the second since when) that other clients drop: a menu
+ * gets a copy of its own, and the simulation never meets one. back: the call's return address. */
+static void *ul_need_from(void *container, double horizon, uint64_t a3, uint64_t a4, const unsigned char *back) {
+    uint64_t bits;
+    memcpy(&bits, &horizon, 8);
+    if (ul_need_kept(back)) {
+        if (ul_ui_query(UL_NEED, container, bits, ul_need_order(back))) {
+            return ul_need_answer(container, horizon, a3, a4);
+        }
+        ul_need_simulation();
+    }
+    return ((ul_need_fn)(void *)ul_trampoline(UL_NEED))(container, horizon, a3, a4);
+}
+static void *ul_need(void *container, double horizon, uint64_t a3, uint64_t a4) {
+    return ul_need_from(container, horizon, a3, a4, __builtin_return_address(0));
+}
+/* The money a container's production needs. A kept number is the answer, as X4 gives it. One that is to be worked out
+ * is kept for the simulation's question alone: X4's offers go by it, and so does the script that pays a player what a
+ * station has above it. */
+static int64_t ul_money(void *container) {
+    const int64_t kept = ul_money_kept(container);
+    if (kept >= 0) {
+        return kept;
+    }
+    if (ul_ui_query(UL_MONEY, container, 0, 0)) {
+        return ul_money_look(container);
+    }
+    ul_need_simulation(); /* it is worked out against the table of the needs */
+    return ((ul_money_fn)(void *)ul_trampoline(UL_MONEY))(container);
+}
+static void *const ul_entries[UL_TARGETS] = {(void *)ul_cargo, (void *)ul_trade, (void *)ul_units, (void *)ul_build,
+                                             (void *)ul_map,   (void *)ul_note,  (void *)ul_need,  (void *)ul_money};

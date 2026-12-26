@@ -109,6 +109,7 @@ static uint64_t test_cp_activate_original(void *self, uint64_t a2, uint64_t a3, 
 }
 /* Slot 15 as X4 answers it: the character's instance when resident, else none (the file queued on its loader). */
 static unsigned test_cp_lookups;
+static int test_cp_late; /* the loader thread finishes the queued file right behind the answer */
 static void *test_cp_lookup_original(void *self, void **out, uint64_t key, uint64_t a4, uint64_t a5,
                                      uint64_t a6) {
     assert(self == test_cp_self && key == TEST_CP_CHARACTER && !a4 && !a5 && a6 == 1);
@@ -116,6 +117,10 @@ static void *test_cp_lookup_original(void *self, void **out, uint64_t key, uint6
     void *instance = NULL;
     memcpy(&instance, test_cp_entries[0], 8);
     *out = instance;
+    if (test_cp_late && !instance) {
+        void *done = (void *)(uintptr_t)0x1000;
+        memcpy(test_cp_entries[0], &done, 8);
+    }
     return (void *)out;
 }
 static unsigned test_cp_scope_render(void) {
@@ -523,6 +528,26 @@ static void test_character_play(void) {
         assert(test_cp_queue_calls == 1 && cplay_view_passed == 1);
         assert(cplay_status(text, sizeof(text)) && strstr(text, " view=0:1"));
         cplay_view_pass = 1;
+        /* X4's loader finishes the file between its answer and our look: asked again, nothing loaded here, and the
+         * body gets its instance in the same step as on a client that had to load it. */
+        test_cp_resident(0, 0);
+        test_cp_reset(CPLAY_SYNC);
+        stats.issued = 82;
+        cplay_view_scope_override = test_cp_scope_none;
+        cplay_lookup_missed_tick = UINT64_MAX;
+        test_cp_lookups = 0;
+        test_cp_late = 1;
+        cplay_lookup_late = 0;
+        const LONG64 absent1 = cplay_lookup_absent;
+        out = NULL;
+        assert(cplay_lookup_with(test_cp_lookup_original, &loader, test_cp_self, &out, TEST_CP_CHARACTER, 0,
+                                 0, 1) == (void *)&out &&
+               out);
+        assert(test_cp_lookups == 2 && !test_cp_queue_calls && cplay_lookup_absent == absent1 &&
+               cplay_lookup_late == 1);
+        assert(cplay_status(text, sizeof(text)) && strstr(text, " late=1 "));
+        test_cp_late = 0;
+        cplay_lookup_late = 0;
         cplay_view_scope_override = NULL;
         view_ui_stack_override = NULL;
         test_cp_lookups = 0;

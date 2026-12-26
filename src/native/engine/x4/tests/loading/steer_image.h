@@ -106,6 +106,34 @@ static void test_lstr_creation_time(void) {
         test_lstr_reset();
     }
 }
+/* CrazyIvan's two later times: made here of two PCs' own pass times (0 and 34.28 s, a real load's
+ * numbers), the same on both after it; anything else in them stays. */
+static void test_lstr_crazy_times(void) {
+    const uint64_t start = 0x398ba1506f8e2943ULL, game = 0x40b2ae010624dd2fULL;
+    const uint64_t pm[2] = {0, 0x404123fbb517a45aULL};
+    const uint64_t made[2][2] = {{0x40095e4ee0000000ULL, 0x402417f5d4000000ULL},
+                                 {0x4042b9e0a317a45aULL, 0x404629f92a17a45aULL}};
+    static unsigned char ivan[2][0x50] __attribute__((aligned(16)));
+    void *vtable = X4P(LSTR_CRAZY_IVAN);
+    double save, times[2];
+    memcpy(&save, &game, 8);
+    test_lstr_reset();
+    for (unsigned pc = 0; pc < 2; pc++) {
+        memcpy(ivan[pc], &vtable, 8);
+        memcpy(ivan[pc] + LSTR_CRAZY_TIMES, made[pc], 16);
+        assert(lstr_retime_crazy(ivan[pc], pm[pc], game, start));
+    }
+    memcpy(times, ivan[0] + LSTR_CRAZY_TIMES, 16);
+    assert(!memcmp(ivan[0], ivan[1], sizeof(ivan[0])) && times[0] > save + 3.0 && times[0] < save + 6.0 &&
+           times[1] > times[0] + 5.0 && times[1] < times[0] + 8.0);
+    assert(lstr_counts.timed == 2 && !lstr_counts.untimed);
+    assert(!lstr_retime_crazy(ivan[0], pm[0], game, start) && lstr_counts.untimed == 1);
+    assert(!memcmp(times, ivan[0] + LSTR_CRAZY_TIMES, 16));
+    vtable = X4P(LSTR_DOGFIGHT2);
+    memcpy(ivan[0], &vtable, 8);
+    assert(!lstr_retime_crazy(ivan[0], pm[0], game, start) && lstr_counts.untimed == 1);
+    test_lstr_reset();
+}
 static void test_lstr_clock_sites(void) {
     {
         const unsigned at[] = {0xec5b74u + 3u, 0xec6572u + 4u, 0xed23efu + 3u, 0xec6d68u + 3u};
@@ -141,6 +169,7 @@ static void test_load_steer_native_image(const char *path) {
            lstr_mode == LSTR_ON && lstr_arm(LSTR_ON) == 1);
     test_lstr_mapped_factory();
     test_lstr_creation_time();
+    test_lstr_crazy_times();
     test_lstr_clock_sites();
     X4P(LSTR_ENTRY + 1)[0] ^= 1;
     assert(!lstr_intact() && !lstr_check());

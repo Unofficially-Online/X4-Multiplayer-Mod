@@ -1010,11 +1010,12 @@ static void adapt_resend(uint64_t completed, ULONGLONG now) {
 static uint64_t adapt_wait_limit(uint64_t want) {
     return want <= 1 && first_wait_ms > timeout_ms ? first_wait_ms : timeout_ms;
 }
-/* Longest the first permit's wait goes on without a ping of the relay (the probe's MP_RELAY_SILENT_S): a relay that
- * lives pings every waiting player, so a silent one is gone (its host left while the others loaded). */
-#define ADAPT_FIRST_SILENT_MS 60000u
-static int adapt_relay_gone(uint64_t want, uint64_t silent_ms) {
-    return want <= 1 && silent_ms > (timeout_ms < ADAPT_FIRST_SILENT_MS ? timeout_ms : ADAPT_FIRST_SILENT_MS);
+/* Longest a wait goes on without a ping of the relay (the probe's MP_RELAY_SILENT_S), in real time: a relay that lives
+ * pings every waiting player, so a silent one is gone, or this PC's connection is. Behind the first permit only once
+ * the relay has pinged this player (one who joins a running game waits for permits before its first ping). */
+#define ADAPT_SILENT_MS 60000u
+static int adapt_relay_gone(uint64_t want, int pinged, uint64_t silent_ms) {
+    return (want <= 1 || pinged) && silent_ms > (timeout_ms < ADAPT_SILENT_MS ? timeout_ms : ADAPT_SILENT_MS);
 }
 /* 0: the permit for completed+1 is taken; otherwise the stop reason. */
 static unsigned adapt_wait(char *reply, size_t capacity) {
@@ -1056,7 +1057,7 @@ static unsigned adapt_wait(char *reply, size_t capacity) {
             pings = adapt_pings;
             heard = now;
         }
-        if (adapt_relay_gone(want, now - heard)) {
+        if (adapt_relay_gone(want, pings != 0, now - heard)) {
             adapt_why = "relay_silent";
             return 7;
         }

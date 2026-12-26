@@ -121,3 +121,64 @@ now, 0)` (`UL_CARGO`, `a2=0`) and `Defensible::GetTotalUnitCapacity` (`UL_UNITS`
 `v0.28.18.1` (ticks 690, 1811, 15349). Tracking the replayed-step nesting depth (`ul_replayed_depth`)
 around admitted replayed steps lets those nested cargo/trade/units/build updates run keyed as part of the same
 replayed simulation step while standalone unforced queries under `uirep_replaying != 0` stay blocked.
+
+## The note a waiting build keeps of its missing wares (25 Dec)
+
+READING: a build that waits in a yard keeps, per ware, the second since when it lacks it (`+0x340`; written by 0x3ad660),
+and the price the yard offers for that ware rises with that time. X4 writes the note whenever anybody asks: the
+simulation (trade offers, scripts) and also a player's own screen, through the price function 0x43ffb0 or the list of a
+build's missing wares 0x43ad80. A screen that asks first notes an earlier second on that client alone; the offer made
+from it is then higher there, for as long as the build waits. MEASURED in sector sharing games, where the owner of the
+sector asks at its own times: 40351 against 40349 for one ware of one yard. No ordinary session was seen to part by it.
+
+0x3ad660 is the sixth target (`note`): a menu's or the map's question leaves the note alone and shows the price the
+simulation's note gives; the simulation's own calls write it, and so does a price asked inside a replayed trade update.
+Status: `note=<menus>/<simulation>/<other threads>/<map>`; in a row `a2` is the build's id, `state` the wares noted.
+
+## The table of the wares a container needs (25 Dec)
+
+MEASURED: with the note held, a game in which one player's PC alone asked 22 yards every half second for the wares they
+lack still ended with other `<shortage>` lists at 6 stations (notes and prices equal at all 897). The asking PC kept
+the second the loaded save held, the other one had a newer.
+
+READING: a container keeps its shortages at `+0xaa8`, each with the second since when. Its update 0x41a910 settles them
+(0x43ed20) by the table of its needs at `+0x940`: a ware that is short stays while the table holds it and is dropped
+otherwise, to begin anew later. The settling runs before the same update makes the table (0x420aa0), and a save holds no
+table. GetNumContainerCriticalWares calls 0x420aa0 itself, whatever the byte "up to date" (`+0x931`) says. So a menu
+that asks before the first settling saves the old second on its own client alone. X4's price function 0x43ffb0 reads
+the shortages; no price was seen to part by it.
+
+0x420aa0 is the seventh target (`need`). The simulation fills the tables, and so do a replayed buy or sell limit (X4
+cuts the limit to the table) and a replayed trade update. A menu that asks for tables that are not up to date, or not
+made yet (for a while after a load), gets a copy of its own (`needcopies`, their time `needcopyus`), as 0x424240 makes
+one for another horizon: the simulation's tables and byte are kept aside, X4 fills new ones, and they lie at the
+container, where X4's menus read them, until X4's UI move ends or the probe's frame begins inside it. Then they are
+freed and the simulation's lie there again. The copies belong to the thread the move runs on (the HUD helper with
+X4MP_PIPE_HUD). Outside X4's UI move a question answers what the simulation left, or an empty list where there is
+nothing (`neednone`). Left alone: 0x424240, and calls of ours (the join makes a joiner's tables with it).
+Besides the tables and the byte the fill uses the storage plan at `+0x710` and `+0x5f0` and puts it back itself
+(0x4002b0, 0x400440); the notes and the units it asks for are held targets.
+Status: `need=<menus>/<simulation>/<other threads>/<map>`; in a row `a1` is the horizon, `a2` 1 for an order's limit,
+`state` the wares in the table with the byte in bit 32, all bits for none.
+
+## The money a station's production needs (25 Dec)
+
+READING: X4 keeps per container the money its production needs, at `+0x938`: two hours of its needs, by its modules and
+their efficiency, at the prices its player set or else average ones, and at a building site less what lies in store.
+0x425260 works it out for the first who asks while the number is below 0. It is forgotten when modules or the workforce
+change, a ware is added to the trade, a stock limit changes, and at a renewal of the offers every 5 to 10 minutes, which
+works it out again at once. Setting or clearing a price does not forget it (no write of `+0x938` in 0x288f40 and
+0x2892d0), and renews the offers in the same moment. Four ask (counted in the program): the menus
+(0x279dae: station overview, accounts page, research menu, the map's money page), the renewal of the offers (0x4082bd,
+at least every minute or so), the scripts' property (0xd0753d) and the map's drawing (0xdd0def).
+
+So a player with one of these menus open is the first who asks, on their client alone. When a price is set before the
+others have asked, that client keeps the number of the old prices until X4 forgets it again. MEASURED in three games of
+0.29.3 without a new price (a menu open on one client, eleven payouts): the number never moved, and nothing parted. What goes by it: whether an offer gets the money it wants, and X4's
+script that pays a player what a station has above it, so the player's account parts.
+
+0x425260 is the eighth target (`money`). A kept number is the answer for everybody, as in X4. While it is forgotten, a
+menu or the map gets X4's answer and nothing stays at the container; the simulation's question keeps it, and so does a
+replayed trade update. X4's menus ask at every redraw: within X4's UI move one answer serves 30 steps.
+Status: `money=<menus>/<simulation>/<other threads>/<map>`, of the questions while it was forgotten;
+`moneylooks` how often it was worked out for a look, `moneyus` their time; in a row `state` is the kept number.

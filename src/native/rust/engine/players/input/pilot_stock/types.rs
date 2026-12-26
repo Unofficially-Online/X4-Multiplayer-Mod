@@ -44,6 +44,22 @@ pub const LEDGER_BIT: u8 = 0x80;
 pub const STEER_MANUAL: u8 = 2;
 /// pilot_aim's steering byte bit: aim assist (PAIM_STEER_ASSIST).
 pub const STEER_ASSIST: u8 = 4;
+/// The player's own flight options stand in the steering byte's bits from here up (PSTK_FLY_SHIFT).
+pub const FLY_SHIFT: u32 = 3;
+/// A flight option: "Auto roll" is off (PSTK_FLY_NO_ROLL).
+pub const FLY_NO_ROLL: u8 = 1;
+/// A flight option: "Collision Avoidance" is off (PSTK_FLY_NO_AVOID).
+pub const FLY_NO_AVOID: u8 = 2;
+/// A flight option: "Boost Toggle" is on (PSTK_FLY_BOOST_TOGGLE).
+pub const FLY_BOOST_TOGGLE: u8 = 4;
+/// A flight option: "Maintain Speed in Menus" is off, a menu stops the ship (PSTK_FLY_MENU_STOPS).
+pub const FLY_MENU_STOPS: u8 = 8;
+/// X4's key for auto roll (PSTK_KEY_AUTO_ROLL).
+pub const KEY_AUTO_ROLL: i32 = 0x14a;
+/// X4's key for the aim assist (PSTK_KEY_AIM_ASSIST).
+pub const KEY_AIM_ASSIST: i32 = 0x14b;
+/// The flight options a record may carry (PSTK_FLY_KNOWN).
+pub const FLY_KNOWN: u8 = FLY_NO_ROLL | FLY_NO_AVOID | FLY_BOOST_TOGGLE | FLY_MENU_STOPS;
 /// Replayable state ids (PSTK_REPLAY_STATES).
 pub const REPLAY_STATE_COUNT: usize = 26;
 /// Replayable range ids (PSTK_REPLAY_RANGES).
@@ -131,8 +147,10 @@ pub struct Record {
     pub pick_distance: f32,
     /// A pilot_early ledger ends the record.
     pub has_ledger: u8,
+    /// The player's own flight options (FLY_* bits; 0: X4's defaults).
+    pub fly: u8,
     /// C's padding.
-    pub pad_ledger: [u8; 3],
+    pub pad_ledger: [u8; 2],
     /// What the sender had replayed at the capture tick (pilot_early).
     pub ledger: u32,
     /// C's padding at the end.
@@ -203,7 +221,8 @@ impl Record {
         pick_vector: [0.0; 4],
         pick_distance: 0.0,
         has_ledger: 0,
-        pad_ledger: [0; 3],
+        fly: 0,
+        pad_ledger: [0; 2],
         ledger: 0,
         pad_end: [0; 4],
     };

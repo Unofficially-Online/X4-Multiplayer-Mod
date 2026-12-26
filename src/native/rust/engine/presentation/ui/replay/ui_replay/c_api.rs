@@ -6,8 +6,8 @@
 //! presentation/ui/replay/ui_replay_parts.h after the switch).
 use core::ffi::c_void;
 
-use x4::c::*;
 use crate::win_ffi::{c_long, c_ulong};
+use x4::c::*;
 use x4::guard::FrameWalk;
 use x4::hook::Code;
 use x4::{Address, CText, Ordering, Row, data};
@@ -207,7 +207,7 @@ fn args_through(a: *mut u64, body: impl FnOnce(&mut [u64; ARGS]) -> u64) -> u64 
     answer
 }
 
-/// C's uirep_resolve: 1 resolved, 0 gone, -1 the identities differ; the runtime ID and the object written.
+/// C's uirep_resolve: 1 resolved, 0 gone; the runtime ID and the object written.
 fn resolve_c(bytes: *const u8, runtime: *mut u64, object: *mut *mut u8) -> c_int {
     let (resolved, id, found) = natives_apply::resolve(reference(bytes));
     Word::from_c(runtime).expect("runtime").set(id);
@@ -215,7 +215,6 @@ fn resolve_c(bytes: *const u8, runtime: *mut u64, object: *mut *mut u8) -> c_int
     match resolved {
         natives_apply::Resolved::Found(..) => 1,
         natives_apply::Resolved::Gone => 0,
-        natives_apply::Resolved::Mismatch => -1,
     }
 }
 
@@ -1042,6 +1041,7 @@ x4::c_api! {
         fn compslot_run_c(slot: c_uint, data: *const u8, why: *mut *const c_char) -> c_int = "uics_run(slot, data, why)";
         fn construct_ui(enter: c_int) = "uicons_cid_ui(enter)";
         fn codes_ui(enter: c_int) = "uicode_ui(enter)";
+        fn needs_ui(enter: c_int) = "ul_need_ui(enter)";
         fn codes_installed() = "uicode_installed()";
         fn frame_top() = "scf_frame_top()";
         fn ui_depth_enter() -> c_long = "InterlockedIncrement(&uirep_ui_depth)";

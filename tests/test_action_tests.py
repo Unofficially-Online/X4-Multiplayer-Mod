@@ -1219,6 +1219,11 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(rows[9], '9 menu_call true blocked answer=0')
         self.assertEqual(rows[10:], ['10 menu_call true no_menu', '11 menu_call true no_function', '12 trade_menu_amount true no_buy_offer'])
         self.assertEqual(values(g.pressed), ['trade:false', 'confirm'])
+        lua.execute('''
+          tools.saved_id=function(id) return 'id of '..id end
+          MAP.addSelectedComponent=function(...) picked=select('#',...)..' '..tostring((...))..' '..tostring((select(2,...))) end
+          run({{0,'menu_call','MapMenu','addSelectedComponent','saved:db10d',false}},1)''')
+        self.assertEqual(g.picked, '2 id of db10d false')
         # the trade menu: by the dock menu's button while that menu is on screen, else opened as the button opens it
         lua.execute('''opened={}
           tools.env.OpenMenu=function(name,param) opened[#opened+1]=name..':'..tostring(param[6])..':'..tostring(param[7][1]) end

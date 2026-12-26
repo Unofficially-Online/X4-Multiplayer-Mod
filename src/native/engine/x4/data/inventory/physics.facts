@@ -526,6 +526,7 @@ field body_interface_no_lock_lock_interface  0x1b8  status=audited  -- PhysicsSy
 field deterministic_simulation  0x2ac  status=proposed  -- mDeterministicSimulation
 field active_bodies  0x680  status=proposed  -- u64: bodies in its active list
 field step_list  0x690  status=proposed  -- the step list of BodyIDs
+field requests_lock  0x698  status=proposed  -- the CRITICAL_SECTION the file lookups enter around the two request maps
 field shape_requests_root  0x6c8  status=proposed  -- request map of shape files (map at +0x6c0, root +8)
 field shape_requests_count  0x6e8  status=proposed  -- count (+0x28 of the map)
 field mesh_requests_root  0x708  status=proposed  -- request map of mesh files (map at +0x700, root +8)

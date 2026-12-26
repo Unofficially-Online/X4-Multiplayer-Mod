@@ -18,12 +18,15 @@ static const unsigned pstk_options[] = {0x2f4b9be, 0x2f4b9bf, 0x2f4b9c0, 0x2f4b9
                                         0x2f4b9c3, 0x2f4b9c4, 0x2f4b9c5, 0x2f4b9c6, 0x2f4b9c7,
                                         0x2f4b9cc, 0x38f52d7, 0x38f52d8};
 /* With pstk_own_options: a player's own option, neither held nor in the receipt: the aim assist
- * words (X4's only simulation reader, the player aim, runs on the record's bits: pstk_aim) and
- * "shoot at the cursor" (read by the capture on its own PC). */
+ * words (X4's only simulation reader, the player aim, runs on the record's bits: pstk_aim),
+ * "shoot at the cursor" (read by the capture on its own PC), and those a ship is flown by: auto roll,
+ * collision avoidance, boost toggle, stop ship in menus (c_kept_flight.h). */
 static int pstk_own_option(unsigned rva) {
     const unsigned assist = X4_RVA_OPTIONS_OPTION_AIM_ASSIST;
     return pstk_own_options &&
-           ((rva >= assist && rva < assist + 8u) || rva == X4_RVA_OPTIONS_OPTION_FORCE_SHOOT_AT_CURSOR);
+           ((rva >= assist && rva < assist + 8u) || rva == X4_RVA_OPTIONS_OPTION_FORCE_SHOOT_AT_CURSOR ||
+            rva == X4_RVA_OPTIONS_OPTION_AUTOROLL || rva == X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST ||
+            rva == X4_RVA_OPTIONS_OPTION_TOGGLE_BOOST || rva == X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS);
 }
 /* This PC's aim assist mode, the other aim assist word and "shoot at the cursor" (one byte each;
  * 0 unread) for the status row's own=. */

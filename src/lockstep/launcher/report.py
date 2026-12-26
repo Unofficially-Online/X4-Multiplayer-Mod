@@ -67,7 +67,8 @@ FIRST = ('summary.json', 'perf-timings.jsonl', 'launcher.log', 'desync-status.js
 # The gate's desync rings (log-1, 12 Dec): written beside a running X4's log only at a desync (diagnostics/damage_ring.h), each
 # under DESYNC_FILE_MAX; a desync report and the game's report take them with the log.
 RING_FILES = ('x4lan-damage-ring.txt', 'x4lan-event-ring.txt', 'x4lan-view-ring.txt', 'x4lan-script-ring.txt',
-              'x4lan-timer-ring.txt')
+              'x4lan-timer-ring.txt',
+              'x4lan-draws-event-ring.txt', 'x4lan-draws-script-ring.txt')   # as they stood when the scripts' draws first differed
 
 
 # ---- what is taken out ----
@@ -2146,6 +2147,8 @@ def outside_end_why(result, run_dir):
     exit_why (session.monitor_play's rows) or else read again from the crash note; {} when none was."""
     from . import exitwhy
     result = result if isinstance(result, dict) else {}
+    if isinstance(result.get('rejoin'), dict):   # ended for the next round: its launcher closed X4
+        return {}
     exited = result.get('exited') if isinstance(result.get('exited'), dict) else {}
     whys = result.get('exit_why') if isinstance(result.get('exit_why'), dict) else {}
     found = {}
@@ -2170,13 +2173,18 @@ OUTSIDE_END_LINES = ('X4 was closed from outside (Task Manager, End task or a to
                      'to close.')
 
 
-def game_end_kind(result, run_dir=None):
+def game_end_kind(result, run_dir=None, seen=None):
     """What a finished session's result (session.monitor_play's, netlobby's) says happened: crash (a client's crash
     note that tells of one, crash_noted), desync (a digest mismatch, or the session ended for the restart after one), stop (a client's gate stopped), error (it
-    failed), else ended."""
+    failed), else ended. seen: the first unlike step this PC's launcher was told of, None = none."""
     result = result if isinstance(result, dict) else {}
-    if isinstance(result.get('rejoin'), dict):   # ended for the restart after a desync: X4 was closed by its launcher
-        return 'desync'
+    again = result.get('rejoin')
+    if isinstance(again, dict):   # ended for the next round: X4 was closed by its launcher, no crash
+        # The host may press Resync in a game that is in step: that is no desync (25 Dec 2026, the first report of 0.29.3:
+        # both players' reports called it one and six people looked for it). The watch says which: its first unlike
+        # step, None = none known (rejoin.Watch.result); a result without that word is an older one, a desync's.
+        unlike = [again.get('desync', 'older'), result.get('first_desync'), result.get('first_digest_mismatch'), seen]
+        return 'desync' if any(step is not None for step in unlike) else 'ended'
     if run_dir is not None and crash_noted(result, run_dir):
         return 'crash'
     if result.get('first_desync') is not None or result.get('first_digest_mismatch') is not None:
@@ -2184,6 +2192,7 @@ def game_end_kind(result, run_dir=None):
     if result.get('outcome') == 'failed':
         return 'error'
     stopped = result.get('stopped') or {}
-    if isinstance(stopped, dict) and any(value not in ('left', 1) for value in stopped.values()):
+    # 6: X4 was asked to end the game or its window was closed (leave.h): the player's wish, like 'left' (25 Dec 2026).
+    if isinstance(stopped, dict) and any(value not in ('left', 1, 6) for value in stopped.values()):
         return 'stop'
     return 'ended'

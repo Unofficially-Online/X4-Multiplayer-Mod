@@ -80,6 +80,46 @@ static unsigned test_rsch_blueprints(unsigned k) {
     assert(rsch_read_blueprints(k, &n, &h, NULL, 0));
     return n;
 }
+/* gate.research_list's Lua side: the two numbers asked, what was pushed. */
+static double test_rsch_asked[3];
+static char test_rsch_text[2][32];
+static double test_rsch_pushed;
+static unsigned test_rsch_texts;
+static double test_rsch_number(lua_State *L, int index) {
+    (void)L;
+    return test_rsch_asked[index];
+}
+static void test_rsch_push_text(lua_State *L, const char *text, size_t n) {
+    (void)L;
+    assert(test_rsch_texts < 2 && n < sizeof(test_rsch_text[0]));
+    memcpy(test_rsch_text[test_rsch_texts], text, n);
+    test_rsch_text[test_rsch_texts++][n] = 0;
+}
+static void test_rsch_push_number(lua_State *L, double value) {
+    (void)L;
+    test_rsch_pushed = value;
+}
+/* Slot 2 has no research and one blueprint: (2) says the research and how many blueprints, (2, 1) names them. */
+static void test_rsch_list(void) {
+    double (*const number)(lua_State *, int) = p_lua_tonumber;
+    void (*const push_number)(lua_State *, double) = p_lua_pushnumber;
+    void (*const push_text)(lua_State *, const char *, size_t) = p_lua_pushlstring;
+    p_lua_tonumber = test_rsch_number;
+    p_lua_pushnumber = test_rsch_push_number;
+    p_lua_pushlstring = test_rsch_push_text;
+    test_rsch_asked[1] = 2;
+    test_rsch_asked[2] = 0;
+    test_rsch_texts = 0;
+    assert(lua_research_list(NULL) == 2 && test_rsch_texts == 1 && !test_rsch_text[0][0] && test_rsch_pushed == 1);
+    test_rsch_asked[2] = 1;
+    test_rsch_texts = 0;
+    assert(lua_research_list(NULL) == 3 && test_rsch_texts == 2 && test_rsch_pushed == 1 &&
+           !strcmp(test_rsch_text[0], "research_b") && !strcmp(test_rsch_text[1], "blueprints"));
+    p_lua_tonumber = number;
+    p_lua_pushnumber = push_number;
+    p_lua_pushlstring = push_text;
+}
+
 static void test_research_owner(void) {
     unsigned char *(*const player)(unsigned) = rsch_player;
     void *(*const faction)(unsigned) = rsch_faction;
@@ -143,6 +183,7 @@ static void test_research_owner(void) {
         memcpy(test_rsch_players[2] + RSCH_BLUEPRINTS, vector, sizeof(vector));
     }
     assert(test_rsch_blueprints(2) == 1 && test_rsch_blueprints(1) == 0);
+    test_rsch_list();
     rsch_view_enter(2);
     assert(rsch_open == 2 && rsch_kind[2] == RSCH_OWN);
     assert(!memcmp(test_rsch_players[1] + RSCH_LIST, "\0\0\0\0\0\0\0\0",

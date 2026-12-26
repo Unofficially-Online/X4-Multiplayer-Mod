@@ -174,6 +174,12 @@ static void test_pilot_cruise(void) {
         tcru_store(k, PTRV_CRUISE_ROLL_INPUT, 0.0f);
         pslots[k].assist[1] = 0;
         assert(!ptrv_cruise_roll(self, NULL) && !tcru_calls); /* assist off */
+        pslots[k].assist[1] = 1;
+        assert(ptrv_cruise_roll(self, NULL) == 1 && ptrv_auto_roll(self, NULL) == 1);
+        pstk_fly_slots[k - 1] = PSTK_FLY_NO_ROLL; /* its player has auto roll off: neither autopilot levels it */
+        assert(!ptrv_cruise_roll(self, NULL) && !ptrv_auto_roll(self, NULL) && !tcru_calls);
+        pstk_fly_slots[k - 1] = 0;
+        pslots[k].assist[1] = 0;
         pstk_scope_slot = k;
         assert(ptrv_cruise_speed(self, v) == 0x77u && tcru_calls == 1 && tcru_rva == PTRV_CRUISE_SPEED);
         pstk_scope_slot = 0;
@@ -191,8 +197,13 @@ static void test_pilot_cruise(void) {
     ptrv_installed = 0;
     ptrv_cruise_speed(self, v);
     assert(ptrv_cruise_roll(self, NULL) == 0x77u);
-    assert(tcru_calls == 4 && tcru_rva == PTRV_CRUISE_ROLL && !v[2] && ptrv_cruise_slots == 3 * 6 &&
-           ptrv_cruise_calls == 3 * 7 + 4);
+    assert(tcru_calls == 4 && tcru_rva == PTRV_CRUISE_ROLL && !v[2] && ptrv_cruise_slots == 3 * 8 &&
+           ptrv_cruise_calls == 3 * 9 + 4);
+    assert(ptrv_auto_roll(self, NULL) == 0x77u && tcru_calls == 5 && tcru_rva == PTRV_AUTO_ROLL);
+    ptrv_installed = 1;
+    p = ships[1];
+    memcpy(agent + PTRV_CRUISE_SHIP, &p, 8);
+    assert(ptrv_auto_roll(self, NULL) == 0x77u && tcru_calls == 6); /* slot 1's ship: X4's own answer */
     ptrv_installed = installed_was;
     ptrv_slot_ship_test = NULL;
     ptrv_cruise_test = NULL;
@@ -454,11 +465,31 @@ static void test_pilot_travel(void) {
             memcpy(region + ptrv_sites[i].site, o, ptrv_length(i));
         }
         void **const speed_entry = (void **)(void *)(region + PTRV_CRUISE_SPEED_ENTRY),
-                     **const roll_entry = (void **)(void *)(region + PTRV_CRUISE_ROLL_ENTRY);
+                     **const roll_entry = (void **)(void *)(region + PTRV_CRUISE_ROLL_ENTRY),
+                     **const auto_entry =
+                             (void **)(void *)(region + PTRV_AUTO_VTABLE + 8u * PTRV_AUTO_ROLL_SLOT);
         *speed_entry = region + PTRV_CRUISE_SPEED;
         *roll_entry = region + PTRV_CRUISE_ROLL;
+        *auto_entry = region + PTRV_AUTO_ROLL;
+        {
+            unsigned char *const code = region + PTRV_AUTO_ROLL;
+            const int32_t to = (int32_t)(PTRV_CRUISE_AUTOROLL - (PTRV_AUTO_ROLL + 7u));
+            assert(!ptrv_auto_pin());
+            memcpy(code, "\x0f\xb6\x05", 3);
+            memcpy(code + 3, &to, 4);
+            code[7] = 0xc3;
+            assert(ptrv_auto_pin());
+            code[3] ^= 1;
+            assert(!ptrv_auto_pin()); /* another byte's */
+            code[3] ^= 1;
+        }
         assert(ptrv_install() && ptrv_installed && ptrv_check() &&
-               *speed_entry == (void *)ptrv_cruise_speed && *roll_entry == (void *)ptrv_cruise_roll);
+               *speed_entry == (void *)ptrv_cruise_speed && *roll_entry == (void *)ptrv_cruise_roll &&
+               *auto_entry == (void *)ptrv_auto_roll);
+        *auto_entry = NULL;
+        assert(!ptrv_check() && !strcmp(ptrv_check_why, "cruise_lost"));
+        *auto_entry = (void *)ptrv_auto_roll;
+        ptrv_check_why = "-";
         *roll_entry = NULL;
         assert(!ptrv_check() && !strcmp(ptrv_check_why, "cruise_lost"));
         *roll_entry = (void *)ptrv_cruise_roll;
@@ -484,7 +515,11 @@ static void test_pilot_travel(void) {
         assert(ptrv_check());
         ptrv_uninstall();
         assert(!ptrv_installed && *speed_entry == region + PTRV_CRUISE_SPEED &&
-               *roll_entry == region + PTRV_CRUISE_ROLL);
+               *roll_entry == region + PTRV_CRUISE_ROLL && *auto_entry == region + PTRV_AUTO_ROLL);
+        *auto_entry = NULL;
+        assert(!ptrv_install() && !ptrv_installed && !strcmp(ptrv_why, "cruise") &&
+               *speed_entry == region + PTRV_CRUISE_SPEED && *roll_entry == region + PTRV_CRUISE_ROLL);
+        *auto_entry = region + PTRV_AUTO_ROLL;
         *roll_entry = NULL;
         assert(!ptrv_install() && !ptrv_installed && !strcmp(ptrv_why, "cruise") &&
                *speed_entry == region + PTRV_CRUISE_SPEED); /* not X4's */
@@ -584,6 +619,15 @@ static void test_pilot_travel_image(const char *path) {
                x4_rva900((uint32_t)(at - nt.OptionalHeader.ImageBase)) == PTRV_CRUISE_SPEED);
         assert(test_pnat_file_bytes(f, sections, count, PTRV_CRUISE_ROLL_ENTRY, 8, (unsigned char *)&at) &&
                x4_rva900((uint32_t)(at - nt.OptionalHeader.ImageBase)) == PTRV_CRUISE_ROLL);
+        assert(test_pnat_file_bytes(f, sections, count, PTRV_AUTO_VTABLE + 8u * PTRV_AUTO_ROLL_SLOT, 8,
+                                    (unsigned char *)&at) &&
+               x4_rva900((uint32_t)(at - nt.OptionalHeader.ImageBase)) == PTRV_AUTO_ROLL);
+        /* ...and the autopilot's slot 5 is `movzx eax, byte [auto roll]; ret` */
+        assert(test_pnat_file_bytes(f, sections, count, PTRV_AUTO_ROLL, 8, bytes) && bytes[0] == 0x0f &&
+               bytes[1] == 0xb6 && bytes[2] == 0x05 && bytes[7] == 0xc3);
+        int32_t r;
+        memcpy(&r, bytes + 3, 4);
+        assert(X4REL(PTRV_AUTO_ROLL + 7u, r) == PTRV_CRUISE_AUTOROLL);
     }
     fclose(f);
     printf("pilot travel image: pins, the 11 calls of the travel routines, their 4 posts on the player and the player tests PASS\n");

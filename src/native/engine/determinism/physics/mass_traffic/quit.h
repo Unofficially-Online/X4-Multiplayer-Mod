@@ -101,6 +101,7 @@ static void mt_quit_act(int act, int saved, ULONGLONG start, ULONGLONG spent) {
             psave_quit(0, stats.completed);
         }
         mt_quit_note("quit_given_up", rf_quit_owed() * 2 + mt_world_going(), GetTickCount64() - start);
+        crash_note_write_out(); /* no EXIT_NOTE of the process's end comes behind this */
         TerminateProcess(GetCurrentProcess(), 0);
         break;
     default:

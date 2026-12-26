@@ -594,6 +594,8 @@ x4::c_api! {
         fn stock_status(out: *mut c_char, capacity: usize) -> c_int = "pkey_stock_status(out, capacity)";
         fn stock_local_drain() = "pstk_local_drain()";
         fn stock_settings_hold() = "pstk_settings_hold(pnat_base)";
+        fn stock_fly_step() = "pstk_fly_step()";
+        fn stock_fly_stop() = "pstk_fly_stop()";
         fn stock_frame_c(tick: u64, why: *mut CText) -> c_int = "pstk_frame(tick, why)";
         fn early_delay(tick: u64) = "pearly_delay(tick)";
         fn early_stage_c(tick: u64, why: *mut CText) -> c_int = "pearly_stage(tick, why)";
@@ -804,7 +806,7 @@ x4::c_api! {
         fn ui_thread_id() -> u32 = "ui_thread";
         fn slots_arm_using(slots: c_uint) -> c_int = "pslot_arm_using(slots)";
         fn stock_arm_reset(capture: c_int, slots: c_uint) =
-            "(void)(pstk_capturing = capture != 0, pstk_slot = 1, pilot_stock_slots = slots, pstk_slot_mask = slots, pstk_capture_slot = capture ? stats.slot : 0, pstk_scope_slot = 0, memset(&pstk_build, 0, sizeof(pstk_build)), memset(pstk_ring, 0, sizeof(pstk_ring)), memset(pstk_locals, 0, sizeof(pstk_locals)), memset(pstk_axis_drives, 0, sizeof(pstk_axis_drives)), pstk_held_set = 0, pstk_held_back = 0, pstk_held_last = \"-\", memset(pstk_held_states, 0, sizeof(pstk_held_states)), memset(pstk_held_ranges, 0, sizeof(pstk_held_ranges)), pstk_releases = pstk_released_events = 0, memset(pstk_slot_frames, 0, sizeof(pstk_slot_frames)), pstk_capture_start = pstk_first_apply = pstk_cursor_tick = 0, pstk_flight = 0, pstk_flight_known = 0, pstk_local_active = -1, pstk_cursor_live_set = 0)";
+            "(void)(pstk_capturing = capture != 0, pstk_slot = 1, pilot_stock_slots = slots, pstk_slot_mask = slots, pstk_capture_slot = capture ? stats.slot : 0, pstk_scope_slot = 0, memset(&pstk_build, 0, sizeof(pstk_build)), memset(pstk_ring, 0, sizeof(pstk_ring)), memset(pstk_locals, 0, sizeof(pstk_locals)), memset(pstk_axis_drives, 0, sizeof(pstk_axis_drives)), pstk_held_set = 0, pstk_held_back = 0, pstk_held_last = \"-\", pstk_fly_start(), memset(pstk_held_states, 0, sizeof(pstk_held_states)), memset(pstk_held_ranges, 0, sizeof(pstk_held_ranges)), pstk_releases = pstk_released_events = 0, memset(pstk_slot_frames, 0, sizeof(pstk_slot_frames)), pstk_capture_start = pstk_first_apply = pstk_cursor_tick = 0, pstk_flight = 0, pstk_flight_known = 0, pstk_local_active = -1, pstk_cursor_live_set = 0)";
         fn pins_checked() -> c_int = "pnat_pins_checked";
         fn set_pins_checked(v: c_int) = "(void)(pnat_pins_checked = v)";
         fn stock_pins_checked() -> c_int = "pstk_pins_checked";

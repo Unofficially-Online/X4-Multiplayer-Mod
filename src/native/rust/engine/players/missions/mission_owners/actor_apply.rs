@@ -121,7 +121,13 @@ pub fn status(row: &mut Row<'_>) {
     }
     row.i64("coursemsg", STATE.counts.course_unheard.load(Ordering::SeqCst))
         .append_text("/")
-        .append_i64(STATE.counts.course_ended.load(Ordering::SeqCst));
+        .append_i64(STATE.counts.course_ended.load(Ordering::SeqCst))
+        .append_text("/")
+        .append_i64(STATE.counts.course_kept.load(Ordering::SeqCst))
+        .append_text("/")
+        .append_i64(STATE.counts.order_back.load(Ordering::SeqCst))
+        .append_text("/")
+        .append_i64(STATE.counts.order_left.load(Ordering::SeqCst));
     let n = c.removed.load(Ordering::SeqCst);
     row.i64("gone_by", n);
     for i in (n - GONE_KEEP as i64).max(0)..n {

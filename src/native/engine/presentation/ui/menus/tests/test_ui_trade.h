@@ -438,7 +438,7 @@ static void test_ui_trade(void) {
         assert(uitrade_run(2, ze, sizeof(ze), what, sizeof(what)) == 1 && !test_uitrade_args[3] &&
                !strcmp((const char *)(uintptr_t)test_uitrade_args[2], "x"));
     }
-    /* Gone, the same everywhere; identities that differ stop; no faction (no ship) runs nothing. */
+    /* Gone, the same everywhere, another object's ID here too; no faction (no ship) runs nothing. */
     {
         unsigned char ge[1 + UIREP_REF];
         ge[0] = UITRADE_H_PRODUCTION_OFFERS;
@@ -452,10 +452,11 @@ static void test_ui_trade(void) {
         assert(!uitrade_subject(ge, sizeof(ge), &subject));
     }
     test_uitrade_salt = 1;
-    assert(uitrade_run(2, ev, n, what, sizeof(what)) == -1 && !strcmp(what, "ref_mismatch"));
     {
+        const LONG64 calls = test_uitrade_calls;
         uint64_t subject = 0;
-        assert(uitrade_subject(ev, n, &subject) == -1);
+        assert(!uitrade_run(2, ev, n, what, sizeof(what)) && strstr(what, "gone") && test_uitrade_calls == calls);
+        assert(!uitrade_subject(ev, n, &subject));
     }
     test_uitrade_salt = 0;
     pilot_slots[1].runtime = 0;

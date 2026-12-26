@@ -353,3 +353,60 @@ scope never reads the note, because a client that joined during a stream has non
 as before, for everybody. The other notice scripts keep their rule. Switch: native_gate_notices_per_player (on). Status:
 the MPP row's `camera=<streamer>/<frames shown for the streamer>`; each owned frame is an `MPP_NOTICE` row with the cue's
 name. Tests: src/native/engine/x4/mission_owners/test_camera.h (synthetic memory, not the game).
+
+## 25 Dec: player 1's stream after another player's
+
+A test game (two players, one after the other three streams each) showed player 2's streams on player 2's screen alone,
+but none of player 1's three started afterwards. Player 2's forwarded signal had made the manager cue fire, so the cue
+was slot 2's "until it waits again" (`mpp_place_fired`). When a stream ends the script resets the manager, and X4 does
+that in one call (Cue_Disable 0x111dd40: state 0, then EnterWaiting): the cue listens again on whoever is the player in
+that very frame. The frame was slot 2's, because the claim went only at the next frame of the waiting cue. So the manager
+listened on player 2, and player 1's signal was heard by nobody until player 2 streamed once more. The status row showed it:
+place= frames/claims/released/denied counted a claim at player 2's first and third stream and none at the second.
+
+Now the claim on the stream's manager goes at the reset itself (`mpp_camera_resets`: the wanted state, +0x184, is 0), so
+that frame is nobody's and the manager listens on player 1 as at the game's start; slot k's signal is forwarded there.
+Only this script: another shared cue that slot k makes fire and that resets itself has the same gap, but its reset may
+also take a mission away, which has to stay in slot k's scope. Test: test_camera.h.
+
+## A course goes on when the mission under it goes (25 Dec)
+
+A course is its player's display over the simulation's active mission. It counted as valid only while that mission stayed
+the same, so it went out of view when the mission was completed, failed or aborted, though it was still in the player's
+list (seen in a test game with an abort). In X4 alone a course has the active place, so another mission's end does not
+touch it. In a session X4 removes the mission that is active in the simulation and takes the mission that was active
+before it, or none; both are X4's choice for the simulation, not the player's.
+
+Now the change of a slot's active mission (`mpp_active_move`) keeps the course over what the simulation has, when the
+mission before is gone and the new one is none or older than the frame. X4 appends new missions, so one made in the same
+frame stands behind the missions of the frame's beginning: it takes the place from the course, as in X4. The HUD heard
+X4's change; it looks again when the counter below rose (the probe's `HUD_MISSION why=course`). Not from the native
+code: player 2..N's scope is still open there, and the HUD's call refuses inside a scope. Only one client's display
+changes; the simulation does not read it.
+
+Status: the third number of the MPP row's `coursemsg=`. Tests: mission_course.h, active_apply.rs (synthetic memory).
+
+## The order in which missions were active (25 Dec)
+
+X4 numbers every change of the active place: the mission's own number (+0x580) comes from a counter in the manager
+(+0x88), and when nothing is active every mission's number is 0 again. RemoveMission reads the numbers for a script's
+`activate="previous"` alone: it takes the mission with the highest, never one with 0. Two of X4's scripts say that: the
+Guidance script when a course ends, and the headquarters story when its first mission ends
+(`x4ep1_mentor_subscription`), which also asks whether the player has an active mission.
+
+A course takes the active place on its player's client only, so these numbers were that client's own:
+
+- with a course in the list, the story's 'previous' took the course there and the mission before everywhere else. The
+  rule for courses then kept 'none' for the simulation on that one client;
+- a course that ended over nothing wiped the numbers of all missions there, the other players' too.
+
+Now a frame of the Guidance script leaves the numbers and the counter as it found them, and a mission made in it, the
+course, has 0 (`mpp_order_enter` / `mpp_order_leave`, players/missions/mission_owners/active_order.h; Rust:
+order_apply.rs). Every road of a course goes through such a frame: the frame rule's own, a presentation scope's and
+the scheduler's delayed actions.
+
+Limit: 'previous' can still name another player's mission, the same on every client; that is refused and the player has
+no active mission then. X4 alone would take that player's own older one.
+
+Status: the fourth and fifth number of the MPP row's `coursemsg=`: numbers put back, frames whose missions could not be
+read. Tests: mission_course.h, order_apply.rs (synthetic memory).

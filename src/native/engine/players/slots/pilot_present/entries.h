@@ -27,9 +27,11 @@ static void pres_ui_move_scoped(void *self) {
     phud_fallback_drain();
     if (!pres_enter()) {
         fpres_view_mark(stats.slot); /* this client's company view in a frame without the scope */
+        pstk_fly_show(); /* its own flight options in the menu and on the HUD */
         __try {
             pres_fn.ui_move(self);
         } __finally {
+            pstk_fly_shown();
             fpres_view_mark(0);
             ophud_leave();
             ophud_in_ui = 0;
@@ -98,7 +100,7 @@ static __attribute__((unused)) void pres_ui_mine(void) {
     if (!pres_lent) {
         return;
     }
-    pres_opens[0] = 1;
+    pres_opens[0] = pres_opens[1]; /* 0: a stop on the helper closed it */
     fpres_opens[0] = fpres_opens[1];
     pres_opens[1] = 0;
     fpres_opens[1] = 0;
@@ -150,9 +152,11 @@ static void pres_render_call(render_rng_fn original, void *self) {
         }
         rsm_frame();
         fpres_view_mark(stats.slot); /* this client's company view in a frame without the scope */
+        pstk_fly_show(); /* the menus move in here too (perf/pipe_hud): this PC's own flight options */
         __try {
             original(self);
         } __finally {
+            pstk_fly_shown();
             fpres_view_mark(0);
         }
         return;

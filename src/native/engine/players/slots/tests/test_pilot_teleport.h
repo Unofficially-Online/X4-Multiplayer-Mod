@@ -14,9 +14,10 @@ static unsigned char test_ptele_bridge_is(void *self, int cls) {
     (void)self;
     return cls == 0x54 || cls == 0x19 || cls == 0x10;
 }
+static int test_ptele_carrier_station; /* it is a station: what can be controlled, but no ship */
 static unsigned char test_ptele_carrier_is(void *self, int cls) {
     (void)self;
-    return cls == 0x49 || cls == 0x70 || cls == 0x75 || cls == 0x6f;
+    return cls == 0x49 || cls == 0x70 || (cls == 0x75 && !test_ptele_carrier_station) || cls == 0x6f;
 }
 static unsigned char test_ptele_dock_is(void *self, int cls) {
     (void)self;
@@ -1848,12 +1849,14 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             pslot_vector_on = 1;
             pstart_test.ship = test_pstart_ship;
             pstart_test.box = test_pstart_bounds;
-            /* the room gone; aboard a stranger's ship; the place outside it; there */
-            for (unsigned way = 0; way < 4; way++) {
+            /* the room gone; a stranger's ship; outside the place; there; there in a stranger's station */
+            for (unsigned way = 0; way < 5; way++) {
                 static const char *const whys[] = {"roomgone:2,nostart:2", "stranger:2,nostart:2",
-                                                   "outside:2,nostart:2", "stood:2,board:2"};
-                const int pass = way == 3;
-                test_pstart_players = way != 1;
+                                                   "outside:2,nostart:2", "stood:2,board:2",
+                                                   "stood:2,board:2"};
+                const int pass = way >= 3;
+                test_pstart_players = way != 1 && way != 4;
+                test_ptele_carrier_station = way == 4;
                 for (unsigned i = 0; i < 12; i++) {
                     test_pstart_box[i] = way == 2 ? 1.0f : i < 4 ? 30.0f : 0.5f;
                 }
@@ -1915,6 +1918,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
                        test_ptele_room_calls[0].room == bridge && test_ptele_room_calls[0].scope == 2);
             }
             pslot_vector_on = vector_was;
+            test_ptele_carrier_station = 0;
             assert(pstart_pass(2, pilot_start + PSTART_LAG + 1) && x->walking); /* nothing more */
             /* The second /unstuck: the pilot's seat of its own ship, asked for in the step and taken in the foot
              * slots' pass; not for who sits, is dead or out in the suit, nor a ship of somebody else. */

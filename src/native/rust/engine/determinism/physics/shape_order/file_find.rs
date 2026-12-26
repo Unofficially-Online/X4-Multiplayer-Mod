@@ -18,7 +18,7 @@ fn sort_value(type_id: u8, low: u32) -> u32 {
 }
 
 /// A node's key as its sort value; None when unreadable.
-fn node_value(node: Address) -> Option<u32> {
+pub fn node_value(node: Address) -> Option<u32> {
     let low = created::<u32>(node.offset(KEY + INDEX))?;
     let type_id = created::<u8>(node.offset(KEY + TYPE_ID))?;
     Some(sort_value(type_id, low))

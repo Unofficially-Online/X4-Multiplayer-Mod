@@ -297,6 +297,14 @@ def in_sync_save(runs, game_id):
     return None
 
 
+def earlier_saves(runs, saved, refused=(), limit=3):
+    """The saves of saved's game to try when it cannot be continued: made at the same or an earlier time of that game, with as
+    many players and the same mods (they are on already), the furthest first; none of the refused ones."""
+    game = game_of(runs, saved['id']) or {}
+    return [e for e in game.get('saves') or () if e['id'] != saved['id'] and e['id'] not in refused
+            and e['players'] == saved['players'] and e['mods'] == saved['mods'] and e['played_s'] <= saved['played_s']][:limit]
+
+
 def played_text(seconds):
     hours, rest = divmod(max(0, int(seconds)), 3600)
     return f'{hours}:{rest // 60:02d}'
@@ -337,6 +345,7 @@ def own_slot(e, own_name=''):
 
 PARKED_NOTE = ('Players not in the lobby when you start stay parked in their ships for this session; they cannot join once '
                'it runs, and get their own place back in a later session.')
+REFUSED_NOTE = 'This save could not be continued on this PC.'
 
 
 def match_note(names, own_name, players, own_slot_=None):
@@ -411,19 +420,24 @@ def own_record(runs, game_id, own_name=''):
     return {'slot': slot, 'how': how, 'slots': slot_table(game['saves'], own_name, host=False)}
 
 
-def page_rows(runs, own_name='', limit=ROWS_MAX, saves_limit=SAVES_MAX, now=None):
+def page_rows(runs, own_name='', limit=ROWS_MAX, saves_limit=SAVES_MAX, now=None, refused=()):
     """The state's saved_games for the page's "Continue a game": one row per game, newest game first. The row's own
     fields are its newest save's (id, save, kind, players, names, date, played, note: what the page shows and continues
     without a choice); 'game' is the game's id, 'saves' how many saves it has, 'list' its saves to choose from, newest
     first (save_row; at most saves_limit, None: all). The games come newest first by their newest save, so tonight's
-    game is above an older one of the same name; its 'when' is the one the page shows beside the game's name."""
+    game is above an older one of the same name; its 'when' is the one the page shows beside the game's name. refused: the
+    saves this launcher could not continue: behind the others of their game, and their note says so."""
+    def shown(e):
+        row = save_row(e, own_name, now)
+        return dict(row, note=REFUSED_NOTE) if e['id'] in refused else row
     rows = []
     for game in games(runs)[:limit]:
-        e = game['newest']
-        row = save_row(e, own_name, now)
+        saves = sorted(game['saves'], key=lambda s: s['id'] in refused)
+        e = saves[0]
+        row = shown(e)
         table = slot_table(game['saves'], own_name, now)
         row.update(name=clean(game['name']), game=game['id'], start=e['start'], mode=e['mode'], saves=len(game['saves']),
-                   list=[save_row(s, own_name, now) for s in game['saves'][:saves_limit]],
+                   list=[shown(s) for s in saves[:saves_limit]],
                    slots=[{k: r[k] for k in ('slot', 'name', 'when', 'own')} for r in table])
         rows.append(row)
     return rows
@@ -440,12 +454,13 @@ def slot_keys(e, host_slot=1):
     return keys
 
 
-def tidy(runs, keep=KEEP_AUTOSAVES, log=print):
+def tidy(runs, keep=KEEP_AUTOSAVES, log=print, spare=()):
     """Each game keeps its newest `keep` autosaves (across its runs); older ones go (file and sidecar). Named saves and
-    milestones stay. Returns how many were deleted."""
+    milestones stay. spare: saves neither deleted nor counted (refused ones, and the one the page named instead). Returns
+    how many were deleted."""
     gone = 0
     for game in games(runs):
-        autos = [s for s in game['saves'] if s['kind'] == 'periodic']
+        autos = [s for s in game['saves'] if s['kind'] == 'periodic' and s['id'] not in spare]
         for old in autos[keep:]:
             for path in (old['save'], old['sidecar']):
                 try:

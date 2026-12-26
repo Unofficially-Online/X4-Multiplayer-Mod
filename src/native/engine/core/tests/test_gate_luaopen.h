@@ -176,6 +176,11 @@ static void test_gate_dll_main(void) {
     }
     {
         char value[8];
+        assert(GetEnvironmentVariableA("X4MP_SECTOR_SPEEDS", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_SECTOR_SPEEDS", NULL);
+    }
+    {
+        char value[8];
         assert(GetEnvironmentVariableA("X4MP_UNDOCK_LAST", value, sizeof(value)) && !strcmp(value, "2"));
         SetEnvironmentVariableA("X4MP_UNDOCK_LAST", NULL);
     }

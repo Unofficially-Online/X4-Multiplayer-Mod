@@ -45,13 +45,20 @@ static int lua_research_receipt(lua_State *L) {
 }
 static int lua_research_list(lua_State *L) {
     const double slot = p_lua_tonumber(L, 1);
-    char out[4096];
+    const int blueprints_asked = p_lua_tonumber(L, 2) == 1; /* gate.research_list(k, 1) */
+    char out[65536]; /* every blueprint of the game: some 1,200 of about 35 bytes */
     unsigned count = 0;
     uint64_t hash = 0;
     if (accept_ui() && isfinite(slot) && floor(slot) == slot && slot >= 1 && slot <= PILOT_SLOTS &&
-        rsch_player((unsigned)slot) && rsch_read((unsigned)slot, &count, &hash, out, sizeof(out))) {
+        rsch_player((unsigned)slot) &&
+        (blueprints_asked ? rsch_read_blueprints : rsch_read)((unsigned)slot, &count, &hash, out, sizeof(out))) {
         unsigned blueprints = 0;
         p_lua_pushlstring(L, out, strlen(out));
+        if (blueprints_asked) {
+            p_lua_pushnumber(L, count);
+            p_lua_pushlstring(L, "blueprints", 10);
+            return 3;
+        }
         if (rsch_read_blueprints((unsigned)slot, &blueprints, &hash, NULL, 0)) {
             p_lua_pushnumber(L, blueprints);
         } else {

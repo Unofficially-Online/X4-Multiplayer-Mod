@@ -967,7 +967,7 @@ static void test_pilot_aim(void) {
         const unsigned n = pstk_encode(&r, bytes);
         assert(n && bytes[0] == PSTK_VERSION && pstk_decode(bytes, n, &back) &&
                back.steer == (1u | PAIM_STEER_MANUAL) && back.aim[2] == 3.0f);
-        bytes[28] = 8;
+        bytes[28] = (PSTK_FLY_KNOWN + 1u) << PSTK_FLY_SHIFT; /* the bits below are the flight options */
         assert(!pstk_decode(bytes, n, &back));
         bytes[28] = PAIM_STEER_ASSIST;
         assert(pstk_decode(bytes, n, &back));

@@ -422,6 +422,7 @@ static int world_nav_live_prefixes(void) {
 #include "presentation/ui/scan_long.h" /* long-range scan for every slot */
 #include "presentation/ui/scan_mode.h" /* scan mode for every slot */
 #include "session/seta.h" /* SETA for every player: the speed when everybody asks (native_gate_seta) */
+#include "presentation/render/picture_wait.h" /* a step never waits for the desktop to give an image back */
 #include "presentation/render/minimize.h"
 #include "presentation/render/streamline.h"
 #include "presentation/render/parked.h" /* a parked host draws nothing (native_gate_parked) */
@@ -490,6 +491,7 @@ static int world_nav_live_prefixes(void) {
 #include "determinism/flight/solver_init.h" /* every motion solver starts from zero bytes */
 #include "determinism/physics/contact_orient.h" /* contact pairs' bodies in portable order */
 #include "determinism/navigation/nav_octree.h"
+#include "determinism/navigation/nav_octree/live_note.h" /* both languages */
 #include "determinism/navigation/nav_mesh.h"
 #include "presentation/render/character_play.h"
 #include "presentation/render/anim_load.h" /* an animated part's file loaded before the simulation reads it */
@@ -848,6 +850,7 @@ static int lua_fast_reads(lua_State *L) {
 }
 #endif
 #include "diagnostics/lua/status_row_lua.h"
+#include "presentation/render/lua/picture_wait_lua.h"
 #include "determinism/threads/lua/worker_layout_lua.h"
 #include "core/lua/scope_flags_lua.h"
 #include "determinism/navigation/lua/path_budget_lua.h"

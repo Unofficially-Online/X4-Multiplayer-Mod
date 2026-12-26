@@ -1623,13 +1623,19 @@ static void test_nav_octree_snapshot(void) {
     test_ns_make(&live, &test_ns_b, 0);
     noct_slot1_with(test_ns_slot1, test_ns_append, live.b);
     assert(!noct_tls_snapshot && noct_snap_live == 1 && test_ns_count(&live) == 2 && live.b[0x20] == 20);
+    char line[320];
+    assert(noct_live_text(live.b, line, sizeof(line)) && strstr(line, " NAV_OCTREE_LIVE tick=") &&
+           strstr(line, " n=1 id=702 flag=0 main=1 macro=") && !noct_live_text(live.b, line, 40));
     /* An invalidation drops A's snapshot; the next request takes a new one at its join. */
     test_ns_object *ao = &test_ns_a;
     noct_invalidate_with((void (*)(void *))(void *)test_ns_destroy, 4, ao);
     assert(noct_snap_dropped == 1 && !noct_snap_find(0x701 * 2));
     stats.issued = 40;
+    assert(WaitForSingleObject(noct_snap_event, 0) == WAIT_OBJECT_0); /* as the last join left it */
     noct_request_with(test_ns_request, NULL, 0x701, 0);
+    assert(WaitForSingleObject(noct_snap_event, 0) == WAIT_TIMEOUT); /* the builder thread sleeps until the join */
     assert(noct_join_with(NULL, NULL, 40, 1000) && noct_snap_captured == 2);
+    assert(WaitForSingleObject(noct_snap_event, 0) == WAIT_OBJECT_0);
     test_ns_builder fresh;
     test_ns_make(&fresh, &test_ns_a, 0);
     noct_slot1_with(test_ns_slot1, test_ns_append, fresh.b);

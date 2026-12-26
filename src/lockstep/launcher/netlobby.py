@@ -671,6 +671,14 @@ class LobbyGame:
             return None
         return game.installed_dlcs(view)
 
+    def dlcs_left_out(self):
+        """This PC's DLCs the running X4 does not have: its session (the one played last, which the page waits with) was made
+        without them, or they came since it started. A new game made by this X4 would be without them too."""
+        loaded, install = self.view_dlcs(), getattr(self, 'install', None)
+        if loaded is None or not isinstance(install, (str, os.PathLike)):
+            return ()
+        return tuple(sorted(set(game.installed_dlcs(install)) - set(loaded)))
+
     def _recipe_dlcs(self, overlay):
         if overlay is None:
             return None
@@ -877,6 +885,8 @@ class LobbyGame:
                 return f'the capture could not be read ({type(error).__name__}: {error})'
             if why is None and mods.key() != self.mods_key:
                 why = 'the game\'s mods are not the ones this X4 started with'
+            if why is None and self.dlcs_left_out():   # a new game has every DLC of this PC
+                why = f'this X4 runs without {game.dlc_names(self.dlcs_left_out())}'
             return why
 
     def capture_install(self, overlay, gamestart, seed, tail='', import_start=None):
@@ -1612,7 +1622,10 @@ class LobbyBackend(netplay.Backend):
                            same_x4=same is not None, beside=bool(beside))
             return files
         notice = None
-        if self.game.open() and same_x4_on() and getattr(self.game, 'target', None) is not None:
+        left_out = game.dlc_names(getattr(self.game, 'dlcs_left_out', tuple)())
+        if left_out and self.game.open():   # 25 Dec: a host turned two DLCs on again, and every new game was made without them
+            self.log(f'lobby: this X4 runs without {left_out}: another one makes the new game, with every DLC of this PC')
+        elif self.game.open() and same_x4_on() and getattr(self.game, 'target', None) is not None:
             self.log(f'lobby: no session for {players} players{opened} yet: this X4 makes it itself (no second X4)')
             job = self.flow.job if self.flow is not None else None
             if job is not None:
@@ -1638,7 +1651,8 @@ class LobbyBackend(netplay.Backend):
                     from . import nethost
                     what = nethost.counts_text(players, tuple(sorted(open_slots)))
                     job.show('preparing', netkit.second_x4_text(f'a new game for {what}'),
-                             'It closes itself when the game is saved; this X4 stays here and hosts it then.',
+                             'It closes itself when the game is saved; this X4 stays here and hosts it then.' if not left_out else
+                             f'The new game has {left_out} too: this X4, which runs without, starts again with them then.',
                              'Cancel stops it.', netkit.miss_text(self.kit), progress={'what': 'session', 'done': 0.0})
                 try:
                     return make(beside=True)

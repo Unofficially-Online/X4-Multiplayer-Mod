@@ -271,6 +271,7 @@ static void test_item_keys(void) {
     const pnat_fns native_was = pnat_fn;
     const unsigned families_was = uirep_families;
     const int seta_was = seta_armed, foot_was = pfoot_armed, uics_was = uics_armed;
+    const unsigned go_was = uics_teleport_index;
     static uint64_t head[8];
     static pnat_node key[2];
     unsigned char *const map = (unsigned char *)head;
@@ -281,7 +282,7 @@ static void test_item_keys(void) {
      * stay refused; the comm key is this PC's own only while the talk's start is captured. */
     static const int items[] = {0x133, 0x149, 0x159, 0x15a, 0x15b, 0x15c, 0x15d};
     static const int again[] = {0x15e, 0x15f, 0x160};
-    static const int never[] = {0x75, 0x82, 0x83, 0xa0, 0xa1, 0x176, 0x16c, 0x16d};
+    static const int never[] = {0x75, 0x82, 0x83, 0xa0, 0xa1, 0x176};
     static const int maps[] = {0xd0, 0x142, 0x143, 0x107, 0x13f};
     static const unsigned captured[] = {UIREP_FAMILY_AUTOPILOT, UIREP_FAMILY_TRAVEL, UIREP_FAMILY_TRAVEL,
                                         UIREP_FAMILY_QUEUE, UIREP_FAMILY_AUTOPILOT};
@@ -326,6 +327,15 @@ static void test_item_keys(void) {
         assert(pstk_verdict_slot(PSTK_ACTION, 0x81, slot) == PSTK_LOCAL);
         uirep_families = 0;
         assert(pstk_verdict_slot(PSTK_ACTION, 0x81, slot) == PSTK_REFUSE);
+        for (int id = 0x16c; id <= 0x16d; id++) { /* the teleport keys: with the claimed export alone */
+            uics_teleport_index = UINT_MAX;
+            assert(pstk_verdict_slot(PSTK_ACTION, id, slot) == PSTK_REFUSE);
+            uics_teleport_index = 3;
+            assert(pstk_verdict_slot(PSTK_ACTION, id, slot) == PSTK_LOCAL);
+            uics_armed = 0;
+            assert(pstk_verdict_slot(PSTK_ACTION, id, slot) == PSTK_REFUSE);
+            uics_armed = 1;
+        }
     }
     uics_armed = uics_was;
     test_pkey_closed(map, head, sizeof(head));
@@ -456,6 +466,39 @@ static void test_item_keys(void) {
         uirep_families = 0;
         test_pkey_may_answer = 1;
         assert(!uics_comm_key(handler, 0x81) && !uics_talk);
+        /* The teleport key: X4's yes keeps the place for the Lua core; its no, or no target, lets its handler
+         * run. */
+        handler = X4B(region, UICS_GO_HANDLER);
+        const uint64_t place = 0x815;
+        memcpy((unsigned char *)target + X4_OFF_COMPONENT_RUNTIME_ID, &place, 8);
+        uics_go_may_test = test_pkey_may;
+        uics_teleport_index = 3;
+        uics_go = 0;
+        assert(!uics_go_key(handler, 0x16d) && !uics_go_key(region, 0x16c) && !uics_go);
+        assert(uics_go_key(handler, 0x16c) == 1 && uics_go_take() == place && !uics_go_take());
+        {
+            static uint64_t talk[0x80]; /* in a talk X4's handler runs, which does nothing then */
+            const int suspended = 2;
+            p = talk;
+            memcpy(X4B(region, UIMIS_CONVERSATION_MANAGER), &p, 8);
+            memcpy((unsigned char *)talk + UIMIS_CONV_STATE, &suspended, 4);
+            assert(!uics_go_key(handler, 0x16c) && !uics_go && uics_go_asked == 1 && !uics_go_refused);
+            memset(X4B(region, UIMIS_CONVERSATION_MANAGER), 0, 8);
+        }
+        test_pkey_may_answer = 0;
+        assert(!uics_go_key(handler, 0x16c) && !uics_go);
+        test_pkey_may_answer = 1;
+        p = NULL;
+        memcpy(X4B(region, UICS_COMM_TARGET), &p, 8);
+        assert(!uics_go_key(handler, 0x16c) && !uics_go && uics_go_asked == 1 && uics_go_refused == 2);
+        p = target;
+        memcpy(X4B(region, UICS_COMM_TARGET), &p, 8);
+        uics_teleport_index = UINT_MAX;
+        assert(!uics_go_key(handler, 0x16c) && !uics_go);
+        memset(target, 0, sizeof(target)); /* yes, but no ID: nobody fades on this PC alone */
+        uics_teleport_index = 3;
+        assert(uics_go_key(handler, 0x16c) == 1 && !uics_go);
+        uics_go_may_test = NULL;
         uics_comm_may_test = NULL;
         uics_comm_partner_test = NULL;
         uics_talk = talk_was;
@@ -463,7 +506,8 @@ static void test_item_keys(void) {
         pnat_base = base_was;
         VirtualFree(region, 0, MEM_RELEASE);
     }
-    uics_comm_asked = uics_comm_refused = uics_comm_lost = 0;
+    uics_comm_asked = uics_comm_refused = uics_comm_lost = uics_go_asked = uics_go_refused = 0;
+    uics_teleport_index = go_was;
     pkey_presses = pkey_flares_out = pkey_flares_early = pkey_flares_aside = pkey_ties_named = 0;
     uirep_families = families_was;
     seta_armed = seta_was;
@@ -471,5 +515,5 @@ static void test_item_keys(void) {
     uics_armed = uics_was;
     pnat_fn = native_was;
     pkey_fn = fns_was;
-    puts("item keys: flares alike near and far, the deploy keys' ties by name, the comm key and the map's own keys PASS");
+    puts("item keys: flares alike near and far, the deploy keys' ties by name, the comm key, the teleport keys and the map's own keys PASS");
 }

@@ -6,8 +6,8 @@
  * base  X4.exe size 55412768 sha256 19750a6563889a970f434b5566eb396c6b2dc29ff814bd3e336f838176ad6891
  * build X4.exe size 55413280 sha256 747d79777ff60cea1b426be565d139acb1483a6e8ae0f2b1b28d9f3b47bda5cd
  * What it took from the sources (tests/test_x4_build_table_sources.py fails when they change: run --write):
- * sources 0x1bc1000-0x2f3b280,0x2f3c000-0x6d26140,0x6e19000-0x6e2c310 sha256 c12e6f63e197759c851800ed84ea37dba3f90810c2505edd160dc47b5c548930
- * placed in the base sha256 988a8d82cda39287c84fcf94a5b86a46322623c8b46cf18c10e1d9346940077c */
+ * sources 0x1bc1000-0x2f3b280,0x2f3c000-0x6d26140,0x6e19000-0x6e2c310 sha256 11cd7c48d86dc17df2d5f636d518ce1a16c002c8e92b8bd179e513b4699df360
+ * placed in the base sha256 6d8821ac8fcbf4019332fa88873fd50bee7f8d613d07921a0eca6c85c32e522e */
 #pragma once
 #define X4B1_ROWS 8977u
 #define X4B1_PINS 3762u
@@ -8774,6 +8774,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * b579179c7bb6cd4516dfc2e66e3d5821074d15ecf5814ec4621bb3e84a2ff672
  * b58d656e721db3d3697d87c2ea6e72ea3f8e4661fe7cc18cb6563d44ae322559
  * b66fa04e14632869d5330bf1c9b91e4fe31e4e1838f640d3820b209b9f4d7105
+ * b6dc6ff2203e3d0d927ab062bb52b72dd4015bbfea4f7cd8b943675883c6213d
  * b7217cf64eecbc09931e473bd1ad2eecc9fb32c6fcf5ed940484233f954a06b2
  * b7312b7b79cb534eb7027a6cc05ac040dcef8e828de0101bc9995c975390a39a
  * b869df7d5c953ae77fa3d55d8b4594e768e90796c088d256723db182f19bff55
@@ -8840,6 +8841,7 @@ static const unsigned short x4b1_pin_order[X4B1_PINS]={
  * d719c5b990a56ff998c1652b3ca08655710c485a736a5cc7d189ec34378224c0
  * d898e703ec099d8c372df9f7f477c3708ce4cd70a568bf85b498380a01b7d014
  * d8d240c4c09c717cd26f198a3dc9917b96cb64649408cf4a0a93259604cbb193
+ * d9d611ac1e07891b1d03dc17ea064cc7f3495cf705ace65045925963fea97690
  * da24aed61fc050968cfa30091a8b21a5ed05adc14eda67d29d518b11757781b7
  * daa5496a17ba992cd0d5bd02b6b207079673c1a343034b3c33fa8bcfb56a2c34
  * dad426c27033e9868d62e92c4aab9c8acc8a09cdeda7d3259245fba4344a7f52
@@ -8967,7 +8969,7 @@ static const x4_bytes x4b1_bytes[X4B1_BYTES]={
     {0x8cd710u,5u,"\x48\x8b\x05\xc9\x3a","\x48\x8b\x05\xa9\x39"},   /* presentation/ui/speech_local/types.h:45 */
     {0xd0042eu,5u,"\xe8\xed\x30\x3b\xff","\xe8\xcd\x2f\x3b\xff"},   /* determinism/float/fp_redirect_win.h:230 */
     {0xd4fc60u,16u,"\xc8\xe8\x6a\xc8\x36\xff\xf3\x0f\x10\x45\x40\xbf\x10\x00\x00\x00","\xc8\xe8\x4a\xc7\x36\xff\xf3\x0f\x10\x45\x40\xbf\x10\x00\x00\x00"},   /* determinism/physics/hit_native/types.h:32 */
-    {0xd7241fu,12u,"\xff\x05\x03\xd9\xd6\x05\xff\x05\x01\xd9\xd6\x05","\xff\x05\xe3\xd7\xd6\x05\xff\x05\xe1\xd7\xd6\x05"},   /* determinism/attention/tests/test_region_camera.h:6191 */
+    {0xd7241fu,12u,"\xff\x05\x03\xd9\xd6\x05\xff\x05\x01\xd9\xd6\x05","\xff\x05\xe3\xd7\xd6\x05\xff\x05\xe1\xd7\xd6\x05"},   /* determinism/attention/tests/test_region_camera.h:6193 */
     {0xd7fd81u,7u,"\x48\x8b\x1d\xc0\x09\xb7\x02","\x48\x8b\x1d\x98\x08\xb7\x02"},   /* determinism/attention/region_camera/sites.h:210 */
     {0xd82c72u,7u,"\x48\x8b\x1d\xcf\xda\xb6\x02","\x48\x8b\x1d\xa7\xd9\xb6\x02"},   /* determinism/attention/region_camera/sites.h:214 */
     {0xd8c840u,5u,"\xf3\x0f\x10\x05\xf0","\xf3\x0f\x10\x05\xd0"},   /* determinism/float/fp_redirect_win.h:166 */

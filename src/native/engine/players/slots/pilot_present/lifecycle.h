@@ -225,6 +225,11 @@ static int pres_start(uint64_t tick) {
 static void pres_stop(void) {
     if (pres_open) {
         pres_leave();
+        if (hud_here()) { /* a stop inside the UI move on its helper: the scope it shares with slot 10 (pres_ui_share)
+                           * is closed, and slot 10's own exit must not close it again */
+            pres_opens[0] = 0;
+            fpres_opens[0] = 0;
+        }
     }
     psctx_end();
     pres_plan_home();

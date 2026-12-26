@@ -1255,6 +1255,28 @@ class MissionsPerPlayerProbeTests(ProbeTests):
             self.assertEqual([call for call in c.values('mpp_calls') if call.startswith('hud')], ['hud@38', 'hud@45'])
             self.assertTrue(any('HUD_MISSION tick=45 why=refused told=1 why=x' in line for line in c.values('logs')))
 
+    def test_hud_looks_again_when_a_course_goes_on(self):
+        # The mission under a player's course ended and the course goes on: that client's HUD heard X4's change ('no
+        # mission'), so it is told once more, outside every scope. With a refused mission in the same frame: once.
+        told = PROBE_MPP + r'''
+          REFUSED,KEPT=0,0
+          gate.mpp_status=function() return 'armed=1 active_refused='..REFUSED..'/0 coursemsg=4/1/'..KEPT..' x=1' end
+          gate.hud_mission=function() mpp_calls[#mpp_calls+1]='hud@'..state.issued;return 1 end
+          gate.hud_event_status=function() return 'why=x' end
+        '''
+        for slot in (1, 2):
+            c = self.client(slot, prelude=told, native_gate_missions_per_player=True, native_gate_script_rng='key')
+            for tick in range(1, 60):
+                if tick == 45:
+                    c.lua.execute('KEPT=1')
+                if tick == 50:
+                    c.lua.execute('REFUSED=1;KEPT=2')
+                c.tick(tick, ['', ''])
+            self.assertEqual(c.errors(), [])
+            calls = [call for call in c.values('mpp_calls') if call.startswith('hud')]
+            self.assertEqual(calls, ['hud@38', 'hud@45', 'hud@50'])
+            self.assertTrue(any('HUD_MISSION tick=45 why=course told=1 why=x' in line for line in c.values('logs')))
+
     def test_a_client_lists_its_own_missions(self):
         # Missions 11 (slot 1's), 12 (slot 2's), 13 (nobody's: e.g. a client's own guidance) in X4's list; the menus' two
         # readers answer the own slot's and nobody's, by index among those.

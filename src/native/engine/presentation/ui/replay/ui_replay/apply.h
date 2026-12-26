@@ -51,9 +51,11 @@ static unsigned char *uirep_component(uint64_t runtime) {
     }
     return (unsigned char *)uirep_fn.find(map, runtime, 4);
 }
-/* The object by its lasting identity (ui_replay/natives_apply.rs), 0 when no one object has it. Asked where the same
- * object can have another runtime ID here than at the sender: with sector loading on (each PC makes the objects of its
- * own sectors in full), and in a journal replay (test only, X4LAN_REPLAY_INPUTS=1: another build recorded it). */
+/* The object by its lasting identity (ui_replay/natives_apply.rs), 0 when no one object has it. Asked when the sender's
+ * runtime ID does not name it here. That can be in every game: one shot made a step apart takes IDs of its own, and until
+ * the next lists are agreed every new object has another ID on one PC while the worlds are alike (a player's target was
+ * set on their own PC only). It is the rule with sector loading on (each PC makes the objects of its own sectors in full)
+ * and in a journal replay (test only, X4LAN_REPLAY_INPUTS=1: another build recorded it). */
 #ifdef X4_RUST_BRIDGE
 extern uint64_t x4replay_runtime_by_check(uint32_t check);
 extern uint32_t x4perf_satt_mode(void);
@@ -80,7 +82,9 @@ static int uirep_ended(const unsigned char *component) {
     return 1;
 }
 static volatile LONG64 uirep_elsewhere; /* references found under another runtime ID than the sender's */
-static uint64_t uirep_elsewhere_test; /* tests: sector loading is on and the search answers this ID */
+static volatile LONG64 uirep_strangers; /* references gone here though their ID names a living object: a stranger */
+static uint64_t uirep_elsewhere_test; /* tests: the search answers this ID */
+static int uirep_apart_test; /* tests: sector loading is on */
 /* The object with this identity under its ID on this PC; NULL when there is none. */
 static unsigned char *uirep_by_check(uint32_t check, uint64_t *runtime) {
     const uint64_t found = uirep_elsewhere_test ? uirep_elsewhere_test : check ? x4replay_runtime_by_check(check) : 0;
@@ -94,9 +98,11 @@ static unsigned char *uirep_by_check(uint32_t check, uint64_t *runtime) {
     }
     return component;
 }
-/* 1 = resolved, 0 = gone (the same on every client), -1 = the identities differ: stop. An object X4 has ended is gone,
- * whether this PC still has it in the ID table or not, and before its identity is asked, which it may have lost: every
- * click, call and script event comes through here.
+/* 1 = resolved, 0 = gone (the same on every client), -1 = known out of sync and the identities differ: the section is
+ * refused. An object X4 has ended is gone, whether this PC still has it in the ID table or not, and before its identity
+ * is asked, which it may have lost: every click, call and script event comes through here.
+ * The sender's ID names another object here and no living one has the identity: gone too. At the sender nothing has that
+ * ID any more, so a stop here would be this PC's alone; an object that only one PC has is the step's check to find.
  * With sector loading on a runtime ID alone names nothing: it can be a stranger's on another PC. So a reference sent
  * without an identity is gone on every PC, the sender's too, and an identity that is not here is gone, whoever has the
  * ID (at the sender an object that has just died). */
@@ -107,7 +113,7 @@ static int uirep_resolve(const unsigned char *data, uint64_t *runtime, unsigned 
     if (*component && uirep_ended(*component)) {
         *component = NULL;
     }
-    const int apart = uirep_elsewhere_test || x4perf_satt_mode() == 2u; /* sector loading on */
+    const int apart = uirep_apart_test || x4perf_satt_mode() == 2u; /* sector loading on */
     if (apart && !check) {
         *component = NULL;
         return 0;
@@ -117,17 +123,23 @@ static int uirep_resolve(const unsigned char *data, uint64_t *runtime, unsigned 
     if (*component && (!check || uirep_check_of(*runtime) == check)) {
         return 1;
     }
-    if (check && (adapt_replay || apart)) {
+    if (check) {
         unsigned char *other = uirep_by_check(check, runtime);
         if (other) {
             *component = other;
             return 1;
         }
     }
-    if (adapt_replay || apart) { /* a journal replay: gone on every replaying client alike */
+    if (!*component || adapt_replay || apart) { /* a journal replay: gone on every replaying client alike */
         *component = NULL;
+        return 0;
     }
-    return *component ? -1 : 0;
+    if (InterlockedCompareExchange(&uirep_split.apart, 0, 0)) {
+        return -1;
+    }
+    *component = NULL;
+    InterlockedIncrement64(&uirep_strangers);
+    return 0;
 }
 /* The bytes a call argument of spec letter s takes in the event, as uirep_run_native reads them. */
 static unsigned uirep_spec_bytes(char s, const unsigned char *at) {

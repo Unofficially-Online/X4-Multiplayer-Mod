@@ -137,7 +137,7 @@ pub fn observation_set(object: Opaque, character: u64, motion: u64) {
     let mut start = now - elapsed;
     let mut whole = elapsed + remaining;
     let mut seen = elapsed;
-    if let Some((base, duration)) = super::load_clock::note(npc, motion_key(motion), now, start, whole) {
+    if let Some((base, duration)) = super::load_clock::note(object, npc, motion, now, start, whole) {
         start = base;
         whole = duration;
         seen = f64::INFINITY;

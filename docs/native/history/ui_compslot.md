@@ -225,3 +225,20 @@ back into its first ship on the other player's PC alone, the state a walk leaves
 `c_kept_comm.h`: the key's handler on the player's own PC asks X4 (the offered action's check) and keeps the target's
 pilot in `uics_talk`; the Lua core's next frame starts the conversation for everybody (`S.talk_click`). Details:
 `docs/native/history/pilot_stock.md`, the same day.
+
+## The two teleport keys (25 Dec)
+
+X4's key for the teleport to the target (0x16c) and the open map's own (0x16d) were refused for everybody; two players
+pressed one of them in 52 games. X4 registers 0x16c with the handler 0x3574c0 while it offers the action
+(U::TeleportLuaAction, vtable slot 9; slot 10 takes it back), for the target at 0x391f440. The handler asks slot 1
+(0x3664e0: a ship or station of the player's, or an ally's station, no drone or deployable, and Player::MayTeleport
+0x715330: research, range, size) and calls Player::TeleportTo 0x7154b0 with the fade; on a no it makes the sound "not
+possible"; while the player talks it does nothing at all. The map's script asks CanTeleportPlayerTo for what is selected
+and calls TeleportPlayerTo(id, false, false, false). From the helm X4 goes at once; on foot X4 offers a target only
+where it has one.
+
+The fade runs on one PC, so both keys go the way of the map menu's Teleport (K.map_teleport): the key's target, after
+X4's own yes, or the export's call that is not instant, waits in `uics_go`; the Lua core's next frame takes it
+(gate.ui_compslot_talk's third value, S.talk_click), stands the player up if they sit, asks X4 again and sends the
+instant event. Slot 1's address needs no table row: 0x3664e0 does not read the action, so its pointer (0x38f06f8) is not
+asked. Rows: UI_TELEPORT_KEY, UI_MAP_TELEPORT; `teleport_keys=asked/refused` in the item_keys part of PILOT_INPUTS.

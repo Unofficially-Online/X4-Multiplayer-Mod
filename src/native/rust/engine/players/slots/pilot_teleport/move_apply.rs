@@ -159,7 +159,7 @@ fn enter_room(slot: u32, old: Address, event: &Teleport) -> Option<CText> {
     let mut level = -1;
     if !parent.is_null() {
         level = player.offset(data::component::ATTENTION.offset).read::<i32>().unwrap_or(-1);
-        let off = c_api::body_call(slot, &mut fault);
+        let off = c_api::body_park_call(slot, &mut fault);
         if fault != 0 {
             return Some(CText::of(c"teleport_fault"));
         }

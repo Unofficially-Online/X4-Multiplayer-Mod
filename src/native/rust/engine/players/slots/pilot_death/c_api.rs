@@ -1535,6 +1535,7 @@ x4::c_api! {
         fn air_release_body(k: c_uint) -> c_int = "pfbody_release_slot(k)";
         fn air_body_why() -> CText = "pfbody_why";
         fn air_release_seat(k: c_uint) -> c_int = "pslot_release(k)";
+        fn air_ship_left(ship: Address) = "hwp_player_left(ship)";
         fn air_due(k: c_uint) -> u64 = "pdeath_slots[k - 1].suit_tick";
         fn air_suit(k: c_uint) -> u64 = "pdeath_slots[k - 1].suit";
         fn air_due_clear(k: c_uint) = "(void)(pdeath_slots[k - 1].suit_tick = 0)";

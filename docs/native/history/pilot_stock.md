@@ -256,7 +256,7 @@ hex with commas, `'0x15d,0x81'`). The presser's PC refuses it as it refuses paus
 dispatch, a PILOT_NATIVE_REFUSED row at the press); the other PCs only play what a presser sent, so PCs with different lists
 stay in step. A list that cannot be read stops the arming (`closed_keys`). PILOT_STOCK_ARMED names the list (`closed=`).
 
-Refused still: teleport 0x16c / 0x16d. For good: pause, save, load and the reduced speed mode 0x176, which slows the whole game's clock
+The teleport keys 0x16c / 0x16d work since 25 Dec (ui_compslot.md). For good: pause, save, load and the reduced speed mode 0x176, which slows the whole game's clock
 (`0x122c070` ends in X4's time warp factor).
 
 ## 25 Dec: the focus rule goes by what X4 alone does
@@ -283,3 +283,60 @@ one's step, kind and action number; never a letter. X4's text mode (ActivateDire
 nearly every key in X4's window procedure, before that count. The chat's rows: TEXT_MODE at each change, MENU_STATE
 each minute (menus open, last key, text mode since which step, window in front), TEXT_MODE_OFF when the mode was on
 for 2 s with no menu open, or at /unstuck: it is then switched off.
+
+## 25 Dec: auto roll, each player's own
+
+A player has "Auto roll" off in X4's options, stands banked, and in a session the ship turned itself level: the option
+was held at X4's default for everybody, because X4 has one byte of it and flies every player's ship by it. The owner:
+each player's own, as X4 alone does it.
+
+Who reads the byte `0x2f4b9be` in X4 9.00: the flight of a ship by its player (`0xd94700` and `0xd9bdd0`, both under
+`0xd95180`: they leave the solver's mode `+0x58` at 0 with the option off), the two autopilots of the pathing pass (slot
+5 of U::Path::PlayerAutoPilotBehaviour `0xed09f0` and of U::Path::PlayerAutoPilotBehaviour2 `0xed8a00`), the script word
+`player.input.autoroll`, the options menu, the HUD's sign, the key. So (`c_kept_flight.h`):
+- the player's own PC puts its choice into every record: the steering byte's bit 3, 0 for X4's default, so the record of
+  a player who set nothing is what it was. The bits from 3 up are for such options, in every record, aim or not;
+- each step every client takes every slot's choice from that slot's record; a slot without one has X4's default;
+- while the world runs, X4's byte is slot 1's choice, and slot k's inside slot k's scope: whatever X4 asks of its player
+  (the script word, a reader nobody knows) answers the same on every client;
+- while this client's UI runs, the byte is this client's own: the menu and the HUD show it, a change there is taken over
+  when the UI has run, a change by anything else at the next step. Player 1's client has no presentation scope, and its
+  menus move inside the picture's call (`perf/pipe_hud`, mode 4), so the byte is shown there as well;
+- the autopilots run outside the scopes and answer by the slot whose ship they fly (`players/slots/pilot_travel`).
+X4's own key for it (action 0x14a, refused until now) runs on the presser's PC as in X4 alone: it turns the byte, and that
+is taken over at once, before the ships are flown.
+Nothing is held and nothing stands in the receipt, as for the aim assist (`native_gate_pilot_aim_own_options`, the same
+switch). Row PILOT_INPUTS, `fly=OWN/SLOT 1.SLOT 2.../turned/told`: 1 = off; how often this client's option was turned;
+how often a slot's choice changed by a record. Behind a load a ship is flown by X4's default until its player's first
+record is applied, the input delay later.
+
+### Collision avoidance
+
+The same road with one bit more (`PSTK_FLY_NO_AVOID`). X4's byte `0x2f4b9cc` is asked by the options menu, the HUD's sign
+(`0xb02760`) and one place that moves a ship: `0xd96dc0`, the end of a flight by its player (`0xd95180`): on, it sends rays
+ahead and leaves four numbers in the player's controller (`+0x194d0` to `+0x194dc`), off, four zeros. Nothing is
+remembered from step to step, no autopilot asks it. The options stand in one table now (`pstk_fly_options`): byte, bit,
+and the byte's value without the bit.
+
+### Boost toggle
+
+`PSTK_FLY_BOOST_TOGGLE`, on = X4's byte `0x38f52d7` is 1 (its default is 0, so the bit says the opposite of the other two).
+X4 asks it in its handler of the boost key (state 0x11, `0xd870b0` at `0xd8783f`), and that handler runs on every client
+when a player's key is replayed: inside the slot's scope, behind the slot's choice of the same record. The look ahead for
+the own ship (`presentation/render/own_throttle`) asks for this client's own choice, not for the byte.
+
+### Maintain speed in menus
+
+`PSTK_FLY_MENU_STOPS`, on = X4's byte `0x2f4b9bf` is 1 ("Maintain Speed in Menus" off). X4's own default is 1: a menu stops
+the ship. A session flies on under a menu since 0.24, so a record without the bit says that, unlike the other three, whose
+missing bit is X4's default. X4 asks the byte when the flight control is released for a menu (`0xd9c250`: the throttle's
+setpoint to 0 and the travel drive's end), in the step of a ship whose player has a menu open (`0xd97e80`) and in the
+player controller's test (slot 50, `0xd9c020`, which nobody calls by the table); the first two run on every client in the
+replay, inside the slot's scope. The menu hold of a further slot (`pstk_menu_hold_wanted`) had the option in its rule
+already: with the bit set X4's own release runs.
+
+Turned to "stops" inside the open menu, X4's own player's ship stops in that step: its flight control is off already and
+the player's step sees the byte. A further slot in travel has it still on (the hold), so the edge the hold kept back is
+played in the step of the first record with the bit (`pstk_menu_hold_turned`), without a second event for the HUD. A
+slot's first record never counts as turned: a late joiner's would. The session's start forgets who had one, so
+that the players who were there before a Resync and one who comes with a new X4 say the same of the first record.

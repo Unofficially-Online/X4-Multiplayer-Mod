@@ -40,6 +40,7 @@ pub fn uninstall() {
             }
         }
     }
+    stock_fly_stop(); // X4's flight options are this PC's own again
     if !is(aim_uninstall()) {
         ok = false;
     }

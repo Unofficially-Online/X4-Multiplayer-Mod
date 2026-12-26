@@ -8,7 +8,7 @@ use x4::{Ordering, Row, os};
 
 use super::state::STATE;
 use super::types::LABEL_BYTES;
-use super::{c_api, line_write, note_write, teardown_find};
+use super::{c_api, line_write, note_aside, note_write, teardown_find};
 
 /// The EXIT_NOTE line for this thread into `row`, the caller's own place as an exception; the row's end.
 pub fn text(row: &mut Row<'_>) -> c_int {
@@ -39,11 +39,13 @@ fn label_write(label: &mut [u8; LABEL_BYTES], code: u32, now: Option<Handler>, o
     row.len().min(LABEL_BYTES - 1)
 }
 
-/// The process ends: when armed, the EXIT_NOTE line into the note (C's crash_note_process_exit).
+/// The process ends: when armed, the rows still put aside (Rust only), then the EXIT_NOTE line into the note (C's
+/// crash_note_process_exit).
 pub fn process_exit() {
     if STATE.arming.armed.load(Ordering::SeqCst) == 0 {
         return;
     }
+    note_aside::write_out_at_end();
     let line = STATE.buffers.line.bytes_mut();
     let length = usize::try_from(text(&mut Row::begin(line))).unwrap_or(0);
     if length != 0 {

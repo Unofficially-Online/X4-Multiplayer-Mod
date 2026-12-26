@@ -65,3 +65,12 @@ That 55 s step's client was the host. The relay heard nothing from it for 15 s, 
 From 3 s into a stretch (never the relay's wait) the watch thread now tells the relay once a second, up to 120 s,
 NGBUSY with the slot, the tick and the stretch's length (session/leave.h). The relay holds the slot past its stall drop
 while these come, up to its own cap, and the others' sync view says whom the game waits for. Nothing simulated reads it.
+
+## Who is waited for (25 Dec 2026)
+
+In stands of 2 to 5 s of the pathing pass the lists above named only the threads with the most CPU: the pass's threads that
+went round for another one. The one they waited for slept, so it was in no list. From 1 s into a stretch, whatever the threshold,
+one STEP_HANG_STAND row now names every thread the step may wait for (the pathing thread, its helpers, the radar's, the octree's),
+awake or asleep, and every thread that is ready without a processor: name:id:state/wait reason:priority:processors:+cpu ms:+switches,
+all from one look taken before any stack. A STEP_HANG_WAITED row then gives the name and the stack of each sleeping one whose stack no
+other has: helpers without work all sleep in the same place.

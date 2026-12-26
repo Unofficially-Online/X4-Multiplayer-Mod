@@ -164,3 +164,41 @@ static int lstr_retime(unsigned char *behaviour, uint64_t pm, uint64_t game) {
     }
     return done;
 }
+/* CrazyIvanBehaviour makes two more times of its creation time: +0x28 = +0x20 + 3 + a draw below 3,
+ * +0x30 = that + 5 + a draw below 3 (the constructor's second and third draw; its first is the side).
+ * The steps ask whether the game's time is past them (vfunc17 0xed5aa0). */
+#define LSTR_CRAZY_IVAN 0x2c4dcf0u
+#define LSTR_CRAZY_TIMES 0x28u
+static float lstr_draw(uint64_t *word, float range) { /* Random::FloatState (0x14ddc90) */
+    const uint64_t x = *word * 0x5851f42d4c957f2dULL + 0x14057b7ef767814fULL;
+    const uint64_t hi = x >> 30;
+    *word = hi | (x << 34);
+    return (float)(uint32_t)hi * 0x1p-32f * range;
+}
+static void lstr_crazy_times(double times[2], uint64_t created, uint64_t word) {
+    double from;
+    memcpy(&from, &created, 8);
+    (void)lstr_draw(&word, 1.0f);
+    times[0] = from + 3.0 + (double)lstr_draw(&word, 3.0f);
+    times[1] = times[0] + 5.0 + (double)lstr_draw(&word, 3.0f);
+}
+/* 1 when the two were set; start: the word the constructor began with. As lstr_retime: only when
+ * they hold exactly what it made of pm. */
+static int lstr_retime_crazy(unsigned char *behaviour, uint64_t pm, uint64_t game, uint64_t start) {
+    uintptr_t v = 0;
+    if (!behaviour || !read_local(behaviour, &v, 8) || !v || v < (uintptr_t)image ||
+        v >= (uintptr_t)X4P(0x6fa9000u) || (uint32_t)X4R(v) != LSTR_CRAZY_IVAN) {
+        return 0;
+    }
+    double held[2], made[2], want[2];
+    lstr_crazy_times(made, pm, start);
+    lstr_crazy_times(want, game, start);
+    if (!read_local(behaviour + LSTR_CRAZY_TIMES, held, 16) || memcmp(held, made, 16) || !game ||
+        !isfinite(want[1])) {
+        InterlockedIncrement64(&lstr_counts.untimed);
+        return 0;
+    }
+    memcpy(behaviour + LSTR_CRAZY_TIMES, want, 16);
+    InterlockedIncrement64(&lstr_counts.timed);
+    return 1;
+}

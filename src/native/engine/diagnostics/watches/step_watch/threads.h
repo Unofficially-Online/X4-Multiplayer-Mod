@@ -133,3 +133,137 @@ static void swatch_loaders_find(void) {
         }
     }
 }
+/* ---- A stand: who is waited for ----
+ * One STEP_HANG_STAND row for a stretch of SWATCH_STAND_MS or longer, whatever the threshold of the samples: every thread a step may wait
+ * for (the pathing pass's, its helpers, the radar's, the octree's), awake or asleep, and every thread of X4 that is ready and has no
+ * processor. All states are of one look, taken before anything else is asked. Then the one that is waited for: a helper without work sleeps
+ * where the others sleep, so a sleeping thread whose stack no other one has gets a STEP_HANG_WAITED row. */
+#define SWATCH_STAND_TAIL 1000u /* bytes of the row kept free for its end, the main thread's stack */
+#define SWATCH_STAND_NAMED 2400u /* and for the threads a step may wait for, before one that is only ready */
+static size_t swatch_stand_room = 8192; /* the row's bytes; a test takes fewer */
+static int64_t swatch_stand_of; /* the stretch that has its row (the watch thread) */
+static unsigned swatch_stand_rows;
+/* The threads a step may wait for, by the names X4 gives them. */
+static int swatch_stand_wanted(const char *name) {
+    static const char *const names[] = {"Pathing", "JobThread", "Gravidar", "Octree"};
+    for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
+        if (!strncmp(name, names[i], strlen(names[i]))) {
+            return 1;
+        }
+    }
+    return 0;
+}
+/* A thread's processor mask (ThreadBasicInformation, as in swatch_follow); 0 unknown. */
+static uint64_t swatch_stand_mask(HANDLE h) {
+    uint64_t info[6] = {0};
+    return h && swatch_query && swatch_query(h, 0, info, sizeof(info), NULL) >= 0 ? info[4] : 0;
+}
+static void swatch_stand(int64_t since, uint64_t age) {
+    static char line[8192], stacks[SWATCH_STAND_STACKS][720];
+    static struct {
+        DWORD id;
+        char name[48];
+    } asleep[SWATCH_STAND_STACKS];
+    if (!since || age < SWATCH_STAND_MS || swatch_stand_of == since) {
+        return;
+    }
+    swatch_stand_of = since;
+    if (swatch_stand_rows >= SWATCH_HANGS || !swatch_threads_take(&swatch_tnow)) {
+        return;
+    }
+    ++swatch_stand_rows;
+    char at[40];
+    swatch_wall(at, sizeof(at));
+    /* the growth since the stretch's first look, when it had one */
+    const int based = swatch_tlast_set && swatch_tbase_since == since;
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    const uint64_t interval_ms =
+            based && f.QuadPart > 0 ? (uint64_t)((swatch_tnow.at - swatch_tlast.at) * 1000 / f.QuadPart) : 0;
+    const unsigned long long tick = stats.issued;
+    int n = snprintf(line, sizeof(line),
+                     "[X4LAN] NATIVE_GATE STEP_HANG_STAND tick=%llu ms=%llu at=%s where=%ld path_pass=%ld radar=%d "
+                     "interval_ms=%llu threads=",
+                     tick, (unsigned long long)age, at, InterlockedCompareExchange(&swatch_where, 0, 0),
+                     InterlockedCompareExchange(&path_pass_open, 0, 0), gravidar_pending ? 1 : 0,
+                     (unsigned long long)interval_ms);
+    unsigned named = 0, slept = 0, ready = 0, left = 0;
+    const DWORD self = GetCurrentThreadId();
+    for (unsigned i = 0; i < swatch_tnow.n; i++) {
+        const swatch_tinfo *t = &swatch_tnow.t[i], *b = NULL;
+        const int waits = t->state == 1 || t->state == 7; /* ready, deferred ready: no processor */
+        if (t->id == self) {
+            continue;
+        }
+        HANDLE h = OpenThread(THREAD_QUERY_INFORMATION, FALSE, t->id);
+        char name[48];
+        swatch_thread_name(h, name, sizeof(name));
+        const int wanted = swatch_stand_wanted(name);
+        if (wanted || waits) {
+            for (unsigned k = 0; based && k < swatch_tlast.n; k++) {
+                if (swatch_tlast.t[k].id == t->id) {
+                    b = &swatch_tlast.t[k];
+                    break;
+                }
+            }
+            const uint64_t cpu_ms = b ? (t->kernel + t->user - b->kernel - b->user) / 10000 : 0;
+            ready += (unsigned)waits;
+            /* name:id:state/wait reason:priority:processors:+cpu ms:+switches; what finds no room is counted in left= */
+            const int more = n < 0 || (size_t)n + 160 + SWATCH_STAND_TAIL + (wanted ? 0 : SWATCH_STAND_NAMED) > swatch_stand_room
+                                     ? -1
+                                     : snprintf(line + n, sizeof(line) - (size_t)n,
+                                                "%s%s:%lu:%u/%u:%d:%llx:+%llu:+%u", named ? "," : "",
+                                                name, (unsigned long)t->id, t->state, t->wait,
+                                                h ? GetThreadPriority(h) : 99,
+                                                (unsigned long long)swatch_stand_mask(h),
+                                                (unsigned long long)cpu_ms, b ? t->switches - b->switches : 0);
+            if (more < 0) {
+                ++left;
+            } else {
+                n += more;
+                ++named;
+            }
+            /* not one of those that go round */
+            if (wanted && cpu_ms * 4 <= interval_ms && slept < SWATCH_STAND_STACKS) {
+                asleep[slept].id = t->id;
+                memcpy(asleep[slept++].name, name, sizeof(name));
+            }
+        }
+        if (h) {
+            CloseHandle(h);
+        }
+    }
+    if (n < 0) {
+        return;
+    }
+    n += snprintf(line + n, sizeof(line) - (size_t)n, "%s ready=%u left=%u main=", named ? "" : "-", ready,
+                  left);
+    swatch_follow(&swatch_threads[0], main_thread);
+    n += swatch_stack(&swatch_threads[0], line + n, 900);
+    n += snprintf(line + n, sizeof(line) - (size_t)n, "\r\n");
+    crash_note_write(line, n);
+    for (unsigned i = 0; i < slept; i++) {
+        swatch_thread t;
+        memset(&t, 0, sizeof(t));
+        stacks[i][0] = 0;
+        if (swatch_follow(&t, asleep[i].id)) {
+            swatch_stack(&t, stacks[i], sizeof(stacks[i]));
+        }
+        if (t.handle) {
+            CloseHandle(t.handle);
+        }
+    }
+    for (unsigned i = 0, rows = 0; i < slept && rows < 6; i++) {
+        unsigned same = 0;
+        for (unsigned k = 0; k < slept; k++) {
+            same += k != i && !strcmp(stacks[i], stacks[k]);
+        }
+        if (same || !stacks[i][0]) {
+            continue;
+        }
+        ++rows;
+        n = snprintf(line, sizeof(line), "[X4LAN] NATIVE_GATE STEP_HANG_WAITED tick=%llu name=%s id=%lu stack=%s\r\n", tick,
+                     asleep[i].name, (unsigned long)asleep[i].id, stacks[i]);
+        crash_note_write(line, n);
+    }
+}

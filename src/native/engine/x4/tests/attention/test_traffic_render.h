@@ -168,3 +168,232 @@ static void test_tp_hook_code(void) {
     memcpy(&word, code + 80, 8);
     assert(word == X4P(TP_HOOK_AFTER));
 }
+/* members.h: the running sum over the members of a network. Two PCs hold the same members at other addresses and in
+ * another order; one start time a quarter of a second later parts them, and the sum stays apart when they are level. */
+typedef struct {
+    uint64_t id;
+    double start;
+    uint64_t other;
+    const unsigned char *lane;
+    void *behaviour;
+} test_tp_member_entry;
+_Static_assert(sizeof(test_tp_member_entry) == X4_MASS_TRAFFIC_MEMBER_ENTRY_SIZE, "a member entry");
+static uint64_t test_tp_members_zone(void *zone) {
+    return zone ? 0x5a5a : 0;
+}
+static void test_tp_members_list(unsigned char *object, const test_tp_member_entry *first, unsigned count) {
+    const void *list[2] = {first, first + count};
+    memcpy(object + X4_OFF_MASS_TRAFFIC_OBJECT_MEMBERS, list, sizeof(list));
+}
+static void test_tp_members(void) {
+    static __declspec(align(16)) unsigned char pc[2][2][0x400], net[2][0x400], lanes[2][3][0x120];
+    static test_tp_member_entry entries[2][3];
+    const uint64_t issued = stats.issued;
+    char text[256], other[256];
+    memset(pc, 0, sizeof(pc));
+    memset(net, 0, sizeof(net));
+    for (unsigned k = 0; k < 2; k++) {
+        for (uint32_t lane = 0; lane < 3; lane++) {
+            const uint32_t number = 40 + lane;
+            memcpy(lanes[k][lane] + X4_OFF_MASS_TRAFFIC_WAY_PLACE, &number, 4);
+            /* the second PC has them the other way round */
+            entries[k][k ? 2 - lane : lane] =
+                    (test_tp_member_entry){k, 100.0 + lane, k, lanes[k][lane], NULL};
+        }
+        *(void **)(net[k] + 0x40) = pc[k][0];
+        *(void **)(net[k] + 0x48) = pc[k][1];
+        *(uint64_t *)(net[k] + 0x368) = 100;
+        *(uint64_t *)(net[k] + 0x370) = 1;
+        test_tp_members_list(pc[k][1], entries[k], 3); /* the first object has none */
+    }
+    tp_zone_key_test = test_tp_members_zone;
+    uint64_t sum[2], now[2];
+#define TEST_TP_MEMBERS(k, ...)                            \
+    do {                                                   \
+        SetEnvironmentVariableA("X4MP_TRAFFIC_SUM", NULL); \
+        tp_members_reset();                                \
+        unsigned char *const network = net[k];             \
+        __VA_ARGS__;                                       \
+        sum[k] = tp_members.sum;                           \
+        now[k] = tp_members.now_sum;                       \
+    } while (0)
+    for (unsigned k = 0; k < 2; k++) {
+        TEST_TP_MEMBERS(k, {
+            stats.issued = 16;
+            tp_members_note(network, test_rc_zone, 0);
+            assert(tp_members.seen == 3 && tp_members.now == 3 && tp_members.tick == 16 && !tp_members.bad);
+            stats.issued = 17; /* not every step */
+            tp_members_note(network, test_rc_zone, 0);
+            assert(tp_members.seen == 3 && tp_members.tick == 16);
+        });
+    }
+    assert(sum[0] && sum[0] == sum[1] && now[0] == now[1]);
+    /* the second PC: one member starts a quarter of a second later in one step, and is level again in the next */
+    for (unsigned k = 0; k < 2; k++) {
+        TEST_TP_MEMBERS(k, {
+            stats.issued = 16;
+            entries[k][1].start += k ? 0.25 : 0.0;
+            tp_members_note(network, test_rc_zone, 0);
+            entries[k][1].start = 101.0;
+            stats.issued = 32;
+            tp_members_note(network, test_rc_zone, 0);
+            assert(tp_members.seen == 6 && tp_members.now == 3);
+        });
+    }
+    assert(sum[0] != sum[1] && now[0] == now[1]);
+    /* another lane, the same times */
+    for (unsigned k = 0; k < 2; k++) {
+        TEST_TP_MEMBERS(k, {
+            const unsigned char *const lane = entries[k][1].lane;
+            stats.issued = 16;
+            entries[k][1].lane = k ? entries[k][0].lane : lane;
+            tp_members_note(network, test_rc_zone, 0);
+            entries[k][1].lane = lane;
+        });
+    }
+    assert(sum[0] != sum[1] && now[0] != now[1]);
+    /* a join's restart: nothing is counted for a while, then the sum begins anew, as on the joiner */
+    TEST_TP_MEMBERS(0, {
+        stats.issued = 16;
+        tp_members_note(network, test_rc_zone, 0);
+        stats.issued = 1008 + TP_MEMBERS_SETTLE - 16;
+        tp_members_note(network, test_rc_zone, 1008);
+        assert(tp_members.seen == 3 && !tp_members.from);
+        stats.issued = 1008 + TP_MEMBERS_SETTLE;
+        tp_members_note(network, test_rc_zone, 1008);
+        assert(tp_members.seen == 3 && tp_members.from == 1008);
+    });
+    TEST_TP_MEMBERS(1, tp_members_note(network, test_rc_zone, 1008));
+    assert(sum[0] == sum[1]);
+    status_row row = status_begin(text, sizeof(text));
+    tp_members_status(&row);
+    assert(status_end(&row) > 0);
+    snprintf(other, sizeof(other), "traffic_members=1008/3/%016llx traffic_members_now=1072/3/%016llx",
+             (unsigned long long)sum[1], (unsigned long long)now[1]);
+    assert(strstr(text, other) && strstr(text, " traffic_members_bad=0 traffic_members_us="));
+    /* a list that is none is counted and left alone, and so is a member without a lane */
+    TEST_TP_MEMBERS(0, {
+        stats.issued = 16;
+        const uintptr_t broken[2] = {(uintptr_t)entries[0], (uintptr_t)entries[0] + 7};
+        memcpy(pc[0][1] + X4_OFF_MASS_TRAFFIC_OBJECT_MEMBERS, broken, sizeof(broken));
+        tp_members_note(network, test_rc_zone, 0);
+        assert(tp_members.bad == 1 && !tp_members.seen && !tp_members.sum);
+        test_tp_members_list(pc[0][1], entries[0], 3);
+        entries[0][2].lane = NULL;
+        tp_members_note(network, test_rc_zone, 0);
+        assert(tp_members.bad == 2 && !tp_members.seen && !tp_members.sum);
+        entries[0][2].lane = lanes[0][2];
+    });
+    /* X4MP_TRAFFIC_SUM=0: nothing is read and the row has no such field */
+    SetEnvironmentVariableA("X4MP_TRAFFIC_SUM", "0");
+    tp_members_reset();
+    tp_members_note(net[0], test_rc_zone, 0);
+    row = status_begin(text, sizeof(text));
+    tp_members_status(&row);
+    status_text(&row, "end", "x");
+    assert(!tp_members.seen && status_end(&row) > 0 && !strstr(text, "traffic_members"));
+    SetEnvironmentVariableA("X4MP_TRAFFIC_SUM", NULL);
+    tp_members_reset();
+#undef TEST_TP_MEMBERS
+    tp_zone_key_test = NULL;
+    stats.issued = issued;
+}
+/* X4's switch-on: the object goes on (or stays off, when a path tree is missing). */
+static int test_tp_lanes_fails;
+static void test_tp_lanes_on(void *traffic) {
+    ((unsigned char *)traffic)[X4_OFF_MASS_TRAFFIC_OBJECT_ON] = !test_tp_lanes_fails;
+}
+static void test_tp_lanes(void) {
+    static __declspec(align(16)) unsigned char object[2][0x400], lanes[2][3][0x120];
+    static const unsigned char *list[2][3];
+    const uint64_t issued = stats.issued;
+    char text[256], other[256];
+    memset(object, 0, sizeof(object));
+    for (unsigned k = 0; k < 2; k++) {
+        for (uint32_t lane = 0; lane < 3; lane++) {
+            const float ends[8] = {1.0f + (float)lane, 2, 3, (float)k, 4, 5, 6, (float)k}; /* the 4th: none */
+            const uint32_t speed = 15 + lane;
+            /* behind the lane: something else on each PC */
+            memset(lanes[k][lane] + X4_MASS_TRAFFIC_LANE_SIZE, (int)(k + 1), 0x120 - X4_MASS_TRAFFIC_LANE_SIZE);
+            memcpy(lanes[k][lane] + X4_OFF_MASS_TRAFFIC_LANE_START, ends, sizeof(ends));
+            memcpy(lanes[k][lane] + X4_OFF_MASS_TRAFFIC_LANE_SPEED, &speed, 4);
+            list[k][lane] = lanes[k][lane];
+        }
+        const void *range[2] = {list[k], list[k] + 3};
+        memcpy(object[k] + X4_OFF_MASS_TRAFFIC_OBJECT_LANES, range, sizeof(range));
+    }
+    uint64_t sum[2], order[2];
+    rc_activate_native = test_tp_lanes_on;
+#define TEST_TP_LANES(k)                                       \
+    do {                                                       \
+        SetEnvironmentVariableA("X4MP_TRAFFIC_SUM", NULL);     \
+        tp_members_reset();                                    \
+        tp_lanes_reset();                                      \
+        object[k][X4_OFF_MASS_TRAFFIC_OBJECT_ON] = 0;          \
+        rc_activate_pass(object[k]);                           \
+        assert(tp_lanes.builds == 1 && tp_lanes.lanes == 3);   \
+        assert(tp_lanes.tick == stats.issued && !tp_lanes.bad); \
+        sum[k] = tp_lanes.sum;                                 \
+        order[k] = tp_lanes.order;                             \
+    } while (0)
+    stats.issued = 40;
+    TEST_TP_LANES(0);
+    TEST_TP_LANES(1);
+    assert(sum[0] && sum[0] == sum[1] && order[0] == order[1]);
+    /* an object that is on already, and one that stays off, lay nothing */
+    rc_activate_pass(object[1]);
+    object[1][X4_OFF_MASS_TRAFFIC_OBJECT_ON] = 0;
+    test_tp_lanes_fails = 1;
+    rc_activate_update_a(object[1]);
+    test_tp_lanes_fails = 0;
+    assert(tp_lanes.builds == 1);
+    /* the same lanes in another order: only the second sum */
+    list[1][0] = lanes[1][2];
+    list[1][2] = lanes[1][0];
+    TEST_TP_LANES(1);
+    assert(sum[0] == sum[1] && order[0] != order[1]);
+    list[1][0] = lanes[1][0];
+    list[1][2] = lanes[1][2];
+    /* one lane ends elsewhere, by the smallest step a float knows */
+    lanes[1][1][X4_OFF_MASS_TRAFFIC_LANE_END] ^= 1;
+    TEST_TP_LANES(1);
+    assert(sum[0] != sum[1]);
+    /* or has another speed */
+    lanes[1][1][X4_OFF_MASS_TRAFFIC_LANE_END] ^= 1;
+    lanes[1][1][X4_OFF_MASS_TRAFFIC_LANE_SPEED] ^= 1;
+    TEST_TP_LANES(1);
+    assert(sum[0] != sum[1]);
+    status_row row = status_begin(text, sizeof(text));
+    tp_lanes_status(&row);
+    assert(status_end(&row) > 0);
+    snprintf(other, sizeof(other), "traffic_lanes=1/3/%016llx/%016llx traffic_lanes_last=40/3 traffic_lanes_bad=0",
+             (unsigned long long)sum[1], (unsigned long long)order[1]);
+    assert(strstr(text, other));
+    /* a list that is none, and a lane that is none: counted, nothing half added */
+    list[1][1] = NULL;
+    object[1][X4_OFF_MASS_TRAFFIC_OBJECT_ON] = 0;
+    rc_activate_pass(object[1]);
+    list[1][1] = lanes[1][1];
+    assert(tp_lanes.bad == 1 && tp_lanes.builds == 1 && tp_lanes.sum == sum[1]);
+    const void *const broken[2] = {list[1] + 3, list[1]};
+    memcpy(object[1] + X4_OFF_MASS_TRAFFIC_OBJECT_LANES, broken, sizeof(broken));
+    object[1][X4_OFF_MASS_TRAFFIC_OBJECT_ON] = 0;
+    rc_activate_pass(object[1]);
+    assert(tp_lanes.bad == 2 && tp_lanes.builds == 1);
+    /* X4MP_TRAFFIC_SUM=0: nothing is read and the row has no such field */
+    SetEnvironmentVariableA("X4MP_TRAFFIC_SUM", "0");
+    tp_members_reset();
+    tp_lanes_reset();
+    object[0][X4_OFF_MASS_TRAFFIC_OBJECT_ON] = 0;
+    rc_activate_pass(object[0]);
+    row = status_begin(text, sizeof(text));
+    tp_lanes_status(&row);
+    status_text(&row, "end", "x");
+    assert(!tp_lanes.builds && status_end(&row) > 0 && !strstr(text, "traffic_lanes"));
+    SetEnvironmentVariableA("X4MP_TRAFFIC_SUM", NULL);
+    tp_members_reset();
+    tp_lanes_reset();
+#undef TEST_TP_LANES
+    rc_activate_native = NULL;
+    stats.issued = issued;
+}

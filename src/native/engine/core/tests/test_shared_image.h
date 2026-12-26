@@ -9,6 +9,17 @@ static void test_camera_guard_image(void) {
     assert(!failed);
     puts("camera guard on the image: 4 jumps in, 5 pins held, 4 jumps out PASS");
 }
+uint32_t x4perf_pose_guard_image_test(void);
+/* The lock on a player's two lists goes in on X4's own bytes, which still read as X4's, a fault inside gives it back, and
+ * the jumps come out again. */
+static void test_pose_guard_image(void) {
+    const uint32_t failed = x4perf_pose_guard_image_test();
+    if (failed) {
+        printf("pose guard on the image: check %u FAILED\n", failed);
+    }
+    assert(!failed);
+    puts("pose guard on the image: 4 jumps in and hidden, a fault inside, 4 jumps out PASS");
+}
 #endif
 /* Run the shared page, unwind and clock checks on a private copy of the selected image.
  * Keep the original section bytes. The individual checks manage any executable permissions. */
@@ -47,6 +58,7 @@ static void test_shared_native_image(const char *path) {
     test_foreign_patches_image();
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
     test_camera_guard_image();
+    test_pose_guard_image();
 #endif
     assert(VirtualFree(image, 0, MEM_RELEASE));
     image = prior_image;

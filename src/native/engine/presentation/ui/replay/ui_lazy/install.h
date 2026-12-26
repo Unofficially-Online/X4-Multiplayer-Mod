@@ -91,6 +91,8 @@ static int ul_arm(int mode) {
     ul_failures = 0;
     ul_restored = 0;
     ul_map_blocked = ul_map_passed = 0;
+    ul_need_clear();
+    ul_money_clear();
     ul_display_blocked = ul_display_passed = 0;
     memset(ul_display_target, 0, sizeof(ul_display_target));
     ul_mode = mode;

@@ -53,7 +53,7 @@ static uintptr_t ptrv_cruise_speed(unsigned char *self, float *speed) {
     return 0;
 }
 static uintptr_t ptrv_cruise_roll(unsigned char *self, float *unused) {
-    unsigned char *agent = NULL, option = 0;
+    unsigned char *agent = NULL;
     float roll = 0.0f;
     InterlockedIncrement64(&ptrv_cruise_calls);
     const unsigned k = ptrv_cruise_slot(self, &agent);
@@ -61,6 +61,18 @@ static uintptr_t ptrv_cruise_roll(unsigned char *self, float *unused) {
         return ptrv_cruise_original(PTRV_CRUISE_ROLL, self, unused);
     }
     InterlockedIncrement64(&ptrv_cruise_slots);
-    return fabsf(roll) < 0.0001f && pslots[k].assist[1] &&
-           read_local(X4P(PTRV_CRUISE_AUTOROLL), &option, 1) && option;
+    return fabsf(roll) < 0.0001f && pslots[k].assist[1] && pstk_fly_rolls(k);
+}
+/* The autopilot of slot k's ship rolls it level as slot k's player has it in the options (X4's own answer is
+ * the option alone: slot 1's while the simulation runs). */
+static uintptr_t ptrv_auto_roll(unsigned char *self, float *unused) {
+    unsigned char *model = NULL, *agent = NULL, *ship = NULL;
+    if (ptrv_installed && read_local(self + 8, &model, 8) && model && read_local(model + 0x10, &agent, 8) &&
+        agent && read_local(agent + PTRV_CRUISE_SHIP, &ship, 8)) {
+        const unsigned k = ptrv_slot_of(ship);
+        if (k) {
+            return pstk_fly_rolls(k) != 0;
+        }
+    }
+    return ptrv_cruise_original(PTRV_AUTO_ROLL, self, unused);
 }

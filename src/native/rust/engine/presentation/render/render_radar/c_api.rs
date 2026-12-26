@@ -260,7 +260,9 @@ x4::c_api! {
         fn failed() -> c_int = "(!strcmp(rradar_stage, \"failed\"))";
         fn chain_c(out: *mut c_char, capacity: usize, i: c_uint) -> c_int =
             "snprintf(out, capacity, \"%s%x\", i ? \",\" : \"\", rradar_seen.chain_vt[i])";
-        fn append_chain(vt: u32) = "(void)(rradar_seen.chain_vt[rradar_seen.chain_n++] = vt)";
+        fn append_chain(vt: u32, id: u64) =
+            "(void)(rradar_seen.chain_id[rradar_seen.chain_n] = id, rradar_seen.chain_vt[rradar_seen.chain_n++] = vt)";
+        fn chain_id(i: c_uint) -> u64 = "rradar_seen.chain_id[i]";
         fn prediction_open() -> c_int = "opred_open";
         fn prediction_object(i: c_uint) -> Address = "opred_open_object[i]";
         fn prediction_slot(i: c_uint) -> Address = "(unsigned char *)opred_open_at[i]";

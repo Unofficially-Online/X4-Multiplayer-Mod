@@ -195,6 +195,12 @@ static void mpp_status_changes(status_row *row) {
     status_i64(row, "coursemsg", mpp_course_unheard);
     status_append_text(row, "/");
     status_append_i64(row, mpp_course_ended);
+    status_append_text(row, "/");
+    status_append_i64(row, mpp_course_kept);
+    status_append_text(row, "/");
+    status_append_i64(row, mpp_order_back);
+    status_append_text(row, "/");
+    status_append_i64(row, mpp_order_left);
     const LONG64 n = mpp_gone_seen;
     status_i64(row, "gone_by", n);
     for (LONG64 i = n > MPP_GONE_KEEP ? n - MPP_GONE_KEEP : 0; i < n; i++) {

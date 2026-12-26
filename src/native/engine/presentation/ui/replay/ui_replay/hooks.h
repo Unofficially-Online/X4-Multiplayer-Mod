@@ -139,6 +139,7 @@ const char **x4uifac_state_uifac_why(void);
 static void uicons_cid_ui(int enter);
 static void uicons_cid_probe(int on);
 static void uicode_ui(int enter);
+static void ul_need_ui(int enter);
 static void uicode_installed(void);
 /* The queue editor's FFI mutators: with the queue family they are captured (uirep_queue_call); with the
  * orders family alone a call from the UI gets the failure value, the others pass, and so does a call with its

@@ -175,11 +175,44 @@ static void test_mfs_client(unsigned slot, unsigned owner) {
         {
             unsigned char *elsewhere = test_mfs_scene[3];
             memcpy(test_mfs_playback[1] + MFS_PLAYBACK_CUTSCENE, &elsewhere, 8);
-            test_mfs_camera[2][0x870] = 1;
+            test_mfs_camera[0][0x870] = test_mfs_camera[1][0x870] = test_mfs_camera[2][0x870] = 1;
             memset(mfs[0].camera, 0, sizeof(mfs[0].camera));
             mfs[0].cameras = 0;
             mfs_enter(test_mfs_scene[0]);
             assert(test_mfs_inserts == 6 && test_mfs_camera[2][0x870] == 1 && mfs[0].cameras == 2);
+        }
+        /* a later shot whose cameras X4 made at the addresses of an earlier shot's: off as well, the frame they
+         * come, and one of the two alone (a new camera beside one that stayed) */
+        {
+            const LONG64 again = mfs_camera_again, full = mfs_camera_full, hid = mfs_cameras;
+            test_mfs_plant_scene(0, 0x901, 1, 1); /* its shots' tree empty again */
+            test_mfs_scene[0][MFS_ENTERED] = 1;
+            test_mfs_plant_shot(0, 0);
+            assert(test_mfs_camera[0][0x870] == 1 && test_mfs_camera[1][0x870] == 1);
+            mfs_enter(test_mfs_scene[0]);
+            assert(!test_mfs_camera[0][0x870] && !test_mfs_camera[1][0x870] && test_mfs_inserts == 8 &&
+                   mfs_camera_again == again + 2 && mfs[0].cameras == 2);
+            mfs_enter(test_mfs_scene[0]);
+            assert(test_mfs_inserts == 8);
+            test_mfs_camera[1][0x870] = 1;
+            memset(test_mfs_entry[1], 0, 8);
+            mfs_enter(test_mfs_scene[0]);
+            assert(!test_mfs_camera[0][0x870] && !test_mfs_camera[1][0x870] && test_mfs_inserts == 9 &&
+                   mfs_camera_again == again + 3);
+            /* more shots than the entry has places for: every camera is off all the same */
+            unsigned char *nowhere = test_mfs_listener_camera;
+            for (unsigned i = 0; i < MFS_CAMERAS; i++) {
+                mfs[0].camera[i] = nowhere;
+            }
+            mfs[0].cameras = MFS_CAMERAS;
+            test_mfs_plant_scene(0, 0x901, 1, 1);
+            test_mfs_scene[0][MFS_ENTERED] = 1;
+            test_mfs_plant_shot(0, 2);
+            mfs_enter(test_mfs_scene[0]);
+            assert(!test_mfs_camera[4][0x870] && !test_mfs_camera[5][0x870] && test_mfs_inserts == 11 &&
+                   mfs_camera_full == full + 2 && mfs[0].cameras == MFS_CAMERAS && mfs_cameras == hid + 5);
+            mfs_enter(test_mfs_scene[0]);
+            assert(test_mfs_inserts == 11 && mfs_camera_full == full + 2 && mfs_camera_again == again + 3);
         }
         /* the listener's camera: none for it, so the listener stays on this client's camera */
         assert(mfs_listener(test_mfs_manager) == NULL && mfs_listener_local == listener + 1);
@@ -798,16 +831,23 @@ static void test_md_fullscreen_keys(void) {
         for (unsigned by = 0; by <= 2; by += 2) {
             const LONG64 masked = mfs_key_masked;
             mfs_find(test_mfs_scene[1])->owner = by;
+            /* a save closes the stream on its streamer's client: none named where the streamer is not known */
+            assert(mfs_stream_owner() == by && mfs_live_owner() == 1);
             pstk_replay_walk(test_mfs_input + 0x63e0, PSTK_ACTION, k == 3 ? MFS_KEY_MAP : MFS_KEY_STOP, 0);
             assert(test_mfs_key_abortable[0] == (k == 1) && test_mfs_key_abortable[1] == 1 &&
                    test_mfs_key_abortable[2] == 1 && mfs_key_masked == masked + (k != 1));
         }
     }
     test_mfs_scene[1][MFS_CINEMATIC] = 0;
+    assert(!mfs_stream_owner()); /* a call's scene is no stream */
+    test_mfs_scene[0][MFS_CINEMATIC] = 1;
+    assert(mfs_stream_owner() == 1);
     /* A scene that left the list is not masked; one whose stop already came (not abortable) is left as it is. */
     stats.slot = 2;
     pstk_scope_slot = 2;
     test_mfs_unlink(test_mfs_lnode[0]);
+    assert(!mfs_stream_owner());
+    test_mfs_scene[0][MFS_CINEMATIC] = 0;
     {
         const LONG64 masked = mfs_key_masked;
         pstk_replay_walk(test_mfs_input + 0x63e0, PSTK_ACTION, MFS_KEY_STOP, 0);

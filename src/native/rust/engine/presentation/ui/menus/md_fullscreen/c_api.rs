@@ -276,6 +276,7 @@ x4::c_api! {
         mfs_gone: Volatile<i64> = STATE.gone;
         mfs_full: Volatile<i64> = STATE.full;
         mfs_camera_full: Volatile<i64> = STATE.camera_full;
+        mfs_camera_again: Volatile<i64> = STATE.camera_again;
         mfs_key_recorded: Volatile<i64> = STATE.key_recorded;
         mfs_key_applied: Volatile<i64> = STATE.key_applied;
         mfs_key_foreign: Volatile<i64> = STATE.key_foreign;
@@ -288,6 +289,7 @@ x4::c_api! {
     functions {
         fn mfs_find(cutscene: *const u8) -> *mut Scene = scene_pointer(scenes_find::find(address_of(cutscene)));
         fn mfs_live_owner() -> c_uint = scenes_find::live_owner();
+        fn mfs_stream_owner() -> c_uint = scenes_find::stream_owner();
         fn mfs_before() -> c_int = flag(owners_latch::before());
         fn mfs_after(marked: c_int, owner: c_uint) = owners_latch::after(marked != 0, owner);
         #[hook] fn mfs_enter(cutscene: *mut c_void) = presentation_filter::enter(address_of(cutscene));
@@ -388,6 +390,7 @@ x4::c_api! {
         MFS_SHOT_PLAYBACK = shot_camera::PLAYBACK;
         MFS_PLAYBACK_CUTSCENE = cutscene_shot::proposed::CUTSCENE;
         MFS_ACTIVITY = camera::ACTIVITY_TREE;
+        MFS_ACTIVE = camera::ACTIVE;
         MFS_LIST = cutscene_manager::CUTSCENES;
         MFS_FINISHED = cutscene_manager::proposed::FINISHED;
         MFS_MANAGER = cutscene_manager::global::INSTANCE.rva;

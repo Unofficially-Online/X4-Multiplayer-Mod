@@ -407,16 +407,21 @@ def _is_ship(element):
 
 
 def _of_another(components, ship):
-    """{} for the players' own ship around X4's own player (or one without an owner in the save); else whose it is, the ship
+    """For the players' own ship around X4's own player (or one without an owner in the save): {}, or {'around': {last, room,
+    place, place_macro}} when it stands in a room there or controlled another ship last (a guest aboard the ship another
+    player flies: milestone.slot1_own_ship); else whose it is, the ship
     X4's player last controlled and where it stands in it ({owner, last, room, place, place_macro}): a host on foot aboard a
     story's carrier (GitHub issue 47). A continue gives slot 1 a ship of its own then (launcher milestone.slot1_own_ship)."""
     owner = ship.get('owner')
-    if not owner or owner == 'player' or ship.get('class') == 'spacesuit':
+    if ship.get('class') == 'spacesuit':
         return {}
     last = components[-1].get('lastcontrolled') or ''
     room = next((s for s in reversed(components[:-1]) if s.get('class') in WALKABLE), None) or {}
     saved = lambda i: f'{int(i[3:-1], 16):016x}' if SAVE_ID.fullmatch(i or '') else None
-    return {'owner': owner, 'last': saved(last), 'room': saved(room.get('id')), 'place': room.get('class'), 'place_macro': room.get('macro')}
+    at = {'last': saved(last), 'room': saved(room.get('id')), 'place': room.get('class'), 'place_macro': room.get('macro')}
+    if not owner or owner == 'player':
+        return {'around': at} if at['room'] or at['last'] and at['last'] != saved(ship.get('id')) else {}
+    return {'owner': owner, **at}
 
 
 def _not_ours(ship):

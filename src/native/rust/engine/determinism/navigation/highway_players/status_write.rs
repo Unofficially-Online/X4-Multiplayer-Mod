@@ -3,7 +3,7 @@ use core::sync::atomic::Ordering;
 
 use x4::Row;
 
-use super::c_api::{PLAYER_SLOTS, check_why, seated_ship, why};
+use super::c_api::{PLAYER_SLOTS, check_why, given, hand_installed, kept_out, seated_ship, why};
 use super::records_find::is_live;
 use super::ships_read::hangs_in_scene;
 use super::state::STATE;
@@ -42,6 +42,9 @@ pub fn write_status(row: &mut Row<'_>) -> i32 {
     row.i64("freed", STATE.freed.load(Ordering::SeqCst));
     row.i64("left", STATE.left.load(Ordering::SeqCst));
     row.uint("in_scene", in_scene as u32);
+    row.int("hand", hand_installed());
+    row.i64("kept_out", kept_out());
+    row.i64("given", given());
     row.uint("live", live);
     row.key("entries");
     row.append_uint(entries);

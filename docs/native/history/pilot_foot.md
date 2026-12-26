@@ -278,3 +278,11 @@ person in another window. X4 sets up its cursor capture at a context change only
 un-clips and returns otherwise), and nothing set it up again when the window came back: keys worked, the mouse did
 nothing until X4's own stand-up and sit-down changed the contexts again. The edge now comes when the person is in the
 window, as a sit-down's does.
+
+## A guest's seat at the start (25 Dec)
+
+A game saved while player 1 sat in a second seat of a ship another player flies stopped at the take of its next start, for
+everybody (`stock_slot_not_occupied`): the start asked for a post of slot 1's own ship alone, while playing has counted a
+post of any player's ship since 5 Dec (see there). The start now asks the same question (`pfoot_at_post`), a post of a ship that no
+player flies starts walking, and nobody starts at a pilot's seat this way. A late joiner takes slot 1's state from the same
+three functions, so it is no longer refused there either. The launcher's half (whose ship it is) is a commit of its own.

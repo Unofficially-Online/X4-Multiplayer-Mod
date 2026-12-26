@@ -59,12 +59,17 @@ const OPTION_GROUPS: [(u32, u32); 7] = [
     (options::global::OPTION_FORCE_SHOOT_AT_CURSOR.rva, BYTE),
 ];
 
-/// A player's own option byte while `own` (pstk_own_options): the aim assist words and "shoot at the cursor",
-/// neither held nor in the receipt (C: pstk_own_option, which says why).
+/// A player's own option byte while `own` (pstk_own_options): the aim assist words, "shoot at the cursor" and those a
+/// ship is flown by, neither held nor in the receipt (C: pstk_own_option, which says why).
 const fn own_option(rva: u32, own: bool) -> bool {
     let assist = options::global::OPTION_AIM_ASSIST.rva;
     let force = options::global::OPTION_FORCE_SHOOT_AT_CURSOR.rva;
-    own && ((rva >= assist && rva < assist + 2 * WORD) || rva == force)
+    let roll = options::global::OPTION_AUTOROLL.rva;
+    let avoid = options::global::OPTION_COLLISION_ASSIST.rva;
+    let boost = options::global::OPTION_TOGGLE_BOOST.rva;
+    let menus = options::global::OPTION_STOP_SHIP_IN_MENUS.rva;
+    let flight = rva == roll || rva == avoid || rva == boost || rva == menus;
+    own && ((rva >= assist && rva < assist + 2 * WORD) || rva == force || flight)
 }
 
 /// The input object's fields held, each with its length in bytes; every byte is held on its own (C:
@@ -342,17 +347,20 @@ pub fn one_way_bits(value: u32) -> u32 {
     ((f32::from_bits(value) + 1.0) * 0.5).to_bits()
 }
 
-/// The own options are the eight aim assist bytes and "shoot at the cursor", and only with the setting on.
+/// The own options are the eight aim assist bytes, "shoot at the cursor" and those a ship is flown by, and only with
+/// the setting on.
 #[test]
-fn own_options_are_the_aim_assist_and_shoot_at_cursor() {
+fn own_options_are_the_aim_assist_shoot_at_cursor_and_the_flight() {
     let options = TABLE.iter().filter_map(|held| match held.place {
         Place::Option(rva) => Some(rva),
         _ => None,
     });
-    assert_eq!(options.clone().filter(|&rva| own_option(rva, true)).count(), 9);
+    assert_eq!(options.clone().filter(|&rva| own_option(rva, true)).count(), 13);
+    assert!(own_option(options::global::OPTION_AUTOROLL.rva, true));
     assert!(options.clone().all(|rva| !own_option(rva, false)));
-    assert!(!own_option(options::global::OPTION_TOGGLE_BOOST.rva, true));
-    assert!(!own_option(options::global::OPTION_COLLISION_ASSIST.rva, true));
+    assert!(own_option(options::global::OPTION_TOGGLE_BOOST.rva, true));
+    assert!(own_option(options::global::OPTION_STOP_SHIP_IN_MENUS.rva, true));
+    assert!(own_option(options::global::OPTION_COLLISION_ASSIST.rva, true));
 }
 
 /// Full travel of a one-way lever covers only the forward half of the replay axis.

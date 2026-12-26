@@ -868,6 +868,21 @@ def step_watch_rules(config_text, enabled):
     return []
 
 
+def picture_wait_rules(config_text, enabled):
+    """native_gate_picture_limit (presentation/render/picture_wait.h): a time in ms, 1..5000, or false; native_gate_picture_desk
+    (test only): {kind 1..2, ms 1..5000, from, to}."""
+    failures = []
+    value = lua_value(config_text, 'native_gate_picture_limit')
+    if value not in (None, 'false', 'nil') and not (re.fullmatch(r'[0-9]{1,4}', value) and 1 <= int(value) <= 5000):
+        failures.append(dict(rule='native_gate_picture_limit must be a time in ms, 1..5000', bits=[value]))
+    desk = lua_value(config_text, 'native_gate_picture_desk')
+    if desk not in (None, 'false', 'nil'):
+        found = re.fullmatch(r'\{\s*([12])\s*,\s*([0-9]{1,4})\s*,\s*([0-9]{1,7})\s*,\s*([0-9]{1,7})\s*\}', desk)
+        if not found or not 1 <= int(found[2]) <= 5000 or int(found[3]) >= int(found[4]):
+            failures.append(dict(rule='native_gate_picture_desk must be {kind 1..2, ms 1..5000, from, to}', bits=[desk]))
+    return failures
+
+
 def render_fps_rules(config_text, enabled):
     """native_gate_render_fps (presentation/render/render_frames.h): an integer above the tick rate (at most 360) and
     every module a render-only frame relies on; the gate also caps the rate at X4's own frame-rate target."""
@@ -1156,7 +1171,7 @@ def probe_rules(config_text, enabled):
     for rule in (predict_rules, hit_claim_rules, pilot_fire_rules, capture_source_rules, pilot_stock_rules, pilot_present_rules,
                  pilot_death_rules, pilot_foot_rules, pilot_foot_bodies_rules, pilot_foot_slots_rules, pilot_slots_room_attention_rules,
                  ui_replay_rules,
-                 player_settings_rules, crash_note_rules, step_watch_rules, render_fps_rules, render_display_rules, own_predict_rules, own_solver_rules, own_throttle_rules, hybrid_rules):
+                 player_settings_rules, crash_note_rules, step_watch_rules, picture_wait_rules, render_fps_rules, render_display_rules, own_predict_rules, own_solver_rules, own_throttle_rules, hybrid_rules):
         failures += rule(config_text, enabled)
     if lua_value(config_text, 'native_gate_pilot_stock_script') is not None and 'native_gate_pilot_stock' not in enabled:
         failures.append(dict(rule='native_gate_pilot_stock_script needs native_gate_pilot_stock', bits=['native_gate_pilot_stock']))

@@ -148,15 +148,15 @@ static void test_hud_radar(void) {
     memcpy(tell, jmp, 6);
     memcpy((unsigned char *)tell + 6, &stand_in, 8);
     memcpy(X4P(HUDEV_VTABLE) + HUDEV_RADAR_SLOT, &tell, 8);
-    const int slots[3] = {2, 3, 8};
-    for (unsigned i = 0; i < 3; i++) {
+    const int slots[4] = {1, 2, 3, 8};
+    for (unsigned i = 0; i < 4; i++) {
         thudev_own = slots[i];
         thudev_radar_calls = 0;
         assert(hudev_raise(HUDEV_RADAR) && thudev_radar_calls == 2 && !thudev_radar_on[0] && thudev_radar_on[1] == 1);
     }
-    assert(hudev_raised[HUDEV_RADAR] == 3 && thudev_locks == locks);
-    /* refused: player 1 (X4's own way is theirs), another function in the slot */
-    thudev_own = 1;
+    assert(hudev_raised[HUDEV_RADAR] == 4 && thudev_locks == locks);
+    /* refused: no slot, another function in the slot */
+    thudev_own = 0;
     assert(!hudev_raise(HUDEV_RADAR) && !strcmp(hudev_why, "slot"));
     thudev_own = 2;
     memcpy(X4P(HUDEV_VTABLE) + HUDEV_RADAR_SLOT, &other, 8);
@@ -291,7 +291,7 @@ static void test_hud_events_native_image(const char *path) {
     manager[0x3f0] = 1;
     ++refused;
     assert(hudev_refused == refused && hudev_status(status, sizeof(status)) > 0 &&
-           strstr(status, "weapons=3 ship=3 radar=3 mission=0:0 refused=11 why=ui"));
+           strstr(status, "weapons=3 ship=3 radar=4 mission=0:0 refused=11 why=ui"));
     test_hud_mission();
     VirtualFree(image, 0, MEM_RELEASE);
     image = prior;

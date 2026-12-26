@@ -7,7 +7,8 @@ use super::c_api;
 use super::callers_count::count_caller;
 use super::state::{STATE, bump};
 use super::types::{
-    BOOT_PHASE_FRAMES, CHAIN, FORCE_BYTE, MODE_BLOCK, TARGET_BUILD, TARGET_CARGO, TARGET_TRADE,
+    BOOT_PHASE_FRAMES, CHAIN, FORCE_BYTE, MODE_BLOCK, TARGET_BUILD, TARGET_CARGO, TARGET_MONEY, TARGET_NEED,
+    TARGET_NOTE, TARGET_TRADE,
 };
 use crate::presentation::ui::replay::ui_replay::ui_scope::{self, Fence};
 
@@ -65,9 +66,9 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
         }
         return false;
     }
-    // A replayed call that forces the update, reaches a container's builds, or runs nested inside
-    // an admitted replayed step (e.g. Container::UpdateTradeOffers calling UpdateProduction/units)
-    // is a simulation step.
+    // A replayed call that forces the update, reaches a container's builds, sets a limit by the table
+    // of its needs, or runs nested inside an admitted replayed step (e.g. Container::UpdateTradeOffers
+    // calling UpdateProduction/units) is a simulation step.
     if is_replayed_step(target, a1, a2, STATE.replayed_depth.get()) && c_api::replaying() != 0 {
         STATE.replayed.bump();
         if window {
@@ -91,7 +92,9 @@ fn is_replayed_step(target: u32, a1: u64, a2: u64, depth: u32) -> bool {
     (target == TARGET_CARGO && a2 & FORCE_BYTE != 0)
         || (target == TARGET_TRADE && a1 & FORCE_BYTE != 0)
         || target == TARGET_BUILD
-        || (depth > 0 && target <= TARGET_BUILD)
+        || (target == TARGET_NEED && a2 & FORCE_BYTE != 0)
+        || (depth > 0
+            && (target <= TARGET_BUILD || matches!(target, TARGET_NOTE | TARGET_NEED | TARGET_MONEY)))
 }
 
 /// Return the cached capacity only when X4 considers it current. The kept detour computes
@@ -145,6 +148,20 @@ mod capacity_tests {
         // Units (2) and map (4) are never top-level replayed steps.
         assert!(!is_replayed_step(2, 1, 1, 0));
         assert!(!is_replayed_step(4, 1, 1, 0));
+
+        // A price asked by a replayed click notes nothing; one inside a replayed trade update does.
+        assert!(!is_replayed_step(TARGET_NOTE, 1, 1, 0));
+        assert!(is_replayed_step(TARGET_NOTE, 0, 0, 1));
+
+        // The table of a container's needs: a replayed question leaves it alone; an order that cuts its limit to the
+        // table (a2) fills it, and so does a replayed trade update.
+        assert!(!is_replayed_step(TARGET_NEED, u64::MAX, 0, 0));
+        assert!(is_replayed_step(TARGET_NEED, 0, 1, 0));
+        assert!(is_replayed_step(TARGET_NEED, 0, 0, 1));
+
+        // The money for a container's production: only a replayed trade update has it worked out and kept.
+        assert!(!is_replayed_step(TARGET_MONEY, 1, 1, 0));
+        assert!(is_replayed_step(TARGET_MONEY, 0, 0, 1));
 
         // Nested inside an admitted replayed step (e.g. UpdateTradeOffers calling unforced cargo/units):
         // cargo, trade, units, and build run; map (4) never does.

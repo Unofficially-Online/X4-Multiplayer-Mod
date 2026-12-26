@@ -77,15 +77,21 @@ static int pfoot_post_other(const unsigned char *player) {
 static int pfoot_at_post(const unsigned char *player, const unsigned char *ship) {
     return pfoot_post_aboard(player, ship) || pfoot_post_other(player);
 }
-/* take+1: a save made at a secondary post of the stock slot's ship starts there. 1 = PFOOT_POST taken. */
+/* take+1: a save made at a secondary post of the stock slot's ship, or of a ship another player flies, starts
+ * there (pfoot_check's rule). 1 = PFOOT_POST taken. Until 25 Dec only its own ship's: every PC stopped at the
+ * take of a game saved while player 1 sat as a guest in another player's ship. */
 static int pfoot_post_start(uint64_t tick, const unsigned char *controller, const unsigned char *ship) {
-    if (!pfoot_armed || controller || !ship || !pfoot_post_aboard(pfoot_post_player(), ship)) {
+    const unsigned char *player = pfoot_post_player();
+    if (!pfoot_armed || controller || !ship || !pfoot_at_post(player, ship)) {
         return 0;
     }
     pfoot_state = PFOOT_POST;
     pfoot_transition_tick = tick;
     pfoot_stage = "post";
     InterlockedIncrement64(&pfoot_posts);
+    if (!pfoot_post_aboard(player, ship)) {
+        InterlockedIncrement64(&pfoot_posts_other);
+    }
     return 1;
 }
 /* The ship's movement controller is X4's docking or undocking one, which took its PlayerController. */
@@ -143,14 +149,16 @@ static int pfoot_docked_start(uint64_t tick, const unsigned char *controller, co
 
 static void pfoot_canonicalize_bank(unsigned char active);
 /* take+1: a save made on foot starts walking. X4 loads its player walking, with its FirstPersonController and
- * no PlayerController, the same on every PC. 1 = PFOOT_WALKING taken. */
+ * no PlayerController, the same on every PC. 1 = PFOOT_WALKING taken. So starts one who sits at a post of a ship
+ * that no player flies, as while playing (pfoot_at_post). */
 static volatile LONG64 pfoot_walking_starts;
 static int pfoot_walking_start(uint64_t tick, const unsigned char *controller, const unsigned char *ship) {
     int position = 0, none = 0;
     const unsigned char *player = pfoot_post_player(), *room = NULL;
     if (!pfoot_armed || controller || !ship || !player || !pnat_base ||
         !read_local(player + PFOOT_POSITION, &position, 4) ||
-        !read_local(X4B(pnat_base, PFOOT_POSITION_NONE), &none, 4) || position != none ||
+        !read_local(X4B(pnat_base, PFOOT_POSITION_NONE), &none, 4) ||
+        (position != none && (!position || pfoot_in_pilot_seat(player) || pfoot_at_post(player, ship))) ||
         !read_local(player + 0x70, &room, 8) || !room) {
         return 0;
     }

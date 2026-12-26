@@ -63,6 +63,11 @@ static void bclk_load_status(status_row *row) {
     status_append_hex64(row, bclk_load_digest);
     status_append_text(row, "/");
     status_append_hex64(row, bclk_load_x4_digest);
+    status_key(row, "length");
+    status_append_int(row, bclk_length_x4 != NULL);
+    status_append_text(row, "/");
+    status_append_i64(row, bclk_length_taken);
+    status_i64(row, "moved_before", bclk_length_moved);
 }
 
 static int mrng_status(char *out, size_t capacity) {

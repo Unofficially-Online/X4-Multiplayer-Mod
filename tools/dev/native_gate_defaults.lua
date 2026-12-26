@@ -326,6 +326,7 @@ D.ON={
  {'native_gate_trace_stride',60,'','trace rows every 60 ticks instead of every tick'},
  {'native_gate_crash_note',true,'','fail loudly: an unhandled exception leaves a CRASH line (x4lan-crash.txt)'},
  {'native_gate_step_watch',2000,'native_gate_crash_note','fail loudly: X4 holding the main thread 2 s or longer leaves STEP_HANG lines (both stacks, memory, I/O, CPU, UTC) in x4lan-crash.txt'},
+ {'native_gate_picture_limit',200,'','a step waits this many ms at most for the desktop to give an image back, then steps go on without a picture until images flow again (presentation/render/picture_wait.h; false: X4 waits without end)'},
  {'native_gate_lookahead',1,'@wire3','protocol 4: a permit window of 1 tick (render frames, own-ship prediction and wire crypto need a fixed window)'},
  {'native_gate_tick_dynamic','20:120','native_gate_tick_hz native_gate_lookahead !native_gate_peer_window !native_gate_wire_crypto','the step rate is the highest the slowest client holds with room for extra frames, within 20..120 (from native_gate_tick_hz): the relay decides from every client load and every client switches dt at the same step (lockstep_tick_rate.h; Windows gate, off in mixed sessions)'},
  {'native_gate_lookahead_max',4,'native_gate_lookahead=adaptive','adaptive input delay (protocol 5): on only when the session sets native_gate_lookahead=adaptive (relay --adaptive)'},
@@ -608,6 +609,8 @@ D.ON={
  {'native_gate_own_predict_rows',0,'native_gate_own_predict','no per-step OWN_PREDICT row (diagnostic); OWN_PREDICT_STATUS every 600 ticks stays'},
  {'native_gate_render_ahead',true,'native_gate_render_motion native_gate_own_predict=present','the ships around drawn ahead as the own one, once the player types /ahead on in the chat (display only)'},
  {'native_gate_chat',true,'@wire3','text chat between the players: the / key or the backslash key opens a box (or keys picked with /chatkey), every client shows each line at the same tick, low on the left of the HUD, and a line for every death of a player (killed by whom); presentation only, never in the declared state (native_gate_chat.lua)'},
+ -- Observe only: the first unlike step is a row in the log (in the chat's section); 'rings' (a test game) also writes the rings of that moment.
+ {'native_gate_script_draws',true,'@wire3 native_gate_script_rng','the scripts of every PC compared by their random draws every 20 steps; written into the log only'},
  {'native_gate_sync_view',true,'@wire3','the sync view: the session page shows the relay verdict (in sync, out of sync since step N), the digests, the speed, the network and the players, and Ctrl+Shift+S a small box at the top right of the HUD with the same; presentation only (native_gate_syncview.lua)'},
  {'native_gate_save_level',1,'','periodic, milestone and player saves compressed by X4 at deflate level 1 for that save (X4 compresses on one thread the step waits for: 45% of a 13.4 s hold on a 136 MB save); the file stays a standard .xml.gz. The hot-join save keeps X4s own level'},
  {'native_gate_save_adapt',true,'','the periodic saves keep their holds under 2% of the play time: after each save the next is the first multiple of the interval from T + hold/0.02 on, at most 6 intervals (each client sends its X4 save time in the save input section; PERIODIC_SAVE_NEXT rows); the players own X4 autosave settings are untouched'},
@@ -772,6 +775,7 @@ D.DIAGNOSTIC={
  {'native_gate_gravidar_players_test','test only: N, every client alike: the radar pass takes every player sector for N ticks, then not for N (what it costs, in one run)'},
  {'native_gate_gravidar_overlap_test','test only: {slot, on} that client runs the Gravidar pass beside the pathing pass (on) or not'},
  {'native_gate_render_display_test','test only: the display refresh rate the frame cap assumes, the window taken as the foreground one (a test client on a shared test PC)'},
+ {'native_gate_picture_desk','test only: {kind, ms, from, to}: a desktop that holds pictures back in the steps from..to-1, on any PC (kind 1: images come back every ms; 2: each show takes ms; picture_wait.h)'},
  {'native_gate_render_clock_test','test only: {slot, mode} that client draws with its own display clock (auto, best, gap, smooth or steady): an A/B of the shown frames in one session (display only)'},
  {'native_gate_view_present_test','test only: {slot, mode} that client alone runs native_gate_view_present with this mode (false, left, all): a mixed run'},
  {'native_gate_region_reader_test','test only: {slot} that client alone runs the region pass without the single view cache reader registration (native_gate_region_reader)'},
@@ -1158,11 +1162,11 @@ D.PARKED_OFF={'native_gate_render_clock','native_gate_render_clock_test','native
 -- Client-local / presentation / diagnostic / OS-perf keys in D.ON: never affect simulation state or world hash on any OS,
 -- so they are omitted from R.stack (DEFAULTS_STACK) and never cause tick-0 mismatches between Native Linux and Windows/Proton.
 D.CLIENT_LOCAL={
- 'native_gate_crash_note','native_gate_step_watch','native_gate_world_record','native_gate_damage_ring','native_gate_desync_rings','native_gate_desync_record',
+ 'native_gate_crash_note','native_gate_step_watch','native_gate_world_record','native_gate_damage_ring','native_gate_desync_rings','native_gate_script_draws','native_gate_desync_record',
  'native_gate_cpu_home','native_gate_full_speed','native_gate_path_det_fast','native_gate_path_parallel','native_gate_path_lean','native_gate_path_stamp',
  'native_gate_path_pass','native_gate_gravidar_scanned','native_gate_field_scan','native_gate_quiet_cells','native_gate_scope_flags','native_gate_physics_calls',
  'native_gate_traffic_signal','native_gate_radar_walk','native_gate_radar_warm','native_gate_texture_find','native_gate_cache_prefetch','native_gate_holo_steponly',
- 'native_gate_pose_local',
+ 'native_gate_pose_local','native_gate_picture_limit',
  'native_gate_render_radar','native_gate_render_radar_bars','native_gate_own_predict','native_gate_own_predict_rows','native_gate_own_predict_hud',
  'native_gate_own_throttle','native_gate_render_ahead','native_gate_pilot_aim_present','native_gate_hud_weapons','native_gate_head_own',
  'native_gate_head_own_teleport','native_gate_pilot_present_walk_hud','native_gate_pilot_present_walk_camera','native_gate_pilot_present_seat_camera',

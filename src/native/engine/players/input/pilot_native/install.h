@@ -37,6 +37,7 @@ static void pnat_uninstall(void) {
             }
         }
     }
+    pstk_fly_stop(); /* X4's flight options are this PC's own again */
     if (!pstk_aim_uninstall()) {
         ok = 0;
     }

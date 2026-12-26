@@ -1567,7 +1567,8 @@ static void test_ui_build(void) {
     }
     tub_salt = 1;
     memset(uibuild_rx_slot, 0, sizeof(uibuild_rx_slot));
-    assert(tub_apply(1, 510, NULL, NULL) == -3 && strstr(tub_rows, "stop:ui_ref_mismatch"));
+    tub_reset_counts(); /* another object has the container's ID here: gone, the same everywhere */
+    assert(tub_apply(1, 510, NULL, NULL) == 1 && !tub_calls[0] && strstr(tub_rows, "AddBuildTask6 skipped=gone"));
     tub_salt = 0;
     {
         unsigned char saved[0x100];

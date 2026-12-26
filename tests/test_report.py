@@ -608,6 +608,12 @@ class Queue(unittest.TestCase):
         self.assertEqual(report.game_end_kind({'outcome': 'played', 'first_desync': 12}, run), 'desync')
         self.assertEqual(report.game_end_kind({'outcome': 'played', 'stopped': {'client1': 104}}, run), 'stop')
         self.assertEqual(report.game_end_kind({'outcome': 'played', 'stopped': {'client1': 'left'}}, run), 'ended')
+        # a host who quits X4 by its menu: the gate stops with 6 (window closed) and X4 ends with 0; a fault stays one
+        quits = {'outcome': 'played', 'stopped': {'client1': 6}, 'session_ended': {'client1': 'stop'}, 'exited': {'client1': 0}}
+        self.assertEqual(report.game_end_kind(quits, run), 'ended')
+        self.assertEqual(report.game_end_kind(dict(quits, stopped={'client1': 6, 'client2': 104}), run), 'stop')
+        self.assertEqual(report.game_end_kind(dict(quits, first_desync=12), run), 'desync')
+        self.assertEqual(report.game_end_kind(dict(quits, outcome='failed'), run), 'error')
         self.assertEqual(report.game_end_kind({'outcome': 'failed'}, run), 'error')
 
     def test_normal_ends_with_teardown_samples_or_a_closed_x4_are_no_crash(self):
@@ -649,6 +655,26 @@ class Queue(unittest.TestCase):
         self.assertTrue(report.crash_noted({'outcome': 'played', 'exited': {}}, run))
         # its session ended, but X4 then ended with an exception: a crash
         self.assertTrue(report.crash_noted(dict(ended, exited={'client2': 3221225477}), run))
+
+    def test_a_resync_pressed_in_step_is_no_desync(self):
+        # 25 Dec 2026, the first report of 0.29.3: the host pressed Resync in a game that was in step (RESYNC_PRESSED
+        # insync=true), and both players' automatic reports were of the kind 'desync'
+        run = self.local / 'runs' / '20261208-003750-lobby2'
+        pressed = {'outcome': 'played', 'exited': {'client1': 1}, 'session_ended': {'client1': 'rejoin'},
+                   'rejoin': {'role': 'host', 'desync': None, 'manual': True, 'restart': False}}
+        guest = {'outcome': 'played', 'exited': {'client1': 1},
+                 'rejoin': {'role': 'join', 'desync': None, 'manual': False, 'restart': False}}
+        for result in (pressed, guest):
+            self.assertEqual(report.game_end_kind(result, run), 'ended')
+            self.assertEqual(report.outside_end_why(result, run), {})   # its launcher closed X4, nobody from outside
+            # an unlike step known to any of them: a desync, whoever knew it
+            self.assertEqual(report.game_end_kind(result, run, 4711), 'desync')
+            self.assertEqual(report.game_end_kind(dict(result, first_desync=1), run), 'desync')
+            self.assertEqual(report.game_end_kind(dict(result, first_digest_mismatch=1), run), 'desync')
+            self.assertEqual(report.game_end_kind(dict(result, rejoin=dict(result['rejoin'], desync=1800)), run), 'desync')
+            self.assertEqual(report.game_end_kind(dict(result, rejoin=dict(result['rejoin'], desync=0)), run), 'desync')
+        # an older result, without that word
+        self.assertEqual(report.game_end_kind({'outcome': 'played', 'rejoin': {'role': 'host', 'save': 'x'}}, run), 'desync')
 
     def test_teardown_samples_keep_the_actual_game_end(self):
         run = self.local / 'runs' / '20261201-120000-lobby1'

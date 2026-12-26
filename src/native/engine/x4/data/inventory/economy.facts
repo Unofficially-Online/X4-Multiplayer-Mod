@@ -87,6 +87,7 @@ function raise_briefing_stopped  0x1122990  pin=0  status=proposed  -- comment o
 class mission_entry
 field targets  0x2c0  status=proposed  -- the mission entry's guidance targets (source of the record copy)
 field guidance_record  0x420  status=proposed  -- comment only: the entry's guidance record, valid when its first word is set
+field active_number  0x580  status=verified  -- u32: the order in which missions became active (SetActiveMission writes it, all 0 when nothing is active); RemoveMission's activate="previous" takes the highest
 const size  0x5d0  status=proposed  -- comment only: one mission entry; the code uses UIMIS_MISSION_SIZE
 
 class mission_manager
@@ -105,6 +106,7 @@ field offers  0x48  status=verified  -- comment only: offers vector begin..end a
 field missions  0x60  status=verified  -- comment only: missions vector (begin/end); the code uses UIMIS_MISSIONS from ui_missions
 field active_id  0x78  status=verified  -- the active mission's ID (written by the module)
 field active_index  0x80  status=verified  -- the active mission's index in the missions vector (written by the module)
+field active_next  0x88  status=verified  -- u32: the number the next mission to become active gets (SetActiveMission counts it up)
 field guidance_timer_flag  0x8c  status=verified  -- comment only: the guidance timer's flag
 const size  0x3d0  status=proposed  -- comment only: size of the mission manager
 const post_hint_site  0x113cde0  status=proposed  -- inside 0x113cbd0 (+0x210): X4 makes and posts the hint event; pinned, 0x73 bytes

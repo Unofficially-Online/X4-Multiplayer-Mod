@@ -11,7 +11,7 @@ static int cvc_dialog_key(const void *handler, int id);
 static void pstk_call(void *handler, unsigned kind, int id, uint32_t value) {
     if (kind == PSTK_ACTION) {
         if (cvc_dialog_key(handler, id) || uics_comm_key(handler, id) || uics_repeat_key(handler, id) ||
-            uics_wing_key(handler, id)) {
+            uics_wing_key(handler, id) || uics_go_key(handler, id)) {
             return;
         }
         ((void (*)(int))handler)(id);

@@ -190,6 +190,7 @@ pub fn enter(k: u32) -> bool {
     singleton(world).store_plain(player);
     c_api::scope_slot_set(k);
     c_api::in_scope_set(1);
+    c_api::fly_enter(k); // slot k's own flight options (players/input/pilot_stock/c_kept_flight.h)
     pilot_post::enter(k, s); // ship k's pilot post answers P_k inside the scope
     c_api::mission_active_enter(k, 0); // slot k's active mission (players/missions/mission_owners.h)
     c_api::research_slot_enter(k); // a slot of X4's player faction reads and adds to the one shared list
@@ -278,6 +279,7 @@ pub fn leave(k: u32) -> bool {
         scope_store::take_answers(s);
         scope_store::set_routes(s, false);
     }
+    c_api::fly_leave();
     pilot_post::leave(k, s);
     c_api::mission_active_leave(k, 1);
     c_api::research_slot_leave(k);

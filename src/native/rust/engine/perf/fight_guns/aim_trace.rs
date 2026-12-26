@@ -11,6 +11,7 @@ use x4::{Address, Cell, Row, image, registry, tls};
 use super::batch::{self, Batch, CAP};
 use super::{evasion, x4_needs as n};
 use crate::diagnostics::crash_note::note_write;
+use crate::perf::bank_writer::speeds;
 use crate::perf::switches;
 
 /// The words of a gun: thread (view selector, bank, the two times); the gun's own published pose and speed; the same of
@@ -149,16 +150,36 @@ fn joints(gun: Address) -> u64 {
     hash
 }
 
-/// The gun in place `i` aims now (any thread, the one that has it).
-pub(super) fn note(i: usize, serial: bool, gun: usize, direction: usize, velocity: usize) {
-    let gun = Address::new(gun);
-    let selector = tls::block_load::<u32>(thread_state::VIEW_SELECTOR).unwrap_or(0);
-    let index = if selector != 0 {
+/// The bank this thread reads what is published from.
+fn bank_read() -> usize {
+    let index = if tls::block_load::<u32>(thread_state::VIEW_SELECTOR).unwrap_or(0) != 0 {
         &component::global::VIEW_CACHE_LATEST_INDEX
     } else {
         &component::global::VIEW_CACHE_INDEX
     };
-    let bank = image::read_global::<u32>(index).unwrap_or(0) as usize & 1;
+    image::read_global::<u32>(index).unwrap_or(0) as usize & 1
+}
+
+/// The gun with the portable key `key` aims now (any thread, the one that has it): with which speed of its target, for
+/// the status row (`speeds::aimed`), with the log and without.
+pub(super) fn count(gun: usize, key: u64) {
+    let bank = bank_read();
+    let theirs = target(Address::new(gun).offset(weapon::SHOOT_CONTROLLER).load_plain::<Address>());
+    if theirs.is_null() {
+        return;
+    }
+    let view = theirs.offset(component::VIEW_CACHE + bank * component::VIEW_CACHE_STRIDE);
+    let block = view.offset(n::POSE_BLOCK).load_plain::<Address>();
+    if !block.is_null() {
+        speeds::aimed(view.value(), add(key, &four(block.offset(n::BLOCK_SPEED))));
+    }
+}
+
+/// The gun in place `i` aims now (any thread, the one that has it).
+pub(super) fn note(i: usize, serial: bool, gun: usize, direction: usize, velocity: usize) {
+    let gun = Address::new(gun);
+    let selector = tls::block_load::<u32>(thread_state::VIEW_SELECTOR).unwrap_or(0);
+    let bank = bank_read();
     let time = |at: usize| tls::block_load::<u64>(at).unwrap_or(0);
     let thread = add(1, &[
         u64::from(selector),

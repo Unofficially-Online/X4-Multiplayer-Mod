@@ -7,7 +7,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use x4::{Address, Row, gate, image, os};
 
 use super::sites::Site;
-use crate::diagnostics::crash_note::note_write;
+use crate::diagnostics::crash_note::note_aside;
 
 /// Lines written.
 const LINES: u64 = 32;
@@ -49,7 +49,7 @@ fn report(name: &str) {
     row.append_text("\r\n");
     let length = row.len();
     if length != 0 && length < buffer.len() {
-        note_write::write(&buffer[..length]);
+        note_aside::write(&buffer[..length]);
     }
 }
 

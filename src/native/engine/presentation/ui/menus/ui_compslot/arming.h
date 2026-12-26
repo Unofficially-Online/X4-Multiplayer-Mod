@@ -114,6 +114,7 @@ static int uics_arm(void) {
     uics_seat_clicks = 0;
     uics_instant = 0;
     uics_talk = 0;
+    uics_go = 0;
     uics_wing = 0;
     uics_talks = uics_talks_taken = 0;
     InterlockedExchange(&uics_mode, UICS_PASS);

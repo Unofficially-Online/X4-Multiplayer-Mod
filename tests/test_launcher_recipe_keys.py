@@ -1,12 +1,18 @@
 """Recipe: a joiner applies only the listed gate keys of a host's recipe (netkit.joiner_recipe_sets)."""
+import json
+import os
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tools/dev'))
-from lockstep.launcher import netkit  # noqa: E402
+sys.path.insert(0, str(ROOT / 'tests'))
+import netplay_fakes as fakes  # noqa: E402
+from lockstep.launcher import netkit, session  # noqa: E402
 import native_gate_defaults as defaults  # noqa: E402
 
 
@@ -80,6 +86,60 @@ class RecipeKeys(unittest.TestCase):
                 netkit.build_overlay(recipe, out / 'save.xml.gz', out / 'gate.dll', out, log=lambda _: None, run=run,
                                      joiner=joiner)
             self.assertEqual(seen['sets'], want)
+
+
+class TheHostsOwn(unittest.TestCase):
+    """What a joiner leaves out the host leaves out too (netkit.session_shared_keys): a continued test game's settings on
+    one PC alone parted the two (sl-gone-0292k-c, 25 Dec). The builder is a stand-in, no X4."""
+
+    def setUp(self):
+        self.enterContext(mock.patch.dict(os.environ))
+        os.environ.pop(netkit.RECIPE_TEST_KEYS_ENV, None)
+
+    def host(self, sets, code=0):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        overlay, save = folder / 'overlay', folder / 'session-save.xml.gz'
+        overlay.mkdir()
+        save.write_bytes(b'save')
+        first = dict(fakes.recipe_for(2, 'a' * 64, 'b' * 64), minutes=session.NO_LIMIT_MINUTES, set=sets)
+        (overlay / netkit.RECIPE).write_text(json.dumps(first))
+        built, log = [], []
+
+        def run(command, **kw):
+            built.append([command[i + 1] for i, word in enumerate(command) if word == '--set'])
+            if not code:
+                out = Path(command[command.index('--out') + 1])
+                out.mkdir()
+                (out / netkit.RECIPE).write_text(json.dumps(dict(first, set=built[-1])))
+            return mock.Mock(returncode=code, stdout='', stderr='')
+        files = netkit.session_of_overlay(overlay, save)
+        return files, lambda: netkit.session_unlimited(mock.Mock(gate_dll=folder / 'gate.dll'), files, log.append, run), built, log
+
+    def test_a_test_games_autosave_step_goes_and_the_rest_stays(self):
+        files, again, built, log = self.host(['native_gate_save_every=2000', 'native_gate_p2p=true'])
+        hosted = again()
+        self.assertEqual((built, hosted.recipe['set'], hosted.overlay), ([['native_gate_p2p=true']], ['native_gate_p2p=true'], files.overlay))
+        self.assertEqual(netkit.joiner_recipe_sets(hosted.recipe['set'], log.append, {}), hosted.recipe['set'])   # nothing left to part on
+        self.assertIn('native_gate_save_every', log[0])
+        self.assertNotIn('2000', log[0])
+
+    def test_a_players_own_game_is_not_built_again(self):
+        for sets in ([], ['native_gate_p2p=true'], ['native_gate_milestones={save=true,watch={}}']):
+            files, again, built, log = self.host(sets)
+            self.assertIs(again(), files)
+            self.assertEqual((built, log), ([], []))
+
+    def test_a_test_launcher_keeps_every_setting_as_its_joiners_do(self):
+        files, again, built, _ = self.host(['native_gate_save_every=2000'])
+        with mock.patch.dict(os.environ, {netkit.RECIPE_TEST_KEYS_ENV: '1'}):
+            self.assertIs(again(), files)
+        self.assertFalse(built)
+
+    def test_one_that_can_not_be_built_again_is_not_hosted(self):
+        files, again, _, _ = self.host(['native_gate_save_every=2000'], code=1)
+        with self.assertRaises(netkit.KitError):
+            again()
+        self.assertTrue((files.overlay / netkit.RECIPE).is_file())
 
 
 class NamesAndLists(unittest.TestCase):

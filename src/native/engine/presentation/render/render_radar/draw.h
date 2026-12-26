@@ -97,7 +97,13 @@ static int rradar_enter(void) {
         rradar_seen.count = (unsigned)count;
         rradar_seen.chain_n = 0;
         for (unsigned i = 1; i < count && rradar_seen.chain_n < RRADAR_CHAIN_SHOWN; i++) {
-            rradar_seen.chain_vt[rradar_seen.chain_n++] = rradar_vt(rdisp_entry_key(bytes, i));
+            const unsigned char *key = rdisp_entry_key(bytes, i);
+            uint64_t id = 0;
+            if (i > 1 && !sample_read(key + RDISP_ID, &id, 8)) { /* 1 is the map itself */
+                id = 0;
+            }
+            rradar_seen.chain_id[rradar_seen.chain_n] = id;
+            rradar_seen.chain_vt[rradar_seen.chain_n++] = rradar_vt(key);
         }
         if (!displaced) {
             continue;

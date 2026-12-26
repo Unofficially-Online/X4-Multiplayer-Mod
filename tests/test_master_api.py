@@ -1318,6 +1318,22 @@ class CustomStartCardTest(MasterCase):
         host = next(p for p in self.lobby(game, game['host_ticket']).json['players'] if p['slot'] == second['slot'])
         self.assertEqual(host['card'], self.CARD)   # the card stays: the ready again needs no new card
 
+    def test_a_ready_joiners_silence_counts_from_the_new_session_on(self):
+        game = self.host_game(players_max=3)
+        body = {'release': RELEASE, 'beat_s': 6}
+        second = self.call('POST', f'/api/v1/games/{game["game_id"]}/join', body).json
+        third = self.call('POST', f'/api/v1/games/{game["game_id"]}/join', body, ip=OTHER_IP).json
+        self.upload(game, 'session.json', b'{"x": 1}')
+        self.assertEqual(self.ready(game, second['ticket']).status, 200)
+        players = self.master.games[game['game_id']].players
+        for player in (players[second['slot']], players[third['slot']]):
+            player.seen -= 16   # allowed: a ready one asks the lobby every 25 s, the other has 18 s
+        self.upload(game, 'session.json', b'{"x": 2}')
+        now = time.monotonic()
+        self.assertLess(now - players[second['slot']].seen, 5)      # was ready: its 18 s begin with the new session
+        self.assertGreater(now - players[third['slot']].seen, 15)   # was not: nothing new for it
+        self.assertFalse(players[second['slot']].ready)
+
     def test_the_real_client_sends_its_card_and_an_old_master_answer_gives_the_notice(self):
         from lockstep.launcher import customstarts, masterclient, netjoin
         client = masterclient.MasterClient(f'http://127.0.0.1:{self.port}', timeout=10)

@@ -53,6 +53,8 @@ int x4perf_camera_guard_overlaps(const void *source, size_t bytes);
 void x4perf_camera_guard_unpatch_copy(const void *source, void *copy, size_t bytes);
 int x4perf_pipe_events_overlaps(const void *source, size_t bytes);
 void x4perf_pipe_events_unpatch_copy(const void *source, void *copy, size_t bytes);
+int x4perf_pose_guard_overlaps(const void *source, size_t bytes);
+void x4perf_pose_guard_unpatch_copy(const void *source, void *copy, size_t bytes);
 #endif
 static int fp_patch_overlaps(const void *source, size_t bytes) {
     return foreign_overlaps(source, bytes) || osolv_overlaps(source, bytes) ||
@@ -71,6 +73,7 @@ static int fp_patch_overlaps(const void *source, size_t bytes) {
            cpf_overlaps(source, bytes) || animld_overlaps(source, bytes) ||
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
            x4perf_camera_guard_overlaps(source, bytes) || x4perf_pipe_events_overlaps(source, bytes) ||
+           x4perf_pose_guard_overlaps(source, bytes) ||
 #endif
            fp_registry_overlaps(source, bytes);
 }
@@ -190,6 +193,7 @@ static void fp_patch_view(const void *source, void *copy, size_t bytes) {
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
     x4perf_camera_guard_unpatch_copy(source, copy, bytes);
     x4perf_pipe_events_unpatch_copy(source, copy, bytes);
+    x4perf_pose_guard_unpatch_copy(source, copy, bytes);
 #endif
     fp_registry_unpatch_copy(source, copy, bytes);
 }

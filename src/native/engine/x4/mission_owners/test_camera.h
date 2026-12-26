@@ -104,6 +104,38 @@
         assert(c == MPP_FRAME_SHOWN && mpp_show_slot() == 2);
         mpp_frame_leave(c);
     }
+    /* player 2's stream ends. Its forwarded signal had made the manager fire, so it is slot 2's until it waits
+     * again. X4 disables the manager and lets it listen again in one frame, which has to be nobody's: the manager
+     * hears player 1 as before the stream. Another script's cue stays slot 2's in that frame. */
+    {
+        static _Alignas(16) unsigned char other[0x200];
+        uint32_t state = MPP_STATE_COMPLETE, wanted = MPP_STATE_COMPLETE;
+        tmo_cue(other, cue_vt, 0x5550013, NULL);
+        at = (uintptr_t)other;
+        memcpy(other + CUE_PATH_DEF, &at, 8);
+        at = (uintptr_t)others;
+        memcpy(other + CUE_PATH_SCRIPT, &at, 8);
+        assert(mpp_claim_id(2 | MPP_SLOT_ONCE, 0x5550011) && mpp_claim_id(2 | MPP_SLOT_ONCE, 0x5550013));
+        for (unsigned i = 0; i < 2; i++) {
+            memcpy(start + MPP_CUE_STATE, &state, 4);
+            memcpy(start + MPP_CUE_WANTED, &wanted, 4);
+            memcpy(other + MPP_CUE_STATE, &state, 4);
+            memcpy(other + MPP_CUE_WANTED, &wanted, 4);
+            mpp_once_check(start);
+            mpp_once_check(other);
+            assert(mpp_slot_of(start) == (i ? 0u : 2u) && mpp_slot_of(other) == 2 &&
+                   mpp_once_count == 2 - i);
+            wanted = MPP_STATE_DISABLED;
+        }
+        frame.source = SR_TIMED;
+        const unsigned c = mpp_frame_enter(start);
+        assert(c == MPP_FRAME_SHOWN && !pstk_scope_slot);
+        mpp_frame_leave(c);
+        frame.source = SR_CUE;
+        mpp_camera_frames--;
+        memset(start + MPP_CUE_STATE, 0, 8);
+        mpp_count = mpp_once_count = 0;
+    }
     /* player 1's conversation: the event's slot says so; another script's frame in it is as before */
     cvo_armed = 1;
     cvo_event_slot = 1;

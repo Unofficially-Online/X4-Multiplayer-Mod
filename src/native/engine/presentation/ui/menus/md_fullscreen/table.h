@@ -63,6 +63,19 @@ static unsigned mfs_live_owner(void) {
     }
     return 0;
 }
+/* The slot whose live stream runs now: the owner of the first listed scene in X4's cinematic mode; 0 none, or a
+ * stream whose streamer this client does not know (it joined during it). A save closes it on the streamer's client. */
+static unsigned mfs_stream_owner(void) {
+    unsigned char *const manager = mfs_manager();
+    for (unsigned i = 0; i < MFS_MAX; i++) {
+        unsigned char cinematic = 0;
+        if (mfs[i].used && mfs[i].owner && mfs_listed(manager, MFS_LIST, mfs[i].cutscene, mfs[i].id) &&
+            read_local(mfs[i].cutscene + MFS_CINEMATIC, &cinematic, 1) && cinematic) {
+            return mfs[i].owner;
+        }
+    }
+    return 0;
+}
 
 /* ---- The owner, from the action ---- */
 

@@ -289,6 +289,9 @@ x4::c_api! {
         mpp_a1_moved: Volatile<i64> = STATE.counts.a1_moved;
         mpp_course_unheard: Volatile<i64> = STATE.counts.course_unheard;
         mpp_course_ended: Volatile<i64> = STATE.counts.course_ended;
+        mpp_course_kept: Volatile<i64> = STATE.counts.course_kept;
+        mpp_order_back: Volatile<i64> = STATE.counts.order_back;
+        mpp_order_left: Volatile<i64> = STATE.counts.order_left;
         mpp_local_slot_test: Option<extern "C" fn() -> c_uint> = STATE.local_slot_test;
         mpp_hud_refresh_test: Option<extern "C" fn()> = STATE.hud_refresh_test;
         mpp_admitted_hash: u64 = STATE.admitted_hash;
@@ -519,6 +522,7 @@ x4::c_api! {
         MPP_FRAME_SWITCH = FRAME_SWITCH;
         MPP_FRAME_SWITCH_A1 = FRAME_SWITCH_A1;
         MPP_FRAME_SHOWN = FRAME_SHOWN;
+        MPP_FRAME_ORDER = types::FRAME_ORDER;
         MPP_FRAME_AI_SHOW_SHIFT = FRAME_AI_SHOW_SHIFT;
         MPP_FRAME_OUTER_SHIFT = FRAME_OUTER_SHIFT;
         MPP_FRAME_PRES = types::FRAME_PRES;
@@ -526,14 +530,17 @@ x4::c_api! {
         MPP_SWITCH_ROWS = SWITCH_ROWS;
         MPP_AI_ABOARD_DEPTH = AI_ABOARD_DEPTH;
         MPP_MISSIONS_MAX = MISSIONS_MAX;
+        MPP_ORDER_MAX = types::ORDER_MAX;
         MPP_CUE_ID = data::cue::ID;
         MPP_CUE_PARENT = data::cue::PARENT;
         MPP_CUE_STATE = data::cue::STATE;
+        MPP_CUE_WANTED = data::cue::TARGET_STATE;
         MPP_EVENT_OBJECT_KIND = data::cue::EVENT_OBJECT_KIND;
         MPP_EVENT_OBJECT = data::cue::EVENT_OBJECT;
         MPP_EVENT_PARAM_KIND = data::cue::EVENT_PARAM_KIND;
         MPP_EVENT_PARAM = data::cue::proposed::EVENT_PARAM;
         MPP_VALUE_COMPONENT = data::script_value::proposed::KIND_COMPONENT;
+        MPP_STATE_DISABLED = types::STATE_DISABLED;
         MPP_STATE_WAITING = data::cue::proposed::STATE_WAITING;
         MPP_STATE_ACTIVE = data::cue::proposed::STATE_ACTIVE;
         MPP_STATE_COMPLETE = data::cue::proposed::STATE_COMPLETE;
@@ -541,6 +548,8 @@ x4::c_api! {
         MPP_AI_PARENT = data::component::PARENT.offset;
         MPP_MGR_ACTIVE = data::mission_manager::ACTIVE_ID;
         MPP_MGR_ACTIVE_INDEX = data::mission_manager::ACTIVE_INDEX;
+        MPP_MGR_ACTIVE_NEXT = data::mission_manager::ACTIVE_NEXT;
+        MPP_MISSION_ACTIVE_NUMBER = data::mission_entry::ACTIVE_NUMBER;
         MPP_CREATE = data::cue::function::CREATE_INSTANCE.rva;
         MPP_SCHED_BLOCK = data::md_scheduler::proposed::pin::UPDATE_DISPATCH.rva;
         MPP_SCHED_BLOCK_SIZE = data::md_scheduler::proposed::pin::UPDATE_DISPATCH.size;

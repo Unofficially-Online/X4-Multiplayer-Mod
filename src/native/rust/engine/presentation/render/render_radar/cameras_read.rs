@@ -66,8 +66,10 @@ pub fn snapshot(camera: Address, bank: u32, bytes: &mut Bank) -> Option<Table> {
         if c_api::chain_n() >= CHAIN_SHOWN {
             break;
         }
-        let vt = pins_verify::vtable(c_api::key(bytes, i));
-        c_api::append_chain(vt);
+        let key = c_api::key(bytes, i);
+        // 1 is the map itself; the others name whose cockpit it hangs in.
+        let id = if i > 1 { c_api::word(key.offset(fact::ID)).unwrap_or(0) } else { 0 };
+        c_api::append_chain(pins_verify::vtable(key), id);
     }
     Some(table)
 }

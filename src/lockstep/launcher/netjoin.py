@@ -21,7 +21,7 @@ import shutil
 
 from . import game as x4game   # "game" is the joined game in this module
 from . import (customstarts, hostswitches, loadingchoice, loadview, lobby, masterclient, netdropin, netfiles, netkit, netlan,
-               netplay, netprep, perflog, resyncline, session)
+               netplay, netprep, perflog, resyncline, session, updatecheck)
 
 ANSWER_WAIT_S = 10            # the host's lobby answers a hello within this
 ONE_ADDRESS_TIMEOUT_S = 8     # a typed address or an invite code may be across the internet or a VPN
@@ -222,7 +222,7 @@ class JoinJob(netplay.Job):
             self.flow.log_identity(role='join')
         kind, value, entry = self.flow.join_plan(self.request)
         if kind == 'invalid':
-            raise netplay.JobFailed(value)
+            raise netplay.NothingToJoin(value)
         if kind == 'game':
             self.join_master(game_id=value, listed=entry)
         elif value.kind == 'code':
@@ -501,8 +501,14 @@ class JoinJob(netplay.Job):
         theirs = str(info.get('release') or '')
         mine = self.config.release
         if (theirs and theirs != mine) or info.get('compatible') is False:
+            what = 'install the host\'s.'
+            try:   # the older one updates, whoever it is (0.29.3.1 joins 0.29.3: 'install the host's' sent it back)
+                if updatecheck.compare_versions(mine, theirs) > 0:
+                    what = 'the host has the older one and should update.'
+            except ValueError:   # a kit without a version
+                pass
             raise netplay.JobFailed(f'This game is from another release ({theirs[:40] or "unknown"}); this PC has {mine[:40]}.',
-                                    'Every player needs the same release: install the host\'s.')
+                                    f'Every player needs the same release: {what}')
 
     def master_join(self, master, game_id, code):
         """The master's join (a ticket, a slot, the session files); again while the host has not uploaded them all (its
@@ -799,6 +805,9 @@ class JoinJob(netplay.Job):
             if not isinstance(own_dlcs, dict):
                 inst_fn = getattr(self.flow.backend, 'installed_dlcs', None)
                 own_dlcs = inst_fn() if callable(inst_fn) else None
+                used = self.session_dlcs(files.snapshot, recipe)[0]
+                if isinstance(own_dlcs, dict) and used is not None:   # the others stay out of this session's X4
+                    own_dlcs = {name: version for name, version in own_dlcs.items() if name in used}
             if isinstance(own_dlcs, dict):
                 mine = prepfinger.with_dlcs(mine, own_dlcs)
         except (OSError, ValueError) as error:
@@ -1094,26 +1103,33 @@ class JoinJob(netplay.Job):
             return netkit.joined_session(self.config.kit, folder, recipe, progress=lambda done: self.progress('overlay', done),
                                          log=self.flow.log)
 
+    @staticmethod
+    def session_dlcs(save, recipe):
+        """({DLC id: version} the host's world runs, or None when unknown; True when its save and its recipe name the same
+        ones, or only one of them names any): the union of the save's <patches> header and the recipe's live 'dlcs'."""
+        save_used = x4game.save_dlcs(save)
+        recipe_used = recipe.get('dlcs') if isinstance(recipe, dict) and isinstance(recipe.get('dlcs'), dict) else None
+        if save_used is None and recipe_used is None:
+            return None, True
+        return ({**(save_used or {}), **(recipe_used or {})},
+                save_used is None or recipe_used is None or set(save_used) == set(recipe_used))
+
     def check_dlcs(self, save, recipe=None):
         """The host's world and this PC's X4 run the same official DLCs (docs/NETPLAY.md "Same DLCs"), else the join stops
         here, before X4 starts: a world loaded with a DLC more or less is another world from its first tick. Enforces
         the union of the save's <patches> header and play-recipe.json's live 'dlcs' set so extra DLCs loaded on the host
-        during CONTINUE are never missed; nothing is checked when either side is unknown."""
+        during CONTINUE are never missed; nothing is checked when either side is unknown. A DLC only this PC has is left out
+        of its X4 for the session (netlobby.LobbyGame.leave_out goes by the save), so it stops the join only where the
+        host's X4 runs more than its save names."""
         installed = self.flow.backend.installed_dlcs()
         if installed is None:
             self.flow.log('netplay: DLC check skipped: this PC\'s X4 installation not found')
             return
-        save_used = x4game.save_dlcs(save)
-        recipe_used = recipe.get('dlcs') if isinstance(recipe, dict) and isinstance(recipe.get('dlcs'), dict) else None
-        if save_used is None and recipe_used is None:
+        used, agreed = self.session_dlcs(save, recipe)
+        if used is None:
             self.flow.log('netplay: DLC check skipped: the session save names no DLCs')
             return
-        used = {}
-        if save_used is not None:
-            used.update(save_used)
-        if recipe_used is not None:
-            used.update(recipe_used)
-        self._compare_dlcs(used, installed)
+        self._compare_dlcs(used, installed, leaves_out=agreed)
 
     def check_dlcs_manifest(self, used):
         """Fail-fast DLC check against a lobby-first manifest (< 1 s, before any session download)."""
@@ -1123,9 +1139,9 @@ class JoinJob(netplay.Job):
         if installed is None:
             self.flow.log('netplay: manifest DLC check skipped: this PC\'s X4 installation not found')
             return
-        self._compare_dlcs(used, installed)
+        self._compare_dlcs(used, installed, leaves_out=True)
 
-    def _compare_dlcs(self, used, installed):
+    def _compare_dlcs(self, used, installed, leaves_out=False):
         self.flow.log('netplay: DLC check: the host\'s game %s, this PC %s' % (
             ','.join(sorted(used)) or '-', ','.join(sorted(installed)) or '-'))
         missing, extra, other = x4game.dlc_mismatch(used, installed)
@@ -1135,7 +1151,9 @@ class JoinJob(netplay.Job):
         if missing:
             raise netplay.JobFailed(f'The host\'s game uses DLC this PC does not have: {x4game.dlc_names(missing)}.',
                                     'Every player needs the same DLCs: install them in Steam, then join again.')
-        if extra:
+        if extra and leaves_out:
+            self.flow.log(f'netplay: the host\'s game runs without {x4game.dlc_names(extra)}: this PC\'s X4 leaves them out for it')
+        elif extra:
             raise netplay.JobFailed(f'This PC has DLC the host\'s game does not use: {x4game.dlc_names(extra)}.',
                                     'Every player needs the same DLCs: turn them off for X4 in Steam (Properties, DLC), '
                                     'or the host starts a new game with them.')
@@ -1260,6 +1278,7 @@ class JoinJob(netplay.Job):
         if prev and now[netkit.RECIPE] == prev.get(netkit.RECIPE):
             return False
         initial = not prev
+        self.beat_every(game, JOIN_BEAT_S)
         if initial:
             self.flow.log('netplay: the host built and uploaded the session: fetching it now, '
                           f'save SHA-256 {now.get(netkit.SESSION_SAVE, "")[:16]}')
@@ -1312,9 +1331,16 @@ class JoinJob(netplay.Job):
             raise netplay.JobFailed('The master server did not take this player as ready:', netplay.error_why(error)) from None
         self.ready_sent = True
         self.start_sent = extra['card']['name'] if extra.get('card') else None
-        if game.get('heartbeat') is not None:   # ready: the master's long idle limit holds again; the usual beat
-            game['heartbeat'].interval = netplay.HEARTBEAT_S
+        self.beat_every(game, netplay.HEARTBEAT_S)   # ready: the master's long idle limit holds again; the usual beat
         self.tell_step('ready')
+
+    @staticmethod
+    def beat_every(game, seconds):
+        """The joiner's beat follows what the master allows: a new session takes the ready back (server.upload), and a joiner
+        that is not ready is gone after 3 missed JOIN_BEAT_S. 25 Dec: the beat stayed at the ready's 30 s, X4 had to start
+        again for the session (other DLCs, 35 s without a word), and the slot was free after 18."""
+        if game.get('heartbeat') is not None:
+            game['heartbeat'].every(seconds)
 
     def wait_for_master_start(self, game, files, hint):
         errors = netplay.master_error_types(self.net)

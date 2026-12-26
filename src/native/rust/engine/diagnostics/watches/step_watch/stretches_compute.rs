@@ -128,6 +128,7 @@ pub fn poll() {
     busy_tell(since, age, now);
     c_api::follow_watched(0, c_api::main_thread());
     c_api::follow_watched(1, c_api::ui_thread());
+    c_api::stand(since, age);
     if stretch.open.get() == 0 && !open_check(since, age) {
         return;
     }

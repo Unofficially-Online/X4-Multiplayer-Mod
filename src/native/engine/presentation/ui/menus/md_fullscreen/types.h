@@ -64,6 +64,7 @@
 #define MFS_SHOT_PLAYBACK 0x50u
 #define MFS_PLAYBACK_CUTSCENE 0x70u
 #define MFS_ACTIVITY 0x790u /* a camera's activity tree */
+#define MFS_ACTIVE 0x870u /* ...its highest entry's answer: 0, and the camera draws nothing */
 #define MFS_HIDE_PRIORITY 0x7fffffffu /* above every shot's 100 */
 #define MFS_KEY_ID 0xfffffff0u /* the tree orders by the key's +8 (an ID of a cutscene or shot elsewhere) */
 #define MFS_LEAVE_STUB 0x640u /* on the slots' near page: three stubs of PSND_STUB_ROOM and a jump */

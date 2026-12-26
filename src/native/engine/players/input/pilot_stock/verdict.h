@@ -84,6 +84,16 @@ static unsigned pstk_verdict(unsigned kind, int id) {
     if (kind == PSTK_ACTION && id == 0x81 && uics_comm_on()) {
         return PSTK_LOCAL;
     }
+    /* The teleport keys: this client's Lua core sends it, as the map menu's Teleport
+     * (ui_compslot/c_kept_teleport.h). */
+    if (kind == PSTK_ACTION && (id == 0x16c || id == 0x16d) && uics_go_on()) {
+        return PSTK_LOCAL;
+    }
+    /* The auto roll key and the aim assist key: both options are each player's own (c_kept_flight.h takes over
+     * what X4's handler wrote; the aim assist's words are read on this PC only, for its own guns: pilot_aim). */
+    if (kind == PSTK_ACTION && (id == PSTK_KEY_AUTO_ROLL || id == PSTK_KEY_AIM_ASSIST) && pstk_own_options) {
+        return PSTK_LOCAL;
+    }
     /* The open map's own keys: its script handles them, and the calls it makes are captured. */
     if (kind == PSTK_ACTION && pstk_map_key(id)) {
         return PSTK_LOCAL;

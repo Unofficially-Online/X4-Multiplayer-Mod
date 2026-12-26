@@ -892,14 +892,16 @@ class CardRoundTest(unittest.TestCase):
         job.install = lambda files: calls.append('install')
         job.ready = lambda game: calls.append('ready')
         listed = {name: {'size': 1, 'sha256': name[0] * 64} for name in netkit.SESSION_FILES}
-        game = {'master': None, 'files_now': netjoin.listed_shas(listed)}
+        game = {'master': None, 'files_now': netjoin.listed_shas(listed),
+                'heartbeat': SimpleNamespace(every=lambda seconds: calls.append(seconds))}
         self.assertFalse(job.session_remade(game, {'files': listed}))
         self.assertFalse(job.session_remade(game, {}))   # an older master: no 'files'
         half = dict(listed, **{netkit.SESSION_SAVE: {'size': 1, 'sha256': 'f' * 64}})   # the recipe not up yet: wait
         self.assertFalse(job.session_remade(game, {'files': half}))
         new = dict(half, **{netkit.RECIPE: {'size': 1, 'sha256': 'e' * 64}})
         self.assertTrue(job.session_remade(game, {'files': new}))
-        self.assertEqual(calls, ['fetch', 'install', 'ready'])
+        # the new session took the ready back at the master: from there on the beat of a joiner that is not ready
+        self.assertEqual(calls, [netjoin.JOIN_BEAT_S, 'fetch', 'install', 'ready'])
         self.assertEqual(game['files'], 'NEW')
         self.assertFalse(job.session_remade(game, {'files': new}))
 

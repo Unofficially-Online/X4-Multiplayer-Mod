@@ -363,6 +363,7 @@ LINUX_NATIVE_SETS = (
     'native_gate_physics_calls=false',
     'native_gate_damage_ring=false',
     'native_gate_desync_rings=false',
+    'native_gate_script_draws=false',
     'native_gate_traffic_signal=false',
     'native_gate_radar_walk=false',
     'native_gate_radar_warm=false',

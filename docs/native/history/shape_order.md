@@ -133,11 +133,30 @@ otherwise), `sync_loads=+` and `sync_load_ms=+`, `waiting=` type:index ('-' none
 ('-' none). Queue i's record is the 0x28-byte record number i * 0x199b + 0x1b38 of the manager; its count is at
 `+0x10`.
 
+## 25 Dec: a file X4 cannot read
+
+A player's game ended by reason 135, `load_timeout`: a ship of a mod broke up, X4 could not read the collision file of
+its wreck, and the step waited 5 s for it and stopped, on every PC. X4 takes a request away only for a file it could
+read (the pre-pass goes through the ready lists), so the request of a broken file stays for as long as the scene
+lives, and every later step, and the first step after a Resync, would wait for it again.
+
+A request alone is no reason to wait now. The step waits while the loader has a requested file still before it: the
+file's entry (`manager` table, 0x58 bytes each) carries the mark 0x40 at `+0x20`, which the load queue sets and the
+item load `0x14ba980` takes away at its end, after a good file went into the cache and on the ready lists, and also
+when the file could not be opened or read. The marks are read before a pass, so that pass applies all that was
+finished by then; what is asked for after it X4 could not read. The file's bytes decide that, not the time, so it is
+the same on every PC. The part stays as X4 leaves it: its stand-in box, or nothing. Row: `given_up=` the most such
+files one pass left, `given_up_file=` one of them (type:index as in `waiting=`); X4's own line beside it has the name.
+
+A file the loader really needs longer for than 30 s (5 s before) no longer ends the game either: `late=` and
+`late_file=`, the step watch's `waiting=` names it meanwhile, and no step waits again before the loader is through
+with it. Such a PC may part from the others; the compare of the worlds finds that.
+
 ## The stop and the pins
 
 Stop reason 135 (`SORDER_STOP_REASON`): a site no longer ours, a pin change, an append for another compound than
 the removal's (`compound_mismatch`), a removal without its append (`removal_unpaired`), a wait timeout
-(`load_timeout`, `sync_timeout`), keep's layout changed, or a fault. Pins: the apply `0xc7f30` and its caller
+(`sync_timeout`; `load_timeout` until 25 Dec), keep's layout changed, or a fault. Pins: the apply `0xc7f30` and its caller
 `0xc7e30`, AddShape, RemoveShape, CalculateSubShapeBounds and NotifyShapeChanged; with 'wait' also the pre-pass,
 both ready-list producers, the pre-pass call block and the write-back's flag block; with 'sync' also both cache
 lookups, their call block, GetAssetIntern, the load queue and the loader's loop. A pin's hash is taken with every

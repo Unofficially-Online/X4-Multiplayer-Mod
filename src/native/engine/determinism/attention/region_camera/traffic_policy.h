@@ -3,6 +3,9 @@
 #ifndef X4MP_RUST_REGION_CAMERA
 static uint64_t tp_thread_word(void);
 static void tp_build_dump(unsigned char *traffic); /* determinism/attention/traffic_rows.h */
+#ifndef X4MP_RUST_TRAFFIC_ROWS
+static void tp_lanes_note(const unsigned char *traffic); /* determinism/attention/traffic_rows/lanes.h */
+#endif
 
 /* The stand-in a camera belongs to (either buffer): 1..7, 0 for view point 1's or another. */
 static int rc_camera_k(const void *camera) {
@@ -62,11 +65,16 @@ static void rc_zone_test(void *component, float *out, void *camera) {
 }
 typedef void (*rc_activate_fn)(void *);
 static rc_activate_fn rc_activate_native; /* tests only: replaces 0x8aacb0 */
-/* A traffic object switched on (diagnostic): +0x1d0 before and after, +0x228. */
+/* A traffic object switched on: its lanes into the running sum; rows (diagnostic): +0x1d0 before and after, +0x228. */
 static void rc_activate(unsigned call, uint32_t site, unsigned char *traffic) {
     InterlockedIncrement64(&rc_stub_calls[call]);
     unsigned before = traffic ? *(volatile unsigned char *)(traffic + 0x1d0) : 0;
     (rc_activate_native ? rc_activate_native : (rc_activate_fn)(void *)(X4P(rc_calls[call].target)))(traffic);
+#ifndef X4MP_RUST_TRAFFIC_ROWS
+    if (traffic && !before && *(volatile unsigned char *)(traffic + 0x1d0)) {
+        tp_lanes_note(traffic);
+    }
+#endif
     if (rc_pick_rows_ticks && traffic) {
         rc_pick_note_ab(site, traffic, RC_OBJ_R12_TRAFFIC, rc_object_two(traffic, RC_OBJ_R12_TRAFFIC), before,
                         *(volatile unsigned char *)(traffic + 0x1d0),

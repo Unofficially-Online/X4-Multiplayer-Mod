@@ -741,6 +741,19 @@ class Master:
         relay.dropin.offer_packed(path)
         return raw
 
+    @staticmethod
+    def take_ready_back(game):
+        """The session is new: every joiner fetches it and says ready again (lock held). A joiner that was ready may have
+        been silent for 25 s by right (its lobby question, its beat); the short limit of idle_limit counts from here,
+        else one of those is gone before its next word (25 Dec, read in the code)."""
+        now = time.monotonic()
+        for member in game.players.values():
+            if not member.host:
+                if member.ready:
+                    member.seen = now
+                member.ready = member.page = False
+        game.touch()
+
     def store(self, game, name, path, size, sha):
         """A finished upload: keep it in the game (True for a join file), or drop it when the game ended meanwhile."""
         join_file = files.join_tick(name) is not None
@@ -766,20 +779,14 @@ class Master:
                         remade = True
                         if name == 'session-save.xml.gz':
                             game.session_sha256 = sha
-                        for member in game.players.values():
-                            if not member.host:
-                                member.ready = member.page = False
-                        game.touch()
+                        self.take_ready_back(game)
                     elif game.session_pending and all(req in game.files for req in files.SESSION_FILES):
                         # lobby-first (Option B): all 3 session files are now stored; flip session_pending to False,
                         # unready joiners so they fetch and confirm readiness on the built session, and wake long polls
                         pending_ready = True
                         game.session_pending = False
                         game.session_sha256 = game.files['session-save.xml.gz'].sha256
-                        for member in game.players.values():
-                            if not member.host:
-                                member.ready = member.page = False
-                        game.touch()
+                        self.take_ready_back(game)
                 session_bytes = sum(stored.size for stored in game.files.values())
                 join_bytes = sum(stored.size for stored in game.join_sizes.values())
                 game.bytes_stored = session_bytes + join_bytes

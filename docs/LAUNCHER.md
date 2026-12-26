@@ -267,12 +267,15 @@ capture X4.
 - **What stays the session's** (dropped from the import, so X4's default holds on every PC as before; `autosave` and
   `uisafemode` are then forced false): autosave and its interval, protected UI mode; `effectdistance`,
   `chardensity`, `trafficdensity`, `gamespeed` (what the simulation does); `nosound`, `speaktargetname` (speech
-  timing); the flight and combat options the replayed control path or the death path reads: `autoroll`,
-  `stopshipinmenu`, `collisionassist`, `toggleboost2`, `emergencyeject`, `fpusecameraforward`; `configversion`.
+  timing); the flight and combat options the replayed control path or the death path reads:
+  `emergencyeject`, `fpusecameraforward`; `configversion`.
   Each player's own since 9 Dec: `togglemouselook`, `gamepadmode`, `improvedcontrollermode`, `orderqueue`; since
   17 Dec `aimassist` and `forceshootatcursor`: each player's guns follow their own aim assist and "shoot at the
   cursor" options (`native_gate_pilot_aim_own_options`: the gun aim is decided on the player's own PC and replayed
-  from the record's bits, so the options are neither held nor in the per-step check).
+  from the record's bits, so the options are neither held nor in the per-step check); since 25 Dec `autoroll`,
+  `collisionassist`, `toggleboost2` and `stopshipinmenu`: the player's choice goes with their record, and every PC flies
+  that player's ship by it. `stopshipinmenu` counts only as set in a multiplayer game (`ownsettings.MULTIPLAYER_ONLY`):
+  X4 writes its default, a menu stops the ship, into every config, and sessions have flown on under menus since 0.24.
   The launcher removes `yaw_into_roll`, `invert_mouse_roll` and `invert_mouse_yaw` from the multiplayer copy of
   `inputmap*.xml`. These are the steering settings held by `ownsettings.SESSION_PARAMS`.
   In a running game the session script puts Character density, Traffic density and the Reduced speed mode factor
@@ -332,8 +335,8 @@ capture X4.
   The rest comes from the own profile as before; a setting only the multiplayer files have stays. Overrides belong to
   one own profile (another player's or source's start ignores them); 0.25.2's whole-file inputmap override is read
   as bindings plus params.
-  In the game itself the options the simulation reads (6 Dec: auto roll, stop ship in menus, aim assist, collision
-  avoidance, toggle boost, shoot at the cursor, inverted steering, yaw into roll, emergency eject,
+  In the game itself the options the simulation reads (6 Dec: stop ship in menus, collision avoidance, toggle boost,
+  inverted steering, yaw into roll, emergency eject; until 17 and 25 Dec aim assist, shoot at the cursor, auto roll;
   speak target name) go back to the session's value before the next step, with a notice on that player's screen
   (`players/input/pilot_stock.h` `pstk_settings_hold`, the probe's `settings_held`; rows `SETTINGS_HELD`).
   The session's settings stay enforced whatever was changed in a game (`SESSION_CONFIG`, `FORCED`, `SESSION_PARAMS`);
@@ -562,6 +565,17 @@ world split, `python tools/dev/census_record_diff.py RUN/client1 RUN/client2 --x
 names the objects that differ at the first differing capture and in which domains. A problem report made while the
 game runs takes them from the profile, and at a desync every player's launcher sends the records around it at once
 (docs/NETPLAY.md "Problem reports", "The desync report").
+
+While a game runs, every player's PC tells the others every 20 steps how many random
+words its scripts have drawn (`native_gate_script_draws`, on by default). A script that
+runs differently on one PC shows there long before anything has moved because of it. The
+first difference is a `SCRIPT_DRAWS_UNLIKE` row in every player's log, with the step and
+the slots. A desync's record says the row again (`DESYNC_SCRIPT_DRAWS`). Nobody
+is told in the game and nothing else happens: one PC may run a script once more and stay
+in sync. A test game with `native_gate_script_draws='rings'` also saves the event and
+script records of that moment as `clientK/x4lan-draws-event-ring.txt` and
+`clientK/x4lan-draws-script-ring.txt`; they are written inside a step, so no player's game does.
+With sector loading the comparison ends when the players part.
 
 On Windows, the first desync also saves the latest 4,096 outer AI script
 executions that used randomness in `clientK/x4lan-script-ring.txt`. The

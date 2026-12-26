@@ -2,7 +2,7 @@
 //! (Interlocked, any thread). The thread-locals character_play reads stay C's (c_shared.h, reached by imports).
 use x4::{AtomicI32, AtomicI64, CText, Cell, OwnTable, ThreadLocal};
 
-use super::c_api::{AnswerOverride, MoveFn, NowOverride};
+use super::c_api::{AnswerOverride, LengthAnswer, MoveFn, NowOverride};
 use super::types::{
     CHARS, CLOCK_ROWS, CharacterBody, ClockRow, ENTRIES, Entry, KINDS, MOVE_ROWS, MoveRow, PENDING, Pending,
     SITES,
@@ -121,6 +121,12 @@ pub struct Clock {
     pub load_digest: Cell<u64>,
     /// Digest of the original start times in milliseconds.
     pub load_x4_digest: Cell<u64>,
+    /// X4's answer for a motion's whole length; none when it is not the function we know.
+    pub length_x4: Cell<Option<LengthAnswer>>,
+    /// Notes of the load that took it.
+    pub length_taken: AtomicI64,
+    /// Of them, those a picture of this PC had moved before.
+    pub length_moved: AtomicI64,
     /// Tests only: the simulation's time.
     pub now_override: Cell<Option<NowOverride>>,
     /// Tests only: X4's remaining / elapsed answers.
@@ -180,6 +186,9 @@ pub static STATE: State = State {
         load_boot: AtomicI64::new(0),
         load_digest: Cell::new(0),
         load_x4_digest: Cell::new(0),
+        length_x4: Cell::new(None),
+        length_taken: AtomicI64::new(0),
+        length_moved: AtomicI64::new(0),
         now_override: Cell::new(None),
         x4_override: Cell::new(None),
     },

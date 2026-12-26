@@ -65,7 +65,7 @@ static int mfs_arm(void) {
     mfs_end_rng = NULL;
     mfs_seen = mfs_owned = mfs_hidden = mfs_shown = mfs_cameras = mfs_passes = mfs_skipped = mfs_held =
             mfs_listener_local = mfs_rng_moved = 0;
-    mfs_gone = mfs_full = mfs_camera_full = 0;
+    mfs_gone = mfs_full = mfs_camera_full = mfs_camera_again = 0;
     mfs_armed = 1;
     mfs_why = "-";
     return 1;
@@ -116,6 +116,7 @@ static void mfs_status_hidden(status_row *row) {
     status_i64(row, "hidden", mfs_hidden);
     status_i64(row, "shown", mfs_shown);
     status_i64(row, "cameras", mfs_cameras);
+    status_i64(row, "again", mfs_camera_again);
     status_i64(row, "passes", mfs_passes);
     status_key(row, "ends");
     status_append_i64(row, mfs_skipped);

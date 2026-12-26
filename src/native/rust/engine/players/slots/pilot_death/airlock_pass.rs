@@ -39,6 +39,8 @@ fn depart(k: u32, tick: u64) -> bool {
     if !seat(k, c_api::air_suit(k), CText::of(c"suited"), false) {
         return false;
     }
+    // On a highway the ship is its traffic's now, as X4 has it; the suit has started where the ship was.
+    c_api::air_ship_left(ship);
     suit_launch::start(k, suit, tick);
     c_api::air_changed(k, object, room);
     c_api::air_control(k);

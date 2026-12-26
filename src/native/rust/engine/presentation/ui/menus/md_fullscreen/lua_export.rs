@@ -3,7 +3,7 @@ use x4::Row;
 use x4::lua::Lua;
 
 use super::c_api;
-use super::scenes_find::live_owner;
+use super::scenes_find::{live_owner, stream_owner};
 use super::session_arm::arm;
 use super::status_write::status;
 
@@ -14,10 +14,15 @@ pub fn md_fullscreen(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.md_fullscreen_owner(): the slot whose full-screen cutscene is live now, 0 none or everybody's (C:
-/// lua_md_fullscreen_owner).
+/// gate.md_fullscreen_owner(): the slot whose full-screen cutscene is live now, 0 none or everybody's; with (1)
+/// the slot whose live stream runs, 0 none (C: lua_md_fullscreen_owner).
 pub fn md_fullscreen_owner(lua: &mut Lua) -> i32 {
-    let owner = if c_api::accept_ui() { live_owner() } else { 0 };
+    let stream = lua.number(1) == 1.0;
+    let owner = match (c_api::accept_ui(), stream) {
+        (false, _) => 0,
+        (true, true) => stream_owner(),
+        (true, false) => live_owner(),
+    };
     lua.push_number(f64::from(owner));
     1
 }

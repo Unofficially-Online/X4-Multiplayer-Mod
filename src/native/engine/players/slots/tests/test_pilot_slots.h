@@ -430,8 +430,12 @@ static void test_pres_render(void *self) {
         *nothing = 1;
     }
 }
+static unsigned char test_pres_roll_seen, test_pres_roll_turn; /* auto roll in the call; 1: a menu turns it */
 static void test_pres_render_plain(void *self) {
     assert(self == test_pres_self && !pres_open);
+    unsigned char *const roll = X4B(pnat_base, X4_RVA_OPTIONS_OPTION_AUTOROLL);
+    test_pres_roll_seen = *roll;
+    *roll ^= test_pres_roll_turn;
     ++test_pres_renders;
 }
 /* X4's 0x8e8450 for the player it finds: its room becomes the anchor's parent. */
@@ -1121,6 +1125,7 @@ static unsigned test_pfbody_calls, test_pfbody_mode, test_pfbody_removed, test_p
 static unsigned char *test_pfbody_singleton;
 static void *test_pfbody_target;
 static int32_t test_pfbody_hold_seen;
+static int test_pfbody_parking; /* the call was a park: the ship left keeps its player (hwp_park) */
 static unsigned test_pfbody_marked;
 static unsigned test_pfbody_parent_calls, test_pfbody_parent_saw_standin, test_pfbody_parent_made_cam;
 static unsigned test_pfbody_parent_force_hijack, test_pfbody_set_camera_calls;
@@ -1171,6 +1176,7 @@ static void test_pfbody_connect(void *component, const void *filter, void *targe
     unsigned char *p = test_pslot_p2;
     void *old = *(void **)(p + 0x70), *camera = *(void **)(p + PFBODY_CAMERA);
     test_pfbody_hold_seen = *(int32_t *)(p + PFBODY_HOLD);
+    test_pfbody_parking = hwp_parking;
     if (target) {
         assert(!old);
         void *at = test_pfbody_mode == 1 ? (void *)test_pfbody_elsewhere : target;
@@ -1634,7 +1640,15 @@ static void test_pilot_slots_absent(unsigned char *region, unsigned char *input,
         pslot_fn.owner = test_pslot_owner;
         void **vt3 = *(void ***)pslots[3].controller;
         const LONG64 switches = pslot_switches;
-        assert(pslot_enter(2) && test_pslot_singleton() == pslots[2].player);
+        unsigned char *const roll = region + X4_RVA_OPTIONS_OPTION_AUTOROLL;
+        const unsigned char roll_was = *roll;
+        const int own_was = pstk_own_options;
+        pstk_own_options = 1;
+        pstk_fly_start();
+        *roll = 1;
+        pstk_fly_step();
+        pstk_fly_slots[1] = PSTK_FLY_NO_ROLL; /* slot 2 has auto roll off: X4's option says so in its scope */
+        assert(pslot_enter(2) && test_pslot_singleton() == pslots[2].player && !*roll);
         test_pslot_call_count = 0;
         ((void (*)(void *, void *, void *, void *))vt3[35])(pslots[3].controller, (void *)1, (void *)2,
                                                             (void *)3);
@@ -1642,7 +1656,11 @@ static void test_pilot_slots_absent(unsigned char *region, unsigned char *input,
                test_pslot_calls[0].singleton == pslots[3].player);
         assert(pstk_scope_slot == 2 && test_pslot_singleton() == pslots[2].player &&
                pslot_switches == switches + 1 && !pslot_failed && pslots[3].owner == 1);
-        assert(pslot_leave(2) && test_pslot_singleton() == p1 && !pstk_scope_slot);
+        assert(!*roll && pslot_leave(2) && test_pslot_singleton() == p1 && !pstk_scope_slot && *roll == 1);
+        pstk_fly_stop();
+        pstk_fly_start();
+        pstk_own_options = own_was;
+        *roll = roll_was;
         pslot_fn.owner = owner_was;
     }
     assert(pslot_enroll_late(12, take) && test_pslot3_made == 2);
@@ -3346,9 +3364,23 @@ static void test_pilot_slots(void) {
         memcpy(before, p1 + PRES_VECTOR, sizeof(before));
         pres_walk_hud = 1;
         pslots[2].walking = 1;
-        assert(pres_enter());
+        /* X4's menus and HUD inside the scope see this PC's own auto roll, the world outside it slot 1's. */
+        unsigned char *const roll = region + X4_RVA_OPTIONS_OPTION_AUTOROLL;
+        const unsigned char roll_was = *roll;
+        const int own_was = pstk_own_options;
+        pstk_own_options = 1;
+        pstk_fly_start();
+        *roll = 0;
+        pstk_fly_step();
+        assert(*roll == 1);
+        assert(pres_enter() && !*roll);
         memcpy(seen, p1 + PRES_VECTOR, sizeof(seen));
         pres_leave();
+        assert(*roll == 1);
+        pstk_fly_stop();
+        pstk_fly_start();
+        pstk_own_options = own_was;
+        *roll = roll_was;
         assert(seen[0] == seen[1] && pres_walk_scopes == walks + 1);
         pslots[2].walking = 0;
         assert(pres_enter());
@@ -3713,6 +3745,28 @@ static void test_pilot_slots(void) {
         pres_failed = 0;
         pres_render_call(test_pres_render_plain, test_pres_self);
         assert(test_pres_renders == was_renders + 2 && hbox_frames == was_frames + 1);
+        /* Player 1's PC has no scope: its menus and HUD see its own auto roll in here too, and turn it. */
+        {
+            unsigned char *const roll = X4B(pnat_base, X4_RVA_OPTIONS_OPTION_AUTOROLL);
+            const unsigned char roll_was = *roll;
+            const int own_was = pstk_own_options;
+            pstk_own_options = 1;
+            pstk_fly_start();
+            *roll = 0;
+            pstk_fly_step();
+            assert(*roll == 1);
+            test_pres_roll_turn = 1;
+            pres_render_call(test_pres_render_plain, test_pres_self);
+            assert(!test_pres_roll_seen && *roll == 1 && !(pstk_fly_own & PSTK_FLY_NO_ROLL) &&
+                   pstk_fly_turned == 1);
+            pres_render_call(test_pres_render_plain, test_pres_self);
+            assert(test_pres_roll_seen == 1 && *roll == 1 && (pstk_fly_own & PSTK_FLY_NO_ROLL));
+            test_pres_roll_turn = 0;
+            pstk_fly_stop();
+            pstk_fly_start();
+            pstk_own_options = own_was;
+            *roll = roll_was;
+        }
         pres_failed = was_failed;
         hbox_armed = was_armed;
         hbox_off = was_off;
@@ -3934,6 +3988,29 @@ static void test_pilot_slots(void) {
         assert(pres_start(10) && pres_active && pres_asked_ship == ship2_id);
         pres_stop();
         assert(pres_restored);
+        /* A stop inside X4's menus, which run on the helper beside slot 10's picture (X4MP_PIPE_HUD): it closes the one
+         * scope both threads are in, and slot 10's own exit finds it closed: X4's player stays as the stop left it. */
+        pres_failed = 0;
+        pres_why = "-";
+        pres_stage = "armed";
+        assert(pres_start(10) && pres_enter() && pres_ui_share() && pres_opens[0] == 1 && pres_opens[1] == 1);
+        hud_thread = GetCurrentThreadId(); /* this thread as the helper */
+        pres_stop();
+        hud_thread = 0; /* and as the frame thread again */
+        assert(!pres_opens[0] && !pres_opens[1] && !fpres_opens[0] && !fpres_opens[1] && pres_restored);
+        {
+            unsigned char *const last_ship = pslot_p1 + PRES_LAST_SHIP;
+            const uint64_t marked = 0x5566778899aabbccULL;
+            uint64_t was = 0, kept = 0;
+            memcpy(&was, last_ship, 8);
+            memcpy(last_ship, &marked, 8);
+            pres_leave();
+            memcpy(&kept, last_ship, 8);
+            assert(kept == marked);
+            memcpy(last_ship, &was, 8);
+        }
+        pres_ui_unshare(1);
+        pres_settings_due = 0;
         /* Clearing s->vector[s->post] prematurely reproduces the exact reported identity_occupied failure. */
         s2->vector[s2->post] = NULL;
         pres_failed = 0;
@@ -4261,6 +4338,7 @@ static void test_pilot_slots(void) {
         assert(pfbody_pass(41, 0) && !pfbody_mask && test_pfbody_calls == 2 && !test_pfbody_target &&
                test_pfbody_singleton == p2 && *(void **)(p2 + 0x70) == room &&
                !strcmp(pfbody_stage, "released") && pfbody_disconnects == 1);
+        assert(!test_pfbody_parking); /* the seat ends: X4 may give the ship to a highway's traffic */
         /* Off its room held: X4 did not kill it 'removed' (live d1s: the game over in the teardown, stop 163), the hold back. */
         assert(test_pfbody_hold_seen == 1 && !test_pfbody_removed && !p2[PFBODY_LIFECYCLE] &&
                !*(int32_t *)(p2 + PFBODY_HOLD) && test_pfbody_cameras_kept() && pfbody_held == 2);
@@ -5043,7 +5121,7 @@ static void test_pilot_slots(void) {
                 const void *vt = highway_vt, *in_highway = highway, *in_scene = scene;
                 unsigned char *was = NULL, *now = NULL;
                 const hwp_fns kept = hwp_fn;
-                const int installed = hwp_installed;
+                const int installed = hwp_installed, hand = hwp_hand_installed;
                 memcpy(highway, &vt, 8);
                 memcpy(highway + X4_OFF_HIGHWAY_SCENE, &in_scene, 8);
                 memcpy(scene + 0x70, &in_highway, 8);
@@ -5052,7 +5130,7 @@ static void test_pilot_slots(void) {
                 hwp_fn.ship = test_pslot_no_ship;
                 hwp_fn.highway_vt = highway_vt;
                 hwp_fn.leave_scene = test_pslot_leave_scene;
-                hwp_installed = 1;
+                hwp_installed = hwp_hand_installed = 1;
                 hwp_freed = hwp_left = 0;
                 test_pslot_highway = highway;
                 assert(!s->seated && pslot_seat_ship(2, seated_ship) && s->seated);
@@ -5060,6 +5138,7 @@ static void test_pilot_slots(void) {
                 assert(test_pslot_highway_answer == seated_ship && now == highway && hwp_freed == 1 && !hwp_left);
                 test_pslot_highway = NULL;
                 hwp_installed = installed;
+                hwp_hand_installed = hand;
                 hwp_fn = kept;
                 hwp_takes = hwp_freed = 0;
                 memset(hwp_records, 0, sizeof(hwp_records));

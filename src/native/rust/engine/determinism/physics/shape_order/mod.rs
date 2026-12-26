@@ -1,6 +1,6 @@
 //! Shape order: compound children stay in build order on every client, whatever the asset loader's timing. A
 //! stand-in child replaced after its collision file loaded goes back to its stand-in's index; 'wait' repeats the
-//! step's pre-pass until no request waits; 'sync' loads a missing file before the part is built. Every replaced
+//! step's pre-pass until X4's loader is through with every file asked for; 'sync' loads a missing file before the part is built. Every replaced
 //! body gets the mass of its final shape. Stop 135. On in every session: native_gate_shape_order = 'sync',
 //! native_gate_shape_keep = true. C twin: determinism/physics/shape_order.h. History: docs/native/history/shape_order.md
 
@@ -18,6 +18,7 @@ mod notify_filter;
 mod prepass_apply;
 mod removal_latch;
 mod request_filter;
+mod requests_read;
 mod site_verify;
 mod state;
 mod status_write;

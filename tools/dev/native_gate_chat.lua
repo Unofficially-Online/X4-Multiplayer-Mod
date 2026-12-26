@@ -1546,7 +1546,11 @@ function M.poll_drops()
   if math.floor(mask/bit)%2==1 and not M.dropped[k] then
    M.dropped[k]=true
    if type(X4LAN_STATUS_ROWS)=='function' then pcall(X4LAN_STATUS_ROWS,'drop') end   -- the probe's kept module statuses
-   if not M.left[k] and k~=M.slot then M.notice(name_of(k)..' dropped out of the game.','text_lowlight','dropped') end
+   if not M.left[k] and k~=M.slot then
+    log('PLAYER_LOST slot='..k..' why=dropped')   -- not by the page's Leave: the host's launcher waits for them at a Resync
+    local host=M.slot==(tonumber((M.cfg or {}).native_gate_host_slot) or 1)
+    M.notice(name_of(k)..' dropped out of the game.'..(host and ' Your next Resync brings them back once their connection works.' or ''),'text_lowlight','dropped')
+   end
   end
  end
 end
@@ -1996,7 +2000,23 @@ function M.note_front(kind)
    ..' changes='..M.front_changes)
  end
 end
+-- The picture wait's row (presentation/render/picture_wait.h, gate.picture_wait_status): once when the game runs, whenever the
+-- desktop begins to hold pictures back or lets them flow again, and once a minute meanwhile; at most PICTURE_ROWS a game.
+M.PICTURE_ROWS=200
+function M.note_pictures()
+ local g=M.gate
+ if not g or type(g.picture_wait_status)~='function' then return end
+ local ok,row=pcall(g.picture_wait_status)
+ if not ok or type(row)~='string' then return end
+ local mark=(row:match('state=%S+') or '')..row:match(' held=%d+')..row:match(' holds=%d+')..row:match(' quiets=%d+')..row:match(' takes=%d+')
+ local held=not mark:find(' held=0',1,true) or not row:find(' gap_ms=0',1,true)
+ local t=M.now()
+ if mark==M.picture_mark and not (held and t-(M.picture_at or t)>=60) then return end
+ M.picture_mark=mark;M.picture_at=t;M.picture_rows=(M.picture_rows or 0)+1
+ if M.picture_rows<=M.PICTURE_ROWS then log('PICTURE_WAIT step='..tostring(M.section and M.section.applied)..' '..row) end
+end
 function M.poll_foreground()
+ if M.frames%30==0 then M.note_pictures() end
  if M.frames%5~=0 or not M.gate or type(M.gate.ui_foreground)~='function' then return end
  local ok,v,kind,text=pcall(M.gate.ui_foreground)
  if not ok then return end

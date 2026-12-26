@@ -350,7 +350,7 @@ fn flush_window(tick: u64) {
         let mut buf = [0u8; LINE_BYTES];
         let len = summary.format_line(&mut buf);
         if len != 0 {
-            crate::diagnostics::crash_note::note_write::write(&buf[..len]);
+            crate::diagnostics::crash_note::note_aside::write(&buf[..len]);
         }
     }
 }

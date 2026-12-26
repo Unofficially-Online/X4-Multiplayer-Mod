@@ -536,6 +536,110 @@ class HitCarrierTests(unittest.TestCase):
                 lua.execute('X4LAN_INPUT_MUX_CORE.hit_carrier({slot=2,script=' + bad + '})')
 
 
+class ScriptDrawsTests(unittest.TestCase):
+    """The scripts' draws beside the step's check (K.draws): three clients, each with its own multiplexer, hear each other's
+    parts one step later, as in a session. A game's X4 is not here: the words are given."""
+
+    def client(self, slot, chat=False):
+        lua, _K = lua_core()
+        lua.globals().own = slot
+        lua.execute('''
+          logs={};rings={};lines={};heard={};words=1000*own;sum='00000000000000aa'
+          M=X4LAN_INPUT_MUX_CORE.mux(function() end)
+          D=X4LAN_INPUT_MUX_CORE.draws({read=function() if words then return words,sum end end,log=function(s) logs[#logs+1]=s end,
+            rings=function(step) rings[#rings+1]=step end,apart=function() return apart end,
+            chat={proposal=function() return table.remove(lines,1) end,
+                  apply=function(tick,inputs) for k,hex in ipairs(inputs) do if hex~='' then heard[#heard+1]=tick..'/'..k..'/'..hex end end end}})
+          M.register('chat','chat',D.adapter)
+        ''')
+        return lua
+
+    def play(self, clients, steps, before=lambda step: None, start=0):
+        """Steps start+1 .. steps: every client's scripts draw seven words a step, then its part goes out with its proposal."""
+        blobs, receipts = [''] * len(clients), []
+        for step in range(start + 1, steps + 1):
+            before(step)
+            said = []
+            for lua in clients:
+                lua.globals().step, lua.globals().blobs = step, lua.table_from(blobs)
+                said.append(lua.eval('''(function() local r=M.apply(step,blobs,#blobs,own);if words then words=words+7 end
+                  D.note(step);return {r,M.proposal(step)} end)()'''))
+            receipts.append({r[1] for r in said})
+            blobs = [r[2] for r in said]
+        return receipts
+
+    def test_alike_scripts_are_compared_and_nothing_enters_the_receipt(self):
+        clients = [self.client(k) for k in (1, 2, 3)]
+        receipts = self.play(clients, 601)
+        for step, receipt in enumerate(receipts, 1):   # the declared state: as if nobody had sent anything
+            self.assertEqual(receipt, {f'INPUTS_1|{step}|1:-,2:-,3:-'})
+        for lua in clients:
+            g = lua.globals()
+            # each client's words begin elsewhere (one joined later): only what was drawn since the last time counts
+            self.assertEqual((g.D.sent, g.D.compared, g.D.unlike, list(g.rings.values())), (29, 58, 0, [0]))
+            self.assertEqual(list(g.logs.values()), ['SCRIPT_DRAWS tick=600 sent=28 compared=56 unlike=0 first=-'])
+
+    def test_the_first_unlike_step_is_named_alike_everywhere_and_the_rings_are_written_once(self):
+        clients = [self.client(k) for k in (1, 2, 3)]
+
+        def two_words_more(step):
+            if step in (47, 90):
+                clients[1].globals().words += 2
+        self.play(clients, 130, two_words_more)
+        for lua in clients:
+            g = lua.globals()
+            self.assertEqual(list(g.logs.values()), [
+                'SCRIPT_DRAWS_UNLIKE step=60 from=40 heard=61 slots=1,2 words=140|142 sum=000000aa|000000aa unlike=1 first=60',
+                'SCRIPT_DRAWS_UNLIKE step=100 from=80 heard=101 slots=1,2 words=140|142 sum=000000aa|000000aa unlike=2 first=60'])
+            self.assertEqual(list(g.rings.values()), [0, 60])
+            self.assertEqual(g.D.first_row, g.logs[1])
+
+    def test_other_scripts_with_as_many_words_are_unlike_too(self):
+        clients = [self.client(k) for k in (1, 2)]
+        clients[1].globals().sum = '00000001000000ab'
+        self.play(clients, 45)
+        self.assertIn('words=140|140 sum=000000aa|000000ab unlike=1', clients[0].globals().logs[1])
+
+    def test_a_chat_line_goes_first_and_the_chat_hears_nothing_of_the_parts(self):
+        clients = [self.client(k) for k in (1, 2)]
+        line = '010101014869'
+
+        def says(step):
+            if step == 40:
+                clients[0].execute(f"lines={{'{line}','{line}'}}")
+        self.play(clients, 50, says)
+        for lua in clients:
+            g = lua.globals()
+            self.assertEqual(list(g.heard.values()), [f'41/1/{line}', f'42/1/{line}'])
+            self.assertEqual((g.D.sent, g.D.compared, g.D.unlike), (1, 1, 0))
+
+    def test_a_mangled_part_an_old_one_and_players_apart(self):
+        lua = self.client(1)
+        part = '010044' + '%08x' + '0000008c' + '000000aa'
+        g = lua.globals()
+        for tick, hexes in ((400, ['010044', part % 380, part % 381, part % 60]), (401, ['', '', part % 420, '010044' + 'ff' * 20])):
+            g.blobs = lua.table_from([ref.encode({'chat': h}) if h else '' for h in hexes])
+            lua.execute(f'M.apply({tick},blobs,4,1)')
+        self.assertEqual((g.D.compared, g.D.unlike, len(g.logs), len(g.heard)), (0, 0, 0, 0))
+        clients = [self.client(k) for k in (1, 2)]
+
+        def part_at_50(step):
+            if step == 50:
+                for c in clients:
+                    c.globals().apart = True
+                clients[1].globals().words += 5
+        self.play(clients, 200, part_at_50)
+        for c in clients:
+            self.assertEqual((c.globals().D.sent, c.globals().D.unlike), (1, 0))
+
+    def test_a_gate_without_the_count_says_nothing(self):
+        clients = [self.client(k) for k in (1, 2)]
+        clients[1].globals().words = None
+        self.play(clients, 100)
+        self.assertEqual([c.globals().D.sent for c in clients], [4, 0])
+        self.assertEqual([c.globals().D.unlike for c in clients], [0, 0])
+
+
 S1, S2, S3 = '000000000000a001', '000000000000a002', '000000000000a003'
 
 

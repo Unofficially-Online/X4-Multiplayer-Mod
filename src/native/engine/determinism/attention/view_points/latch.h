@@ -97,13 +97,9 @@ static x4_component view_dead_suit(unsigned k, uint64_t *runtime) {
     *runtime = x->runtime;
     return x4_component_from_pointer(x->ship);
 }
-/* A shipless walking passenger (no ship in pilot_slots/pslots) keeps attention around its current container. */
+/* Who walks without a ship keeps attention around the ship or station they stand in, never their own dying ship. */
 static x4_component view_walk_container(unsigned k, uint64_t *runtime) {
-    if (k < 2 || k > PILOT_SLOTS) {
-        return x4_component_none();
-    }
-    const pslot_slot *x = &pslots[k];
-    if (!x->seated || !x->walking || x->ship) {
+    if (!view_walks_shipless(k)) {
         return x4_component_none();
     }
     const x4_component container = view_class_of(view_slot_parent(k), X4_CLASS_ID_CONTAINER);
@@ -111,7 +107,7 @@ static x4_component view_walk_container(unsigned k, uint64_t *runtime) {
         return x4_component_none();
     }
     const x4_u64 there = x4_component_runtime_id(container);
-    if (!there.ok || !there.value) {
+    if (!there.ok || !there.value || (k == 1 && there.value == pilot_slots[0].runtime)) {
         return x4_component_none();
     }
     *runtime = there.value;

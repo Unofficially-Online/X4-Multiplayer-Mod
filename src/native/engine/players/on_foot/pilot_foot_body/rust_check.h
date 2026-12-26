@@ -98,6 +98,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfground_note), void (uns
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_walk_to), int (unsigned k, unsigned char *room)), "c_api.rs function pfbody_walk_to: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_up_id), uint64_t (unsigned char *c, int cls)), "c_api.rs function pfbody_up_id: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_call), const char *(pslot_slot *s, void *target, int *fault)), "c_api.rs function pfbody_call: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_park_call), const char *(pslot_slot *s, int *fault)), "c_api.rs function pfbody_park_call: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_guarded), const char *(pslot_slot *s, void *target, int *fault, void (*deliver)(void *, void *), void *context)), "c_api.rs function pfbody_guarded: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_park_in), void (pslot_slot *s, unsigned char *room, int level_in)), "c_api.rs function pfbody_park_in: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfbody_parent), unsigned char *(const pslot_slot *s)), "c_api.rs function pfbody_parent: not the C prototype");

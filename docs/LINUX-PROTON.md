@@ -86,8 +86,9 @@ multiplayer profiles stay in X4's Proton prefix, as they do on Windows.
 - Steam must be running. X4 under Proton reaches Steam through it.
 - Only one X4 per Linux PC. There is no "second window". When you host a new game, X4 closes while X4 Online prepares
   the game (on Windows a second X4 does that beside yours) and opens again on the Multiplayer page when it is ready.
-- Join codes: the host's code goes to your clipboard when your desktop has `wl-copy` (Wayland) or `xclip` / `xsel`
-  (X11). Without them, read the code from the page and type it, or paste a code into the page's text box.
+- Join codes: the host's code goes to your clipboard, and "Use the code on my clipboard" reads it, through `wl-copy` /
+  `wl-paste` (Wayland), `xclip` or `xsel` when your desktop has them, else through the X display that X4 itself runs on.
+  When neither works, the page says so: paste the code into its text box (Ctrl+V) instead.
 - X4's own Play button in Steam starts plain X4, without a Multiplayer entry in its main menu. Start "X4 Online"
   instead. On Windows, the main-menu entry talks to the X4 Online app through Windows named pipes, which only exist
   inside Proton.

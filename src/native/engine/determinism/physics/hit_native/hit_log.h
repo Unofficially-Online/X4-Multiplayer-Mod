@@ -32,6 +32,8 @@
 #define HITN_LOG_BASIC 0x2b7fcc0u /* U::BasicShootController's vtable */
 #define HITN_LOG_LARGE 0x2b7d088u /* U::LargeTargetShootController's vtable */
 #define HITN_LOG_SHOT 32u /* hitn_projectile.flags: its first ray was seen by the log */
+#define HITN_SHOT_KEPT 128u /* the same for hitn_shot_keep, which needs no log */
+#define HITN_SHOTS_KEPT 1024u
 
 typedef struct {
     uint32_t pose[8]; /* the Jolt body: position, rotation */
@@ -350,6 +352,36 @@ static void hitn_log_aim(const unsigned char *gun, hitn_log_shot *s) {
         target = hitn_find(s->target);
     }
     hitn_log_speed(hitn_ship_of(target), s->speed[1]);
+}
+/* The last shots of any gun at anything, log or not, for a desync's report (diagnostics/damage_ring.h): two PCs' rows side
+ * by side name the first gun that shot otherwise, whom it aimed at, and the target's speed as published, which is what a gun
+ * aims with, beside the one its flight state has. */
+typedef struct {
+    uint64_t step, gun, ship, target;
+    uint32_t direction[3], speed[2][3]; /* the target's: published, flight state */
+} hitn_shot_kept;
+static hitn_shot_kept hitn_shots_kept[HITN_SHOTS_KEPT];
+static uint64_t hitn_shots_seen;
+/* A keyed projectile's first ray (UI thread). */
+static void hitn_shot_keep(hitn_projectile *e, unsigned char *bullet, const float *ray, uint64_t tick) {
+    if (e->flags & HITN_SHOT_KEPT) {
+        return;
+    }
+    e->flags |= HITN_SHOT_KEPT;
+    hitn_shot_kept *k = &hitn_shots_kept[hitn_shots_seen++ % HITN_SHOTS_KEPT];
+    unsigned char *gun = NULL;
+    hitn_log_shot aimed;
+    memset(k, 0, sizeof(*k));
+    memset(&aimed, 0, sizeof(aimed));
+    k->step = tick;
+    memcpy(k->direction, ray, 12);
+    if (x4_bullet_read_source_weapon_at(bullet, &gun, 8) && gun) {
+        hitn_log_aim(gun, &aimed);
+        k->gun = hitn_runtime(gun);
+        k->ship = hitn_runtime(hitn_ship_of(gun));
+        k->target = aimed.target;
+        memcpy(k->speed, aimed.speed[1], sizeof(k->speed));
+    }
 }
 /* A keyed projectile's ray, once a step (UI thread): into the digest, and its first one into a row. */
 static void hitn_log_flight(hitn_projectile *e, unsigned char *bullet, const float *origin, const float *ray,

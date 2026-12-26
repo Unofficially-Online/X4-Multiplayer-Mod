@@ -71,6 +71,7 @@ static int cplay_arm(int mode) {
     cplay_installed = 1;
     cplay_stage = "armed";
     cplay_lookup_absent = cplay_lookup_loaded = 0;
+    cplay_lookup_late = 0;
     cplay_lookup_missed_tick = UINT64_MAX;
     if (mode == CPLAY_SYNC) {
         cplay_lookup_install(1); /* not there (another value in the entry): the plays work as before */

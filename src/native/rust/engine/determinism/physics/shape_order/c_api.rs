@@ -233,6 +233,11 @@ x4::c_api! {
         sorder_wait_us: u64 = STATE.counts.wait_us;
         sorder_wait_max_us: u64 = STATE.counts.wait_max_us;
         sorder_last_pending: u64 = STATE.counts.last_pending;
+        sorder_given_up: u64 = STATE.counts.given_up;
+        sorder_given_up_file: u64 = STATE.counts.given_up_file;
+        sorder_late: u64 = STATE.counts.late;
+        sorder_late_file: u64 = STATE.counts.late_file;
+        sorder_behind_file: u64 = STATE.counts.behind_file;
         sorder_requests: u64 = STATE.counts.requests;
         sorder_cached_hits: u64 = STATE.counts.cached_hits;
         sorder_loads: u64 = STATE.counts.loads;
@@ -288,8 +293,17 @@ x4::c_api! {
             });
             result
         };
-        fn sorder_prepass_with(original: Option<extern "C" fn(*mut c_void)>, scene: *mut u8, timeout_ms: c_uint) =
-            repeat_prepass(|| original.expect("sorder_prepass_with original")(scene.cast()), at(scene.cast()), timeout_ms);
+        fn sorder_prepass_with(
+            original: Option<extern "C" fn(*mut c_void)>,
+            loader: *const Loader,
+            scene: *mut u8,
+            timeout_ms: c_uint,
+        ) = repeat_prepass(
+            || original.expect("sorder_prepass_with original")(scene.cast()),
+            refer(loader).expect("sorder_loader"),
+            at(scene.cast()),
+            timeout_ms,
+        );
         fn sorder_notify_with(
             original: Option<extern "C" fn(*mut c_void, *mut c_void, *mut c_void, u64, u64)>,
             iface: *mut c_void,
@@ -342,7 +356,7 @@ x4::c_api! {
         };
         #[hook] fn sorder_prepass(scene: *mut c_void) = {
             let original = STEP_PREPASS.as_c_fn::<PassFn>();
-            repeat_prepass(|| original(scene), at(scene), WAIT_MS);
+            repeat_prepass(|| original(scene), &native_loader(), at(scene), WAIT_MS);
         };
         #[hook] fn sorder_shape_request(
             cache: *mut c_void,

@@ -15,12 +15,16 @@
  * A ship whose controls a player takes counts as that player's from the take's first moment (hwp_take_begin):
  * the take itself can make the highway's scene, whose first question would else make the ship traffic. One that
  * is traffic already (it hangs in the scene, where the player's controls find no way out) is taken out first, by
- * X4's own call for its one player. */
+ * X4's own call for its one player. X4's change of a player's parent gives the ship they left to the traffic: that call
+ * waits until no player is aboard (hwp_hand), and it is left out while a player only leaves the tree, their seat going
+ * on, because somebody is on foot (hwp_park). */
 
 /* Entry points (callers in core/gate.c unless named).
  *   hwp_arm()                       gate.highway_players: UI thread, before the snapshot load
  *   hwp_rule_0 .. hwp_rule_14       called by X4 through the trampolines at the fifteen sites, any thread
  *   hwp_take_begin(k, ship), hwp_take_end()   players/slots/pilot_slots: around slot k's take of a ship, UI thread
+ *   hwp_park(on)                    players/on_foot/pilot_foot_body, players/slots/pilot_teleport: around a park
+ *   hwp_player_left(ship)           players/slots/pilot_death: a parked player goes into their suit, the seat has ended
  *   hwp_check()                     every gate tick: the sites still ours, else stop 237
  *   hwp_uninstall()                 at the stop
  *   hwp_original_view(rva, ...)     determinism/attention/region_camera.h: its pins see X4's bytes
@@ -32,7 +36,10 @@
  * Stop reason 237 (HWP_STOP_REASON): a site changed under us.
  * Status HIGHWAY_PLAYERS: calls by kind, answers, the records (live and used entries), why; takes= takes on a
  * highway, freed= ships taken out of its traffic for them, left= ships still in it behind the take and in_scene=
- * players' ships in it now (both 0, else their players cannot leave the highway by hand). */
+ * players' ships in it now (both 0, else their players cannot leave the highway by hand); hand= 1 the hand-over's
+ * site is ours (from the first take or park on), kept_out= ships it kept out of the traffic at a park or because a
+ * player is still aboard, given= ships that got there after all, as their last player left them for good while parked
+ * (hwp_player_left). */
 
 #include "determinism/navigation/highway_players/types.h"
 
@@ -330,10 +337,13 @@ static uint64_t hwp_rule_14(void *a, uint64_t id) {
 /* ---- A player takes a ship's controls ---- */
 
 /* Before slot k's take of the ship: it counts as slot k's from here on, and it leaves the highway's traffic. 0
- * X4's call failed. */
+ * X4's call failed or the hand-over's site is not X4's. */
 static int hwp_take_begin(unsigned k, unsigned char *ship) {
     hwp_taking_ship = ship;
     InterlockedExchange(&hwp_taking, (LONG)k);
+    if (hwp_installed && !hwp_hand_install()) {
+        return 0;
+    }
     unsigned char *highway = hwp_installed ? hwp_highway_of(ship) : NULL;
     if (!hwp_in(ship, highway)) {
         return 1;
@@ -392,6 +402,9 @@ static int hwp_status(char *out, size_t capacity) {
     status_i64(&row, "freed", hwp_freed);
     status_i64(&row, "left", hwp_left);
     status_uint(&row, "in_scene", in_scene);
+    status_int(&row, "hand", hwp_hand_installed);
+    status_i64(&row, "kept_out", hwp_kept_out);
+    status_i64(&row, "given", hwp_given);
     status_uint(&row, "live", live);
     status_key(&row, "entries");
     status_append_uint(&row, entries);

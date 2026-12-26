@@ -290,6 +290,10 @@ function's entry, must agree with its owner first)
   0x5ff984                                                                                         camera's flight model pins read
   0x5ffa49                                                                                         these sites as X4's
   0x5ffc70
+  0x7034ef   X4's change of a player's parent (0x702f40): the  determinism/navigation/highway_players/c_kept.h  call re-pointed at the first take
+             ship that player left goes into the highway's     hwp_hand                                           (same page): left out while a
+             traffic, 0x5f0320                                                                                    player leaves the tree and the
+                                                                                                                  seat goes on (hwp_park)
   0xeb09a4
   0xeb1048
   0x6d0f19   a ship's travel drive routines: start 0x6d8bf0     players/slots/pilot_travel.h ptrv_    call / jmp / je re-pointed (own

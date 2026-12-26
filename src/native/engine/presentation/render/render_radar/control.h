@@ -155,6 +155,12 @@ static int rradar_status(char *out, size_t capacity) {
     status_append_uint(&row, rradar_seen.zone_at);
     status_uint(&row, "count", rradar_seen.count);
     status_text(&row, "chain", chain);
+    status_key(&row, "ids");
+    for (unsigned i = 0; i < rradar_seen.chain_n; i++) {
+        status_append_text(&row, i ? "," : "");
+        status_append_hex_u64(&row, rradar_seen.chain_id[i]);
+    }
+    status_append_text(&row, rradar_seen.chain_n ? "" : "-");
     status_text(&row, "model_last",
                 rradar_seen.model == RRADAR_MODEL_YAW    ? "yaw"
                 : rradar_seen.model == RRADAR_MODEL_FULL ? "full"

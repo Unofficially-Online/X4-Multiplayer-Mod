@@ -236,6 +236,10 @@ gate.sound_census = function(max) return census end
         self.assertTrue(button.selectable())
         button.callback()
         button.callback()   # a second click does nothing
+        self.assertEqual(g.stops, 0)   # never in the click: X4's menus run on a helper beside the picture (25 Dec, 4157e7)
+        state.tick()   # the probe's own step
+        self.assertEqual(g.stops, 1)
+        state.tick()   # once
         self.assertEqual(g.stops, 1)
         self.assertTrue(line(3).startswith('You left the session'))
         self.assertFalse(button.selectable())
@@ -315,6 +319,24 @@ class SessionEnd(unittest.TestCase):
         self.assertEqual(g2.pauses, 1)
         state2.session_watch()   # once
         self.assertEqual(len([t for t in self.logs(g2) if t.startswith('SESSION_ENDED_RESUMED')]), 1)
+        # 25 Dec (3c9618): the wait for the relay ended with reason 7 and X4 made the held reload in its next frame: no UI had
+        # seen the stop, so the new one ends the session: the row the launcher reads, the save, the page, LEAVE
+        lost = ("; cfg.lobby = {files = {}, session = true}; cfg.slot = 'p2'; active = 0"
+                "; gate.poll = function() return {active=active, issued=18869, completed=18868, reason=REASON} end" + note)
+        for reason, saved in ((7, 1), (8, 1), (193, 1), (135, 0)):
+            lua4, install4, state4, _ = self.run_block(lost.replace('REASON', str(reason)) + '''
+; ticklog.local_save = function(tick, label) saved = (saved or 0) + 1; return function() return label..'-t'..tick end end''')
+            g4 = lua4.globals()
+            install4()
+            state4.session_watch()
+            state4.session_watch()
+            rows = [t for t in self.logs(g4) if t.startswith(('STOP ', 'SESSION_ENDED'))]
+            self.assertEqual(len(rows), 2, rows)
+            self.assertTrue(rows[0].startswith(f'STOP slot=p2 completed=18868 reason={reason} '), rows)
+            self.assertTrue(rows[1].startswith(f'SESSION_ENDED slot=p2 cause=stop reason={reason} '), rows)
+            self.assertEqual((g4.saved or 0, state4.ended.cause), (saved, 'stop'))
+            self.assertEqual([g4.requests[i] for i in range(1, len(g4.requests) + 1)], ['[X4LAN] LOBBY REQUEST LEAVE'])
+            self.assertTrue(g4.ticklog.ended_before)   # nothing of the session is started again (code 10)
         # no note (a new copy's game) or a live gate: nothing resumed
         for extra in ("; active = 0", "; active = 1; noted = {'resync', 0}" + note):
             lua3, install3, state3, _ = self.run_block("; cfg.lobby = {files = {}, session = true}" + extra)
@@ -331,8 +353,8 @@ class SessionEnd(unittest.TestCase):
         g.ticklog.session_ended('stop', 193)
         g.ticklog.session_ended('error', 0)   # once: the first end stays
         ended = [t for t in self.logs(g) if t.startswith('SESSION_ENDED ')]
-        self.assertEqual(ended, ['SESSION_ENDED slot=p2 cause=stop reason=193 tick=1830 text=Your game did not keep up with '
-                                 'the others, so the session went on without it.'])
+        self.assertEqual(ended, ['SESSION_ENDED slot=p2 cause=stop reason=193 tick=1830 text='
+                                 + LET_GO])
         self.assertEqual([g.requests[i] for i in range(1, len(g.requests) + 1)], ['[X4LAN] LOBBY REQUEST LEAVE'])
         self.assertEqual(len(g.notices), 1)
         self.assertIn('The game is paused', g.notices[1])
@@ -345,7 +367,7 @@ class SessionEnd(unittest.TestCase):
         self.assertEqual([r.id for r in rows], ['header', 'header', 'header', 'header', 'line', 'x4lan_mp_page', 'x4lan_mp_quit',
                                                 'header', 'x4lan_mp_report_names', 'x4lan_mp_report'])
         self.assertEqual([rows[0].name, rows[1].name], ['The multiplayer session has ended.',
-                                                        'Your game did not keep up with the others, so the session went on without it.'])
+                                                        LET_GO])
         # 10 Dec: who can restart everyone (a player: wait for the host's /restart)
         self.assertEqual(rows[3].name(), 'Nothing can be saved now. Waiting for the host to restart (the host types /restart).')
         for _ in range(MP_CHECK):
@@ -421,6 +443,22 @@ class SessionEnd(unittest.TestCase):
         self.assertEqual(len(told), 1)
         self.assertEqual((mp.ended.title, mp.ended.text), ('Restart.', 'The host restarts the game from the save of 16:12: '
                                                            'about 3 minutes; X4 closes and comes back by itself.'))
+
+    def test_the_page_says_the_way_back_beside_its_own_words(self):
+        lua, install, mp, end_tick = self.run_block(
+            "; cfg.slot = 'p2'; cfg.native_gate_play_resync = true; cfg.native_gate_play_restart = 'C:/run/restart-state.lua'"
+            "; files['C:/run/restart-state.lua'] = 'return {phase=\"play\",text=\"\",wait=\"Ask the host.\"}'")
+        g = lua.globals()
+        install()
+        g.ticklog.session_ended('stop', 193)
+        own = mp.ended.text
+        end_tick()
+        lines = [g.drawn[i].name for i in range(1, len(g.drawn) + 1) if g.drawn[i].id == 'header']
+        self.assertEqual(lines[3](), 'Ask the host.')
+        g.files['C:/run/restart-state.lua'] = 'return {phase="play",text="",wait="Nobody came."}'
+        mp.restart.read_at = None
+        g.X4LAN_RESTART_UI.watch()
+        self.assertEqual((lines[3](), mp.ended.text), ('Nobody came.', own))
 
 
     def test_restart_now_is_the_resyncs_save_and_back_n_its_own_row(self):
@@ -751,9 +789,11 @@ class HostLeft(unittest.TestCase):
         lua, g, state, watch = self.run_block("; gate.sync_view = function() return 'age_ms=10 count=9 refused=0 view=1|0|-|0|1:ab|1:30|2|5|ee:dead' end")
         g.ticklog.session_ended('stop', 193)
         self.assertEqual(state.ended.text, 'The host removed you from the game.')
+        self.assertEqual(len(g.written), 0)
         lua, g, state, watch = self.run_block("; gate.sync_view = function() return 'age_ms=10 count=9 refused=0 view=1|0|-|0|1:ab|1:30|2|5' end")
         g.ticklog.session_ended('stop', 193)
-        self.assertEqual(state.ended.text, 'Your game did not keep up with the others, so the session went on without it.')
+        self.assertEqual(state.ended.text, LET_GO + ' This game was saved on this PC (connection-lost-t1830): it is under Continue a game '
+                                                    'on the Multiplayer page.')
 
     def test_the_host_asks_for_a_save_at_the_first_desync_once(self):
         """Item 19 (7 Dec): on a desync the host makes a save, so its PC keeps its own world from right after the split."""
@@ -816,10 +856,13 @@ class HostLeft(unittest.TestCase):
                                            '(connection-lost-t1830): it is under Continue a game on the Multiplayer page.')
         g.ticklog.session_ended('stop', 8)
         self.assertEqual(len(g.written), 2)                          # once
-        for reason, extra in ((1, ''), (193, ''), (8, '; cfg.native_gate_host_left = false')):
+        lua, g, state, watch = self.run_block()   # its line was back in time for the relay's word: let go (25 Dec, 45 s dead)
+        g.ticklog.session_ended('stop', 193)
+        self.assertEqual(list(g.written.values()), ['rows1830', 'saved'])
+        for reason, extra in ((1, ''), (8, '; cfg.native_gate_host_left = false'), (193, '; cfg.native_gate_host_left = false')):
             lua, g, state, watch = self.run_block(extra)
             g.ticklog.session_ended('stop', reason)
-            self.assertEqual(len(g.written), 0, (reason, extra))     # the end for everyone, too slow, or off: no save
+            self.assertEqual(len(g.written), 0, (reason, extra))     # the end for everyone, or off: no save
 
     def test_a_host_who_left_during_the_load_ends_the_wait_in_plain_words_without_a_save(self):
         """23 Dec: the host left while player 2 loaded; its gate waited at step 0 for a relay that was gone. The gate now
@@ -832,6 +875,7 @@ class HostLeft(unittest.TestCase):
 
 
 MP_CHECK = 30
+LET_GO = 'The others heard nothing from this PC for too long (its connection, or one very long step) and play on without it.'
 
 
 if __name__ == '__main__':

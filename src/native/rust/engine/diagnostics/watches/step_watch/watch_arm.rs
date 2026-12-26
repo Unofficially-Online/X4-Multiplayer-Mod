@@ -7,11 +7,14 @@ use super::c_api;
 use super::state::STATE;
 use super::stretches_compute;
 use super::types::PERIOD_MS;
+use crate::diagnostics::crash_note::note_aside;
 
-/// The watch thread's body: the module table, then one poll per period until the stop event (swatch_main).
+/// The watch thread's body: the module table, then one poll per period until the stop event (swatch_main). Each poll
+/// first writes the rows of play that were put aside (Rust only: the C module writes each at once).
 /// No state is borrowed across the wait.
 pub fn run() -> u32 {
     c_api::modules_take();
+    note_aside::watched(true);
     loop {
         // C waits on the event as it is now; a NULL event fails the wait, which ends the loop as here
         let Some(stop) = STATE.arming.stop_event.get() else {
@@ -20,8 +23,11 @@ pub fn run() -> u32 {
         if stop.wait(PERIOD_MS) != WAIT_TIMED_OUT {
             break;
         }
+        note_aside::write_out();
         stretches_compute::poll();
     }
+    note_aside::watched(false);
+    note_aside::write_out();
     0
 }
 

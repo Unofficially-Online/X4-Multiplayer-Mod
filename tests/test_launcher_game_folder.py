@@ -79,9 +79,13 @@ class GameFolderTests(unittest.TestCase):
         x4 = self.x4_folder('Library/steamapps/common/X4 Foundations')
         folder, why = game.check_folder(x4)   # an X4.exe of no build X4 Online plays (2 bytes)
         self.assertIsNone(folder)
-        self.assertIn('is a version X4 Online does not support', why)
-        self.assertIn('X4 build 611726', why)
-        with mock.patch.object(game, 'exe_build', return_value=game.BUILDS[-1]):
+        self.assertIn('a version X4 Online does not know', why)
+        self.assertIn(f"build {game.PLAYED['number']}", why)
+        with mock.patch.object(game, 'exe_build', return_value=game.BUILDS[0]):
+            folder, why = game.check_folder(x4)
+            self.assertIsNone(folder)
+            self.assertIn('please update X4 in Steam', why)
+        with mock.patch.object(game, 'exe_build', return_value=game.PLAYED):
             for picked in (x4, self.root / 'Library', self.root / 'Library' / 'steamapps', x4.parent):
                 self.assertEqual(game.check_folder(picked), (x4, None), picked)
 
@@ -97,18 +101,41 @@ class GameFolderTests(unittest.TestCase):
         self.assertIsNone(game.chosen_folder(self.local))
         x4 = self.x4_folder()
         choice.write_text(json.dumps({'folder': str(x4)}))
-        with mock.patch.object(game, 'exe_build', return_value=game.BUILDS[0]):
+        with mock.patch.object(game, 'exe_build', return_value=game.PLAYED):
             self.assertEqual(game.take_choice(self.local), (x4, None))
         self.assertEqual(game.chosen_folder(self.local), x4)
         self.assertFalse(choice.exists())
 
-    def test_the_supported_builds_in_words(self):
-        text = game.supported_text()
-        self.assertTrue(text.startswith('X4 Online works with X4: Foundations 9.00 (X4 build 611726, Steam build 23660954)'))
-        for b in game.BUILDS:
-            self.assertIn(f"X4 build {b['number']}", text)
-        self.assertNotIn('environment_zone', text)   # the build table's internal name is no word for a player
-        self.assertNotIn('gate', text)
+    def test_one_x4_is_played_and_every_other_is_refused_in_words(self):
+        self.assertEqual(game.PLAYED['number'], 634655)
+        self.assertEqual(game.LEGACY_BUILD, 'x4-611726')   # what a launcher that names no build ran
+        exe = self.root / 'X4.exe'
+
+        def linked(at):   # a PE header with that link time
+            exe.write_bytes(b'MZ'.ljust(0x3c, b'\0') + (0x40).to_bytes(4, 'little') + b'PE\0\0\x64\x86\1\0' + at.to_bytes(4, 'little'))
+            return exe
+        old, new, unknown = 'please update X4 in Steam', 'please install the newest X4 Online', 'does not know'
+        self.assertIsNone(game.refusal(exe, game.PLAYED))
+        self.assertIn(old, game.refusal(exe, game.BUILDS[0]))
+        self.assertIn(old, game.refusal(linked(game.BUILDS[0]['timestamp'] - 1), None))
+        self.assertIn(new, game.refusal(linked(game.PLAYED['timestamp'] + 1), None))
+        exe.write_bytes(b'MZ')
+        self.assertIn(unknown, game.refusal(exe, None))
+        self.assertIn(unknown, game.refusal(self.root / 'none', None))
+        for text in (game.supported_text(), game.refusal(exe, None), game.refusal(exe, game.BUILDS[0])):
+            self.assertNotIn('environment_zone', text)   # the build table's internal name is no word for a player
+            self.assertNotIn('gate', text)
+
+    def test_an_older_x4_does_not_start(self):
+        x4 = self.x4_folder()
+        with mock.patch.dict(game.VERIFIED, {}, clear=True):
+            with mock.patch.object(game, 'exe_build', return_value=game.BUILDS[0]), self.assertRaises(SystemExit) as raised:
+                game.verify_exe(x4)
+            self.assertIn('please update X4 in Steam', str(raised.exception))
+            self.assertIsNone(game.local_build())
+            with mock.patch.object(game, 'exe_build', return_value=game.PLAYED):
+                self.assertEqual(game.verify_exe(x4), game.PLAYED)
+            self.assertEqual(game.local_build(), 'x4-634655')
 
 
 if __name__ == '__main__':

@@ -14,6 +14,7 @@ pub fn runtime_ids_probe(lua: &mut Lua) -> i32 {
         if c_api::exchange_probe_frame(on) != on {
             ids_restore::probe(on != 0);
             c_api::codes_probe(on);
+            c_api::needs_probe(on);
         }
     }
     0

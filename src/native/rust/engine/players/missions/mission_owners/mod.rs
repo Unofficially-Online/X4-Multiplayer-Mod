@@ -21,6 +21,7 @@ mod lua_export;
 mod notice_rows_write;
 mod notices_resolve;
 mod offers_set;
+mod order_apply;
 mod owners_arm;
 mod owners_find;
 mod place_latch;

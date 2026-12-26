@@ -3,11 +3,13 @@
 use x4::Address;
 use x4::data::cue;
 
+use super::c_api::sample_u32;
 use super::claims_set;
+use super::notices_resolve::notice_script;
 use super::owners_find;
 use super::place_resolve::{cue_state, static_id};
 use super::state::{STATE, count};
-use super::types::{SLOT_ONCE, SLOTS_U32};
+use super::types::{NOTICE_CAMERA, SLOT_ONCE, SLOTS_U32, STATE_DISABLED};
 
 /// The forward's call of one cue begins (k, cue) and ends (0, NULL) (mpp_place_call).
 pub fn place_call(k: u32, cue_at: Address) {
@@ -35,10 +37,21 @@ pub fn place_fired(k: u32, cue_at: Address, before: u32) {
     }
 }
 
+/// The live stream's manager is reset now (mpp_camera_resets).
+fn camera_resets(cue_at: Address) -> bool {
+    // X4 disables it and lets it listen again in this one frame, on whoever is its player then; in slot k's scope
+    // that was slot k's player, and player 1's next stream was heard by nobody
+    !cue_at.is_null()
+        && sample_u32(cue_at.offset(cue::TARGET_STATE)) == Some(STATE_DISABLED)
+        && notice_script(cue_at) == NOTICE_CAMERA
+}
+
 /// A frame of a static cue claimed "once", while it waits again: the claim goes (the same frame on every client)
 /// (mpp_once_check).
 pub fn once_check(cue_at: Address) {
-    if STATE.once_count.get() == 0 || cue_state(cue_at) != cue::proposed::STATE_WAITING {
+    if STATE.once_count.get() == 0
+        || (cue_state(cue_at) != cue::proposed::STATE_WAITING && !camera_resets(cue_at))
+    {
         return;
     }
     let id = static_id(cue_at);

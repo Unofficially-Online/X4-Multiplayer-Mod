@@ -25,3 +25,11 @@ static x4_component view_slot_parent(unsigned slot) {
     }
     return parent;
 }
+/* On foot with no ship to stand for them. Slot 1 is X4's own player, who walks on when the ship they left is lost:
+ * no ship is found for them from its first dying step on, and `dead` is only for who went with it. */
+__attribute__((unused)) static int view_walks_shipless(unsigned slot) {
+    if (slot == 1) {
+        return pilot_slots[0].reversed && !pilot_slots[0].resolved && !pilot_slots[0].dead;
+    }
+    return slot && slot <= PILOT_SLOTS && pslots[slot].seated && pslots[slot].walking && !pslots[slot].ship;
+}

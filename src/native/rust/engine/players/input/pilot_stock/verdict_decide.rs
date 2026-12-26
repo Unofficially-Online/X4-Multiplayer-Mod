@@ -3,12 +3,13 @@
 use super::c_api::{
     FAMILY_AUTOPILOT, FAMILY_DOCK, FAMILY_FLIGHT, FAMILY_QUEUE, FAMILY_TARGET, FAMILY_TRAVEL, FAMILY_WEAPONS,
     FOOT_REFUSE_ID, FOOT_SPLIT_ID, FOOT_WALK_ID, aim_armed, comm_on, families, foot_armed, foot_id,
-    foot_slots_armed, mfs_key_replayed, pcov_key_replayed, scan_long_armed, scan_mode_armed, scan_on,
+    foot_slots_armed, go_on, mfs_key_replayed, pcov_key_replayed, scan_long_armed, scan_mode_armed, scan_on,
     seta_armed, wing_on,
 };
+use super::state::STATE;
 use super::types::{
-    FLAG_AIM, KIND_ACTION, KIND_RANGE, KIND_SPACE, KIND_STATE, LOCAL, REFUSE, REPLAY, REPLAY_RANGE_COUNT,
-    REPLAY_STATE_COUNT, Record,
+    FLAG_AIM, KEY_AIM_ASSIST, KEY_AUTO_ROLL, KIND_ACTION, KIND_RANGE, KIND_SPACE, KIND_STATE, LOCAL, REFUSE,
+    REPLAY, REPLAY_RANGE_COUNT, REPLAY_STATE_COUNT, Record,
 };
 
 /// The action ids that ride the record (pstk_replay_actions).
@@ -44,6 +45,10 @@ pub const ACTION_SETA: i32 = 0xe1;
 
 /// The action id of the comm key.
 const ACTION_COMM: i32 = 0x81;
+/// The teleport key on the player's target.
+const ACTION_TELEPORT: i32 = 0x16c;
+/// The open map's teleport key.
+const ACTION_MAP_TELEPORT: i32 = 0x16d;
 
 /// The flares', drones' and deploy keys (C: pstk_item_key).
 fn item_key(id: i32) -> bool {
@@ -134,6 +139,12 @@ fn family_verdict(kind: u32, id: i32) -> Option<u32> {
         return Some(LOCAL);
     }
     if action && id == ACTION_COMM && comm_on() {
+        return Some(LOCAL);
+    }
+    if action && matches!(id, ACTION_TELEPORT | ACTION_MAP_TELEPORT) && go_on() {
+        return Some(LOCAL);
+    }
+    if action && matches!(id, KEY_AUTO_ROLL | KEY_AIM_ASSIST) && STATE.own_options.get() != 0 {
         return Some(LOCAL);
     }
     if action && map_key(id, fam) {

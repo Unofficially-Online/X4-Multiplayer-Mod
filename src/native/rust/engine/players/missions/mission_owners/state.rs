@@ -7,8 +7,8 @@ use x4::{Address, AtomicI64, CText, Cell, c::Opaque};
 use super::actor_apply::Changes;
 use super::types::{
     CREATE_SITES, FACTION_EXPR_BYTES, FIRST, FIRST_SEEN, NOTICE_ROWS, NOTICE_SCRIPTS, NOTICE_SEEN, NoticeRow,
-    OWNERS, OwnerRec, PLACE_DENIED_SCRIPTS, PLACE_SEEN, ROWS_TEXT_BYTES, SCHED_SITES, SHOWN, SITE_BYTES,
-    SLOTS, STATE_TEXT_BYTES, SWITCH_ROWS, ShownRec, SwitchRow, TREE_WATCH, TreeWatch,
+    ORDER_MAX, OWNERS, OwnerRec, PLACE_DENIED_SCRIPTS, PLACE_SEEN, ROWS_TEXT_BYTES, SCHED_SITES, SHOWN,
+    SITE_BYTES, SLOTS, STATE_TEXT_BYTES, SWITCH_ROWS, ShownRec, SwitchRow, TREE_WATCH, TreeWatch,
 };
 
 /// The interlocked counters of the status row (C's volatile LONG64s; only counted and read).
@@ -164,6 +164,12 @@ pub struct Counters {
     pub course_unheard: AtomicI64,
     /// Courses ended by their player's click on a mission.
     pub course_ended: AtomicI64,
+    /// Courses that went on when the mission under them went.
+    pub course_kept: AtomicI64,
+    /// Numbers of the missions' order that a Guidance frame put back.
+    pub order_back: AtomicI64,
+    /// Guidance frames whose numbers could not be read.
+    pub order_left: AtomicI64,
     /// The scheduler's calls of each kind through the hooks.
     pub sched_calls: [AtomicI64; SCHED_SITES],
     /// Foreign mission completion/failure/aborted HUD banners suppressed (`mpp_remove_notify_held`).
@@ -341,6 +347,16 @@ pub struct State {
     pub course: Cell<[u64; SLOTS + 1]>,
     /// Slot k's simulation active mission when that course was kept (mpp_course_base).
     pub course_base: Cell<[u64; SLOTS + 1]>,
+    /// The missions as slot k's frame or scope began; 0: no course (mpp_course_missions).
+    pub course_missions: Cell<[u64; SLOTS + 1]>,
+    /// The missions' IDs and numbers as the open Guidance frame found them (mpp_order).
+    pub order: Cell<[(u64, u32); ORDER_MAX]>,
+    /// How many of them (mpp_order_count).
+    pub order_count: Cell<usize>,
+    /// The manager's next number then (mpp_order_next).
+    pub order_next: Cell<u32>,
+    /// A Guidance frame owes order_apply::leave (mpp_order_open).
+    pub order_open: Cell<u32>,
     /// What the open presentation scope put in the manager (mpp_active_presented).
     pub active_presented: Cell<u64>,
     /// The open scope is client k's presentation (mpp_active_pres).
@@ -471,6 +487,11 @@ pub static STATE: State = State {
     active_shown_id: Cell::new(0),
     course: Cell::new([0; SLOTS + 1]),
     course_base: Cell::new([0; SLOTS + 1]),
+    course_missions: Cell::new([0; SLOTS + 1]),
+    order: Cell::new([(0, 0); ORDER_MAX]),
+    order_count: Cell::new(0),
+    order_next: Cell::new(0),
+    order_open: Cell::new(0),
     active_presented: Cell::new(0),
     active_pres: Cell::new(0),
     active_guidance_at: Cell::new(0),
@@ -565,6 +586,9 @@ pub static STATE: State = State {
         a1_moved: ZERO,
         course_unheard: ZERO,
         course_ended: ZERO,
+        course_kept: ZERO,
+        order_back: ZERO,
+        order_left: ZERO,
         sched_calls: [ZERO; SCHED_SITES],
         remove_notify_held: ZERO,
     },

@@ -299,6 +299,12 @@ pub fn teleport_decide(index: u32, frame: Address, ret: Word<u64>) -> i32 {
     let instant = c_api::guard_arg(frame, 2) as u8;
     let force = c_api::guard_arg(frame, 3) as u8;
     STATE.call.last.set(CLASS_TELEPORT);
+    // The open map's teleport key: X4's fade would run on this PC only, so the menu's way (c_kept_teleport.h).
+    if c_api::capture_now() != 0 && ship != 0 && allow == 0 && instant == 0 && force == 0 {
+        c_api::go_ask(ship);
+        ret.set(1);
+        return 1;
+    }
     if c_api::capture_now() == 0
         || c_api::capturing() == 0
         || !teleport_args_ok(ship, allow, instant)

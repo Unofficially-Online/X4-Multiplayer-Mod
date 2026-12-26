@@ -4,7 +4,7 @@ use x4::{Address, Cell};
 
 /// Scenes the table holds (C: MFS_MAX).
 pub const SCENES: usize = 16;
-/// Cameras one scene's entry hides (C: MFS_CAMERAS).
+/// Cameras one scene's entry remembers (C: MFS_CAMERAS).
 pub const CAMERAS: usize = 16;
 /// Nodes walked in one of the manager's lists at most (C: MFS_LIST_MAX).
 pub const LIST_STEPS: u32 = 256;

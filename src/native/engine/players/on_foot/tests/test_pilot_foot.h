@@ -725,6 +725,30 @@ static void test_pilot_foot(void) {
             pfoot_posts_other = other_posts;
             pfoot_posts = p0;
             pfoot_post_leaves = leaves + 2;
+            /* A save made there starts there; one made at a post of a ship no player flies (or a dead slot's) starts
+             * walking, as it is taken while playing; nobody starts so at a pilot's seat. */
+            for (unsigned flown = 0; flown < 2; flown++) {
+                const LONG64 w0 = pfoot_walking_starts;
+                pilot_slot_count = 8;
+                pilot_slots[k - 1].resolved = 1;
+                pilot_slots[k - 1].object = other;
+                pilot_slots[k - 1].dead = !flown;
+                pfoot_state = PFOOT_SEATED;
+                assert(pfoot_post_start(86, NULL, pnat_ship) == (int)flown &&
+                       pfoot_walking_start(86, NULL, pnat_ship) == (int)!flown &&
+                       pfoot_state == (flown ? PFOOT_POST : PFOOT_WALKING) &&
+                       pfoot_posts_other == other_posts + flown && pfoot_walking_starts == w0 + !flown);
+                memcpy(player + PFOOT_POSITION, &pilot, 4);
+                assert(!pfoot_post_start(86, NULL, pnat_ship) && !pfoot_walking_start(86, NULL, pnat_ship));
+                memcpy(player + PFOOT_POSITION, &gunner, 4);
+                pilot_slots[k - 1] = was;
+                pilot_slot_count = count;
+                pfoot_walking_starts = w0;
+                pfoot_posts_other = other_posts;
+                pfoot_posts = p0;
+            }
+            pfoot_state = PFOOT_WALKING;
+            pfoot_transition_tick = 80;
         }
         memcpy(cockpit + 0x70, &ship_was, 8);
         assert(pfoot_check(90, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 && pfoot_state == PFOOT_POST);

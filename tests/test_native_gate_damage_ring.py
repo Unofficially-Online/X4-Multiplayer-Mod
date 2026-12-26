@@ -94,7 +94,54 @@ class DesyncRecordTests(unittest.TestCase):
 
     def test_the_report_takes_every_ring_the_probe_writes(self):
         kinds = re.findall(r"'(event|view|script|timer)'\}", PROBE)
-        self.assertEqual({f'x4lan-{kind}-ring.txt' for kind in kinds} | {'x4lan-damage-ring.txt'}, set(report.RING_FILES))
+        draws = re.search(r'^function ticklog\.draws_rings\(.*?^end$', PROBE, re.S | re.M).group(0)
+        first = {f'x4lan-draws-{kind}-ring.txt' for kind in re.findall(r"'(event|script)'\}", draws)}
+        self.assertEqual({f'x4lan-{kind}-ring.txt' for kind in kinds} | {'x4lan-damage-ring.txt'} | first, set(report.RING_FILES))
+        self.assertEqual(len(first), 2)
+
+    def test_the_rings_of_the_first_unlike_draws_have_files_of_their_own(self):
+        body = re.search(r'^function ticklog\.draws_rings\(.*?^end$', PROBE, re.S | re.M).group(0)
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute('''
+          savepath = 'C:/x4/example/save'; rows = {}; dumps = {}
+          ticklog = {event_ring = true, script_ring = true, write = function(r) rows[#rows + 1] = r end}
+          gate = {rows_dump = function(kind, path) dumps[#dumps + 1] = kind .. '|' .. path; return 'ok=1 rows=9' end}
+        ''')
+        lua.execute(body)
+        lua.execute('ticklog.draws_rings(0)')   # the game begins: an older game's files are written over, no row
+        g = lua.globals()
+        paths = ['event|C:/x4/example/x4lan-draws-event-ring.txt', 'script|C:/x4/example/x4lan-draws-script-ring.txt']
+        self.assertEqual((list(g.dumps.values()), list(g.rows.values())), (paths, []))
+        lua.execute('ticklog.script_ring = nil; ticklog.draws_rings(6460)')
+        self.assertEqual(list(g.dumps.values()), paths + paths[:1])
+        self.assertEqual(list(g.rows.values()), ['SCRIPT_DRAWS_RING step=6460 kind=event ok=1 rows=9'])
+        lua.execute("gate.rows_dump = function() return nil, 'refused=not_armed' end; ticklog.draws_rings(0)")
+        self.assertEqual(list(g.rows.values())[1:], ['SCRIPT_DRAWS_RING step=0 kind=event refused=not_armed'])
+
+    def test_only_a_test_game_that_asks_writes_files_for_the_draws(self):
+        # a file written inside a step holds every player while a disk does not answer
+        block = re.search(r'^if cfg\.native_gate_script_draws and .*?^end$', PROBE, re.S | re.M).group(0)
+        for value, given in (('true', False), ("'rings'", True)):
+            lua = LuaRuntime(unpack_returned_tuples=True)
+            lua.execute('''
+              cfg = {native_gate_script_draws = %s, native_gate_script_rng = true}; wire3 = true; sections = {}
+              gate = {script_rng_status = function() return ' draws=7 last_drawset=ab' end}
+              ticklog = {write = function() end, draws_rings = function() end}
+              X4LAN_INPUT_MUX_CORE = {DRAWS_EVERY = 20, draws = function(p) told = p; return {adapter = {}} end}
+              function input_section(name) sections[#sections + 1] = name end
+            ''' % value)
+            lua.execute(block)
+            g = lua.globals()
+            self.assertEqual((g.told.rings is not None, list(g.sections.values())), (given, ['chat']))
+            self.assertEqual(tuple(g.told.read()), (7, 'ab'))
+
+    def test_the_record_says_the_first_unlike_draws_again(self):
+        rows, _dumps = self.lua("ticklog.draws = {sent = 97, compared = 96, unlike = 2, first_row = 'SCRIPT_DRAWS_UNLIKE step=1940 from=1920'}")
+        self.assertIn('DESYNC_SCRIPT_DRAWS first=1951 sent=97 compared=96 unlike=2 | SCRIPT_DRAWS_UNLIKE step=1940 from=1920', rows)
+        rows, _dumps = self.lua('ticklog.draws = {sent = 97, compared = 96, unlike = 0}')
+        self.assertIn('DESYNC_SCRIPT_DRAWS first=1951 sent=97 compared=96 unlike=0', rows)
+        rows, _dumps = self.lua('')
+        self.assertFalse(any('SCRIPT_DRAWS' in r for r in rows))
 
     def test_rings_not_armed_write_nothing(self):
         rows, dumps = self.lua('')

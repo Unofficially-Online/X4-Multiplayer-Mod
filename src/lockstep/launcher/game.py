@@ -15,6 +15,7 @@ import subprocess
 from pathlib import Path
 import re
 import stat
+import struct
 import zlib
 
 from . import linuxplat, wineplat
@@ -26,6 +27,9 @@ from .x4_builds import BUILDS
 EXE_SIZE = BUILDS[0]['size']          # X4 9.00, the build the gate's sources name
 EXE_SHA256 = BUILDS[0]['sha256']
 EXE_SIZES = frozenset(b['size'] for b in BUILDS)
+# The one X4 build that is played (owner, 25 Dec 2026: today's Steam version alone). The rows before it are known only so
+# that their players are told to update: refusal().
+PLAYED = max(BUILDS, key=lambda b: b['number'])
 APP_ID = '392160'
 MARKER = '.x4ls-view'
 
@@ -182,14 +186,40 @@ def known_folders(steam=None, local=None):
     return out
 
 
-def supported_text(builds=BUILDS):
-    """The X4 builds X4 Online plays, in words a player reads (the gate refuses every other build)."""
-    names = []
-    for i, b in enumerate(builds):
-        label = f"X4: Foundations {b['name']}" if re.fullmatch(r'\d+\.\d+', str(b['name'])) else 'its later update'
-        names.append(f"{label} (X4 build {b['number']}, Steam build {b['steam']})")
-    listed = names[0] if len(names) == 1 else ', '.join(names[:-1]) + ' and ' + names[-1]
-    return f'X4 Online works with {listed}. Other versions of X4 are refused, to keep every player\'s game the same.'
+def supported_text():
+    """The X4 build X4 Online plays, in words a player reads."""
+    return (f"X4 Online needs the current X4 version from Steam (build {PLAYED['number']}); older versions are no longer "
+            'supported.')
+
+
+def exe_time(exe):
+    """When a Windows X4.exe was linked (its PE header's TimeDateStamp), or None: no such header."""
+    try:
+        with Path(exe).open('rb') as f:
+            head = f.read(4096)
+        at, = struct.unpack_from('<I', head, 0x3c)
+        return struct.unpack_from('<I', head, at + 8)[0] if head[:2] == b'MZ' and head[at:at + 4] == b'PE\0\0' else None
+    except (OSError, struct.error):
+        return None
+
+
+def refusal(exe, build):
+    """None when `build` (exe_build's row for `exe`) is the X4 that is played, else why X4 does not start, for the player:
+    an X4 before it is updated in Steam; one after it needs a newer X4 Online; else its files are checked in Steam."""
+    if build is not None and build['number'] == PLAYED['number']:
+        return None
+    if build is not None:
+        old = build['number'] < PLAYED['number']
+    else:
+        made = None if linuxplat.is_native_linux() else exe_time(exe)
+        old = None if made is None else made < PLAYED['timestamp']
+    if old:
+        return "This PC's X4 is an older version: please update X4 in Steam, then try again. " + supported_text()
+    if old is None:
+        return ("This PC's X4 is a version X4 Online does not know: please let Steam update X4 or verify its files, then "
+                'try again. ' + supported_text())
+    return (f"This PC's X4 is newer than this X4 Online, which was made for X4 build {PLAYED['number']}: please install the "
+            'newest X4 Online, then try again.')
 
 
 def check_folder(folder):
@@ -207,9 +237,8 @@ def check_folder(folder):
         build = exe_build(game / exe_name)
     except OSError as error:
         return None, f'X4 Online could not read {exe_name} in {game} ({error.strerror or error}).'
-    if build is None:
-        return None, f'The X4 in {game} is a version X4 Online does not support. ' + supported_text()
-    return game, None
+    why = refusal(game / exe_name, build)
+    return (None, f'{game}: {why}') if why else (game, None)
 
 
 def take_choice(local=None):
@@ -256,15 +285,15 @@ VERIFIED = {}   # install folder -> its BUILDS row, once verify_exe has read it
 
 
 def verify_exe(game):
-    """The installation's build (a BUILDS row); SystemExit for an executable the gate refuses."""
+    """The installation's build (a BUILDS row); SystemExit for every X4 but the one that is played (progress.PLAIN shows
+    the player the text behind the size)."""
     if linuxplat.is_native_linux():
         return linuxplat.verify_native_exe(game)
     exe = Path(game) / 'X4.exe'
     build = exe_build(exe)
-    if build is None:
-        known = ', '.join(f"{b['name']} (Steam build {b['steam']})" for b in BUILDS)
-        raise SystemExit(f'{exe} is not an X4 build the gate accepts (size {exe.stat().st_size}; accepted: {known}); '
-                         'the gate refuses other builds')
+    why = refusal(exe, build)
+    if why:
+        raise SystemExit(f'{exe} is not the X4 build that is played (size {exe.stat().st_size}): {why}')
     VERIFIED[str(Path(game))] = build
     return build
 

@@ -552,7 +552,7 @@ static void test_render_radar(void) {
     char text[1600];
     assert(rradar_status(text, sizeof(text)) && strstr(text, "mode=rotate armed=1 active=1 stage=live") &&
            strstr(text, " model_last=yaw") && strstr(text, " camera=1:") &&
-           strstr(text, " count=3 chain=0,0 ") && strstr(text, " failures=0 restored=1 ") &&
+           strstr(text, " count=3 chain=0,0 ids=0,") && strstr(text, " failures=0 restored=1 ") &&
            strlen(text) < 1400);
     assert(!rradar_status(text, 64));
     /* Stage 3 draws the ship (no predictor): extrapolate, the ship turning 0.05 rad a step; a render-only frame half a step on. */

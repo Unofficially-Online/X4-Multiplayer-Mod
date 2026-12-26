@@ -452,14 +452,15 @@ fn dead_suit_find(slot: u32) -> Option<(Component, u64)> {
     Some((suit, runtime))
 }
 
-/// A shipless walking passenger (no ship in pilot_slots/pslots) keeps attention around its current container.
+/// Who walks without a ship keeps attention around the ship or station they stand in, never their own dying ship.
 fn walk_container_find(slot: u32) -> Option<(Component, u64)> {
-    if !(2..=c_api::PILOT_SLOTS).contains(&slot) || c_api::seat_shipless_walking(slot) == 0 {
+    if c_api::walks_shipless(slot) == 0 {
         return None;
     }
     let class = x4::data::class_id::proposed::CONTAINER as i32;
     let container = class_find(c_api::slot_parent(slot), class)?;
-    let id = container.runtime_id().filter(|&id| id != 0)?;
+    let own = if slot == 1 { c_api::slot_runtime(0) } else { 0 };
+    let id = container.runtime_id().filter(|&id| id != 0 && id != own)?;
     Some((container, id))
 }
 

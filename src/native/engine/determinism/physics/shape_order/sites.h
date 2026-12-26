@@ -19,7 +19,8 @@ static void sorder_notify(void *iface, void *body_id, void *previous_com, uint64
                        activation);
 }
 static void sorder_prepass(void *scene) {
-    sorder_prepass_with((sorder_pass_fn)(void *)(X4P(SORDER_PREPASS)), scene, SORDER_WAIT_MS);
+    const sorder_loader loader = sorder_native_loader();
+    sorder_prepass_with((sorder_pass_fn)(void *)(X4P(SORDER_PREPASS)), &loader, scene, SORDER_WAIT_MS);
 }
 static void sorder_remove(void *compound, uint32_t index) {
     sorder_remove_with((sorder_remove_fn)(void *)(X4P(SORDER_REMOVE)), compound, index);
@@ -214,6 +215,8 @@ static int sorder_arm(int mode) {
     sorder_removals = sorder_moves = sorder_appends = sorder_native = sorder_frame_moves = 0;
     sorder_tick = UINT64_MAX;
     sorder_waits = sorder_wait_passes = sorder_wait_us = sorder_wait_max_us = sorder_last_pending = 0;
+    sorder_given_up = sorder_given_up_file = sorder_late = sorder_late_file =
+            sorder_behind_file = 0;
     sorder_requests = sorder_cached_hits = sorder_loads = sorder_load_us = sorder_load_max_us =
             sorder_passed = sorder_alt_keys = sorder_mass_forced = 0;
     sorder_direct = 0;

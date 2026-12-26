@@ -19,3 +19,8 @@ field room  0x20  status=proposed  -- how many wares it has room for; 2: they li
 field count  0x28  status=proposed  -- how many it holds
 const size  0x30  status=proposed  -- bytes of the list
 const entry_size  0x10  status=proposed  -- bytes of one: the ware hidden by the entry's own address, the amount hidden by the low 31 bits of that
+
+# The second list of a player's controller, beside transform_cache (perf/pose_guard).
+class player_controller
+field velocity_cache  0x2e0  status=proposed  -- the time-keyed map of speeds, like transform_cache: get_velocity puts every new answer in, without a lock
+function velocity_cache_clear  0x91ede0  pin=0  status=proposed  -- the clear of such a map, no lock; the traffic, the region yields and the wares' import empty maps of their own with it

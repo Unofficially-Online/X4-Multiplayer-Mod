@@ -1,15 +1,16 @@
-//! The pre-pass of a step repeated until no request waits, so every request made before a step is applied in that
-//! step on every client ('wait' and 'sync'); the session's first step also syncs every body to its owner's pose
-//! (C: sorder_pending, sorder_scene_first, sorder_prepass_with).
-use x4::Address;
+//! The pre-pass of a step repeated until X4's loader is through with every file a request waits for, so every
+//! request made before a step is applied in that step on every client ('wait' and 'sync'); the session's first step
+//! also syncs every body to its owner's pose (C: sorder_pending, sorder_scene_first, sorder_prepass_with).
 use x4::c::Opaque;
 use x4::data::physics_scene::proposed::{SYNC_BODIES, SYSTEM};
 use x4::data::physics_system::proposed::{
     MESH_REQUESTS_COUNT, MESH_REQUESTS_ROOT, SHAPE_REQUESTS_COUNT, SHAPE_REQUESTS_ROOT,
 };
 use x4::os::{performance_counter, performance_frequency};
+use x4::{Address, Ordering};
 
-use super::c_api::{self, created};
+use super::c_api::{self, Loader, created};
+use super::requests_read::{Asked, queued, read_asked};
 use super::state::STATE;
 use super::types::{MICROS, SCENES, SPIN_PASSES, WAIT};
 use super::{fail, live};
@@ -56,9 +57,12 @@ pub fn sync_first(scene: Address) -> bool {
     true
 }
 
-/// After X4's pre-pass (`original`, called first and again for every repeat): repeat it while requests wait,
-/// up to `timeout_ms`, unless downgraded to async `PLACE` in a solo bubble (C's sorder_prepass_with).
-pub fn repeat_prepass(mut original: impl FnMut(), scene: Address, timeout_ms: u32) {
+/// After X4's pre-pass (`original`, called first and again for every repeat): repeat it while X4's loader has a file
+/// that a request waits for, unless downgraded to async `PLACE` in a solo bubble. The loader's marks are read before
+/// a pass, so that pass applies every file finished by then; what is still asked for after it X4 could not read, on
+/// every client alike, and the parts stay without it as X4 leaves them. A file that takes longer than `timeout_ms`
+/// is counted and named, and the step goes on without it (C's sorder_prepass_with).
+pub fn repeat_prepass(mut original: impl FnMut(), loader: &Loader, scene: Address, timeout_ms: u32) {
     original();
     if super::active_mode() < WAIT || !live() {
         return;
@@ -71,44 +75,102 @@ pub fn repeat_prepass(mut original: impl FnMut(), scene: Address, timeout_ms: u3
         fail(c"scene");
         return;
     };
+    let counts = &STATE.counts;
+    let behind = behind(loader);
     let mut count = 0u64;
     let mut waiting = pending(system, &mut count);
-    if waiting < 0 {
-        fail(c"request_maps");
-        return;
-    }
-    if waiting == 0 {
-        return;
-    }
-    let start = performance_counter();
-    let frequency = performance_frequency();
-    let (mut passes, mut us) = (0u64, 0u64);
-    STATE.counts.last_pending.set(count);
+    let mut wait = Wait::default();
+    let mut settled = false; // the loader had nothing before it, and a pass has run since
     while waiting > 0 {
-        let now = performance_counter();
-        us = if frequency != 0 { ((now - start) * MICROS / frequency) as u64 } else { 0 };
-        if us > u64::from(timeout_ms) * 1000 {
-            fail(c"load_timeout");
+        let Some(asked) = read_asked(system, loader) else {
+            waiting = -1;
+            break;
+        };
+        if asked.under_way == 0 {
+            if settled {
+                count_given_up(&asked);
+                break;
+            }
+        } else if behind {
+            break;
+        } else if !wait.go_on(asked.under_way, count, timeout_ms) {
+            counts.late.bump();
+            counts.late_file.set(asked.under_way);
+            counts.behind_file.set(asked.under_way);
             break;
         }
-        x4::thread::sleep(if passes < SPIN_PASSES { 0 } else { 1 });
+        settled = asked.under_way == 0;
         original();
-        passes += 1;
+        wait.passes += 1;
         waiting = pending(system, &mut count);
     }
     if waiting < 0 {
         fail(c"request_maps");
     }
-    count_wait(passes, us);
+    wait.end();
 }
 
-/// One wait counted with its passes and time.
-fn count_wait(passes: u64, us: u64) {
+/// The files a pre-pass leaves because X4 could not read them (the row keeps the most).
+fn count_given_up(asked: &Asked) {
     let counts = &STATE.counts;
-    counts.waits.bump();
-    counts.wait_passes.set(counts.wait_passes.get().wrapping_add(passes));
-    counts.wait_us.set(counts.wait_us.get().wrapping_add(us));
-    if us > counts.wait_max_us.get() {
-        counts.wait_max_us.set(us);
+    if asked.done > counts.given_up.get() {
+        counts.given_up.set(asked.done);
+        counts.given_up_file.set(asked.done_file);
+    }
+}
+
+/// The file that outlasted a time limit is still with the loader: no step waits before it is through (then it is
+/// forgotten, and the same file asked for once more is waited for again).
+fn behind(loader: &Loader) -> bool {
+    let file = &STATE.counts.behind_file;
+    if file.get() != 0 && queued(loader, file.get()) != Some(true) {
+        file.set(0);
+    }
+    file.get() != 0
+}
+
+/// The wait of one pre-pass for X4's loader.
+#[derive(Default)]
+struct Wait {
+    /// The performance counter when it began (None: nothing was under way).
+    start: Option<i64>,
+    /// Pre-passes repeated.
+    passes: u64,
+    /// Microseconds waited.
+    us: u64,
+}
+
+impl Wait {
+    /// A short sleep for the file of `key` (the step watch names it), begun with `count` requests waiting; false
+    /// after `timeout_ms`.
+    fn go_on(&mut self, key: u64, count: u64, timeout_ms: u32) -> bool {
+        let now = performance_counter();
+        let frequency = performance_frequency();
+        let start = *self.start.get_or_insert_with(|| {
+            STATE.counts.last_pending.set(count);
+            now
+        });
+        self.us = if frequency != 0 { ((now - start) * MICROS / frequency) as u64 } else { 0 };
+        if self.us > u64::from(timeout_ms) * 1000 {
+            return false;
+        }
+        STATE.hang.waiting.swap(key as i64, Ordering::SeqCst);
+        x4::thread::sleep(if self.passes < SPIN_PASSES { 0 } else { 1 });
+        true
+    }
+
+    /// Counted with its passes and time, if there was one.
+    fn end(&self) {
+        if self.start.is_none() {
+            return;
+        }
+        STATE.hang.waiting.swap(0, Ordering::SeqCst);
+        let counts = &STATE.counts;
+        counts.waits.bump();
+        counts.wait_passes.set(counts.wait_passes.get().wrapping_add(self.passes));
+        counts.wait_us.set(counts.wait_us.get().wrapping_add(self.us));
+        if self.us > counts.wait_max_us.get() {
+            counts.wait_max_us.set(self.us);
+        }
     }
 }

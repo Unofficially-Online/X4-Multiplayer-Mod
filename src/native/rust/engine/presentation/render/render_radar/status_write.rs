@@ -102,6 +102,12 @@ pub fn status(row: &mut Row, chain: x4::CText) {
     row.append_uint(c_api::zone_at());
     row.uint("count", c_api::count());
     row.ctext("chain", chain);
+    row.key("ids");
+    for i in 0..c_api::chain_n() {
+        row.append_text(if i == 0 { "" } else { "," });
+        row.append_hex_u64(c_api::chain_id(i));
+    }
+    row.append_text(if c_api::chain_n() == 0 { "-" } else { "" });
     let model = match c_api::model() {
         YAW => "yaw",
         FULL => "full",

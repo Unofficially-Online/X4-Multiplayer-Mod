@@ -12,6 +12,17 @@
 
 include!(concat!(env!("OUT_DIR"), "/stubs.rs"));
 
+/// Stand-in for C's `x4c_try_finally` where nothing faults: the body, then the cleanup.
+#[unsafe(no_mangle)]
+pub extern "C" fn x4c_try_finally(
+    body: extern "C" fn(*mut core::ffi::c_void),
+    cleanup: extern "C" fn(*mut core::ffi::c_void),
+    context: *mut core::ffi::c_void,
+) {
+    body(context);
+    cleanup(context);
+}
+
 /// Safe no-op stand-ins for `gate`'s `x4perf_*` sibling bridge so `cargo test -p engine` links without `perf_engine`.
 mod perf_hooks_stubs {
     use core::ffi::c_void;

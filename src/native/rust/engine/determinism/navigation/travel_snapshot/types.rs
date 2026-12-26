@@ -11,7 +11,7 @@ pub const KEY_CREATED: u32 = 1;
 /// No portable key (WORLD_KEY_NONE).
 pub const KEY_NONE: u32 = 2;
 /// Maximum time for outstanding job splices after the serial join (TSNAP_WAIT_MS).
-pub const WAIT_MS: u32 = 2000;
+pub const WAIT_MS: u32 = 30000;
 
 /// A position in the previous walk, passed to path_det_saved as a path_det_member.
 #[repr(C)]

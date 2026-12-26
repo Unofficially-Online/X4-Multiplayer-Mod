@@ -43,13 +43,14 @@ fn radar(controller: Component) -> bool {
 }
 
 /// 1: the event is in the UI's queue (C: hudev_raise); kind 1 weaponGroupChanged, 2 teleportSucceeded, 3 playerActivityChanged,
-/// 6 the radar made anew.
+/// 6 the radar made anew (player 1's client too: another player's teleport takes the radar along).
 pub fn raise(kind: i32) -> bool {
     let own = own_slot();
     if kind <= 0 || kind >= KINDS as i32 {
         return refuse(CText::of(c"kind"));
     }
-    if own < 2 || own > c_api::SLOTS as i32 {
+    let least = if kind == RADAR { 1 } else { 2 };
+    if own < least || own > c_api::SLOTS as i32 {
         return refuse(CText::of(c"slot"));
     }
     if !gate::on_frame_thread() {

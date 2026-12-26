@@ -110,6 +110,9 @@ fn zero_counters() {
     for counter in [&c.waits, &c.wait_passes, &c.wait_us, &c.wait_max_us, &c.last_pending] {
         counter.set(0);
     }
+    for counter in [&c.given_up, &c.given_up_file, &c.late, &c.late_file, &c.behind_file] {
+        counter.set(0);
+    }
     for counter in [&c.requests, &c.cached_hits, &c.loads, &c.load_us, &c.load_max_us, &c.passed, &c.alt_keys]
     {
         counter.set(0);

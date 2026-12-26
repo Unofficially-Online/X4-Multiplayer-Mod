@@ -85,6 +85,11 @@ pub fn note(id: u64, flag: u32) {
     let next = c::queued.get();
     c::queued.set(next + 1);
     c::entry(&c::snapshot_keys, next as usize).set(key);
+    // The last join left the event set: X4's thread, waiting for this capture, would come back at once, round after
+    // round, and take the lock of the simulation's lookups each time.
+    if let Some(event) = c::snapshot_event() {
+        event.reset();
+    }
 }
 
 /// Invalidate both forms of the object. Capture rechecks any outstanding queued keys.

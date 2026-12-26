@@ -345,6 +345,12 @@ static int rc_status(char *out, size_t capacity) {
         rso_status(spawn, sizeof(spawn));
         status_text(&row, "spawn_order", spawn);
     }
+#ifndef X4MP_RUST_TRAFFIC_ROWS
+    if (status_fits(&row) && tp_mode != TP_OFF) {
+        tp_members_status(&row);
+        tp_lanes_status(&row);
+    }
+#endif
     return status_end(&row);
 }
 #endif

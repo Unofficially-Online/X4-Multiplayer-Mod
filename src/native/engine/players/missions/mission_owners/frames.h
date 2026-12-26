@@ -74,6 +74,8 @@ static void mpp_story_frame(void *cue, unsigned scope) {
 static unsigned mpp_a1_enter_cue(int md, const unsigned char *cue);
 static unsigned mpp_a1_enter(int md);
 static void mpp_a1_leave(void);
+static unsigned mpp_order_enter(const unsigned char *cue);
+static void mpp_order_leave(void);
 /* A UI click can synchronously start a simulation frame. Temporarily close the presentation so the
  * stock scope sees the canonical player, restoring it on either a rejected entry or a completed call. */
 static int mpp_pres_lend(void) {
@@ -92,8 +94,9 @@ static unsigned mpp_frame_enter_owner(void *cue);
 static void mpp_frame_leave_owner(unsigned code);
 /* An MD frame begins (script_rng_enter or mpp_sched_run): its code for mpp_frame_leave. */
 static unsigned mpp_frame_enter(void *cue) {
+    const unsigned order = mpp_order_enter((const unsigned char *)cue);
     const unsigned a1 = mpp_a1_enter_cue(1, (const unsigned char *)cue);
-    return mpp_frame_enter_owner(cue) | a1;
+    return mpp_frame_enter_owner(cue) | a1 | order;
 }
 static void mpp_ai_show_leave(unsigned code);
 /* An MD or AI frame ends: what its code says it opened is closed, innermost first. */
@@ -105,9 +108,12 @@ static void mpp_frame_leave(unsigned code) {
         mpp_cmd_show_leave(code);
     }
     const unsigned shown = MPP_FRAME_AI_SHOW | MPP_FRAME_CMD_SHOW | (0xfu << MPP_FRAME_AI_SHOW_SHIFT);
-    mpp_frame_leave_owner(code & ~(MPP_FRAME_A1 | shown));
+    mpp_frame_leave_owner(code & ~(MPP_FRAME_A1 | MPP_FRAME_ORDER | shown));
     if (code & MPP_FRAME_A1) {
         mpp_a1_leave();
+    }
+    if (code & MPP_FRAME_ORDER) {
+        mpp_order_leave();
     }
 }
 

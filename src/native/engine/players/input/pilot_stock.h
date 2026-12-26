@@ -2,7 +2,8 @@
  * The owner's client records the control ids X4 dispatches (and cursor steering, aim, view, triggers) in one
  * record per tick; every client replays each record at capture + delay through X4's own handlers.
  * Turn on: native_gate_pilot_stock = true and native_gate_pilot_stock_slots = 'all' (both defaults).
- * Limits: ids that act on one client only are refused; control options are held at the session's values.
+ * Limits: ids that act on one client only are refused; control options are held at the session's values, but for
+ * each player's own (aim assist, shoot at the cursor, auto roll).
  * History: docs/native/history/pilot_stock.md */
 
 #ifndef X4MP_RUST_PILOT_STOCK /* the C module; Rust: src/native/rust/engine */
@@ -53,6 +54,7 @@
  *   pilot_stock/record.h               the record's codec, its FNV-1a 64
  *   pilot_stock/record_event.h         the capture's event list
  *   pilot_stock/c_kept_aim_sample.h    slot 1's aim of a frame in its ship's frame
+ *   pilot_stock/c_kept_flight.h        each player's own flight options: X4's bytes by the slot being flown
  *   pilot_stock/c_kept_capture.h       this tick's record on the capturing client; every slot's record staged
  *   pilot_stock/settings.h             the control options: in the receipt, held at the session's values
  *   pilot_stock/c_kept_dispatch.h      this client's dispatch: X4's handlers of an id (walks)
@@ -77,6 +79,7 @@
 #include "players/input/pilot_stock/record.h"
 #include "players/input/pilot_stock/record_event.h"
 #include "players/input/pilot_stock/c_kept_aim_sample.h"
+#include "players/input/pilot_stock/c_kept_flight.h"
 #include "players/input/pilot_stock/c_kept_capture.h"
 #include "players/input/pilot_stock/settings.h"
 #include "players/input/pilot_stock/c_kept_item_keys.h"

@@ -1832,6 +1832,7 @@ int64_t x4mfs_const_MFS_SHOT_ENVIRONMENT(void);
 int64_t x4mfs_const_MFS_SHOT_PLAYBACK(void);
 int64_t x4mfs_const_MFS_PLAYBACK_CUTSCENE(void);
 int64_t x4mfs_const_MFS_ACTIVITY(void);
+int64_t x4mfs_const_MFS_ACTIVE(void);
 int64_t x4mfs_const_MFS_LIST(void);
 int64_t x4mfs_const_MFS_FINISHED(void);
 int64_t x4mfs_const_MFS_MANAGER(void);
@@ -2332,6 +2333,9 @@ int64_t x4ulz_const_UL_KEY(void);
 int64_t x4ulz_const_UL_CARGO(void);
 int64_t x4ulz_const_UL_TRADE(void);
 int64_t x4ulz_const_UL_BUILD(void);
+int64_t x4ulz_const_UL_NOTE(void);
+int64_t x4ulz_const_UL_NEED(void);
+int64_t x4ulz_const_UL_MONEY(void);
 uint64_t x4ulz_layout_ul_row_t(uint32_t index);
 uint64_t x4ulz_layout_ul_caller_t(uint32_t index);
 int64_t x4uxp_const_UX_MAX(void);
@@ -2767,6 +2771,7 @@ int64_t x4mpp_const_MPP_CMD_MAX(void);
 int64_t x4mpp_const_MPP_FRAME_SWITCH(void);
 int64_t x4mpp_const_MPP_FRAME_SWITCH_A1(void);
 int64_t x4mpp_const_MPP_FRAME_SHOWN(void);
+int64_t x4mpp_const_MPP_FRAME_ORDER(void);
 int64_t x4mpp_const_MPP_FRAME_AI_SHOW_SHIFT(void);
 int64_t x4mpp_const_MPP_FRAME_OUTER_SHIFT(void);
 int64_t x4mpp_const_MPP_FRAME_PRES(void);
@@ -2774,14 +2779,17 @@ int64_t x4mpp_const_MPP_FRAME_SWITCH_FACTION(void);
 int64_t x4mpp_const_MPP_SWITCH_ROWS(void);
 int64_t x4mpp_const_MPP_AI_ABOARD_DEPTH(void);
 int64_t x4mpp_const_MPP_MISSIONS_MAX(void);
+int64_t x4mpp_const_MPP_ORDER_MAX(void);
 int64_t x4mpp_const_MPP_CUE_ID(void);
 int64_t x4mpp_const_MPP_CUE_PARENT(void);
 int64_t x4mpp_const_MPP_CUE_STATE(void);
+int64_t x4mpp_const_MPP_CUE_WANTED(void);
 int64_t x4mpp_const_MPP_EVENT_OBJECT_KIND(void);
 int64_t x4mpp_const_MPP_EVENT_OBJECT(void);
 int64_t x4mpp_const_MPP_EVENT_PARAM_KIND(void);
 int64_t x4mpp_const_MPP_EVENT_PARAM(void);
 int64_t x4mpp_const_MPP_VALUE_COMPONENT(void);
+int64_t x4mpp_const_MPP_STATE_DISABLED(void);
 int64_t x4mpp_const_MPP_STATE_WAITING(void);
 int64_t x4mpp_const_MPP_STATE_ACTIVE(void);
 int64_t x4mpp_const_MPP_STATE_COMPLETE(void);
@@ -2789,6 +2797,8 @@ int64_t x4mpp_const_MPP_AI_ENTITY(void);
 int64_t x4mpp_const_MPP_AI_PARENT(void);
 int64_t x4mpp_const_MPP_MGR_ACTIVE(void);
 int64_t x4mpp_const_MPP_MGR_ACTIVE_INDEX(void);
+int64_t x4mpp_const_MPP_MGR_ACTIVE_NEXT(void);
+int64_t x4mpp_const_MPP_MISSION_ACTIVE_NUMBER(void);
 int64_t x4mpp_const_MPP_CREATE(void);
 int64_t x4mpp_const_MPP_SCHED_BLOCK(void);
 int64_t x4mpp_const_MPP_SCHED_BLOCK_SIZE(void);
@@ -4062,6 +4072,14 @@ int64_t x4pstk_const_PSTK_REPLAY(void);
 int64_t x4pstk_const_PSTK_REFUSE(void);
 int64_t x4pstk_const_PAIM_STEER_MANUAL(void);
 int64_t x4pstk_const_PAIM_STEER_ASSIST(void);
+int64_t x4pstk_const_PSTK_FLY_SHIFT(void);
+int64_t x4pstk_const_PSTK_FLY_NO_ROLL(void);
+int64_t x4pstk_const_PSTK_FLY_NO_AVOID(void);
+int64_t x4pstk_const_PSTK_FLY_BOOST_TOGGLE(void);
+int64_t x4pstk_const_PSTK_FLY_MENU_STOPS(void);
+int64_t x4pstk_const_PSTK_FLY_KNOWN(void);
+int64_t x4pstk_const_PSTK_KEY_AUTO_ROLL(void);
+int64_t x4pstk_const_PSTK_KEY_AIM_ASSIST(void);
 int64_t x4pstk_const_PFOOT_WALK_ID(void);
 int64_t x4pstk_const_PFOOT_SPLIT_ID(void);
 int64_t x4pstk_const_PFOOT_REFUSE_ID(void);
@@ -23198,6 +23216,11 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4mfs_const_MFS_ACTIVE() != X4_RUST_CONST_BITS(MFS_ACTIVE)) {
+        printf("rust shells: presentation/ui/menus/md_fullscreen: MFS_ACTIVE differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4mfs_const_MFS_LIST() != X4_RUST_CONST_BITS(MFS_LIST)) {
         printf("rust shells: presentation/ui/menus/md_fullscreen: MFS_LIST differs from C's\n");
         abort();
@@ -26727,6 +26750,21 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4ulz_const_UL_NOTE() != X4_RUST_CONST_BITS(UL_NOTE)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_NOTE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ulz_const_UL_NEED() != X4_RUST_CONST_BITS(UL_NEED)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_NEED differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ulz_const_UL_MONEY() != X4_RUST_CONST_BITS(UL_MONEY)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_MONEY differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4ulz_layout_ul_row_t(0u) != (uint64_t)(sizeof(ul_row_t))) {
         printf("rust shells: presentation/ui/replay/ui_lazy: ul_row_t: sizeof(ul_row_t) differs\n");
         abort();
@@ -30182,6 +30220,11 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4mpp_const_MPP_FRAME_ORDER() != X4_RUST_CONST_BITS(MPP_FRAME_ORDER)) {
+        printf("rust shells: players/missions/mission_owners: MPP_FRAME_ORDER differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4mpp_const_MPP_FRAME_AI_SHOW_SHIFT() != X4_RUST_CONST_BITS(MPP_FRAME_AI_SHOW_SHIFT)) {
         printf("rust shells: players/missions/mission_owners: MPP_FRAME_AI_SHOW_SHIFT differs from C's\n");
         abort();
@@ -30217,6 +30260,11 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4mpp_const_MPP_ORDER_MAX() != X4_RUST_CONST_BITS(MPP_ORDER_MAX)) {
+        printf("rust shells: players/missions/mission_owners: MPP_ORDER_MAX differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4mpp_const_MPP_CUE_ID() != X4_RUST_CONST_BITS(MPP_CUE_ID)) {
         printf("rust shells: players/missions/mission_owners: MPP_CUE_ID differs from C's\n");
         abort();
@@ -30229,6 +30277,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4mpp_const_MPP_CUE_STATE() != X4_RUST_CONST_BITS(MPP_CUE_STATE)) {
         printf("rust shells: players/missions/mission_owners: MPP_CUE_STATE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mpp_const_MPP_CUE_WANTED() != X4_RUST_CONST_BITS(MPP_CUE_WANTED)) {
+        printf("rust shells: players/missions/mission_owners: MPP_CUE_WANTED differs from C's\n");
         abort();
     }
     ++checked;
@@ -30254,6 +30307,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4mpp_const_MPP_VALUE_COMPONENT() != X4_RUST_CONST_BITS(MPP_VALUE_COMPONENT)) {
         printf("rust shells: players/missions/mission_owners: MPP_VALUE_COMPONENT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mpp_const_MPP_STATE_DISABLED() != X4_RUST_CONST_BITS(MPP_STATE_DISABLED)) {
+        printf("rust shells: players/missions/mission_owners: MPP_STATE_DISABLED differs from C's\n");
         abort();
     }
     ++checked;
@@ -30289,6 +30347,16 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4mpp_const_MPP_MGR_ACTIVE_INDEX() != X4_RUST_CONST_BITS(MPP_MGR_ACTIVE_INDEX)) {
         printf("rust shells: players/missions/mission_owners: MPP_MGR_ACTIVE_INDEX differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mpp_const_MPP_MGR_ACTIVE_NEXT() != X4_RUST_CONST_BITS(MPP_MGR_ACTIVE_NEXT)) {
+        printf("rust shells: players/missions/mission_owners: MPP_MGR_ACTIVE_NEXT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4mpp_const_MPP_MISSION_ACTIVE_NUMBER() != X4_RUST_CONST_BITS(MPP_MISSION_ACTIVE_NUMBER)) {
+        printf("rust shells: players/missions/mission_owners: MPP_MISSION_ACTIVE_NUMBER differs from C's\n");
         abort();
     }
     ++checked;
@@ -41942,6 +42010,46 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4pstk_const_PSTK_FLY_SHIFT() != X4_RUST_CONST_BITS(PSTK_FLY_SHIFT)) {
+        printf("rust shells: players/input/pilot_stock: PSTK_FLY_SHIFT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pstk_const_PSTK_FLY_NO_ROLL() != X4_RUST_CONST_BITS(PSTK_FLY_NO_ROLL)) {
+        printf("rust shells: players/input/pilot_stock: PSTK_FLY_NO_ROLL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pstk_const_PSTK_FLY_NO_AVOID() != X4_RUST_CONST_BITS(PSTK_FLY_NO_AVOID)) {
+        printf("rust shells: players/input/pilot_stock: PSTK_FLY_NO_AVOID differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pstk_const_PSTK_FLY_BOOST_TOGGLE() != X4_RUST_CONST_BITS(PSTK_FLY_BOOST_TOGGLE)) {
+        printf("rust shells: players/input/pilot_stock: PSTK_FLY_BOOST_TOGGLE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pstk_const_PSTK_FLY_MENU_STOPS() != X4_RUST_CONST_BITS(PSTK_FLY_MENU_STOPS)) {
+        printf("rust shells: players/input/pilot_stock: PSTK_FLY_MENU_STOPS differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pstk_const_PSTK_FLY_KNOWN() != X4_RUST_CONST_BITS(PSTK_FLY_KNOWN)) {
+        printf("rust shells: players/input/pilot_stock: PSTK_FLY_KNOWN differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pstk_const_PSTK_KEY_AUTO_ROLL() != X4_RUST_CONST_BITS(PSTK_KEY_AUTO_ROLL)) {
+        printf("rust shells: players/input/pilot_stock: PSTK_KEY_AUTO_ROLL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pstk_const_PSTK_KEY_AIM_ASSIST() != X4_RUST_CONST_BITS(PSTK_KEY_AIM_ASSIST)) {
+        printf("rust shells: players/input/pilot_stock: PSTK_KEY_AIM_ASSIST differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4pstk_const_PFOOT_WALK_ID() != X4_RUST_CONST_BITS(PFOOT_WALK_ID)) {
         printf("rust shells: players/input/pilot_stock: PFOOT_WALK_ID differs from C's\n");
         abort();
@@ -42252,7 +42360,12 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
-    if (x4pstk_layout_pstk_record(16u) != (uint64_t)(offsetof(pstk_record, ledger))) {
+    if (x4pstk_layout_pstk_record(16u) != (uint64_t)(offsetof(pstk_record, fly))) {
+        printf("rust shells: players/input/pilot_stock: pstk_record: offsetof(pstk_record, fly) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4pstk_layout_pstk_record(17u) != (uint64_t)(offsetof(pstk_record, ledger))) {
         printf("rust shells: players/input/pilot_stock: pstk_record: offsetof(pstk_record, ledger) differs\n");
         abort();
     }

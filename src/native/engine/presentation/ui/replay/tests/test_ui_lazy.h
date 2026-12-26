@@ -108,6 +108,425 @@ static void test_ul_map_native(void *behavior, void *ship) {
     ++test_ul_map_calls;
     test_ul_map_ship = ship;
 }
+static unsigned test_ul_note_calls;
+static double test_ul_note_now;
+static void test_ul_note_native(void *build, void *wares, double now) {
+    (void)build;
+    (void)wares;
+    ++test_ul_note_calls;
+    test_ul_note_now = now;
+}
+/* A waiting build's note of the second since when it lacks each ware (0x3ad660): a menu's or the map's price question
+ * leaves it alone, a replayed click's too; the simulation writes it, also inside a replayed trade update. */
+static void test_ul_note(void) {
+    static unsigned char build[0x400];
+    static uint64_t noted[8];
+    char out[1536], text[4096];
+    uint64_t *at = noted;
+    const uint64_t blocked0 = ul_blocked, replayed0 = ul_replayed, unmapped0 = ul_unmapped;
+    const uint64_t display0 = ul_display_blocked;
+    memset(build, 0, sizeof(build));
+    *(uint64_t *)(build + 8) = 0x77;
+    memcpy(build + 0x340, &at, 8);
+    noted[5] = 3; /* the wares it holds */
+    unsigned char *saved_page = ul_page;
+    ul_page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    assert(ul_page);
+    void *to = (void *)test_ul_note_native;
+    unsigned char *t = ul_trampoline(UL_NOTE);
+    t[0] = 0xff;
+    t[1] = 0x25;
+    memset(t + 2, 0, 4);
+    memcpy(t + 6, &to, 8);
+    memset(ul_callers, 0, sizeof(ul_callers));
+    ul_mode = UL_KEY;
+    test_ul_lua = 1;
+    LONG64 rows = ul_rows;
+    ul_note(build, NULL, 40.5);
+    assert(!test_ul_note_calls && ul_lua[UL_NOTE] == 1 && ul_blocked == blocked0 + 1);
+    assert(ul_rows == rows + 1 && ul_unmapped == unmapped0);
+    assert(ul_row((uint64_t)rows, out, sizeof(out)) > 0 && strstr(out, " target=note class=none ") &&
+           strstr(out, " lua=1 blocked=1 a1=4044400000000000 a2=77 state=0000000000000003 "));
+    const LONG replaying = InterlockedExchange(&uirep_replaying, 1);
+    ul_note(build, NULL, 40.5);
+    assert(!test_ul_note_calls && ul_lua[UL_NOTE] == 2 && ul_replayed == replayed0);
+    ++ul_replayed_depth;
+    ul_note(build, NULL, 41.5);
+    --ul_replayed_depth;
+    assert(test_ul_note_calls == 1 && test_ul_note_now == 41.5 && ul_replayed == replayed0 + 1);
+    InterlockedExchange(&uirep_replaying, replaying);
+    test_ul_lua = 0;
+    ul_note(build, NULL, 42.5);
+    assert(test_ul_note_calls == 2 && test_ul_note_now == 42.5 && ul_sim[UL_NOTE] == 1);
+    assert(ul_callers_text(text, sizeof(text)) > 0 && !strcmp(text, "sites=1 full=0 n:1000/1001=1"));
+    test_ul_stack.deep = 1;
+    ul_note(build, NULL, 43.5);
+    test_ul_stack.deep = 0;
+    assert(test_ul_note_calls == 2 && ul_display_target[UL_NOTE] == 1);
+    boot_phase = 2; /* loading: X4's own work */
+    test_ul_lua = 1;
+    ul_note(build, NULL, 44.5);
+    boot_phase = 3;
+    assert(test_ul_note_calls == 3);
+    assert(ul_status(out, sizeof(out)) > 0 && strstr(out, " note=2/1/0/1"));
+    VirtualFree(ul_page, 0, MEM_RELEASE);
+    ul_page = saved_page;
+    ul_blocked = blocked0;
+    ul_replayed = replayed0;
+    ul_display_blocked = display0;
+    ul_lua[UL_NOTE] = ul_sim[UL_NOTE] = ul_display_target[UL_NOTE] = 0;
+    ul_rows = rows;
+    ul_mode = UL_BLOCK;
+    memset(ul_callers, 0, sizeof(ul_callers));
+}
+static struct {
+    unsigned calls;
+    double horizon;
+    uint64_t a3, a4, answer[6];
+} test_ul_filled;
+static void *test_ul_need_native(void *container, double horizon, uint64_t a3, uint64_t a4) {
+    (void)container;
+    ++test_ul_filled.calls;
+    test_ul_filled.horizon = horizon;
+    test_ul_filled.a3 = a3;
+    test_ul_filled.a4 = a4;
+    return test_ul_filled.answer;
+}
+/* The table of the wares a container needs (0x420aa0): a menu's question reads the table the simulation left, or an
+ * empty list; X4 fills it for the simulation, for a replayed order that cuts its limit to the table, for the question
+ * that puts the container's tables back itself, and for a call of ours. */
+static void test_ul_need(void) {
+    static unsigned char box[0x1000];
+    static uint64_t table[6];
+    char out[1536], text[4096];
+    void *at = table;
+    const unsigned char *const menu = X4P(0x1e66f9), *const aside = X4P(0x424294);
+    const unsigned char *const orders[2] = {X4P(0x42039e), X4P(0x42072e)};
+    const uint64_t blocked0 = ul_blocked, replayed0 = ul_replayed, unmapped0 = ul_unmapped;
+    const uint64_t display0 = ul_display_blocked;
+    memset(box, 0, sizeof(box));
+    memset(&test_ul_filled, 0, sizeof(test_ul_filled));
+    *(uint64_t *)(box + 8) = 0x78;
+    unsigned char *saved_page = ul_page;
+    ul_page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    assert(ul_page);
+    void *to = (void *)test_ul_need_native;
+    unsigned char *t = ul_trampoline(UL_NEED);
+    t[0] = 0xff;
+    t[1] = 0x25;
+    memset(t + 2, 0, 4);
+    memcpy(t + 6, &to, 8);
+    memset(ul_callers, 0, sizeof(ul_callers));
+    ul_mode = UL_KEY;
+    ul_need_clear();
+    test_ul_lua = 1;
+    LONG64 rows = ul_rows;
+    /* No table yet, as after a load: an empty list, nothing made at the container. */
+    const uint64_t *answer = ul_need_from(box, -1.0, 1, 0, menu);
+    assert(!test_ul_filled.calls && answer[4] == 2 && !answer[5] && ul_needs.none == 1);
+    assert(ul_lua[UL_NEED] == 1 && ul_blocked == blocked0 + 1 && !*(uint64_t *)(box + 0x940) && !box[0x931]);
+    assert(ul_row((uint64_t)rows, out, sizeof(out)) > 0 && strstr(out, " target=need class=none ") &&
+           strstr(out, " lua=1 blocked=1 a1=bff0000000000000 a2=0 state=ffffffffffffffff "));
+    memcpy(box + 0x940, &at, 8);
+    table[5] = 3; /* the wares it holds */
+    assert(ul_need_from(box, -1.0, 1, 0, menu) == at && !test_ul_filled.calls && ul_needs.none == 1);
+    box[0x931] = 1;
+    assert(ul_state_of(UL_NEED, box) == 0x100000003ULL);
+    assert(ul_need_from(box, 600.0, 1, 0, orders[0]) == at && !test_ul_filled.calls); /* not replayed */
+    const LONG replaying = InterlockedExchange(&uirep_replaying, 1);
+    assert(ul_need_from(box, 600.0, 1, 0, menu) == at && !test_ul_filled.calls && ul_replayed == replayed0);
+    for (unsigned i = 0; i < 2; i++) {
+        assert(ul_need_from(box, 600.0 + i, 1, 0, orders[i]) == test_ul_filled.answer);
+        assert(test_ul_filled.calls == i + 1 && test_ul_filled.horizon == 600.0 + i);
+        assert(test_ul_filled.a3 == 1 && !test_ul_filled.a4 && ul_replayed == replayed0 + i + 1);
+    }
+    ++ul_replayed_depth;
+    ul_need_from(box, 600.0, 1, 0, menu);
+    --ul_replayed_depth;
+    assert(test_ul_filled.calls == 3 && ul_replayed == replayed0 + 3);
+    InterlockedExchange(&uirep_replaying, replaying);
+    const uint64_t asked = ul_lua[UL_NEED];
+    ul_need_from(box, 3600.0, 0, 0, aside); /* its tables come back from the caller */
+    ul_need(box, 600.0, 1, 0);              /* the join, from this program and not from X4's image */
+    assert(test_ul_filled.calls == 5 && ul_lua[UL_NEED] == asked && asked == 4);
+    test_ul_lua = 0;
+    ul_need_from(box, 600.0, 1, 0, menu);
+    assert(test_ul_filled.calls == 6 && ul_sim[UL_NEED] == 1);
+    assert(ul_callers_text(text, sizeof(text)) > 0 && !strcmp(text, "sites=1 full=0 w:1000/1001=1"));
+    test_ul_stack.deep = 1;
+    ul_need_from(box, 600.0, 1, 0, menu);
+    test_ul_stack.deep = 0;
+    assert(test_ul_filled.calls == 6 && ul_display_target[UL_NEED] == 1);
+    boot_phase = 2; /* loading: X4's own work */
+    test_ul_lua = 1;
+    ul_need_from(box, 600.0, 1, 0, menu);
+    boot_phase = 3;
+    assert(test_ul_filled.calls == 7);
+    assert(ul_status(out, sizeof(out)) > 0 && strstr(out, " need=4/1/0/1 needcopies=0 needcopyus=0 neednone=1"));
+    VirtualFree(ul_page, 0, MEM_RELEASE);
+    ul_page = saved_page;
+    ul_blocked = blocked0;
+    ul_replayed = replayed0;
+    ul_unmapped = unmapped0;
+    ul_display_blocked = display0;
+    ul_lua[UL_NEED] = ul_sim[UL_NEED] = ul_display_target[UL_NEED] = ul_needs.none = 0;
+    ul_rows = rows;
+    ul_mode = UL_BLOCK;
+    memset(ul_callers, 0, sizeof(ul_callers));
+}
+/* X4's own: a kept number is the answer, otherwise it is worked out and kept. */
+static struct {
+    unsigned calls;
+    int64_t money;
+} test_ul_worked;
+static int64_t test_ul_money_native(void *container) {
+    int64_t kept;
+    memcpy(&kept, (unsigned char *)container + 0x938, 8);
+    if (kept < 0) {
+        ++test_ul_worked.calls;
+        kept = test_ul_worked.money;
+        memcpy((unsigned char *)container + 0x938, &kept, 8);
+    }
+    return kept;
+}
+/* The money a container's production needs (0x425260): a look of a menu or the map is answered and keeps nothing at the
+ * container; the simulation's question keeps the number, and everybody reads it from then on. */
+static void test_ul_money(void) {
+    static unsigned char boxes[2][0x1000];
+    unsigned char *const box = boxes[0], *const other = boxes[1];
+    char out[1536], text[4096];
+    const uint64_t blocked0 = ul_blocked, replayed0 = ul_replayed, unmapped0 = ul_unmapped;
+    const uint64_t display0 = ul_display_blocked, issued0 = stats.issued;
+    int64_t *const kept = (int64_t *)(box + 0x938);
+    memset(boxes, 0, sizeof(boxes));
+    memset(&test_ul_worked, 0, sizeof(test_ul_worked));
+    *(uint64_t *)(box + 8) = 0x91;
+    *(uint64_t *)(other + 8) = 0x91 + UL_MONEY_SHOWN; /* the same place among the shown ones */
+    *kept = *(int64_t *)(other + 0x938) = -1;
+    unsigned char *saved_page = ul_page;
+    ul_page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    assert(ul_page);
+    void *to = (void *)test_ul_money_native;
+    unsigned char *t = ul_trampoline(UL_MONEY);
+    t[0] = 0xff;
+    t[1] = 0x25;
+    memset(t + 2, 0, 4);
+    memcpy(t + 6, &to, 8);
+    memset(ul_callers, 0, sizeof(ul_callers));
+    ul_mode = UL_KEY;
+    ul_money_clear();
+    LONG64 rows = ul_rows;
+    /* A script event's Lua, outside the menus' move: worked out at every look, nothing kept. */
+    test_ul_lua = 1;
+    test_ul_worked.money = 700;
+    assert(ul_money(box) == 700 && *kept == -1 && test_ul_worked.calls == 1);
+    assert(ul_lua[UL_MONEY] == 1 && ul_blocked == blocked0 + 1);
+    assert(ul_row((uint64_t)rows, out, sizeof(out)) > 0 && strstr(out, " target=money class=none ") &&
+           strstr(out, " lua=1 blocked=1 a1=0 a2=0 state=ffffffffffffffff "));
+    test_ul_worked.money = 710;
+    assert(ul_money(box) == 710 && *kept == -1 && test_ul_worked.calls == 2);
+    /* The menus' move: one answer serves the redraws of a second, for this container alone. */
+    ul_need_ui(1);
+    test_ul_worked.money = 720;
+    assert(ul_money(box) == 720 && test_ul_worked.calls == 3);
+    test_ul_worked.money = 730;
+    stats.issued = issued0 + UL_MONEY_STEPS - 1;
+    assert(ul_money(box) == 720 && test_ul_worked.calls == 3 && *kept == -1);
+    assert(ul_money(other) == 730 && test_ul_worked.calls == 4);
+    assert(ul_money(box) == 730 && test_ul_worked.calls == 5); /* the other one took its place */
+    test_ul_worked.money = 740;
+    stats.issued += UL_MONEY_STEPS;
+    assert(ul_money(box) == 740 && test_ul_worked.calls == 6);
+    stats.issued = issued0; /* a world loaded again counts from below */
+    test_ul_worked.money = 750;
+    assert(ul_money(box) == 750 && test_ul_worked.calls == 7);
+    ul_need_ui(0);
+    assert(*kept == -1 && *(int64_t *)(other + 0x938) == -1 && ul_moneys.looks == 7);
+    /* The map's drawing. */
+    test_ul_lua = 0;
+    test_ul_stack.deep = 1;
+    assert(ul_money(box) == 750 && *kept == -1 && test_ul_worked.calls == 8 && ul_display_target[UL_MONEY] == 1);
+    test_ul_stack.deep = 0;
+    /* A replayed call reads it like a menu; the offers a replayed call renews have it kept. */
+    test_ul_lua = 1;
+    const LONG replaying = InterlockedExchange(&uirep_replaying, 1);
+    assert(ul_money(box) == 750 && *kept == -1 && ul_replayed == replayed0);
+    ++ul_replayed_depth;
+    assert(ul_money(box) == 750 && *kept == 750 && ul_replayed == replayed0 + 1);
+    --ul_replayed_depth;
+    InterlockedExchange(&uirep_replaying, replaying);
+    /* Kept: everybody reads it, nobody is asked who they are. */
+    const uint64_t asked = ul_lua[UL_MONEY];
+    const unsigned calls = test_ul_worked.calls;
+    test_ul_worked.money = 800;
+    assert(ul_money(box) == 750 && ul_lua[UL_MONEY] == asked && test_ul_worked.calls == calls);
+    *kept = 0; /* a station that needs nothing */
+    assert(ul_money(box) == 0 && ul_lua[UL_MONEY] == asked && test_ul_worked.calls == calls);
+    /* The simulation. */
+    test_ul_lua = 0;
+    *kept = -1;
+    assert(ul_money(box) == 800 && *kept == 800 && ul_sim[UL_MONEY] == 1);
+    assert(ul_callers_text(text, sizeof(text)) > 0 && !strcmp(text, "sites=1 full=0 p:1000/1001=1"));
+    boot_phase = 2; /* loading: X4's own work */
+    test_ul_lua = 1;
+    *kept = -1;
+    assert(ul_money(box) == 800 && *kept == 800);
+    boot_phase = 3;
+    assert(ul_status(out, sizeof(out)) > 0 && strstr(out, " money=9/1/0/1 moneylooks=9 moneyus="));
+    VirtualFree(ul_page, 0, MEM_RELEASE);
+    ul_page = saved_page;
+    ul_money_clear();
+    stats.issued = issued0;
+    ul_blocked = blocked0;
+    ul_replayed = replayed0;
+    ul_unmapped = unmapped0;
+    ul_display_blocked = display0;
+    ul_lua[UL_MONEY] = ul_sim[UL_MONEY] = ul_display_target[UL_MONEY] = 0;
+    ul_rows = rows;
+    ul_mode = UL_BLOCK;
+    memset(ul_callers, 0, sizeof(ul_callers));
+}
+/* The menus' own copies: a container the simulation made no tables for yet, or whose tables are not up to date. */
+static struct {
+    unsigned char *box[2];
+    uint64_t made[2][6];
+    unsigned calls, drops;
+    const void *dropped[4];
+    int none;
+} test_ul_copies;
+static void *test_ul_copies_native(void *container, double horizon, uint64_t a3, uint64_t a4) {
+    unsigned char *const c = container;
+    void *const tables[2] = {test_ul_copies.made[0], test_ul_copies.made[1]};
+    (void)horizon, (void)a3, (void)a4;
+    ++test_ul_copies.calls;
+    assert(!*(uint64_t *)(c + 0x940) && !*(uint64_t *)(c + 0x948) && !c[0x931]);
+    if (test_ul_copies.none) {
+        return NULL;
+    }
+    memcpy(c + 0x940, tables, 16);
+    c[0x931] = 1;
+    return tables[0];
+}
+static uint64_t test_ul_copies_trade(void *container, uint64_t force, uint64_t a3, uint64_t a4) {
+    (void)force, (void)a3, (void)a4;
+    return !ul_needs.count && !((unsigned char *)container)[0x931] ? 7 : 0;
+}
+static void test_ul_copies_drop(void *table) {
+    assert(test_ul_copies.drops < 4);
+    test_ul_copies.dropped[test_ul_copies.drops++] = table;
+}
+static void *test_ul_copies_find(uint64_t id) {
+    return id == 0x81 || id == 0x82 ? test_ul_copies.box[id - 0x81] : NULL;
+}
+static DWORD WINAPI test_ul_copies_other(void *box) {
+    ul_need_ui(1); /* a second move beside the owner's: refused */
+    ul_need_probe(1);
+    ul_need_simulation();
+    ul_need_ui(0);
+    return ul_needs.count == 1 && !ul_needs.probe && *(void **)((unsigned char *)box + 0x940) == test_ul_copies.made[0]
+                   ? 0
+                   : 1;
+}
+static void test_ul_need_copies(void) {
+    static unsigned char boxes[2][0x1000];
+    static uint64_t left[2][6];
+    unsigned char *const box = boxes[0];
+    void *const old[2] = {left[0], left[1]};
+    const uint64_t blocked0 = ul_blocked, none0 = ul_needs.none, copies0 = ul_needs.copies;
+    const unsigned char *const menu = X4P(0x1e66f9);
+    char out[1536];
+    LONG64 rows = ul_rows;
+    memset(boxes, 0, sizeof(boxes));
+    memset(&test_ul_copies, 0, sizeof(test_ul_copies));
+    for (unsigned i = 0; i < 2; i++) {
+        *(uint64_t *)(boxes[i] + 8) = 0x81 + i;
+        test_ul_copies.box[i] = boxes[i];
+    }
+    unsigned char *saved_page = ul_page;
+    ul_page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    assert(ul_page);
+    void *const natives[2] = {(void *)test_ul_copies_native, (void *)test_ul_copies_trade};
+    for (unsigned i = 0; i < 2; i++) {
+        unsigned char *t = ul_trampoline(i ? UL_TRADE : UL_NEED);
+        t[0] = 0xff;
+        t[1] = 0x25;
+        memset(t + 2, 0, 4);
+        memcpy(t + 6, &natives[i], 8);
+    }
+    ul_needs.drop = test_ul_copies_drop;
+    ul_needs.find = test_ul_copies_find;
+    ul_mode = UL_KEY;
+    test_ul_lua = 1;
+    /* No table yet, as after a load: the menu reads its copy at the container until X4's move ends. */
+    ul_need_ui(1);
+    assert(ul_need_from(box, -1.0, 1, 0, menu) == test_ul_copies.made[0] && test_ul_copies.calls == 1);
+    assert(*(void **)(box + 0x940) == test_ul_copies.made[0] && box[0x931] == 1 && ul_needs.count == 1);
+    assert(ul_need_from(box, -1.0, 1, 0, menu) == test_ul_copies.made[0] && test_ul_copies.calls == 1);
+    HANDLE other = CreateThread(NULL, 0, test_ul_copies_other, box, 0, NULL);
+    DWORD failed = 1;
+    assert(other && WaitForSingleObject(other, INFINITE) == WAIT_OBJECT_0 && GetExitCodeThread(other, &failed));
+    CloseHandle(other);
+    assert(!failed && !test_ul_copies.drops);
+    ul_need_ui(0);
+    assert(!*(uint64_t *)(box + 0x940) && !*(uint64_t *)(box + 0x948) && !box[0x931] && !ul_needs.owner);
+    assert(test_ul_copies.drops == 2 && test_ul_copies.dropped[0] == test_ul_copies.made[0] &&
+           test_ul_copies.dropped[1] == test_ul_copies.made[1]);
+    /* Tables that are not up to date: the simulation's lie there again when the probe's frame begins, and inside that
+     * frame a question makes no copy. */
+    test_ul_copies.drops = 0;
+    memcpy(box + 0x940, old, 16);
+    ul_need_ui(1);
+    assert(ul_need_from(box, -1.0, 1, 0, menu) == test_ul_copies.made[0] && test_ul_copies.calls == 2);
+    ul_need_probe(1);
+    assert(!memcmp(box + 0x940, old, 16) && !box[0x931] && test_ul_copies.drops == 2);
+    assert(ul_need_from(box, -1.0, 1, 0, menu) == old[0] && test_ul_copies.calls == 2 && !ul_needs.count);
+    ul_need_probe(0);
+    /* A call of the simulation in the middle of the move finds its own. */
+    test_ul_copies.drops = 0;
+    assert(ul_need_from(box, -1.0, 1, 0, menu) == test_ul_copies.made[0] && ul_needs.count == 1);
+    const uint64_t trades0 = ul_sim[UL_TRADE];
+    test_ul_lua = 0; /* its own update of the trade offers, run as is */
+    ul_mode = UL_BLOCK;
+    assert(ul_trade(box, 0, 0, 0) == 7);
+    ul_mode = UL_KEY;
+    test_ul_lua = 1;
+    ul_sim[UL_TRADE] = trades0;
+    memset(ul_callers, 0, sizeof(ul_callers));
+    assert(!memcmp(box + 0x940, old, 16) && !box[0x931] && test_ul_copies.drops == 2 && !ul_needs.count);
+    /* A container that went away in between: it freed the copy, the kept tables are freed here. */
+    test_ul_copies.drops = 0;
+    assert(ul_need_from(box, -1.0, 1, 0, menu) == test_ul_copies.made[0]);
+    test_ul_copies.box[0] = NULL;
+    ul_need_ui(0);
+    assert(test_ul_copies.drops == 2 && test_ul_copies.dropped[0] == old[0] && test_ul_copies.dropped[1] == old[1]);
+    /* X4 made none; and a container the game does not know by its number is left alone. */
+    test_ul_copies.drops = 0;
+    test_ul_copies.none = 1;
+    ul_need_ui(1);
+    const uint64_t *answer = ul_need_from(boxes[1], -1.0, 1, 0, menu);
+    assert(answer[4] == 2 && !answer[5] && !ul_needs.count && test_ul_copies.calls == 5 && !boxes[1][0x931]);
+    test_ul_copies.box[1] = NULL;
+    answer = ul_need_from(boxes[1], -1.0, 1, 0, menu);
+    assert(answer[4] == 2 && !answer[5] && test_ul_copies.calls == 5 && ul_needs.none == none0 + 1);
+    ul_need_ui(0);
+    assert(ul_needs.copies == copies0 + 5 && !test_ul_copies.drops);
+    LARGE_INTEGER second;
+    assert(QueryPerformanceFrequency(&second));
+    ul_needs.copies = 5;
+    ul_needs.none = 1;
+    ul_needs.ticks = 2 * second.QuadPart;
+    assert(ul_status(out, sizeof(out)) > 0 && strstr(out, " needcopies=5 needcopyus=2000000 neednone=1"));
+    VirtualFree(ul_page, 0, MEM_RELEASE);
+    ul_page = saved_page;
+    ul_needs.drop = NULL;
+    ul_needs.find = NULL;
+    ul_need_clear();
+    ul_blocked = blocked0;
+    ul_lua[UL_NEED] = 0;
+    ul_rows = rows;
+    ul_mode = UL_BLOCK;
+    test_ul_lua = 0;
+}
 static void test_ui_lazy(void) {
     uint64_t saved_issued = stats.issued;
     DWORD saved_ui = ui_thread;
@@ -273,6 +692,10 @@ static void test_ui_lazy(void) {
         ul_sim[UL_BUILD] = 0;
         memset(ul_callers, 0, sizeof(ul_callers));
     }
+    test_ul_note();
+    test_ul_need();
+    test_ul_need_copies();
+    test_ul_money();
     /* The map's refresh of a shown ship (0xdcaa00): nothing in a session's admitted frames, whoever is on the stack
      * (the map's update is native code); outside them, and in 'observe', X4's routine runs. */
     {
@@ -607,6 +1030,35 @@ static void test_ui_lazy_native_image(const char *path) {
     assert(ul_state(UL_MAP) < 0);
     X4P(0xdcaa00 + 0x40)[0] ^= 1;
     assert(ul_state(UL_MAP) == 0);
+    /* The note 0x3ad660: mov [rsp+8],rbx; its two callers, the price (0x43ffb0) and a waiting build's missing
+     * wares (0x43ad80); the note's list lies at the build's +0x340. */
+    assert(!memcmp(X4P(0x3ad660), "\x48\x89\x5c\x24\x08", 5));
+    assert(X4P(0x4405b4)[0] == 0xe8 && X4REL(0x4405b9u, *(int32_t *)(X4P(0x4405b5))) == 0x3ad660u);
+    assert(X4P(0x43b059)[0] == 0xe8 && X4REL(0x43b05eu, *(int32_t *)(X4P(0x43b05a))) == 0x3ad660u);
+    X4P(0x3ad660 + 0x20)[0] ^= 1;
+    assert(ul_state(UL_NOTE) < 0);
+    X4P(0x3ad660 + 0x20)[0] ^= 1;
+    assert(ul_state(UL_NOTE) == 0);
+    /* The fill of the needs' table 0x420aa0: mov [rsp+0x20],r9b. A menu's own call (GetNumContainerCriticalWares), the
+     * two orders that cut a limit to the table, and the question that puts the tables back: 0x424240 reads +0x940 into
+     * rsi first and writes the byte +0x931 back behind the call. */
+    assert(!memcmp(X4P(0x420aa0), "\x44\x88\x4c\x24\x20", 5));
+    {
+        static const uint32_t calls[4] = {0x1e66f4u, X4_RVA_CONTAINER_SET_BUY_LIMIT_NEEDS_CALL,
+                                          X4_RVA_CONTAINER_SET_SELL_LIMIT_NEEDS_CALL,
+                                          X4_RVA_CONTAINER_STORAGE_FOR_TIME_NEEDS_CALL};
+        for (unsigned i = 0; i < 4; i++) {
+            const unsigned char *back = X4P(calls[i] + 5u);
+            assert(back[-5] == 0xe8 && X4REL(calls[i] + 5u, *(int32_t *)(back - 4)) == 0x420aa0u);
+            assert(ul_need_kept(back) == (i < 3) && ul_need_order(back) == (i == 1 || i == 2));
+        }
+    }
+    assert(!memcmp(X4P(0x42425e), "\x48\x8b\xb1\x40\x09\x00\x00", 7) &&
+           !memcmp(X4P(0x424294), "\x88\x9d\x31\x09\x00\x00", 6));
+    X4P(0x420aa0 + 0x80)[0] ^= 1;
+    assert(ul_state(UL_NEED) < 0);
+    X4P(0x420aa0 + 0x80)[0] ^= 1;
+    assert(ul_state(UL_NEED) == 0);
     /* The map's storage query: the draw routine calls 0x3f9760 at 0xdd081a (return address 0xdd081f, the display
      * site), and 0x3f9760 brings the container's cargo up to now (call 0x41a910 at 0x3f9799, force 0: xor r8d,r8d). */
     assert(X4P(0xdd081a)[0] == 0xe8 && X4REL(0xdd081fu, *(int32_t *)(X4P(0xdd081b))) == 0x3f9760u);

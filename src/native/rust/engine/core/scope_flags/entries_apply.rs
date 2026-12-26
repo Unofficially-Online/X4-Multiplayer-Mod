@@ -40,6 +40,7 @@ pub fn cache(args: c::CacheArgs) -> u64 {
         return args.call(next.expect("cache original"));
     }
     let depth = i64::from(c::depth(CACHE));
+    crate::perf::bank_writer::speeds::before(args.component(), depth);
     if crate::perf::bank_writer::defer(args.component(), depth) {
         return 0;
     }

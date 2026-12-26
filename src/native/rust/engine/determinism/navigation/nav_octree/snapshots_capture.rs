@@ -169,7 +169,13 @@ pub fn capture(tick: u64) {
     if c::snapshot() == 0 || c::lock_ready() == 0 {
         return;
     }
-    let count = c::locked(take_queue);
+    let count = c::locked(|| {
+        let count = take_queue();
+        if count != 0 {
+            models_track::open(tick);
+        }
+        count
+    });
     if count == 0 {
         return;
     }

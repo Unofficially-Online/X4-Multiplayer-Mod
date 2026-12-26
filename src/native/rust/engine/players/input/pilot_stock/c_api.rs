@@ -27,10 +27,11 @@ use super::state::STATE;
 use super::status_row::status;
 use super::types::{
     ACTION_STOP, BYTES_MAX, DOMAIN, EVENT, EVENTS_MAX, Event, FLAG_ACTIVE, FLAG_AIM, FLAG_CURSOR, FLAG_FIRE,
-    FLAG_FIRE2, FLAG_HITCH, FLAG_PICK, FLAG_VIEW, FLAGS_KNOWN, HEAD, HELD, HITCH_MS, KIND_ACTION, KIND_RANGE,
-    KIND_SPACE, KIND_STATE, LOCAL, LOCAL_KEYS, Local, LocalKey, PICK, PICK_EVENTS_MAX, PickState, REFUSE,
-    REPLAY, REPLAY_RANGE_COUNT, REPLAY_STATE_COUNT, RING, Record, SETA_REASONS, STEER_ASSIST, STEER_MANUAL,
-    SlotFrame, Staged, VERSION,
+    FLAG_FIRE2, FLAG_HITCH, FLAG_PICK, FLAG_VIEW, FLAGS_KNOWN, FLY_BOOST_TOGGLE, FLY_KNOWN, FLY_MENU_STOPS,
+    FLY_NO_AVOID, FLY_NO_ROLL, FLY_SHIFT, HEAD, HELD, HITCH_MS, KEY_AIM_ASSIST, KEY_AUTO_ROLL, KIND_ACTION,
+    KIND_RANGE, KIND_SPACE, KIND_STATE, LOCAL, LOCAL_KEYS, Local, LocalKey, PICK, PICK_EVENTS_MAX, PickState,
+    REFUSE, REPLAY, REPLAY_RANGE_COUNT, REPLAY_STATE_COUNT, RING, Record, SETA_REASONS, STEER_ASSIST,
+    STEER_MANUAL, SlotFrame, Staged, VERSION,
 };
 use super::verdict_decide::{ACTION_SETA, listed, slot_record_ok, verdict, verdict_slot};
 
@@ -121,6 +122,11 @@ pub fn scan_long_armed() -> bool {
 /// The comm key starts the talk through the UI replay (ui_compslot, its conversation family).
 pub fn comm_on() -> bool {
     comm_on_c() != 0
+}
+
+/// The teleport keys go the way of the map menu's Teleport (ui_compslot, its claimed TeleportPlayerTo).
+pub fn go_on() -> bool {
+    go_on_c() != 0
 }
 
 /// The wing keys send their order through the UI replay (ui_compslot, its events family).
@@ -258,6 +264,11 @@ pub fn foot_body_armed() -> bool {
 /// pilot_teleport is armed (ptele_armed).
 pub fn teleport_armed() -> bool {
     teleport_armed_c() != 0
+}
+
+/// Each player's own flight options for the status row into `out` (pstk_fly_status).
+pub fn fly_status(out: &mut [u8]) -> c_int {
+    fly_status_c(out.as_mut_ptr().cast::<c_char>(), out.len())
 }
 
 /// pilot_stock_view's status fields into `out` (pview_status).
@@ -697,6 +708,7 @@ x4::c_api! {
         fn seta_armed_c() -> c_int = "seta_armed != 0";
         fn scan_long_armed_c() -> c_int = "scl_armed != 0";
         fn comm_on_c() -> c_int = "uics_comm_on()";
+        fn go_on_c() -> c_int = "uics_go_on()";
         fn wing_on_c() -> c_int = "uics_wing_on()";
         fn aim_armed_c() -> c_int = "paim_armed != 0";
         fn native_live_c() -> c_int = "pnat_is_live()";
@@ -739,6 +751,7 @@ x4::c_api! {
         fn present_armed_c() -> c_int = "pres_armed != 0";
         fn foot_body_armed_c() -> c_int = "pfbody_armed != 0";
         fn teleport_armed_c() -> c_int = "ptele_armed != 0";
+        fn fly_status_c(out: *mut c_char, capacity: usize) -> c_int = "pstk_fly_status(out, capacity)";
         fn view_status_c(out: *mut c_char, capacity: usize) -> c_int = "pview_status(out, capacity)";
         fn slots_status_c(out: *mut c_char, capacity: usize) -> c_int = "pslot_status(out, capacity)";
         fn present_status_c(out: *mut c_char, capacity: usize) -> c_int = "pres_status(out, capacity)";
@@ -786,6 +799,14 @@ x4::c_api! {
         PSTK_REFUSE = REFUSE;
         PAIM_STEER_MANUAL = STEER_MANUAL;
         PAIM_STEER_ASSIST = STEER_ASSIST;
+        PSTK_FLY_SHIFT = FLY_SHIFT;
+        PSTK_FLY_NO_ROLL = FLY_NO_ROLL;
+        PSTK_FLY_NO_AVOID = FLY_NO_AVOID;
+        PSTK_FLY_BOOST_TOGGLE = FLY_BOOST_TOGGLE;
+        PSTK_FLY_MENU_STOPS = FLY_MENU_STOPS;
+        PSTK_FLY_KNOWN = FLY_KNOWN;
+        PSTK_KEY_AUTO_ROLL = KEY_AUTO_ROLL;
+        PSTK_KEY_AIM_ASSIST = KEY_AIM_ASSIST;
         PFOOT_WALK_ID = FOOT_WALK_ID;
         PFOOT_SPLIT_ID = FOOT_SPLIT_ID;
         PFOOT_REFUSE_ID = FOOT_REFUSE_ID;
@@ -812,12 +833,14 @@ x4::c_api! {
         type pstk_record = Record { flags: flags, capture16: capture16, cursor: cursor, aim: aim, steer: steer,
                                     view: view, fov: fov, target: target, count: count, events: events, pick: pick,
                                     pick_point: pick_point, pick_vector: pick_vector,
-                                    pick_distance: pick_distance, has_ledger: has_ledger, ledger: ledger };
+                                    pick_distance: pick_distance, has_ledger: has_ledger, fly: fly,
+                                    ledger: ledger };
     }
     c_includes {
         "players/input/pilot_stock/c_kept_verdict.h";
         "players/input/pilot_stock/c_kept_handlers.h";
         "players/input/pilot_stock/c_kept_aim_sample.h";
+        "players/input/pilot_stock/c_kept_flight.h";
         "players/input/pilot_stock/c_kept_capture.h";
         "players/input/pilot_stock/c_kept_item_keys.h";
         "players/input/pilot_stock/c_kept_dispatch.h";

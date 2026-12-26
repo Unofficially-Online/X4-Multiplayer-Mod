@@ -44,9 +44,13 @@ class X4BuildStamp(unittest.TestCase):
         with self.assertRaises(netplay.JobFailed) as raised:
             steamplay.read_build(self.install)
         text = str(raised.exception)
-        self.assertIn('a version X4 Online does not play', text)
-        self.assertIn('Let Steam update X4', text)
+        self.assertIn('a version X4 Online does not know', text)
+        self.assertIn('let Steam update X4', text)
         self.assertNotIn('x4ls', text)
+        self.assertNotIn('size', text)
+        with mock.patch.object(game, 'exe_build', return_value=game.BUILDS[0]), self.assertRaises(netplay.JobFailed) as raised:
+            steamplay.read_build(self.install)
+        self.assertEqual(str(raised.exception), game.refusal(self.install / 'X4.exe', game.BUILDS[0]))
 
     def test_an_unreadable_x4_exe_is_said_plainly(self):
         with self.assertRaises(netplay.JobFailed) as raised:

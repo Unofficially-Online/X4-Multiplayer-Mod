@@ -56,3 +56,20 @@ place (a CRASH_FILTER line), keeping that one as the previous filter.
 
 When the gate stops because X4 ends the game (Quit, Exit to main menu), `crash_note_left` is set, so the teardown
 that follows counts as the session's even though the gate is no longer active.
+
+## A row no longer holds the step (25 Dec 2026)
+
+On a PC with a busy disk the pathing pass stood for 2.5 to 5 s in single steps, on every client that ran there, and at
+5 s the game ended for everybody (reason 23). In each of these steps (28, 375, 650, 688, 242, 2140, 410 of three
+games) a pathing worker wrote a THROWN_ROW, a ship that starts or lands; only three steps of a hundred have one.
+`crash_note_write` opens the note file and the debug log for each row, writes, and waits until both are on the disk;
+the worker did that in the middle of its pass, and all others waited for it.
+
+`crash_note_write` now puts a row aside (`note_aside.rs`, Rust), and the step watch's thread writes it at its next poll,
+250 ms later at most; so no thread of the step opens, writes or flushes the note file, whoever has a row. A NOTE_ASIDE
+row says so the first time, and again when such a writing took 100 ms or more (`us=`) or rows had no room (`over=`;
+64 KB between two polls) or their threads could not get at them (`late=`); those threads wrote them themselves. Written
+at once, as before: the lines of a crash, the step watch's own, a taken-over filter's, those of the process's end (behind
+the rows still put aside), and all rows while no watch runs. Behind the CRASH line of the last-chance filter come the
+rows still put aside, so a line of a crash or a hang may stand before rows up to 250 ms older. A process that somebody
+else ends may lose the rows of its last 250 ms.

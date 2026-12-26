@@ -58,6 +58,16 @@ uint64_t *x4sorder_state_sorder_wait_max_us(void);
 #define sorder_wait_max_us (*x4sorder_state_sorder_wait_max_us())
 uint64_t *x4sorder_state_sorder_last_pending(void);
 #define sorder_last_pending (*x4sorder_state_sorder_last_pending())
+uint64_t *x4sorder_state_sorder_given_up(void);
+#define sorder_given_up (*x4sorder_state_sorder_given_up())
+uint64_t *x4sorder_state_sorder_given_up_file(void);
+#define sorder_given_up_file (*x4sorder_state_sorder_given_up_file())
+uint64_t *x4sorder_state_sorder_late(void);
+#define sorder_late (*x4sorder_state_sorder_late())
+uint64_t *x4sorder_state_sorder_late_file(void);
+#define sorder_late_file (*x4sorder_state_sorder_late_file())
+uint64_t *x4sorder_state_sorder_behind_file(void);
+#define sorder_behind_file (*x4sorder_state_sorder_behind_file())
 uint64_t *x4sorder_state_sorder_requests(void);
 #define sorder_requests (*x4sorder_state_sorder_requests())
 uint64_t *x4sorder_state_sorder_cached_hits(void);
@@ -135,9 +145,9 @@ uint64_t x4sorder_sorder_add_with(uint64_t (*original)(void *, void *, void *, v
 static inline uint64_t sorder_add_with(uint64_t (*original)(void *, void *, void *, void *, uint64_t, uint64_t), void (*bounds)(void *, uint32_t, uint32_t), uint8_t *compound, void *position, void *rotation, void *shape, uint64_t a5, uint64_t a6) {
     return x4sorder_sorder_add_with(original, bounds, compound, position, rotation, shape, a5, a6);
 }
-void x4sorder_sorder_prepass_with(void (*original)(void *), uint8_t *scene, unsigned timeout_ms);
-static inline void sorder_prepass_with(void (*original)(void *), uint8_t *scene, unsigned timeout_ms) {
-    x4sorder_sorder_prepass_with(original, scene, timeout_ms);
+void x4sorder_sorder_prepass_with(void (*original)(void *), const sorder_loader *loader, uint8_t *scene, unsigned timeout_ms);
+static inline void sorder_prepass_with(void (*original)(void *), const sorder_loader *loader, uint8_t *scene, unsigned timeout_ms) {
+    x4sorder_sorder_prepass_with(original, loader, scene, timeout_ms);
 }
 void x4sorder_sorder_notify_with(void (*original)(void *, void *, void *, uint64_t, uint64_t), void *iface, void *body_id, void *previous_com, uint64_t update, uint64_t activation);
 static inline void sorder_notify_with(void (*original)(void *, void *, void *, uint64_t, uint64_t), void *iface, void *body_id, void *previous_com, uint64_t update, uint64_t activation) {

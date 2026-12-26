@@ -1,7 +1,7 @@
 //! The cruise under a menu: PlayerAutoPilotBehaviour's cruise speed (slot 17) and roll level (slot 5) answered
 //! for slot k's ship from slot k's own replayed input, X4's own answer for every other ship. FLOAT: C's f32
 //! operations in C's order (the velocity reaches X4's pathing).
-use x4::{Address, Ordering, data, image, math};
+use x4::{Address, Ordering, data, math};
 
 use super::c_api;
 use super::slot_find::slot_of;
@@ -87,8 +87,8 @@ pub fn speed(behaviour: Address, speed: Address) -> usize {
     0
 }
 
-/// Slot 5 for slot k's ship: it rolls level when slot k gives no roll input, its roll assist is on and the
-/// session's auto-roll option is set (ptrv_cruise_roll).
+/// Slot 5 for slot k's ship: it rolls level when slot k gives no roll input, its roll assist is on and its
+/// player's auto-roll option is set (ptrv_cruise_roll).
 pub fn roll(behaviour: Address, unused: Address) -> usize {
     let rva = data::player_auto_pilot_behaviour::proposed::function::AUTOPILOT_BEHAVIOUR_ROLLS_LEVEL.rva;
     STATE.counts.cruise_calls.fetch_add(1, Ordering::SeqCst);
@@ -98,10 +98,29 @@ pub fn roll(behaviour: Address, unused: Address) -> usize {
         return original(rva, behaviour, unused);
     }
     STATE.counts.cruise_slots.fetch_add(1, Ordering::SeqCst);
-    let levels = math::fabsf(roll) < NEAR_ZERO
-        && c_api::roll_assist(k) != 0
-        && image::address(data::options::global::OPTION_AUTOROLL.rva)
-            .read::<u8>()
-            .is_some_and(|option| option != 0);
+    let levels = math::fabsf(roll) < NEAR_ZERO && c_api::roll_assist(k) != 0 && c_api::fly_rolls(k) != 0;
     usize::from(levels)
+}
+
+/// The ship a behaviour steers: its model's agent's component.
+fn ship_of(behaviour: Address) -> Option<Address> {
+    let model = behaviour.offset(data::player_auto_pilot_behaviour::STEERING_MODEL).read::<Address>()?;
+    if model.is_null() {
+        return None;
+    }
+    let agent = model.offset(data::flight_control_model::proposed::AGENT).read::<Address>()?;
+    if agent.is_null() {
+        return None;
+    }
+    agent.offset(data::agent::proposed::NAVIGATION_AGENT_COMPONENT).read::<Address>()
+}
+
+/// The autopilot of slot k's ship rolls it level as slot k's player has it in the options; X4's own answer is
+/// the option alone, slot 1's while the simulation runs (ptrv_auto_roll).
+pub fn auto_roll(behaviour: Address, unused: Address) -> usize {
+    let k = if c_api::installed() == 0 { 0 } else { ship_of(behaviour).map_or(0, slot_of) };
+    if k == 0 {
+        return original(c_api::auto_roll_rva(), behaviour, unused);
+    }
+    usize::from(c_api::fly_rolls(k) != 0)
 }

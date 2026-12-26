@@ -3904,6 +3904,11 @@ static const x4_function x4_fn_pathing_manager_clear_list = {0xf16790u, 0x0u, ""
 static const x4_function x4_pin_player_controller_get_transform_whole = {0xd8a680u, 0xd58u, "b0b97f49d47dc07a8093fce44c74184f39020b66a00b67ea8c26953db9a32f6d", "player_controller.get_transform_whole"};
 /* audited: name audit (blind slots S-61): in PlayerController's move: the block that starts the strafe-left ship sound (the occupied ship's slot 1143) */
 #define X4_RVA_PLAYER_CONTROLLER_MOVE_STRAFE_LEFT_SOUND_START 0xd98622u
+/* unverified: the time-keyed map of speeds, like transform_cache: get_velocity puts every new answer in, without a lock */
+#define X4_OFF_PLAYER_CONTROLLER_VELOCITY_CACHE 0x2e0u
+/* unverified: the clear of such a map, no lock; the traffic, the region yields and the wares' import empty maps of their own with it */
+#define X4_RVA_PLAYER_CONTROLLER_VELOCITY_CACHE_CLEAR 0x91ede0u
+static const x4_function x4_fn_player_controller_velocity_cache_clear = {0x91ede0u, 0x0u, "", "player_controller.velocity_cache_clear"};
 /* unverified: the ship the PlayerController flies: X4's take (ship vtable slot 1074) sets it to the ship that made it */
 #define X4_OFF_PLAYER_CONTROLLER_CONTROLLED 0x28u
 /* unverified: the whole of agent_has_authority 0xd8dd50: 0x51 bytes (the atlas's function bounds; .pdata start chunk 0x51) */
@@ -5282,6 +5287,8 @@ static const x4_function x4_fn_container_fn_f28360 = {0xf28360u, 0x0u, "", "cont
 #define X4_OFF_CONTAINER_REFERENCE_PRICES 0x808u /* checked: small vector of price entries */
 #define X4_OFF_CONTAINER_NEXT_TRADE_UPDATE 0x928u /* checked: next trade offer update (-1 after a load) */
 #define X4_OFF_CONTAINER_NEEDS_CURRENT 0x931u /* checked: byte: the need maps are current */
+/* unverified: the money two hours of its production need, less what is in store; below 0: to be worked out (0x425260) */
+#define X4_OFF_CONTAINER_PRODUCTION_MONEY 0x938u
 #define X4_OFF_CONTAINER_NEEDS 0x940u /* checked: first ware need map */
 #define X4_OFF_CONTAINER_NEEDS_SECOND 0x948u /* checked: second ware need map */
 #define X4_OFF_CONTAINER_DOCK_DOORS_READY 0x9c9u /* checked: byte: the dock doors are set up */
@@ -7365,6 +7372,9 @@ static const x4_function x4_pin_asset_manager_queue_load_whole = {0x14bb1d0u, 0x
 #define X4_ASSET_MANAGER_LAST_TYPE 0xfu
 /* unverified: bytes of one queue record: queue i is at (i * queue_stride + queues) records */
 #define X4_ASSET_MANAGER_QUEUE_RECORD_SIZE 0x28u
+#define X4_ASSET_MANAGER_ENTRY_FLAGS 0x20u /* unverified: in a table entry: its u32 of flags */
+/* unverified: flag: the file waits for the loader thread (queue_load sets it; the item load clears it at its end, after a good file went into the cache and on the ready lists, and also when the file could not be read) */
+#define X4_ASSET_MANAGER_ENTRY_QUEUED 0x40u
 /* unverified: pin AssetManager::GetAssetIntern table walk, sha 4b6fe8b7ebdccfe9... */
 #define X4_RVA_ASSET_MANAGER_GET_ASSET 0x14bab90u
 static const x4_function x4_fn_asset_manager_get_asset = {0x14bab90u, 0x80u, "4b6fe8b7ebdccfe95c09d599d4de163f457fc539783d2c6a60d27da7932e2cf4", "asset_manager.get_asset"};
@@ -10599,6 +10609,8 @@ static const x4_function x4_fn_mission_raise_briefing_stopped = {0x1122990u, 0x0
 #define X4_OFF_MISSION_ENTRY_TARGETS 0x2c0u
 /* unverified: comment only: the entry's guidance record, valid when its first word is set */
 #define X4_OFF_MISSION_ENTRY_GUIDANCE_RECORD 0x420u
+/* checked: u32: the order in which missions became active (SetActiveMission writes it, all 0 when nothing is active); RemoveMission's activate="previous" takes the highest */
+#define X4_OFF_MISSION_ENTRY_ACTIVE_NUMBER 0x580u
 /* unverified: comment only: one mission entry; the code uses UIMIS_MISSION_SIZE */
 #define X4_MISSION_ENTRY_SIZE 0x5d0u
 
@@ -10640,6 +10652,8 @@ static const x4_function x4_fn_mission_manager_set_active_mission = {0x113b920u,
 #define X4_OFF_MISSION_MANAGER_ACTIVE_ID 0x78u /* checked: the active mission's ID (written by the module) */
 /* checked: the active mission's index in the missions vector (written by the module) */
 #define X4_OFF_MISSION_MANAGER_ACTIVE_INDEX 0x80u
+/* checked: u32: the number the next mission to become active gets (SetActiveMission counts it up) */
+#define X4_OFF_MISSION_MANAGER_ACTIVE_NEXT 0x88u
 /* checked: comment only: the guidance timer's flag */
 #define X4_OFF_MISSION_MANAGER_GUIDANCE_TIMER_FLAG 0x8cu
 #define X4_MISSION_MANAGER_SIZE 0x3d0u /* unverified: comment only: size of the mission manager */
@@ -15619,6 +15633,8 @@ static const x4_function x4_fn_physics_system_update = {0x13d3460u, 0x0u, "", "p
 #define X4_OFF_PHYSICS_SYSTEM_DETERMINISTIC_SIMULATION 0x2acu /* unverified: mDeterministicSimulation */
 #define X4_OFF_PHYSICS_SYSTEM_ACTIVE_BODIES 0x680u /* unverified: u64: bodies in its active list */
 #define X4_OFF_PHYSICS_SYSTEM_STEP_LIST 0x690u /* unverified: the step list of BodyIDs */
+/* unverified: the CRITICAL_SECTION the file lookups enter around the two request maps */
+#define X4_OFF_PHYSICS_SYSTEM_REQUESTS_LOCK 0x698u
 /* unverified: request map of shape files (map at +0x6c0, root +8) */
 #define X4_OFF_PHYSICS_SYSTEM_SHAPE_REQUESTS_ROOT 0x6c8u
 #define X4_OFF_PHYSICS_SYSTEM_SHAPE_REQUESTS_COUNT 0x6e8u /* unverified: count (+0x28 of the map) */
@@ -20929,6 +20945,8 @@ static inline void *x4_player_controller_pointer(x4_player_controller player_con
 static inline int x4_player_controller_is_handle(x4_player_controller handle) {
     return handle.raw != 0;
 }
+#define x4_player_controller_read_velocity_cache(handle, out, size) ((void)sizeof(x4_player_controller_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PLAYER_CONTROLLER_VELOCITY_CACHE), (out), (size)))
+#define x4_player_controller_read_velocity_cache_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_PLAYER_CONTROLLER_VELOCITY_CACHE, (out), (size))
 #define x4_player_controller_read_controlled(handle, out, size) ((void)sizeof(x4_player_controller_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PLAYER_CONTROLLER_CONTROLLED), (out), (size)))
 #define x4_player_controller_read_controlled_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_PLAYER_CONTROLLER_CONTROLLED, (out), (size))
 #define x4_player_controller_read_root_value(handle, out, size) ((void)sizeof(x4_player_controller_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PLAYER_CONTROLLER_ROOT_VALUE), (out), (size)))
@@ -21796,6 +21814,8 @@ static inline int x4_container_is_handle(x4_container handle) {
 #define x4_container_read_next_trade_update_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_NEXT_TRADE_UPDATE, (out), (size))
 #define x4_container_read_needs_current(handle, out, size) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_NEEDS_CURRENT), (out), (size)))
 #define x4_container_read_needs_current_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_NEEDS_CURRENT, (out), (size))
+#define x4_container_read_production_money(handle, out, size) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_PRODUCTION_MONEY), (out), (size)))
+#define x4_container_read_production_money_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_PRODUCTION_MONEY, (out), (size))
 #define x4_container_read_needs(handle, out, size) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_NEEDS), (out), (size)))
 #define x4_container_read_needs_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_CONTAINER_NEEDS, (out), (size))
 #define x4_container_read_needs_second(handle, out, size) ((void)sizeof(x4_container_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_CONTAINER_NEEDS_SECOND), (out), (size)))
@@ -30766,6 +30786,8 @@ static inline int x4_mission_entry_is_handle(x4_mission_entry handle) {
 #define x4_mission_entry_read_targets_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MISSION_ENTRY_TARGETS, (out), (size))
 #define x4_mission_entry_read_guidance_record(handle, out, size) ((void)sizeof(x4_mission_entry_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_MISSION_ENTRY_GUIDANCE_RECORD), (out), (size)))
 #define x4_mission_entry_read_guidance_record_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MISSION_ENTRY_GUIDANCE_RECORD, (out), (size))
+#define x4_mission_entry_read_active_number(handle, out, size) ((void)sizeof(x4_mission_entry_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_MISSION_ENTRY_ACTIVE_NUMBER), (out), (size)))
+#define x4_mission_entry_read_active_number_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MISSION_ENTRY_ACTIVE_NUMBER, (out), (size))
 
 /* ---- mission_manager: sites, tables and accessors ---- */
 
@@ -30799,6 +30821,8 @@ static inline int x4_mission_manager_is_handle(x4_mission_manager handle) {
 #define x4_mission_manager_read_active_id_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MISSION_MANAGER_ACTIVE_ID, (out), (size))
 #define x4_mission_manager_read_active_index(handle, out, size) ((void)sizeof(x4_mission_manager_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_MISSION_MANAGER_ACTIVE_INDEX), (out), (size)))
 #define x4_mission_manager_read_active_index_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MISSION_MANAGER_ACTIVE_INDEX, (out), (size))
+#define x4_mission_manager_read_active_next(handle, out, size) ((void)sizeof(x4_mission_manager_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_MISSION_MANAGER_ACTIVE_NEXT), (out), (size)))
+#define x4_mission_manager_read_active_next_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MISSION_MANAGER_ACTIVE_NEXT, (out), (size))
 #define x4_mission_manager_read_guidance_timer_flag(handle, out, size) ((void)sizeof(x4_mission_manager_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_MISSION_MANAGER_GUIDANCE_TIMER_FLAG), (out), (size)))
 #define x4_mission_manager_read_guidance_timer_flag_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_MISSION_MANAGER_GUIDANCE_TIMER_FLAG, (out), (size))
 
@@ -47369,6 +47393,8 @@ static inline int x4_physics_system_is_handle(x4_physics_system handle) {
 #define x4_physics_system_read_active_bodies_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_PHYSICS_SYSTEM_ACTIVE_BODIES, (out), (size))
 #define x4_physics_system_read_step_list(handle, out, size) ((void)sizeof(x4_physics_system_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PHYSICS_SYSTEM_STEP_LIST), (out), (size)))
 #define x4_physics_system_read_step_list_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_PHYSICS_SYSTEM_STEP_LIST, (out), (size))
+#define x4_physics_system_read_requests_lock(handle, out, size) ((void)sizeof(x4_physics_system_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PHYSICS_SYSTEM_REQUESTS_LOCK), (out), (size)))
+#define x4_physics_system_read_requests_lock_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_PHYSICS_SYSTEM_REQUESTS_LOCK, (out), (size))
 #define x4_physics_system_read_shape_requests_root(handle, out, size) ((void)sizeof(x4_physics_system_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PHYSICS_SYSTEM_SHAPE_REQUESTS_ROOT), (out), (size)))
 #define x4_physics_system_read_shape_requests_root_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_PHYSICS_SYSTEM_SHAPE_REQUESTS_ROOT, (out), (size))
 #define x4_physics_system_read_shape_requests_count(handle, out, size) ((void)sizeof(x4_physics_system_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_PHYSICS_SYSTEM_SHAPE_REQUESTS_COUNT), (out), (size)))

@@ -903,11 +903,12 @@ class AdaptiveSession:
     """
 
     def __init__(self, clients=2, ticks=400, kmax=4, frame=lambda s, t: FRAME, up=None, down=None, loss=0.0, seed=1,
-                 pilot=None, makes=None, orders=None, crash=None, digest=None, timeout=60.0, old=(), alive=(), **barrier):
+                 pilot=None, makes=None, orders=None, crash=None, digest=None, timeout=60.0, old=(), alive=(), cut=None, **barrier):
         self.n, self.ticks, self.frame, self.loss, self.pilot = clients, ticks, frame, loss, pilot
         # alive: the slots whose launcher says NGALIVE every ALIVE_EVERY_S while its client has not stopped (session.Alive:
         # its own thread, so the beats go on while a frame of its X4 hangs; a crash or any stop ends them)
         self.alive = set(alive)
+        self.cut = cut or {}   # slot -> (from, to): its line is dead between these seconds, both ways
         self.follow = bool(barrier.get('delay'))   # the delay follows the rate and the round trips
         self.early = self.follow              # inputs applied in the step they arrive in (native_gate_pilot_early)
         self.up = up or (lambda s, now: .0005)
@@ -929,14 +930,18 @@ class AdaptiveSession:
         self.sequence += 1
         heapq.heappush(self.events, (at, self.sequence, kind, data))
 
+    def dead(self, slot, now):
+        first, last = self.cut.get(slot, (0, 0))
+        return first <= now < last
+
     def to_relay(self, slot, packet, now):
-        if not (self.loss and self.rng.random() < self.loss):
+        if not (self.loss and self.rng.random() < self.loss) and not self.dead(slot, now):
             self.push(now+self.up(slot, now), 'relay', slot, packet)
 
     def send(self, out, now):
         for address_, packet in out:
             slot = address_[1]-10000
-            if not (self.loss and self.rng.random() < self.loss):
+            if not (self.loss and self.rng.random() < self.loss) and not self.dead(slot, now):
                 self.push(now+self.down(slot, now), 'client', slot, packet)
 
     def run(self, horizon=600.0):
@@ -1828,16 +1833,57 @@ class AdaptiveSimulationTests(unittest.TestCase):
         self.assertEqual(self.drop_of(sim, 2, 150), (15, None))
         self.assertEqual(max(sim.clients[1].starts), 400)
 
-    def test_a_crashed_player_is_still_dropped_after_the_stall_bound(self):
-        """A gone client is not busy: its launcher's word ends with its X4 (here at the crash), so it is dropped after the
-        stall drop's 15 s, in the first steps' grace too (why=silent), and the others play on. A client that never said
+    def test_a_line_that_is_dead_for_20_seconds_costs_nobody_their_place(self):
+        """Main, 25 Dec (3c9618): a player's connection breaks and comes back (a router, a W-LAN). Until 0.29.3 the relay
+        let the player go after 15 s of silence; now after 30, and all play on together, in step."""
+        sim = AdaptiveSession(clients=3, ticks=400, kmax=4, cut={2: (12.0, 32.0)}, timeout=300, alive=(1, 2, 3), **self.PLAYED).run()
+        b = sim.barrier
+        self.assertEqual((b.dropped, b.summary()['verdict']), ({}, 'pass'))
+        self.assertEqual({max(c.starts) for c in sim.clients.values()}, {400})
+        self.assertGreater(max(b-a for c in sim.clients.values() for a, b in zip(sorted(c.starts.values()), sorted(c.starts.values())[1:])), 15)
+        self.assert_exact(sim)
+        sim = AdaptiveSession(clients=3, ticks=400, kmax=4, cut={2: (12.0, 102.0)}, timeout=300, alive=(1, 2, 3), **self.PLAYED).run()
+        self.assertEqual(list(sim.barrier.dropped), [2])   # 90 s: the others play on without it
+        self.assertEqual(self.drop_of(sim, 2, sim.barrier.dropped[2]), (30, 'silent'))
+        self.assertEqual(max(sim.clients[1].starts), 400)
+
+    def test_two_lines_that_go_together_cost_one_wait(self):
+        """25 Dec, three players on 0.29.3, the host's own connection gone for 90 s: the others' last reports were a step apart, and the
+        host stood 15 s for the one and then 15 s for the other. One wait of 30 s for all of them."""
+        for second in (12.0, 12.1, 12.4):
+            sim = AdaptiveSession(clients=4, ticks=400, kmax=4, cut={2: (12.0, 10**6), 3: (second, 10**6)}, timeout=300,
+                                  alive=(1, 2, 3, 4), **self.PLAYED).run()
+            b = sim.barrier
+            self.assertEqual((sorted(b.dropped), b.summary()['verdict']), ([2, 3], 'pass'), second)
+            starts = sorted(sim.clients[1].starts.values())
+            waits = [z-a for a, z in zip(starts, starts[1:]) if z-a > 1]
+            self.assertEqual(len([w for w in waits if w > 5]), 1, (second, waits))
+            self.assertLess(sum(waits), 33, (second, waits))
+            self.assertEqual({max(sim.clients[s].starts) for s in (1, 4)}, {400})
+            self.assert_exact(sim, slots=[1, 4])
+
+    def test_when_the_relays_own_line_was_gone_everybody_plays_on(self):
+        """All three are silent for 40 to 45 s and come back one after the other: the first one back must not cost the others their
+        place (their gates wait 60 s). Two of three gone for 40 s are let go as before."""
+        for off in (0.0, 0.013, 0.027, 0.041):
+            for cut in ({1: (12.0, 52.0), 2: (12.0, 52.0), 3: (12.0, 52.0)}, {1: (12.0, 57.0), 2: (12.0, 57.5), 3: (12.0, 58.0)},
+                        {2: (12.0, 52.0), 3: (12.0, 52.0)}):
+                sim = AdaptiveSession(clients=3, ticks=400, kmax=4, cut={k: (a+off, z+off) for k, (a, z) in cut.items()},
+                                      timeout=300, alive=(1, 2, 3), **self.PLAYED).run()
+                b = sim.barrier
+                self.assertEqual((sorted(b.dropped), b.summary()['verdict']), ([] if 1 in cut else [2, 3], 'pass'), (off, cut))
+                self.assertEqual({max(sim.clients[k].starts) for k in ((1, 2, 3) if 1 in cut else (1,))}, {400}, (off, cut))
+
+    def test_a_player_whose_pc_is_gone_is_dropped_after_twice_the_stall_bound(self):
+        """A gone client is not busy: its launcher's word ends with its PC, so it is dropped after twice the stall drop's
+        15 s, in the first steps' grace too (why=silent), and the others play on. A client that never said
         NGALIVE and stops in the grace is waited for the busy bound (the price of the grace for an older launcher)."""
         sim = AdaptiveSession(clients=3, ticks=400, kmax=4, crash={2: range(30, 10**6)}, timeout=300, alive=(1, 2, 3),
                               **self.PLAYED).run()
         b = sim.barrier
         self.assertEqual((b.dropped, b.summary()['verdict']), ({2: 30}, 'pass'))
-        self.assertEqual(self.drop_of(sim, 2, 30), (15, 'silent'))
-        self.assertEqual(b.busy_waits, [])
+        self.assertEqual(self.drop_of(sim, 2, 30), (30, 'silent'))
+        self.assertEqual([(w['slot'], w['tick'], w['why']) for w in b.busy_waits], [(2, 30, 'silent')])   # said once
         self.assertEqual(max(sim.clients[1].starts), 400)
         self.assert_exact(sim, slots=[1, 3])
         sim = AdaptiveSession(clients=3, ticks=400, kmax=4, crash={2: range(30, 10**6)}, timeout=300, alive=(1, 3),
@@ -1867,7 +1913,8 @@ class AdaptiveSimulationTests(unittest.TestCase):
         self.assertLessEqual(self.PLAYED['busy_drop_ms']/1000+60, wait)
         self.assertEqual(self.PLAYED['stall_drop_ms'], 1000*session.PLAY_STALL_DROP_S)
         self.assertGreaterEqual(adaptive.ALIVE_QUIET_S, 4*ALIVE_EVERY_S)   # a lost beat or three is no exit
-        self.assertLess(adaptive.ALIVE_QUIET_S, session.PLAY_STALL_DROP_S)  # a gone client: the stall bound decides
+        self.assertLess(adaptive.ALIVE_QUIET_S, session.PLAY_STALL_DROP_S)  # a gone client: the silent bound decides,
+        self.assertLess(adaptive.SILENT_BOUNDS*session.PLAY_STALL_DROP_S, 60)  # before its own game gives up (relay_gone)
 
     def test_alive_counts_from_the_slots_own_address_only(self):
         b, _, now = measured_barrier(clients=3, kmax=2, remote=True, **self.PLAYED)
@@ -1889,7 +1936,7 @@ class AdaptiveSimulationTests(unittest.TestCase):
         self.assertEqual(b.drop_bound(2, now+100, now+100+adaptive.ALIVE_QUIET_S-1)[1], 'silent')
         b.receive(f'NGALIVE|5|{TOKEN}|2|1'.encode(), address(2), now+100)
         self.assertEqual(b.drop_bound(2, now+100, now+100+adaptive.ALIVE_QUIET_S-1), (120.0, 'busy'))
-        self.assertEqual(b.drop_bound(2, now+100, now+100+adaptive.ALIVE_QUIET_S), (15.0, 'silent'))
+        self.assertEqual(b.drop_bound(2, now+100, now+100+adaptive.ALIVE_QUIET_S), (30.0, 'silent'))
         self.assertEqual(b.drop_bound(1, now+100, now+101), (15.0, None))      # never said so, after the grace: as before
         self.assertEqual(b.drop_bound(1, b.plan_at+59, b.plan_at+70), (120.0, 'grace'))
         off = adaptive.AdaptiveBarrier(TOKEN, clients=2, stall_drop_ms=15000)   # no busy bound: the stall drop alone

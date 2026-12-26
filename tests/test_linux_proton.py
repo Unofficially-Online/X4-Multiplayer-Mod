@@ -15,6 +15,7 @@ import tarfile
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
@@ -352,6 +353,48 @@ class Clipboard(unittest.TestCase):
 
         self.assertEqual(linuxplat.clipboard_get(broken, tool), '')
         self.assertFalse(linuxplat.clipboard_set('x', broken, tool))
+
+    def test_without_a_program_the_display_is_asked_and_the_page_says_what_is_true(self):
+        """25 Dec 2026: 'The clipboard is empty' to a player whose PC has no clipboard program."""
+        answer = {}
+
+        def run(argv, **kwargs):
+            self.assertEqual((Path(argv[-2]).name, argv[-1]), ('x11clip.py', answer['what']))
+            return subprocess.CompletedProcess(argv, answer['exit'], stdout=answer['text'])
+
+        with mock.patch.object(linuxplat, 'clipboard_tool', return_value=None):
+            for exit_code, text, got, missing in ((0, b'K7QX-3FNA', 'K7QX-3FNA', ''), (0, b'', '', ''),
+                                                  (3, b'', '', linuxplat.NO_CLIPBOARD)):
+                with self.subTest(exit_code, text=text):
+                    answer.update(exit=exit_code, text=text, what='get')
+                    self.assertEqual(linuxplat.clipboard_get(run), got)
+                    answer['what'] = 'probe'   # the text is not read for this
+                    self.assertEqual(linuxplat.clipboard_missing(run), missing)
+        with mock.patch.object(linuxplat, 'clipboard_tool', return_value=(['wl-paste'], ['wl-copy'])):
+            self.assertEqual(linuxplat.clipboard_missing(run), '')
+            self.assertEqual(linuxplat.clipboard_facts({'XDG_SESSION_TYPE': 'wayland', 'XDG_CURRENT_DESKTOP': 'KDE'}),
+                             {'session': 'wayland', 'desktop': 'KDE', 'clipboard': 'wl-paste'})
+
+    @unittest.skipUnless(sys.platform.startswith('linux') and shutil.which('Xvfb'), 'needs Linux and Xvfb')
+    def test_the_display_itself(self):
+        """A display of its own: the code goes on its clipboard and is read again, without any program for it."""
+        read, write = os.pipe()
+        server = subprocess.Popen(['Xvfb', '-displayfd', str(write), '-screen', '0', '64x64x24', '-nolisten', 'tcp'], pass_fds=(write,),
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(write)
+        self.addCleanup(server.wait)
+        self.addCleanup(server.terminate)
+        with os.fdopen(read) as said:
+            display = ':' + said.readline().strip()
+        with mock.patch.object(linuxplat, 'clipboard_tool', return_value=None):
+            with mock.patch.dict(os.environ, {'DISPLAY': display}):
+                self.assertEqual((linuxplat.clipboard_get(), linuxplat.clipboard_missing()), ('', ''))   # empty, and readable
+                for text in ('K7QX-3FNA', 'X4MP-a-longer-\u00e4bc'):   # the second takes it from the first
+                    self.assertTrue(linuxplat.clipboard_set(text))
+                    self.assertEqual(linuxplat.clipboard_get(), text)
+            with mock.patch.dict(os.environ, {'DISPLAY': ':9999'}):   # no such display
+                self.assertEqual((linuxplat.clipboard_get(), linuxplat.clipboard_missing()), ('', linuxplat.NO_CLIPBOARD))
+                self.assertFalse(linuxplat.clipboard_set('K7QX-3FNA'))
 
 
 class Replaced(unittest.TestCase):

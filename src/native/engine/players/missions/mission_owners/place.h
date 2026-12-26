@@ -52,9 +52,16 @@ static void mpp_place_fired(unsigned k, const unsigned char *cue, uint32_t befor
         InterlockedIncrement64(&mpp_place_claims);
     }
 }
+/* The live stream's manager is reset now: X4 disables it and lets it listen again in this one frame, on whoever is
+ * its player then. In slot k's scope that was slot k's player, and player 1's next stream was heard by nobody. */
+static int mpp_camera_resets(const unsigned char *cue) {
+    uint32_t wanted = MPP_STATE_WAITING;
+    return cue && sample_read(cue + MPP_CUE_WANTED, &wanted, 4) && wanted == MPP_STATE_DISABLED &&
+           mpp_notice_script(cue) == MPP_NOTICE_CAMERA;
+}
 /* A frame of a static cue claimed so, while it waits again: the claim goes (the same frame on every client). */
 static void mpp_once_check(const unsigned char *cue) {
-    if (!mpp_once_count || mpp_cue_state(cue) != MPP_STATE_WAITING) {
+    if (!mpp_once_count || (mpp_cue_state(cue) != MPP_STATE_WAITING && !mpp_camera_resets(cue))) {
         return;
     }
     const uint64_t id = mpp_static_id(cue);

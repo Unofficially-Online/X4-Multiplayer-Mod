@@ -3039,12 +3039,12 @@ class HudWatchTests(unittest.TestCase):
         lua, g, rows = self.radar()
         lua.execute('FLIGHT=false')                                                   # the load: seated a step ago
         self.assertEqual([g.look(40), g.look(50), g.look(60)], ['event:1 event:6', '', ''])
-        self.assertEqual(rows(), ['UI_HUD_RADAR tick=50 slot=2 ship=700 made_anew was=a1 is=b1 tries=1'])
+        self.assertEqual(rows(), ['UI_HUD_RADAR tick=50 slot=2 ship=700 made_anew was=a1 is=b1 tries=1 why=ship'])
         lua.execute("W.primary={'beam'}")
         self.assertEqual([g.look(70), g.look(80)], ['event:1', ''])                   # a refit: the radar stays
         lua.execute('FLIGHT=true;W.ship=701')
         self.assertEqual([g.look(90), g.look(100), g.look(110)], ['event:2 event:6', '', ''])
-        self.assertEqual(rows()[1:], ['UI_HUD_RADAR tick=100 slot=2 ship=701 made_anew was=b1 is=b2 tries=1'])
+        self.assertEqual(rows()[1:], ['UI_HUD_RADAR tick=100 slot=2 ship=701 made_anew was=b1 is=b2 tries=1 why=ship'])
 
     def test_the_radar_is_told_in_the_scope_and_outside_the_mark(self):
         lua, g, _ = self.radar()
@@ -3057,7 +3057,63 @@ class HudWatchTests(unittest.TestCase):
         lua, g, rows = self.radar()
         lua.execute('TAKES=false')
         self.assertEqual([g.look(t) for t in range(10, 80, 10)], ['event:2 event:6'] + ['event:6'] * 4 + ['', ''])
-        self.assertEqual(rows(), ['UI_HUD_RADAR tick=60 slot=2 ship=700 kept was=a1 is=a1 tries=5'])
+        self.assertEqual(rows(), ['UI_HUD_RADAR tick=60 slot=2 ship=700 kept was=a1 is=a1 tries=5 why=ship'])
+
+    def test_a_radar_that_went_to_another_cockpit_comes_back(self):
+        lua, g, rows = self.radar()
+        lua.execute('''
+          IDS='0,51,2bc,9';FOUND=0
+          gate.render_radar_status=function() FOUND=FOUND+(SHOWN==false and 0 or 10);return 'mode=rotate found='..FOUND..' holomap='..RADAR..' chain=1,2,3,4 ids='..IDS..' model_last=hung' end
+        ''')                                                                          # 700 = 2bc
+        self.assertEqual([g.look(t) for t in range(10, 60, 10)], ['event:2 event:6', '', '', '', ''])
+        lua.execute("IDS='0,52,2bcd,9'")                                              # player 1 sits down in another ship: X4 hangs it there
+        self.assertEqual([g.look(60), g.look(70)], ['', 'event:6'])                   # the second look in a row
+        lua.execute("IDS='0,51,2bc,9'")
+        self.assertEqual([g.look(t) for t in range(80, 120, 10)], [''] * 4)
+        self.assertEqual(rows()[1:], ['UI_HUD_RADAR tick=80 slot=2 ship=700 made_anew was=b1 is=b2 tries=1 why=left'])
+        lua.execute("IDS='0,51,2bc,77,4d2,9'")                                        # this player's ship docked in a carrier: at home
+        self.assertEqual([g.look(t) for t in range(120, 160, 10)], [''] * 4)
+        lua.execute("IDS='0,52,2bd,77,2bc,9'")                                        # player 1's ship docked in this player's carrier: away
+        self.assertEqual([g.look(160), g.look(170)], ['', 'event:6'])
+        lua.execute("IDS='0,51'")                                                     # no ship named: nothing to say
+        self.assertEqual([g.look(t) for t in range(180, 220, 10)], [''] * 4)
+        lua.execute("IDS='0,52,2bcd,9';SHOWN=false")                                  # no picture shows it: nothing to say
+        self.assertEqual([g.look(t) for t in range(220, 260, 10)], [''] * 4)
+        lua.execute('SHOWN=true;ON=false')                                            # off in X4's options: it stays off
+        self.assertEqual([g.look(t) for t in range(260, 300, 10)], [''] * 4)
+
+    def test_player_ones_radar_comes_back_without_the_scope(self):
+        lua, g, rows = self.radar()
+        lua.execute('''
+          IDS='0,51,2bc,9';FOUND=0
+          gate.render_radar_status=function() FOUND=FOUND+10;return 'mode=rotate found='..FOUND..' holomap='..RADAR..' ids='..IDS end
+          function one(own) return X4LAN_UI_REPLAY_CORE.session({gate=gate,C=C,env=env,log=log,mask=7,slot_ships=function() return {} end,own_slot=1,
+            present=function() error('player 1 has no scope') end,local_mark=function(on) calls[#calls+1]='mark:'..on end,
+            own_radar=own and {C=M,ffi={cdef=function() error('declared already') end}} or nil}) end
+          S=one(true)
+        ''')
+        self.assertEqual([g.look(t) for t in range(10, 60, 10)], [''] * 5)            # the load, their own ships: X4 sees to those
+        lua.execute("IDS='0,52,2bd,9'")                                               # a passenger teleported off and took it along
+        self.assertEqual([g.look(60), g.look(70), g.look(75)], ['', 'event:6', ''])
+        lua.execute("IDS='0,51,2bc,9'")
+        self.assertEqual([g.look(80), g.look(90)], ['', ''])
+        self.assertEqual(rows(), ['UI_HUD_RADAR tick=80 slot=1 ship=700 made_anew was=a1 is=b1 tries=1 why=left'])
+        lua.execute("IDS='0,52,2bd,9'")
+        for off in ('ON=false', 'ON=true;GIVEN=false', 'GIVEN=true;W.ship=0', 'W.ship=700;S=one(false)'):
+            lua.execute(off)
+            self.assertEqual([g.look(t) for t in range(100, 140, 10)], [''] * 4, off)
+
+    def test_a_radar_that_never_comes_back_is_left_alone_until_the_next_ship(self):
+        lua, g, rows = self.radar()
+        lua.execute('''
+          IDS='0,52,2bcd,9';FOUND=0
+          gate.render_radar_status=function() FOUND=FOUND+10;return 'mode=rotate found='..FOUND..' holomap='..RADAR..' ids='..IDS end
+        ''')
+        said = ' '.join(g.look(t) for t in range(10, 600, 10))
+        self.assertEqual(said.count('event:6'), 1 + 5)                                # the load's, and five for a radar that is away
+        self.assertEqual(sum('why=left' in row for row in rows()), 5)
+        lua.execute("W.ship=701;IDS='0,51,2bd,9'")
+        self.assertEqual([g.look(t) for t in range(600, 640, 10)], ['event:2 event:6', '', '', ''])
 
     def test_a_player_without_the_radar_keeps_it_off(self):
         for off in ('ON=false', 'GIVEN=false'):
@@ -3812,6 +3868,23 @@ class MapTeleportTests(unittest.TestCase):
         self.assertEqual(values(g.sent), ['9007199254740993ULL'])
         self.assertEqual((g.closed, g.stock, g.stands, g.in_scope), (1, 0, 0, False))
         self.assertFalse(values(g.notices))
+
+    def test_a_teleport_key_takes_the_maps_way(self):
+        lua, g = self.arm()
+        lua.execute("""
+          PLACE='9007199254740993'
+          gate.ui_compslot_talk=function() local place=PLACE;PLACE=nil;return nil,0,place end
+          env.ConvertStringTo64Bit=function(text)
+            return ffi.cast('uint64_t',tonumber(text:sub(1,8)))*100000000ULL+tonumber(text:sub(9)) end
+          WALK=0;S.talk_click(41);step(41);S.talk_click(42);step(42)   -- from the helm: up first
+          WALK=1;step(50);step(51)
+        """)
+        self.assertEqual((g.stands, values(g.sent)), (1, ['9007199254740993ULL']))
+        self.assertEqual([l for l in values(g.logs) if l.startswith('UI_TELEPORT_KEY')],
+                         ['UI_TELEPORT_KEY tick=41 target=9007199254740993 result=asked'])
+        lua.execute("PLACE='5001';S.teleport=nil;S.talk_click(60)")
+        self.assertIn('UI_TELEPORT_KEY tick=60 target=5001 result=no_teleport', values(g.logs))
+        self.assertEqual(len(values(g.sent)), 1)
 
     def test_shift_d_fallback_opens_the_walkers_picker_only_once_in_their_scope(self):
         lua, g = self.arm()

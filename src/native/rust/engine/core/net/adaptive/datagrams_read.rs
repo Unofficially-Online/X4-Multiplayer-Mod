@@ -181,14 +181,15 @@ pub fn wait_limit(want: u64, timeout: u32, first: u32) -> u64 {
     u64::from(if want <= 1 { timeout.max(first) } else { timeout })
 }
 
-/// Longest the first permit's wait goes on without a ping of the relay, milliseconds: the running game's limit for a
-/// silent relay (the probe's MP_RELAY_SILENT_S).
-const FIRST_SILENT_MS: u32 = 60000;
+/// Longest a wait goes on without a ping of the relay, milliseconds (the probe's MP_RELAY_SILENT_S). Real time: X4
+/// draws no frame while a permit is waited for, so nothing that runs in X4's frames can count it.
+const SILENT_MS: u32 = 60000;
 
-/// True when the first permit's wait must end: a relay that lives pings every waiting player many times a second, so one
-/// that went silent is gone (its host left while the others loaded) and the common load will never be complete.
-fn relay_gone(want: u64, silent_ms: u64, timeout: u32) -> bool {
-    want <= 1 && silent_ms > u64::from(timeout.min(FIRST_SILENT_MS))
+/// True when the wait must end: a relay that lives pings every waiting player several times a second, so one that went
+/// silent is gone, or this PC's connection is, and the permit will not come. `pinged`: the relay has pinged this player
+/// (a player who joins a running game has permits to wait for before its first ping).
+fn relay_gone(want: u64, pinged: bool, silent_ms: u64, timeout: u32) -> bool {
+    (want <= 1 || pinged) && silent_ms > u64::from(timeout.min(SILENT_MS))
 }
 
 /// Waits for the permit of completed+1 and takes it (C's adapt_wait): 0 when taken, otherwise the stop reason.
@@ -230,7 +231,7 @@ pub fn wait(reply: &mut [u8]) -> u32 {
         if STATE.pings.get() != heard.0 {
             heard = (STATE.pings.get(), now_ms);
         }
-        if relay_gone(want, now_ms.wrapping_sub(heard.1), session_timeout_ms()) {
+        if relay_gone(want, heard.0 != 0, now_ms.wrapping_sub(heard.1), session_timeout_ms()) {
             refuse(c"relay_silent");
             return STOP_TIMEOUT;
         }
@@ -278,14 +279,17 @@ fn first_permit_only() {
     assert_eq!(wait_limit(1, 300000, 1000), 300000);
 }
 
-/// Checks that only the first permit's wait ends for a silent relay, after a minute at the latest.
+/// Checks that a wait ends for a silent relay after a minute: the first permit's always, a later one's once the relay
+/// has pinged this player.
 #[test]
-fn silent_relay_ends_the_first_wait() {
-    assert!(!relay_gone(1, 60000, 300000));
-    assert!(relay_gone(1, 60001, 300000));
-    assert!(relay_gone(0, 60001, 300000));
-    assert!(!relay_gone(2, 200000, 300000));
-    assert!(relay_gone(1, 301, 300));
+fn silent_relay_ends_the_wait() {
+    assert!(!relay_gone(1, false, 60000, 300000));
+    assert!(relay_gone(1, false, 60001, 300000));
+    assert!(relay_gone(0, false, 60001, 300000));
+    assert!(!relay_gone(2, false, 200000, 300000));
+    assert!(!relay_gone(18870, true, 60000, 300000));
+    assert!(relay_gone(18870, true, 60001, 300000));
+    assert!(relay_gone(1, true, 301, 300));
 }
 
 /// Checks idle and recoverable UDP receive errors retry up to RECV_TRANSIENT_LIMIT while fatal errors stop.

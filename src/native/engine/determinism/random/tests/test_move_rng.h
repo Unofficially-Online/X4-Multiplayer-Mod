@@ -16,7 +16,8 @@ static void test_mrng_original_body(void *self) {
     test_mrng_body_npc = bclk_npc;
     test_mrng_body_alt = bclk_alt;
 }
-static double test_bclk_time, test_bclk_x4_elapsed, test_bclk_x4_remaining;
+static double test_bclk_time, test_bclk_x4_elapsed, test_bclk_x4_remaining,
+        test_bclk_x4_length; /* 0: the length's function is not known */
 static double test_bclk_now(void) {
     return test_bclk_time;
 }
@@ -24,7 +25,7 @@ static double test_bclk_x4(unsigned which, void *self, uint64_t character, uint6
     (void)self;
     (void)character;
     (void)motion;
-    return which == 1 ? test_bclk_x4_remaining : test_bclk_x4_elapsed;
+    return which == 5 ? test_bclk_x4_length : which == 1 ? test_bclk_x4_remaining : test_bclk_x4_elapsed;
 }
 /* A note as the join's admission leaves it. */
 static bclk_entry_t *test_bclk_brought(uint64_t id, uint32_t motion, double start, double whole,
@@ -161,6 +162,64 @@ static void test_bclk_carry(void) {
     bclk_now_override = NULL;
     bclk_x4_override = NULL;
     puts("body clock: a joiner's clip takes the session's note of the same person, by length or as its last clip PASS");
+}
+
+/* A clip X4 started in the load, at a random place of each PC's own: 'remaining' says the whole length until a
+ * picture has moved the body, then the length less that place. With the length itself both PCs end it at one step. */
+static void test_bclk_load_length(void) {
+    const uint64_t m = 0x0000000700000019ULL, character = 0x0000000400004321ULL;
+    uint64_t digest[2] = {0, 0};
+    const LONG observe = bclk_observe_on, load = bclk_load_mode;
+    const int installed = bclk_installed;
+    bclk_carried_left = 0;
+    bclk_now_override = test_bclk_now;
+    bclk_x4_override = test_bclk_x4;
+    ui_thread = GetCurrentThreadId();
+    for (int known = 1; known >= 0; known--) {
+        for (int pc = 0; pc < 2; pc++) {
+            char status[700];
+            double elapsed = 0, whole = 0;
+            memset(bclk_entries, 0, sizeof(bclk_entries));
+            bclk_load_mode = 0;
+            bclk_installed = bclk_clock_on = bclk_observe_on = 1;
+            stats.issued = 0;
+            assert(bclk_load_arm(2));
+            bclk_inside = 1;
+            bclk_npc = 0x534a8;
+            stats.issued = 1;
+            test_bclk_time = 100.0333;
+            test_bclk_x4_elapsed = 0.0;
+            test_bclk_x4_length = known ? 3.0 : 0.0;
+            test_bclk_x4_remaining = pc ? 3.0 : 1.25; /* PC 1's picture was quicker than the first ask */
+            bclk_observe(NULL, character, m);
+            assert(bclk_clock(m, &elapsed, &whole) && elapsed == 0.0 &&
+                   whole == (known ? 3.0 : test_bclk_x4_remaining));
+            assert(mrng_status(status, sizeof(status)) > 0 && strstr(status, " load=2/1/1/0/") &&
+                   strstr(status, !known ? "/0 moved_before=0" : pc ? "/1 moved_before=0" : "/1 moved_before=1"));
+            digest[pc] = bclk_load_digest;
+            /* A clip that began after the load keeps X4's own sum. */
+            stats.issued = 300;
+            test_bclk_time = 110.0;
+            test_bclk_x4_elapsed = 0.5;
+            test_bclk_x4_remaining = 1.0;
+            bclk_observe(NULL, character, m + 1);
+            assert(bclk_clock(m + 1, &elapsed, &whole) && fabs(whole - 1.5) < 1e-9 && bclk_load_notes == 1);
+        }
+        assert((digest[0] == digest[1]) == (known != 0));
+    }
+    test_bclk_x4_length = 0.0;
+    bclk_inside = 0;
+    bclk_npc = 0;
+    bclk_clock_on = 0;
+    bclk_observe_on = observe;
+    bclk_load_mode = load;
+    bclk_installed = installed;
+    bclk_load_reset();
+    bclk_x4_override = NULL;
+    bclk_now_override = NULL;
+    memset(bclk_entries, 0, sizeof(bclk_entries));
+    bclk_answers = bclk_observed = bclk_refined = 0;
+    puts("body clock: a clip of the load ends by its whole length, wherever X4 started it PASS");
 }
 
 static void test_move_rng(void) {
@@ -644,6 +703,7 @@ static void test_move_rng(void) {
         bclk_answers = bclk_runtime_plays = bclk_rekeyed = bclk_ambiguous = bclk_plays = 0;
     }
     test_bclk_carry();
+    test_bclk_load_length();
     /* Arming: a zero image (no pins) refuses and installs nothing. */
     stats.issued = 0;
     boot_phase = 0;

@@ -30,6 +30,7 @@ pub fn arm() -> bool {
     STATE.course.fill(0);
     STATE.course_base.fill(0);
     STATE.active_open.set(0);
+    STATE.order_open.set(0);
     STATE.active_pres.set(0);
     STATE.active_presented.set(0);
     STATE.a1_guidance.set(0);

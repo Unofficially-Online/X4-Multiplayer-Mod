@@ -11,6 +11,7 @@ static int pfbody_release_slot(unsigned k); /* slot k's body off its room */
 static void pfslot_lose(unsigned k); /* slot k's walk ends without its ship */
 static int pfslot_ship_docked(unsigned char *ship); /* docked, or stored in a container */
 static int pfslot_armed;
+static void hwp_player_left(unsigned char *ship); /* determinism/navigation/highway_players.h */
 #endif
 #ifndef X4MP_RUST_PILOT_DEATH /* Rust: state.rs; pilot_native's c_kept_forward.h declares it ahead */
 static const char *pdeath_why = "-";

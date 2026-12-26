@@ -103,15 +103,16 @@ static int pstart_inside(unsigned char *room, const float place[5]) {
     return 1;
 }
 /* Why a player does not start at that place of that room (NULL: it does). The ship that holds the room is
- * asked, not the station it is docked at: a stranger's ship flies off with whoever stands in it. Ship, owner
- * and box are the world's, so every client answers the same. */
+ * asked, not the station it is docked at: a stranger's ship flies off with whoever stands in it. A room of a
+ * station is taken whoever owns it: pfslot_ship_of finds a station too, X4's class test there is for whatever
+ * can be controlled. Ship, owner and box are the world's, so every client answers the same. */
 static const char *pstart_room_term(unsigned char *room, const float place[5]) {
-    unsigned char *const ship = pfslot_ship_of(room), life = 1;
-    if (ship) {
-        if (!read_local(ship + PFBODY_LIFECYCLE, &life, 1) || life) {
+    unsigned char *const holder = pfslot_ship_of(room), life = 1;
+    if (holder) {
+        if (!read_local(holder + PFBODY_LIFECYCLE, &life, 1) || life) {
             return "shipgone";
         }
-        if (!pstart_players_ship(ship)) {
+        if (pfbody_up_id(holder, X4_CLASS_ID_SHIP) && !pstart_players_ship(holder)) {
             return "stranger";
         }
     }

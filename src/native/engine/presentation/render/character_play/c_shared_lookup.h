@@ -9,6 +9,8 @@
  * not load is not tried again in the same tick. */
 static int cplay_lookup_installed;
 static volatile LONG64 cplay_lookup_absent, cplay_lookup_loaded;
+/* Answers of none whose file X4's own loader finished before we looked: asked again. Each client's own count. */
+static uint64_t cplay_lookup_late;
 /* Client-local lookups pass: what the render asks for is this client's presentation, so the lookup answers
  * none until X4's own load is in. native_gate_character_view_loads = true restores the loads, an A/B switch.
  * */

@@ -6,6 +6,11 @@ static pstk_fns pstk_fn;
 /* 2..N inside a slot scope (players/slots/pilot_slots.h), else 0; C in both builds: pilot_foot declares it */
 static unsigned pstk_scope_slot;
 static pstk_record pstk_build; /* the tick being captured (the capture's) */
+/* Each player's own flight options (c_kept_flight.h; C in both builds), PSTK_FLY_* bits: every slot's as its record
+ * of this step has them, the same on every client; this PC's player's; those X4's option bytes hold now. */
+static unsigned char pstk_fly_slots[PILOT_SLOTS], pstk_fly_own, pstk_fly_placed;
+static int pstk_fly_known, pstk_fly_ended; /* this PC's were read; the session gave them back */
+static volatile LONG64 pstk_fly_turned, pstk_fly_told; /* the player turned one; a slot's changed at a step */
 #ifndef X4MP_RUST_PILOT_STOCK /* the rest: Rust's state.rs in the Rust build */
 static int pstk_capturing; /* this client records its own slot's input */
 static unsigned pstk_slot; /* 1: the slot flown through the canonical player */
@@ -80,6 +85,10 @@ static void cvo_talk_back(LONG volatile *at, LONG state);
 static int uics_comm_on(void);
 static int uics_comm_key(const void *handler, int id);
 static volatile LONG64 uics_comm_asked, uics_comm_refused, uics_comm_lost;
+/* presentation/ui/menus/ui_compslot/c_kept_teleport.h: the two teleport keys */
+static int uics_go_on(void);
+static int uics_go_key(const void *handler, int id);
+static volatile LONG64 uics_go_asked, uics_go_refused;
 /* presentation/ui/menus/ui_compslot/c_kept_repeat.h: the keys that put out the last item again */
 static int uics_repeat_key(const void *handler, int id);
 static volatile LONG64 uics_repeat_sent, uics_repeat_none;

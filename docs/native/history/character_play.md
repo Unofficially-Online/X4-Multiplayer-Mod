@@ -138,6 +138,21 @@ exception unwinds. What they start and when stays each client's own look, as in 
 next no longer depends on it. Admitted frames on the simulation thread only. No other module's pin covers the call's
 four bytes.
 
+## 24 Dec 2026: the file that is finished between the answer and the look
+
+People near a player started their first idle one step apart on two PCs (760 on one, 761 on the other), and from
+then on played other idles at other steps: the idles draw on words keyed by the step. In 70 games on one test
+machine this happened to a few people in most of the busy ones, in the published 0.29.0.3 as well; MOVE_RNG's runtime
+and BODY_POSE's greet counts are where it shows first. The PC that starts earlier always has a row for the synchronous
+load of that person's character in that step, the later one has none.
+
+The lookup asks X4, and X4 answers none and queues the file on its loader thread (GetAssetIntern 0x14bab90 -> queue
+0x14bb1d0, which wakes the loader with a semaphore). A character file that the system still holds in memory is read in
+0.2 ms, so the loader can be done before the lookup looks whether the asset is there. It then found it there, took
+that for a key it need not load, and passed X4's 'none' on: the body started in its next Move, one step later than on a
+PC that had to load the file. Now the lookup asks X4 again when it finds the asset there (late= in the CHARACTER_PLAY
+row, each client's own count), so the body gets its character in the step in which it asks, on every client.
+
 ## The C test (presentation/render/tests/test_character_play.h)
 
 native_gate_character_play (presentation/render/character_play.h): the DF2 wharf patrol's class race on a mock

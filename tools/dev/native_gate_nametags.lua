@@ -651,15 +651,209 @@ local function build(tags, bounds)
   return true
 end
 
+-- ---- The tags without a frame (own_cells, ON BY DEFAULT; native_gate_nametags={own_cells=false}: always the frame) ------
+--
+-- X4 keeps two pools of ready-made menu parts (native_gate_chat.lua, M.own): a small one while the view holds one menu that
+-- asks for no more, as its top bar in flight, and the full one (170 rows of 13 cells and all the rest) for anything else. It
+-- walks the whole pool that is on in every step. A frame for the tags is a second menu: it turned the full pool on for as
+-- long as another player was in sight, and it was made anew with every movement. Measured on 25 Dec: X4's interface took 9 to
+-- 10 ms a step with a tag in sight and 2 to 3 without one, 16 to 20 while the tag moved.
+-- Here a tag is one cell cloned from the small pool's own, where the frame's cell would stand, written only where it changed.
+-- With the full pool on anyway (a menu, a help box, the map) the tags are the frame as before, and on foot too: no menu is in
+-- the view then and X4 does not draw the panel. Any error, or a panel that is not as expected: the frame for the rest of the
+-- session (row NAMETAGS_OWN off).
+M.own = M.own or {cells = {}, misses = 0, ways = 0}
+M.OWN_MISSES = 120              -- pictures the small pool may stay off while the view says it is on (a view that opens or closes)
+M.NATIVE_WIDTH = 880            -- X4's native width of a presentation: a text's box width is given in it
+
+local function own_off(why)
+  M.own.off = true
+  log('NAMETAGS_OWN off why=' .. tostring(why))
+end
+
+-- The chat's lines in a frame, which stand without one as soon as ours is gone: not a menu to wait for, or each of us
+-- would keep the other in its frame.
+local function chat_follows(v)
+  local chat = X4LAN_CHAT
+  return type(chat) == 'table' and v.name == chat.MENU_NAME and chat.shown == 'hud' and type(chat.own) == 'table'
+    and not chat.own.no and not chat.own.off
+end
+
+-- Which pool X4 has on for the menus that are not ours: 'small', 'full', or 'none' (no menu: the panel is off).
+local function pool()
+  if type(View) ~= 'table' or type(View.menus) ~= 'table' then
+    return 'full'
+  end
+  local n, small = 0, false
+  for _, v in ipairs(View.menus) do
+    if not (v.id == 'Helper' .. M.LAYER and v.name == M.MENU_NAME) and not chat_follows(v) then
+      n = n + 1
+      small = type(v.properties) == 'table' and v.properties.useMiniWidgetSystem == true
+    end
+  end
+  return n == 0 and 'none' or (n == 1 and small) and 'small' or 'full'
+end
+
+-- The scene and the small pool's own cell, found at the first tag.
+local function own_scene()
+  local own = M.own
+  if own.master then return true end
+  for name, f in pairs({getElement = getElement or 0, setAttribute = setAttribute or 0, goToSlide = goToSlide or 0,
+      getCurrentSlide = getCurrentSlide or 0, clone = clone or 0}) do
+    if type(f) ~= 'function' then
+      own_off('no ' .. name)
+      return false
+    end
+  end
+  local ok, err = pcall(function()
+    own.scene = assert(getElement('Scene'), 'no scene')
+    local root = assert(getElement('Layer.ui_anchor.miniwidgetsystem', own.scene), 'no small pool')
+    own.master = assert(getElement('table_cell', root), 'no cell')
+  end)
+  if not ok then
+    own.master = nil
+    own_off(err)
+  end
+  return ok
+end
+
+-- One tag into its cell. X4's own arithmetic for a centred text in a cell without a background (setUpFontString): the text
+-- hangs from the cell's top edge, half the text's margin right of the middle, never on half a pixel.
+local function own_put(i, tag)
+  local own = M.own
+  local c = own.cells[i]
+  if not c then
+    local cell = clone(own.master, 'x4lan_tag' .. i)
+    c = {cell = cell, text = assert(getElement('Text', cell), 'no text')}
+    own.cells[i] = c
+  end
+  local x = tag.x + tag.w / 2 - (Helper.viewWidth or 1920) / 2
+  local y = (Helper.viewHeight or 1080) / 2 - tag.y - tag.h / 2
+  if c.x ~= x then
+    c.x = x
+    setAttribute(c.cell, 'position.x', x)
+  end
+  if c.y ~= y then
+    c.y = y
+    setAttribute(c.cell, 'position.y', y)
+  end
+  local size = type(Helper.scaleFont) == 'function' and Helper.scaleFont(M.FONT, tag.fontsize) or tag.fontsize
+  local look = table.concat({tag.w, tag.h, size, tag.color.r, tag.color.g, tag.color.b}, '/')
+  if c.look ~= look then
+    c.look = look
+    local margin = type(Helper.scaleX) == 'function' and Helper.scaleX(Helper.standardTextOffsetx or 5) or 5
+    setAttribute(c.text, 'position.x', math.floor(margin / 2))
+    setAttribute(c.text, 'position.y', tag.h / 2)
+    setAttribute(c.text, 'horzalign', 1)
+    setAttribute(c.text, 'wordwrap', false)
+    setAttribute(c.text, 'font', M.FONT)
+    setAttribute(c.text, 'size', size)
+    setAttribute(c.text, 'boxwidth', (tag.w - margin) / M.NATIVE_WIDTH)
+    setAttribute(c.text, 'textcolor.r', tag.color.r)
+    setAttribute(c.text, 'textcolor.g', tag.color.g)
+    setAttribute(c.text, 'textcolor.b', tag.color.b)
+    setAttribute(c.text, 'opacity', 100)
+    setAttribute(c.text, 'glowfactor', 0)
+  end
+  if c.said ~= tag.colored then
+    c.said = tag.colored
+    setAttribute(c.text, 'textstring', tag.colored)
+  end
+  if not c.on then
+    c.on = true
+    goToSlide(c.cell, 'text')
+  end
+end
+
+-- The cells from `first` on, empty. X4 leaves a slide change out (and logs it) while the pool is off: an empty text is unseen.
+local function own_clear(first, on)
+  for i = first, #M.own.cells do
+    local c = M.own.cells[i]
+    if c.on or (c.said or '') ~= '' then      -- on: not told yet; said: its slide was forgotten while the pool was away
+      c.on, c.said = nil, ''
+      setAttribute(c.text, 'textstring', '')
+      if on then goToSlide(c.cell, 'inactive') end
+    end
+  end
+end
+
+local function own_on()
+  local _, name = getCurrentSlide(M.own.scene)
+  return type(name) == 'string' and name:find('miniwidgets', 1, true) ~= nil
+end
+
+-- The tags of one picture without a frame: true, or false when the frame has to take over.
+local function own_draw(tags)
+  local own = M.own
+  local ok, err = pcall(function()
+    local on = own_on()
+    own.misses = on and 0 or own.misses + 1
+    if on then
+      if not own.was_on then      -- X4 put its pool away and brought it back: every cell's slide is asked for again
+        for _, c in ipairs(own.cells) do c.on = nil end
+      end
+      for i, tag in ipairs(tags) do own_put(i, tag) end
+      own_clear(#tags + 1, true)
+    end
+    own.was_on = on
+  end)
+  if ok and own.misses > M.OWN_MISSES then
+    ok, err = false, 'the small pool stays off'
+  end
+  if not ok then own_off(err) end
+  return ok
+end
+
+local function own_hide()
+  local own = M.own
+  if not own.master then return end
+  local ok, err = pcall(function() own_clear(1, own_on()) end)
+  own.was_on, own.misses = nil, 0
+  if not ok then own_off(err) end
+end
+
+-- The tags of one picture as cells of our own, where that can be: true when they are up.
+local function own_way(mode, tags)
+  local own = M.own
+  if mode ~= 'world' or own.no or own.off or pool() ~= 'small' or not own_scene() then
+    return false
+  end
+  if M.shown and M.way ~= 'own' and M.hide() == false then
+    return false                  -- our frame is still up and may not go in this picture: it is drawn on
+  end
+  if not own_draw(tags) then
+    own_hide()
+    M.shown, M.way = nil, nil
+    return false
+  end
+  M.shown = true
+  return true
+end
+
+-- One line when the way changes (the first twenty): the proof of which one a game had.
+local function said_way(way)
+  if M.way == way then return end
+  M.way = way
+  M.own.ways = M.own.ways + 1
+  if M.own.ways <= 20 then
+    log('NAMETAGS_WAY way=' .. way .. ' pool=' .. pool() .. ' mode=' .. tostring(M.mode) .. ' tags=' .. #M.last_tags)
+  end
+end
+
 -- False: not in this picture (may), the next one asks again. at_once: X4 needs the place.
 function M.hide(at_once)
+  if M.way == 'own' then
+    own_hide()
+    M.shown, M.way, M.sig = nil, nil, nil
+    return
+  end
   if not at_once and M.shown and layer_owner() == 'ours' and not may() then
     return false
   end
   if M.shown and M.menu and layer_owner() == 'ours' and type(Helper) == 'table' and type(Helper.clearFrame) == 'function' then
     pcall(Helper.clearFrame, M.menu, M.LAYER)
   end
-  M.shown, M.frame, M.sig = nil, nil, nil
+  M.shown, M.frame, M.sig, M.way = nil, nil, nil, nil
 end
 
 function M.display(tags, bounds, sig)
@@ -796,7 +990,7 @@ function M.update()
   M.last_tags = tags
 
   local owner = layer_owner()
-  if M.shown and (owner == 'none' or owner == 'other') then
+  if M.shown and M.way ~= 'own' and (owner == 'none' or owner == 'other') then
     M.shown, M.frame, M.sig = nil, nil, nil
   end
 
@@ -804,6 +998,12 @@ function M.update()
     if M.shown then M.hide() end
     return
   end
+
+  if own_way(mode, tags) then
+    said_way('own')
+    return
+  end
+  if M.way == 'own' then M.hide() end   -- X4 opened something: its full pool is on, the frame takes over
 
   local sig = K.signature(mode, tags, K.MOVE_DEADZONE_PX)
   if M.shown and sig == M.sig then
@@ -813,6 +1013,7 @@ function M.update()
     return
   end
   if M.display(tags, bounds, sig) then
+    said_way('frame')
     M.drawn_at = t
   end
 end
@@ -836,7 +1037,9 @@ function M.start(o)
   M.show_on_map = parsed.show_on_map
   M.refresh_hz = parsed.refresh_hz
   M.frames, M.shows, M.failures, M.retry_at = 0, 0, 0, 0
-  M.last_t, M.sig, M.shown, M.frame, M.mode = nil, nil, nil, nil, 'hidden'
+  if M.way == 'own' then M.hide() end
+  M.own.no = parsed.own_cells == false or nil
+  M.last_t, M.sig, M.shown, M.frame, M.way, M.mode = nil, nil, nil, nil, nil, 'hidden'
   M.last_tags = {}
   M.map_container_peers = {}
   M.started = true

@@ -7,7 +7,7 @@
 /* Entry points (all from tools/dev/native_gate_probe.lua, UI thread).
  *   lua_md_fullscreen(1)          1 armed
  *   lua_md_fullscreen_owner()     the slot whose full-screen cutscene is live now; 0 none or everybody's (the
- *                                 waiting save's notice)
+ *                                 waiting save's notice); with (1) the slot whose live stream runs, 0 none
  *   lua_md_fullscreen_status()    the MD_FULLSCREEN row */
 
 /* ---- Lua bindings ---- */
@@ -17,7 +17,8 @@ static int lua_md_fullscreen(lua_State *L) {
     return 1;
 }
 static int lua_md_fullscreen_owner(lua_State *L) {
-    p_lua_pushnumber(L, accept_ui() ? mfs_live_owner() : 0);
+    const int stream = p_lua_tonumber(L, 1) == 1.0;
+    p_lua_pushnumber(L, !accept_ui() ? 0 : stream ? mfs_stream_owner() : mfs_live_owner());
     return 1;
 }
 static int lua_md_fullscreen_status(lua_State *L) {

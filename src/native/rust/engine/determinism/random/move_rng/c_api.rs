@@ -20,11 +20,13 @@ use super::{
 pub type MoveFn = extern "C" fn(Opaque);
 /// X4's remaining or elapsed answer of the character class (object, character, motion).
 pub type Answer = extern "C" fn(Opaque, u64, u64) -> f64;
+/// X4's whole length of a motion (the class, the motion).
+pub type LengthAnswer = extern "C" fn(Opaque, u64) -> f64;
 /// X4's 'is the animation still active' answer (object, character, motion, queued).
 pub type ActiveAnswer = extern "C" fn(Opaque, u64, u64, u8) -> u8;
 /// Tests only: the simulation's time.
 pub type NowOverride = extern "C" fn() -> f64;
-/// Tests only: X4's answer `which` (1 remaining, 2 elapsed).
+/// Tests only: X4's answer `which` (1 remaining, 2 elapsed, 5 whole length).
 pub type AnswerOverride = extern "C" fn(c_uint, Opaque, u64, u64) -> f64;
 
 /// The X4 object a C `void *` names (None for NULL).

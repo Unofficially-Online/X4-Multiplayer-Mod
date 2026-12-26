@@ -91,8 +91,8 @@ static void mpp_active_put(unsigned char *m, uint64_t id) {
     *(volatile uint64_t *)(m + MPP_MGR_ACTIVE) = id;
     *(volatile uint64_t *)(m + MPP_MGR_ACTIVE_INDEX) = index;
 }
-/* 1: the manager's missions vector holds a mission with this ID. */
-static int mpp_mission_present(unsigned char *m, uint64_t id) {
+/* 1: the manager's missions vector holds a mission with this ID, at *index. */
+static int mpp_mission_index(unsigned char *m, uint64_t id, uint64_t *index) {
     unsigned char *begin = NULL, *end = NULL;
     if (!id || !sample_read(m + UIMIS_MISSIONS, &begin, 8) || !sample_read(m + UIMIS_MISSIONS + 8, &end, 8) ||
         !begin || end < begin) {
@@ -108,10 +108,15 @@ static int mpp_mission_present(unsigned char *m, uint64_t id) {
             return 0;
         }
         if (at == id) {
+            *index = i;
             return 1;
         }
     }
     return 0;
+}
+static int mpp_mission_present(unsigned char *m, uint64_t id) {
+    uint64_t index = 0;
+    return mpp_mission_index(m, id, &index);
 }
 /* 1: this MD cue is of the script module with this name (its definition's module, or the cue itself for
  * static cues whose definition field is 0). */
@@ -284,6 +289,34 @@ static void mpp_course_keep(unsigned char *m, unsigned s, uint64_t now) {
         InterlockedIncrement64(&mpp_active_guidance_refused);
     }
 }
+/* X4 leaves a course alone when another mission goes: that mission was not the active one. Here it was, in the
+ * simulation, and X4 then takes the mission that was active before it, or none. So a course goes on over what the
+ * simulation has now. A mission made in the same frame takes the place from the course, as in X4: X4 appends new
+ * missions, so it stands behind those of the frame's beginning. */
+static uint64_t mpp_course_missions[PILOT_SLOTS + 1]; /* the missions as slot k's frame or scope began; 0: no course */
+static volatile LONG64 mpp_course_kept; /* courses that went on when the mission under them went */
+static void mpp_course_look(const unsigned char *m, unsigned k) {
+    unsigned char *begin = NULL, *end = NULL;
+    mpp_course_missions[k] = 0;
+    if (mpp_course[k] && sample_read(m + UIMIS_MISSIONS, &begin, 8) &&
+        sample_read(m + UIMIS_MISSIONS + 8, &end, 8) && begin && end >= begin) {
+        mpp_course_missions[k] = (uint64_t)(end - begin) / UIMIS_MISSION_SIZE;
+    }
+}
+/* Slot k's simulation has this active mission from now on, and its course goes on over it or not. The HUD has heard
+ * X4's change: the probe's hud_mission has it look again when mpp_course_kept rose. */
+static void mpp_active_move(unsigned char *m, unsigned k, uint64_t now) {
+    const uint64_t was = mpp_active[k];
+    uint64_t index = 0;
+    mpp_active[k] = now;
+    if (!was || now == was || !mpp_course[k] || mpp_course_base[k] != was || mpp_mission_present(m, was) ||
+        (now && (!mpp_mission_index(m, now, &index) || index + 1 >= mpp_course_missions[k]))) {
+        return;
+    }
+    mpp_course_base[k] = now;
+    InterlockedIncrement64(&mpp_course_kept);
+}
+
 /* A scope of slot k opens: the simulation's (presentation 0) runs on mpp_active[k] alone; client k's
  * presentation (1) shows this client's own course instead while that is valid. */
 static void mpp_active_enter(unsigned k, int presentation) {
@@ -302,6 +335,9 @@ static void mpp_active_enter(unsigned k, int presentation) {
     mpp_active_presented = 0;
     (void)sample_read(m + MPP_MGR_ACTIVE, &mpp_active_presented, 8);
     mpp_active_guidance_at = script_rng_guidance_frames;
+    if (!presentation) {
+        mpp_course_look(m, k);
+    }
 }
 /* ...and closes. keep (the simulation's scope): what it left is slot k's active mission from now on. A
  * presentation scope keeps nothing, but what the Guidance script left there becomes this client's course;
@@ -319,7 +355,7 @@ static void mpp_active_leave(unsigned k, int keep) {
     }
     const uint64_t shown = mpp_active_presented;
     if (keep) {
-        mpp_active[k] = mpp_active_keep(m, k, mpp_active[k], now);
+        mpp_active_move(m, k, mpp_active_keep(m, k, mpp_active[k], now));
     } else if (now != shown && script_rng_guidance_frames != mpp_active_guidance_at) {
         mpp_course_keep(m, k, now);
     } else {
@@ -417,6 +453,9 @@ static unsigned mpp_a1_enter_cue(int md, const unsigned char *cue) {
     mpp_a1_put = want;
     (void)sample_read(m + MPP_MGR_ACTIVE, &mpp_a1_put, 8);
     mpp_a1_open = 1;
+    if (!mpp_a1_guidance) {
+        mpp_course_look(m, 1);
+    }
     InterlockedIncrement64(&mpp_a1_frames);
     return MPP_FRAME_A1;
 }
@@ -447,7 +486,7 @@ static void mpp_a1_leave(void) {
             if (!now && mpp_a1_put && !mpp_mission_present(m, mpp_a1_put)) {
                 mpp_gone_note(mpp_a1_put);
             }
-            mpp_active[1] = mpp_a1_keep(m, mpp_active[1], now);
+            mpp_active_move(m, 1, mpp_a1_keep(m, mpp_active[1], now));
             InterlockedIncrement64(&mpp_a1_moved);
         }
     } else if (mpp_a1_guidance && mpp_a1_put && !mpp_mission_present(m, mpp_a1_put)) {

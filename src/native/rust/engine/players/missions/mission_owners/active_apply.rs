@@ -10,7 +10,7 @@ use super::state::{STATE, count};
 use super::types::{MISSIONS_MAX, SLOTS_U32, VECTOR_END};
 
 /// The manager's missions vector as (begin, entries); None when unreadable or malformed.
-fn missions_of(m: Address) -> Option<(Address, usize)> {
+pub(super) fn missions_of(m: Address) -> Option<(Address, usize)> {
     let begin = sample_u64(m.offset(mission_manager::MISSIONS))?;
     let end = sample_u64(m.offset(mission_manager::MISSIONS + VECTOR_END))?;
     if begin == 0 || end < begin {
@@ -20,7 +20,7 @@ fn missions_of(m: Address) -> Option<(Address, usize)> {
 }
 
 /// The ID of the mission at index i of the vector; None when unreadable.
-fn mission_id_at(begin: Address, i: usize) -> Option<u64> {
+pub(super) fn mission_id_at(begin: Address, i: usize) -> Option<u64> {
     sample_u64(begin.offset(i * MISSION_ENTRY_BYTES))
 }
 
@@ -53,25 +53,23 @@ pub fn active_put(m: Address, id: u64) {
     m.offset(mission_manager::ACTIVE_INDEX).store_plain::<u64>(index);
 }
 
-/// The manager's missions vector holds a mission with this ID (mpp_mission_present).
-pub fn mission_present(m: Address, id: u64) -> bool {
+/// Where the manager's missions vector holds a mission with this ID (mpp_mission_index).
+fn mission_index(m: Address, id: u64) -> Option<usize> {
     if id == 0 {
-        return false;
+        return None;
     }
-    let Some((begin, n)) = missions_of(m) else {
-        return false;
-    };
-    if n > MISSIONS_MAX {
-        return false;
-    }
+    let (begin, n) = missions_of(m).filter(|&(_, n)| n <= MISSIONS_MAX)?;
     for i in 0..n {
-        match mission_id_at(begin, i) {
-            None => return false,
-            Some(at) if at == id => return true,
-            Some(_) => {}
+        if mission_id_at(begin, i)? == id {
+            return Some(i);
         }
     }
-    false
+    None
+}
+
+/// The manager's missions vector holds a mission with this ID (mpp_mission_present).
+pub fn mission_present(m: Address, id: u64) -> bool {
+    mission_index(m, id).is_some()
 }
 
 /// This MD cue is of the script module with this name (its definition's module, or the cue itself for static
@@ -250,6 +248,40 @@ pub fn course_keep(m: Address, s: u32, now: u64) {
     }
 }
 
+/// X4 leaves a course alone when another mission goes: that mission was not the active one. Here it was, in the
+/// simulation, and X4 then takes the mission that was active before it, or none: the course goes on over it. A mission
+/// made in the same frame takes the place from the course, as in X4: X4 appends new missions, so it stands behind
+/// those of the frame's beginning. `now` is the active mission and its index, `before` the missions at that beginning.
+fn course_goes_on(now: u64, index: Option<usize>, before: usize) -> bool {
+    now == 0 || index.is_some_and(|i| i + 1 < before)
+}
+
+/// A frame or scope of slot k's simulation begins: the missions of now, 0 without a course (mpp_course_look).
+pub fn course_look(m: Address, k: u32) {
+    let k = k as usize;
+    let n = if STATE.course.at(k) != 0 { missions_of(m).map_or(0, |(_, n)| n) } else { 0 };
+    STATE.course_missions.set_at(k, n as u64);
+}
+
+/// Slot k's simulation has this active mission from now on, and its course goes on over it or not. The HUD has heard
+/// X4's change: the probe's hud_mission has it look again when course_kept rose (mpp_active_move).
+pub fn active_move(m: Address, k: u32, now: u64) {
+    let k = k as usize;
+    let was = STATE.active.at(k);
+    STATE.active.set_at(k, now);
+    if was == 0
+        || now == was
+        || STATE.course.at(k) == 0
+        || STATE.course_base.at(k) != was
+        || mission_present(m, was)
+        || !course_goes_on(now, mission_index(m, now), STATE.course_missions.at(k) as usize)
+    {
+        return;
+    }
+    STATE.course_base.set_at(k, now);
+    count(&STATE.counts.course_kept);
+}
+
 /// The manager and its active mission ID now; None when there is no manager or it is unreadable.
 pub fn manager_now() -> Option<(Address, u64)> {
     let m = c_api::mission_manager();
@@ -277,6 +309,9 @@ pub fn active_enter(k: u32, presentation: bool) {
     STATE.active_presented.set(0);
     sample_into(m.offset(mission_manager::ACTIVE_ID), &STATE.active_presented);
     STATE.active_guidance_at.set(c_api::guidance_frames());
+    if !presentation {
+        course_look(m, k);
+    }
 }
 
 /// A scope of slot k closes: keep (the simulation's) keeps what it left; a presentation scope keeps nothing but
@@ -291,9 +326,8 @@ pub fn active_leave(k: u32, keep: bool) {
         return;
     };
     let shown = STATE.active_presented.get();
-    let i = k as usize;
     if keep {
-        STATE.active.set_at(i, active_keep(m, k, STATE.active.at(i), now));
+        active_move(m, k, active_keep(m, k, STATE.active.at(k as usize), now));
     } else if now != shown && c_api::guidance_frames() != STATE.active_guidance_at.get() {
         course_keep(m, k, now);
     } else {
@@ -330,7 +364,19 @@ pub fn remove_notify_keep(mission: Address) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::should_show_remove_notify;
+    use super::{course_goes_on, should_show_remove_notify};
+
+    #[test]
+    fn a_course_goes_on_when_the_mission_under_it_goes() {
+        // Missions [A, M, course]: M goes and X4 takes none, or A, which was active before it.
+        assert!(course_goes_on(0, None, 3));
+        assert!(course_goes_on(0xa, Some(0), 3));
+        // [A, course, N]: N was made in the same frame, before M went or behind it; it takes the place.
+        assert!(!course_goes_on(0xb, Some(2), 3));
+        // Not in the list, or the beginning was not seen: X4's choice is shown, as before.
+        assert!(!course_goes_on(0xa, None, 3));
+        assert!(!course_goes_on(0xa, Some(0), 0));
+    }
 
     #[test]
     fn remove_notify_filters_foreign_owned_and_upkeep_missions() {

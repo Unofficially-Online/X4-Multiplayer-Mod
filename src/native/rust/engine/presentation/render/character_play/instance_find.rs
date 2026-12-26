@@ -3,7 +3,7 @@ use x4::c::Opaque;
 
 use super::c_api::{self as c, LookupCall};
 use super::state::{bump, live, publish, sync};
-use super::types::{ABSENT, INVALID, PlayRow, SCOPES, UNKNOWN, VIEW_NONE, WAIT_MS};
+use super::types::{ABSENT, INVALID, PlayRow, RESIDENT, SCOPES, UNKNOWN, VIEW_NONE, WAIT_MS};
 use super::{activation_track as asker, assets_load};
 
 /// The test override affects only the pass decision. The row samples the real view scope.
@@ -57,7 +57,14 @@ fn retry(call: &LookupCall, level: i32, first: Opaque) -> Opaque {
         return first;
     }
     let loader = call.loader();
-    if assets_load::residency(&loader, key) != Some(ABSENT) || pass_view() {
+    let state = assets_load::residency(&loader, key);
+    if state == Some(RESIDENT) {
+        // X4 answered none and queued the file, and its loader thread was done before this look. Without the
+        // second question the body starts a step later here than on a client that loads the file itself.
+        bump(&c::lookup_late);
+        return call.original();
+    }
+    if state != Some(ABSENT) || pass_view() {
         return first;
     }
     c::count_lookup_absent();

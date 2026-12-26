@@ -146,6 +146,7 @@ pub fn fill(original: Option<Collector>, append: Option<Append>, builder: Addres
         }
     }
     c::add_live();
+    c::live_note(builder);
     live();
 }
 

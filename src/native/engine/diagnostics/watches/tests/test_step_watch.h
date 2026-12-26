@@ -63,6 +63,7 @@ static void test_swatch_back(unsigned ms) {
     InterlockedExchange(&swatch_where, SWATCH_FRAME);
     InterlockedExchange(&swatch_loading, 0);
     InterlockedExchange64(&swatch_since, now.QuadPart - (LONGLONG)ms * f.QuadPart / 1000);
+    swatch_stand_of = swatch_since; /* the stand's row has its own part below */
 }
 static void test_swatch_reset(void) {
     swatch_open = 0;
@@ -445,6 +446,57 @@ static void test_step_watch(void) {
         memcpy(secret, kept_secret, sizeof(secret));
         swatch_busy_at = 0;
         InterlockedExchange64(&swatch_since, 0);
+    }
+    { /* A stand: at SWATCH_STAND_MS one row, far below the samples' threshold, with every thread the step may wait for by name, and
+       * the one that is waited for: two helpers sleep in the same place, the pass's thread in one of its own. */
+        test_swatch_describe_fn describe = (test_swatch_describe_fn)(void *)GetProcAddress(
+                GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription");
+        static const WCHAR *const names[] = {L"JobThread_#1", L"JobThread_#2", L"Pathing_Manager"};
+        DWORD ids[3];
+        HANDLE there = CreateEventW(NULL, TRUE, FALSE, NULL);
+        assert(describe && there);
+        for (unsigned i = 0; i < 3; i++) {
+            HANDLE h = CreateThread(NULL, 0, i < 2 ? test_swatch_blocked : test_swatch_loader, i < 2 ? NULL : there, 0, &ids[i]);
+            assert(h && describe(h, names[i]) >= 0);
+            CloseHandle(h); /* it ends with the others, at the release below */
+        }
+        assert(WaitForSingleObject(there, 30000) == WAIT_OBJECT_0);
+        CloseHandle(there);
+        DeleteFileA(note);
+        swatch_poll();
+        test_swatch_back(300);
+        swatch_stand_of = 0;
+        swatch_stand_rows = 0;
+        swatch_poll(); /* the stretch's first look */
+        assert(!swatch_stand_rows && swatch_tlast_set && swatch_tbase_since == swatch_since);
+        Sleep(800);
+        const LONG64 hangs = swatch_hangs;
+        swatch_poll();
+        swatch_poll();
+        assert(swatch_stand_rows == 1 && swatch_hangs == hangs);
+        test_swatch_read(note, text, sizeof(text));
+        assert(test_swatch_count(text, "[X4LAN] NATIVE_GATE STEP_HANG_STAND tick=8161 ms=") == 1 &&
+               strstr(text, " where=1 path_pass=0 radar=0 interval_ms=") && strstr(text, " ready=") && strstr(text, " main="));
+        char want[128];
+        for (unsigned i = 0; i < 3; i++) {
+            snprintf(want, sizeof(want), "%ls:%lu:", names[i], (unsigned long)ids[i]);
+            assert(strstr(text, want));
+            snprintf(want, sizeof(want), "STEP_HANG_WAITED tick=8161 name=%ls id=%lu stack=", names[i], (unsigned long)ids[i]);
+            assert(!strstr(text, want) == (i < 2));
+        }
+        /* More threads than the row has room for: they are counted, and the row and the one waited for still come. */
+        assert(strstr(text, " left=0 "));
+        DeleteFileA(note);
+        swatch_stand_of = 0;
+        swatch_stand_room = 1200;
+        swatch_poll();
+        swatch_stand_room = 8192;
+        test_swatch_read(note, text, sizeof(text));
+        assert(swatch_stand_rows == 2 && strstr(text, " threads=- ready=") && !strstr(text, " left=0 ") && strstr(text, " main="));
+        assert(test_swatch_count(text, "STEP_HANG_WAITED tick=8161 name=Pathing_Manager ") == 1);
+        InterlockedExchange64(&swatch_since, 0);
+        swatch_poll();
+        swatch_stand_rows = 0;
     }
     /* The thread: refused below the poll period, armed at it, polling; a second arm (a reloaded UI) takes the
      * new threshold. */

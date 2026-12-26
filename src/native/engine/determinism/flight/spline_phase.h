@@ -5,7 +5,8 @@
  * child vectors (0x4834c0 / 0x4835e0), so client-local cache order would change obstacle avoidance waypoints.
  * The phase holds the calculator, the main thread drains both its queues, and scw_hook sorts the obstacles.
  * Turn on: native_gate_spline_phase, on in every session.
- * Limits: a job held past 10 s runs anyway and is counted. A drain past 25 s stops the gate (199).
+ * Limits: while the game's steps run a job is held up to 150 s, longer than any player is waited for; before the first
+ * step and behind the stop 10 s. Then it runs anyway and is counted. A drain past 25 s stops the gate (199).
  * History: docs/native/history/spline_calc_watch.md (shared with its watches) */
 
 #ifndef X4MP_RUST_SPLINE_PHASE /* the C module; Rust: src/native/rust/engine */
@@ -52,7 +53,8 @@ static LONG64 scw_qpc_hz;
 /* ---- The phase: facts and state ---- */
 
 /* The calculator's two queues: each pops a job under its lock, runs it, publishes it, and only then takes it
- * off the count. A held job past SCW_PHASE_WAIT_MS runs anyway; a drain past SCW_DRAIN_MS stops the gate. */
+ * off the count. A held job runs anyway past SCW_PHASE_WAIT_MS, while steps run past SCW_PHASE_HOLDS of them; a drain
+ * past SCW_DRAIN_MS stops the gate. */
 /* The phase: on, its event (the main thread sets it while it drains), the bounds, the status's counts. */
 static int scw_phase_on;
 static HANDLE scw_phase_event;
@@ -157,8 +159,13 @@ static void scw_phase_hold(void) {
         return;
     }
     InterlockedIncrement64(&scw_phase_held);
-    if (WaitForSingleObject(scw_phase_event, scw_hold_ms) != WAIT_OBJECT_0) {
-        InterlockedIncrement64(&scw_phase_timeouts); /* no frame for that long: it runs, counted */
+    /* Another player's PC may stand, or this step's pathing pass: a route worked out meanwhile would read another world than
+     * the other PCs' do. Before the first step and behind the stop nobody opens the phase. */
+    for (unsigned i = 1; WaitForSingleObject(scw_phase_event, scw_hold_ms) != WAIT_OBJECT_0; i++) {
+        if (i >= SCW_PHASE_HOLDS || !stats.active || !stats.issued) {
+            InterlockedIncrement64(&scw_phase_timeouts); /* it runs, counted */
+            return;
+        }
     }
 }
 

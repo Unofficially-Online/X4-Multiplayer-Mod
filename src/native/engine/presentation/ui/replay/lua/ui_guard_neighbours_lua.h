@@ -43,19 +43,23 @@ static int lua_ui_compslot_picker(lua_State *L) {
     return 1;
 }
 /* gate.ui_compslot_talk(): the person this client's player clicked on foot, or called by the comm key, since the last
- * call: its runtime ID in decimal, nil for none; then the wing key it pressed: 1 attack, 2 resume, 0 none. */
-static int lua_ui_compslot_talk(lua_State *L) {
+ * call: its runtime ID in decimal, nil for none; then the wing key it pressed: 1 attack, 2 resume, 0 none; then
+ * where a teleport key asked to go, as the first. */
+static void lua_push_runtime_id(lua_State *L, uint64_t id) {
     char text[24];
-    const int on = accept_ui() && uics_armed;
-    const uint64_t person = on ? uics_talk_take() : 0;
-    if (person) {
-        const int n = snprintf(text, sizeof(text), "%llu", (unsigned long long)person);
+    if (id) {
+        const int n = snprintf(text, sizeof(text), "%llu", (unsigned long long)id);
         p_lua_pushlstring(L, text, (size_t)n);
     } else {
         p_lua_pushnil(L);
     }
+}
+static int lua_ui_compslot_talk(lua_State *L) {
+    const int on = accept_ui() && uics_armed;
+    lua_push_runtime_id(L, on ? uics_talk_take() : 0);
     p_lua_pushnumber(L, on ? uics_wing_take() : 0);
-    return 2;
+    lua_push_runtime_id(L, on ? uics_go_take() : 0);
+    return 3;
 }
 /* gate.ui_reload_hold(): X4's UI reloads wait for the session's end. 1, or 0 and the reason. */
 static int lua_ui_reload_hold(lua_State *L) {

@@ -280,6 +280,15 @@ pub(super) fn step_first() -> bool {
     guard::finally(super::step_driver::step_first, || super::ui_scope::leave(scope))
 }
 
+/// X4's UI move; what its menus ask of a container's needs lies in copies of their own until it ends.
+fn x4_move(object: Address, outer: bool) {
+    if !outer {
+        return c_api::x4_ui_move(object);
+    }
+    c_api::needs_ui(1);
+    guard::finally(|| c_api::x4_ui_move(object), || c_api::needs_ui(0));
+}
+
 /// Complete the depth acquired by the entry on whichever thread owns this Move.
 pub(super) fn move_body(object: Address, outer: bool) {
     if outer {
@@ -292,7 +301,7 @@ pub(super) fn move_body(object: Address, outer: bool) {
         || {
             let skipped = driver && super::step_driver::skip_move();
             if !skipped {
-                crate::perf::pipe_copy::around(outer, object, || c_api::x4_ui_move(object));
+                crate::perf::pipe_copy::around(outer, object, || x4_move(object, outer));
             }
             if driver {
                 super::step_driver::finish(skipped);

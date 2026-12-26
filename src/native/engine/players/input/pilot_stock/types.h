@@ -76,6 +76,7 @@ typedef struct {
     uint64_t pick;
     float pick_point[4], pick_vector[4], pick_distance; /* PSTK_FLAG_PICK */
     unsigned char has_ledger;
+    unsigned char fly; /* the player's own flight options (PSTK_FLY_*) */
     uint32_t ledger;
 } pstk_record; /* players/input/pilot_early.h */
 typedef struct {
@@ -132,6 +133,16 @@ typedef struct {
 /* Gun aim per player (players/input/pilot_aim.h): the steering byte's bits for manual aim and aim assist. */
 #define PAIM_STEER_MANUAL 2u
 #define PAIM_STEER_ASSIST 4u
+/* Each player's own flight options (c_kept_flight.h): the steering byte's bits from PSTK_FLY_SHIFT up. 0: as
+ * every ship was flown before them, X4's defaults but for the menus: a ship flies on under them. */
+#define PSTK_FLY_SHIFT 3u
+#define PSTK_FLY_NO_ROLL 1u /* "Auto roll" is off */
+#define PSTK_KEY_AUTO_ROLL 0x14a /* X4's key for it: OnInputAction 0x122c070 turns the option's byte */
+#define PSTK_KEY_AIM_ASSIST 0x14b /* the same for the aim assist: it turns the option's mode word */
+#define PSTK_FLY_NO_AVOID 2u /* "Collision Avoidance" is off */
+#define PSTK_FLY_BOOST_TOGGLE 4u /* "Boost Toggle" is on: a press starts and ends it, a release nothing */
+#define PSTK_FLY_MENU_STOPS 8u /* "Maintain Speed in Menus" is off: a menu stops the ship */
+#define PSTK_FLY_KNOWN (PSTK_FLY_NO_ROLL | PSTK_FLY_NO_AVOID | PSTK_FLY_BOOST_TOGGLE | PSTK_FLY_MENU_STOPS)
 
 /* ---- The module's other numbers ---- */
 

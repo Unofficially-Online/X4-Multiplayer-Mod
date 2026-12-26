@@ -4,7 +4,10 @@
 use x4::Address;
 use x4::data::mission_manager;
 
-use super::active_apply::{active_keep, active_put, course_keep, cue_of_module, display, is_course, manager_now, mission_present};
+use super::active_apply::{
+    active_keep, active_move, active_put, course_keep, course_look, cue_of_module, display, is_course,
+    manager_now, mission_present,
+};
 use super::c_api::{self, FRAME_KIND_MD, sample_into};
 use super::state::{STATE, count};
 use super::types::{FRAME_A1, GUIDANCE_PREFIX, SLOTS_U32};
@@ -99,6 +102,9 @@ pub fn a1_enter_cue(md: bool, cue_at: Address) -> u32 {
     STATE.a1_put.set(want);
     sample_into(m.offset(mission_manager::ACTIVE_ID), &STATE.a1_put);
     STATE.a1_open.set(1);
+    if !guidance {
+        course_look(m, 1);
+    }
     count(&STATE.counts.a1_frames);
     FRAME_A1
 }
@@ -131,7 +137,7 @@ pub fn a1_leave() {
             if now == 0 && put != 0 && !mission_present(m, put) {
                 super::actor_apply::gone(put);
             }
-            STATE.active.set_at(1, super::actor_apply::keep(m, STATE.active.at(1), now));
+            active_move(m, 1, super::actor_apply::keep(m, STATE.active.at(1), now));
             count(&STATE.counts.a1_moved);
         }
     } else if was_guidance && put != 0 && !mission_present(m, put) {

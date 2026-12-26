@@ -100,6 +100,18 @@ impl SrwLock {
         result
     }
 
+    /// As `with_exclusive`, with `last` behind `body`, and both `last` and the release also run when a fault goes through
+    /// `body` (C's __try / __finally): for a lock held round code of X4's whose faults somebody further out catches.
+    pub fn with_exclusive_finally<R: Default>(&self, body: impl FnOnce() -> R, last: impl FnOnce()) -> R {
+        // SAFETY: our own initialized SRWLOCK.
+        unsafe { AcquireSRWLockExclusive(self.raw()) };
+        crate::guard::finally(body, || {
+            last();
+            // SAFETY: acquired above by this thread, which unwinds or returns here.
+            unsafe { ReleaseSRWLockExclusive(self.raw()) };
+        })
+    }
+
     /// AcquireSRWLockShared, `body`, ReleaseSRWLockShared.
     pub fn with_shared<R>(&self, body: impl FnOnce() -> R) -> R {
         // SAFETY: our own initialized SRWLOCK.

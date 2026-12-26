@@ -1,7 +1,6 @@
 //! The bank: X4's throttle words of a slot as own_predict keeps them (slot 1 the canonical bank, slots 2..N their
 //! stores), read field by field in C's order; the first failed read ends it, the fields read so far stay.
-use x4::data::{options, player, player_controller as controller, player_input as input};
-use x4::image;
+use x4::data::{player, player_controller as controller, player_input as input};
 
 use super::c_api;
 use super::types::Bank;
@@ -39,11 +38,7 @@ pub fn bank_get(slot: u32, b: &mut Bank) -> bool {
         && b.down.is_finite()
 }
 
-/// X4's boost-is-a-toggle option in the image at pilot_native's base (othr_toggle: a guarded byte read).
+/// This PC's player's own "Boost Toggle" (othr_toggle: pilot_stock's, or X4's option byte without own options).
 pub fn toggle() -> bool {
-    let base = c_api::image_base();
-    !base.is_null()
-        && image::address_in(base, options::global::OPTION_TOGGLE_BOOST.rva)
-            .read::<u8>()
-            .is_some_and(|on| on != 0)
+    c_api::boost_toggles() != 0
 }

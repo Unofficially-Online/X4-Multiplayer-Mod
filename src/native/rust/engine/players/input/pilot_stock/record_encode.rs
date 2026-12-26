@@ -3,8 +3,8 @@
 use super::c_api::{FOOT_CONTEXT, FOOT_GET_UP, FOOT_SEAT_CLICK, foot_armed, pilot_early};
 use super::types::{
     BYTES_MAX, EVENT, EVENTS_MAX, Event, FLAG_AIM, FLAG_CURSOR, FLAG_FIRE, FLAG_PICK, FLAG_VIEW, FLAGS_KNOWN,
-    HEAD, KIND_ACTION, KIND_RANGE, KIND_SPACE, KIND_STATE, LEDGER_BIT, PICK, PICK_EVENTS_MAX, REPLAY, Record,
-    SETA_REASONS, STEER_ASSIST, STEER_MANUAL, VERSION,
+    FLY_KNOWN, FLY_SHIFT, HEAD, KIND_ACTION, KIND_RANGE, KIND_SPACE, KIND_STATE, LEDGER_BIT, PICK,
+    PICK_EVENTS_MAX, REPLAY, Record, SETA_REASONS, STEER_ASSIST, STEER_MANUAL, VERSION,
 };
 use super::verdict_decide::{ACTION_SETA, verdict};
 
@@ -57,7 +57,7 @@ pub fn encode(r: &Record, out: &mut [u8]) -> usize {
     for i in 0..3 {
         put_u32(out, 16 + 4 * i, r.aim[i].to_bits());
     }
-    out[28] = r.steer;
+    out[28] = r.steer | r.fly << FLY_SHIFT;
     out[29] = r.view;
     put_u32(out, 30, r.fov.to_bits());
     out[34..42].copy_from_slice(&r.target.to_le_bytes());
@@ -140,7 +140,9 @@ fn values_check(input: &[u8], r: &mut Record) -> bool {
             return false;
         }
     }
-    !(r.steer > (1 | STEER_MANUAL | STEER_ASSIST) || (r.flags & FLAG_AIM == 0 && r.steer != 0))
+    !(r.steer > (1 | STEER_MANUAL | STEER_ASSIST)
+        || r.fly & !FLY_KNOWN != 0
+        || (r.flags & FLAG_AIM == 0 && r.steer != 0))
 }
 
 /// One event's checks (C: pstk_decode's event loop body); false refuses the record.
@@ -196,7 +198,8 @@ pub fn decode(input: &[u8], r: &mut Record) -> bool {
     r.flags = input[1];
     r.capture16 = u16::from_le_bytes([input[2], input[3]]);
     r.count = events as u32;
-    r.steer = input[28];
+    r.steer = input[28] & ((1 << FLY_SHIFT) - 1);
+    r.fly = input[28] >> FLY_SHIFT;
     r.view = input[29];
     if ledger != 0 {
         r.has_ledger = 1;

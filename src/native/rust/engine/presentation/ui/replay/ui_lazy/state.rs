@@ -24,7 +24,7 @@ pub struct State {
     pub window_to: Cell<u64>,
     /// The mode (ul_mode: UL_OFF .. UL_KEY).
     pub mode: Cell<i32>,
-    /// 1 while the five detours are ours (ul_installed).
+    /// 1 while the detours are ours (ul_installed).
     pub installed: Cell<i32>,
     /// 1 once the stop gave X4 its bytes back (ul_restored).
     pub restored: Cell<i32>,

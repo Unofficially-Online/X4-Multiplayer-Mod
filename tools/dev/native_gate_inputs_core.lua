@@ -471,6 +471,71 @@ function K.mux(log)
  return M
 end
 
+-- The scripts' draws beside the step's check (native_gate_script_draws, ON BY DEFAULT). A script that runs otherwise on
+-- one PC shows in the check only once something has moved by it, hundreds of steps later: the gate's rings hold nothing
+-- of the cause any more. So every EVERY steps each client says how many random words its scripts have drawn since the
+-- last time, and the sum of who drew them in the step before. All clients hear the same parts at the same step and find
+-- the same first unlike one: a row in the log (in a test game that asks also the rings as they stand then), never an alarm.
+-- It travels in the chat's section (presentation only: nothing of it enters the receipt) while no line is sent, as a part
+-- with message number 0, which no line has: version 1 | 0 | 'D' | step u32 | words u32 | sum u32, big endian.
+--   p: chat (the section's adapter so far, or nil), read() -> words drawn so far, the last step's sum (hex) or nil,
+--   log(text), rings(step) (0: the game begins; else what stands in the rings goes beside the log), apart() -> the
+--   players' PCs run different scripts by design (sector loading): nothing is said any more
+K.DRAWS_HEAD,K.DRAWS_BYTES,K.DRAWS_EVERY,K.DRAWS_KEEP='010044',15,20,16
+function K.draws(p)
+ local every,chat,log,rings=p.every or K.DRAWS_EVERY,p.chat or {},p.log or function() end,p.rings or function() end
+ local D={sent=0,compared=0,unlike=0,adapter={}}
+ local at,total,out,due      -- the last step looked at, its words; the part that waits; the step whose rings are due
+ local heard={}              -- step -> what was heard first of it, and from whom
+ -- Every step of the simulation, at one place of it.
+ function D.note(tick)
+  if due then rings(due);due=nil end
+  if tick%every~=0 then return end
+  if p.apart and p.apart() then at,out=nil,nil;return end
+  if not D.begun then D.begun=true;rings(0) end
+  local words,sum=p.read()
+  if words and at==tick-every then
+   out=K.DRAWS_HEAD..string.format('%08x%08x',tick,(words-total)%4294967296)..('0000000'..sum):sub(-8)
+  end
+  at,total=words and tick or nil,words
+  if tick%600==0 then log('SCRIPT_DRAWS tick='..tick..' sent='..D.sent..' compared='..D.compared..' unlike='..D.unlike..' first='..tostring(D.first or '-')) end
+ end
+ local function hear(tick,slot,hex)
+  local step=#hex==2*K.DRAWS_BYTES and tonumber(hex:sub(7,14),16)
+  if not step or step%every~=0 or step>tick or step<=tick-every*K.DRAWS_KEEP then return end
+  for old in pairs(heard) do if old<=tick-every*K.DRAWS_KEEP then heard[old]=nil end end
+  local said,first=hex:sub(15),heard[step]
+  if not first then heard[step]={slot=slot,said=said};return end
+  D.compared=D.compared+1
+  if first.said==said or first.told then return end
+  first.told=true;D.unlike=D.unlike+1
+  if not D.first then D.first,due=step,step end
+  if D.unlike<=3 or D.unlike%30==0 then
+   local function words(s) return tonumber(s:sub(1,8),16) end
+   local row=string.format('SCRIPT_DRAWS_UNLIKE step=%d from=%d heard=%d slots=%d,%d words=%d|%d sum=%s|%s unlike=%d first=%d',step,step-every,tick,
+    first.slot,slot,words(first.said),words(said),first.said:sub(9),said:sub(9),D.unlike,D.first)
+   D.first_row=D.first_row or row   -- a desync's record says it again: the log's beginning may be out of a report
+   log(row)
+  end
+ end
+ for name,f in pairs(chat) do D.adapter[name]=f end
+ function D.adapter.proposal(tick,budget)
+  local line=chat.proposal and chat.proposal(tick,budget)
+  if line and line~='' or not out or budget<#out then return line end
+  line,out=out,nil
+  D.sent=D.sent+1
+  return line
+ end
+ function D.adapter.apply(tick,inputs,clients,slot)
+  for k=1,#inputs do
+   local hex=inputs[k]
+   if hex:sub(1,6)==K.DRAWS_HEAD then inputs[k]='';hear(tick,k,hex) end
+  end
+  if chat.apply then return chat.apply(tick,inputs,clients,slot) end
+ end
+ return D
+end
+
 -- Hit claims carrier (native_gate_hit_claims = 'carry'): carries claims on the wire and folds the
 -- admitted ones into the receipt; it never applies a hit (the native claim staging and resolution
 -- of determinism/physics/hit_claims.h is not bound to Lua yet). Claims come from a scripted plan

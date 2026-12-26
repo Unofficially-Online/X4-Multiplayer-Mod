@@ -8,6 +8,7 @@ use super::c_api;
 use super::faction_apply::{faction_enter, faction_leave};
 use super::notice_rows_write;
 use super::notices_resolve::{camera_shown, notice_enter, notice_leave, notice_slot};
+use super::order_apply;
 use super::owners_find::{is_cue_at, slot_of};
 use super::place_latch::once_check;
 use super::place_resolve::place_denied;
@@ -20,8 +21,8 @@ use super::switch_rows_write;
 use super::trees_latch::{enter_watch, leave_watch, shown_of};
 use super::types::{
     FRAME_A1, FRAME_AI_SHOW, FRAME_AI_SHOW_SHIFT, FRAME_ENTERED, FRAME_FACTION, FRAME_GEN1, FRAME_NOTICE,
-    FRAME_OUTER_SHIFT, FRAME_OWNED, FRAME_OWNED1, FRAME_PRES, FRAME_SHOWN, FRAME_SLOT_BITS, FRAME_SWITCH,
-    FRAME_SWITCH_A1, FRAME_TREE, FRAME_WATCH, GEN1_PREFIX, SLOTS_U32,
+    FRAME_ORDER, FRAME_OUTER_SHIFT, FRAME_OWNED, FRAME_OWNED1, FRAME_PRES, FRAME_SHOWN, FRAME_SLOT_BITS,
+    FRAME_SWITCH, FRAME_SWITCH_A1, FRAME_TREE, FRAME_WATCH, GEN1_PREFIX, SLOTS_U32,
 };
 
 /// The generic missions manager's own generation outside every scope and every slot's generation: player 1's
@@ -61,8 +62,9 @@ pub(crate) fn acting_slot() -> u32 {
 
 /// An MD frame begins (script_rng_enter or sched_run): its code for frame_leave (mpp_frame_enter).
 pub fn frame_enter(cue_at: Address) -> u32 {
+    let order = order_apply::enter(cue_at);
     let a1 = a1_enter_cue(true, cue_at);
-    enter_owner(cue_at) | a1
+    enter_owner(cue_at) | a1 | order
 }
 
 /// An MD or AI frame ends: what its code says it opened is closed, innermost first (mpp_frame_leave).
@@ -74,9 +76,12 @@ pub fn frame_leave(code: u32) {
         super::commands::leave(code);
     }
     let shown = FRAME_AI_SHOW | super::commands::SHOW | (FRAME_SLOT_BITS << FRAME_AI_SHOW_SHIFT);
-    leave_owner(code & !(FRAME_A1 | shown));
+    leave_owner(code & !(FRAME_A1 | FRAME_ORDER | shown));
     if code & FRAME_A1 != 0 {
         a1_leave();
+    }
+    if code & FRAME_ORDER != 0 {
+        order_apply::leave();
     }
 }
 

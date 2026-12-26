@@ -31,7 +31,7 @@ software with a noncommercial restriction, not an OSI open-source project.
 - **X4 version:** X4 Online needs the current X4 version from Steam (X4 9.00, build 634655,
   Steam build 27093066); older versions are no longer supported. The gate verifies the exact
   `X4.exe` (size, PE timestamp, SHA-256, per-site hashes) and refuses builds it does not know;
-  the build before (611726) is still in its table but is no longer tested. The sources name
+  an older X4 is not started, the launcher asks to update it in Steam. The sources name
   9.00 addresses and a generated per-build table maps them ([builds](docs/X4-BUILDS.md)). Two
   builds do not play together. It patches only process memory at runtime, never files on disk
   ([engine instrumentation](docs/ENGINE-INSTRUMENTATION.txt)).

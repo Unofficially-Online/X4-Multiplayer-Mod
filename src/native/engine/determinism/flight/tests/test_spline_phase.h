@@ -17,9 +17,13 @@ static DWORD WINAPI tscw_calculator(void *p) {
     LeaveCriticalSection(&tscw_steer_cs);
     return 0;
 }
+/* Opens the phase p ms after a job is held, and not before one is: on a busy PC a mere pause was over before the job came. */
+static volatile LONG64 tscw_opener_held;
 static DWORD WINAPI tscw_opener(void *p) {
-    (void)p;
-    Sleep(20);
+    while (scw_phase_held == tscw_opener_held) {
+        Sleep(1);
+    }
+    Sleep((DWORD)(uintptr_t)p);
     SetEvent(scw_phase_event);
     return 0;
 }
@@ -83,7 +87,8 @@ static void test_spline_phase(void) {
     scw_phase_hold();
     assert(!scw_phase_held);
     ResetEvent(scw_phase_event);
-    t = CreateThread(NULL, 0, tscw_opener, NULL, 0, NULL);
+    tscw_opener_held = scw_phase_held;
+    t = CreateThread(NULL, 0, tscw_opener, (void *)(uintptr_t)20, 0, NULL);
     assert(t);
     scw_phase_hold();
     assert(scw_phase_held == 1 && !scw_phase_timeouts);
@@ -93,6 +98,29 @@ static void test_spline_phase(void) {
     scw_hold_ms = 10;
     scw_phase_hold();
     assert(scw_phase_held == 2 && scw_phase_timeouts == 1 && !scw_failures);
+    { /* while steps run it is held over one bound after the other until the phase opens; a phase that never opens ends it */
+        const uint32_t active_was = stats.active;
+        const uint64_t issued_was = stats.issued;
+        stats.active = 1;
+        stats.issued = 500;
+        scw_hold_ms = 100;
+        tscw_opener_held = scw_phase_held;
+        t = CreateThread(NULL, 0, tscw_opener, (void *)(uintptr_t)250, 0, NULL);
+        assert(t);
+        scw_phase_hold();
+        assert(scw_phase_held == 3 && scw_phase_timeouts == 1 && WaitForSingleObject(scw_phase_event, 0) == WAIT_OBJECT_0);
+        WaitForSingleObject(t, 2000);
+        CloseHandle(t);
+        ResetEvent(scw_phase_event);
+        scw_hold_ms = 1;
+        scw_phase_hold();
+        assert(scw_phase_held == 4 && scw_phase_timeouts == 2);
+        assert(SCW_PHASE_HOLDS * SCW_PHASE_WAIT_MS > 120000u); /* the relay lets a busy player go before that */
+        scw_phase_held = 2;
+        scw_phase_timeouts = 1;
+        stats.active = active_was;
+        stats.issued = issued_was;
+    }
     scw_hold_ms = SCW_PHASE_WAIT_MS; /* counted, not a failure */
     {
         char out[640];

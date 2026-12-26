@@ -192,10 +192,9 @@ class FailureTests(Base):
             self.assertTrue(said.startswith('X4 Online could not find X4: Foundations on this PC.'), said)
             self.assertIn('Choose the X4 folder', said)
             self.assertNotIn('--game', said)
-        said = plain(r'C:\X4\X4.exe is not an X4 build the gate accepts (size 5; accepted: 9.00 (Steam build 1)); the gate '
-                     'refuses other builds')
-        self.assertTrue(said.startswith('This X4 is a version X4 Online does not support. X4 Online works with'), said)
-        self.assertNotIn('gate', said)
+        old = steamplay.game.refusal('X4.exe', steamplay.game.BUILDS[0])
+        self.assertIn('please update X4 in Steam', old)
+        self.assertEqual(plain(f'x\nC:\\X4\\X4.exe is not the X4 build that is played (size 5): {old}\n'), old)
         self.assertEqual(plain('lane 1 is in use: its X4 window is still open'), "An X4 window of X4 Online's is still open.")
         self.assertEqual(plain('Traceback (most recent call last):\n  File "x.py", line 1\nValueError: bad'), 'ValueError: bad')
         # a path with "steam" in it is not a Steam problem
@@ -513,9 +512,23 @@ class StarterTests(Base):
         (game_dir / 'X4.exe').write_bytes(b'MZ')
         steamplay.game.write_settings({'game': str(game_dir)}, local)
         _, snap, started, _, _ = self.play(kit, locate=lambda: steamplay.game.locate(steam=self.folder / 'nosteam', local=local))
-        self.assertEqual(snap['failure']['title'], 'The X4 in the chosen folder is a version X4 Online does not support.')
-        self.assertIn('X4 build 611726', snap['failure']['lines'][1])
+        self.assertEqual(snap['failure']['title'], 'This X4 cannot play with X4 Online yet.')
+        self.assertIn('build 634655', snap['failure']['lines'][0])
         self.assertTrue(snap['failure']['choose'])
+        self.assertEqual(started, [])
+
+    def test_steams_older_x4_is_told_to_update_and_does_not_start(self):
+        game_dir = self.folder / 'X4 Foundations'
+        game_dir.mkdir()
+        (game_dir / 'X4.exe').write_bytes(b'MZ')
+        kit = self.kit()
+        for row, starts in ((steamplay.game.BUILDS[0], 0), (steamplay.game.PLAYED, 1)):
+            with self.subTest(row['number']), mock.patch.object(steamplay.game, 'exe_build', return_value=row):
+                _, snap, started, _, _ = self.play(kit, locate=lambda: (game_dir, 'steam'))
+                self.assertEqual(len(started), starts)
+                if not starts:
+                    self.assertIn('please update X4 in Steam', snap['failure']['lines'][0])
+                    self.assertIn('Steam', snap['failure']['help'][0])
 
     def test_an_unexpected_problem_is_said_in_the_window(self):
         def broken():

@@ -4,16 +4,19 @@ use core::sync::atomic::Ordering;
 
 use x4::Address;
 
-use super::c_api::free_ship;
+use super::c_api::{free_ship, install_hand};
 use super::ships_read::{find_highway, find_scene, hangs_in_scene, is_in_highway};
 use super::state::STATE;
 
-/// Before slot `k`'s take of `ship`, UI thread. False: X4's call faulted.
+/// Before slot `k`'s take of `ship`, UI thread. False: X4's call faulted, or the hand-over's site is not X4's.
 pub fn begin(k: u32, ship: Address) -> bool {
     STATE.taking_ship.set(ship);
     STATE.taking.store(k, Ordering::SeqCst);
     if !STATE.installed.is_set() {
         return true;
+    }
+    if !install_hand() {
+        return false;
     }
     let Some(highway) = find_highway(ship).filter(|&at| is_in_highway(ship, at)) else {
         return true;

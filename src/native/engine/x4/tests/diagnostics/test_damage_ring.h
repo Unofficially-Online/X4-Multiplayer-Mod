@@ -306,6 +306,12 @@ static void test_dring_report(const char *file, LONG64 claimed, LONG64 areas, LO
                  (unsigned long long)stats.issued, (long long)claimed, DRING_ENTRIES, (long long)areas,
                  DRING_AREAS, (long long)kills, KRING_ENTRIES);
         assert(!strncmp(text, head, strlen(head)));
+#ifndef X4MP_RUST_HIT_NATIVE
+        /* the shots: the oldest kept first, the target's published speed in front of its flight state's */
+        const char *shot = strstr(text, "\nS ");
+        assert(test_dring_rows(text, "S 9") == HITN_SHOTS_KEPT && shot && !strncmp(shot, "\nS 9000003 ", 11) &&
+               strstr(shot, " 00000001,00000002,00000003 00000004,00000005,00000006/00000007,00000008,00000009\nS 9000004 "));
+#endif
         assert(test_dring_rows(text, "D seq=") == DRING_ENTRIES &&
                test_dring_rows(text, "A seq=") == DRING_AREAS &&
                test_dring_rows(text, "K seq=") == KRING_ENTRIES && strstr(text, "\nEND rows=") &&
@@ -339,15 +345,27 @@ static void test_dring_wrap(const char *file, LONG64 kills, unsigned char *victi
     }
     const LONG64 claimed = dring_claimed, areas = dring_area_claimed;
     assert(claimed == 2 + 3 * (LONG64)DRING_ENTRIES && areas > (LONG64)DRING_AREAS);
-    unsigned rows = 0, torn = 0;
+    unsigned rows = 0, torn = 0, shots = 0;
+#ifndef X4MP_RUST_HIT_NATIVE
+    /* and more shots than are kept, each row as wide as one gets */
+    for (unsigned i = 0; i < HITN_SHOTS_KEPT; i++) {
+        hitn_shots_kept[i] = (hitn_shot_kept){9000000u + i, UINT64_MAX, UINT64_MAX, UINT64_MAX,
+                                              {1, 2, 3},    {{4, 5, 6}, {7, 8, 9}}};
+    }
+    hitn_shots_seen = HITN_SHOTS_KEPT + 3u;
+    shots = HITN_SHOTS_KEPT;
+#endif
     assert(dring_write(NULL, 7, &rows, &torn) && torn == 0 &&
-           rows == DRING_ENTRIES + DRING_AREAS + KRING_ENTRIES);
+           rows == DRING_ENTRIES + DRING_AREAS + KRING_ENTRIES + shots);
     char status[1024];
     assert(dring_status(status, sizeof(status)) > 0 &&
            strstr(status, "installed=1 intact=1 stage=armed sites=13 ") && strstr(status, ",area:") &&
            strstr(status, " kills="));
     char out[256];
     assert(dring_dump(out, sizeof(out)) && strstr(out, "ok=1 ") && dring_dumps == 1);
+#ifndef X4MP_RUST_HIT_NATIVE
+    hitn_shots_seen = 0;
+#endif
     test_dring_report(file, claimed, areas, kills);
 }
 

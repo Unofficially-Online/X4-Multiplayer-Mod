@@ -142,6 +142,17 @@ not walk in a small ship's cockpit for a minute, until the two ships' zones were
 game: the point went to the ship 1,190 steps after the teleport, on the other PC at once). Now it goes along into any
 other ship, unless that one carries the player's own.
 
+## Player one on foot, their ship lost (25 Dec)
+
+Player one stood in a station and the ship they had left was destroyed. X4's own player walks on then, and no ship is
+found for them any more; the point where a walker without a ship stands was only for players 2..N. So player one had no
+view point: X4 stopped moving the station, and with it player one and everybody else (the other players' Moves run
+behind player one's), until a resync. Measured in two test games, 0.29.3 among them, on both PCs alike: `viewpoints=`
+2 to 1 at the loss, `PLAYER_TIMER calls=` standing still for the 1,000 steps to the resync. A player 2 who flies loses
+the end of a docking, the autopilot's upkeep and the hazard warning for that time.
+Now player one has the point where they stand from the step their ship is not found any more, unless they are dead or it
+is that ship.
+
 ## Writing code across two 16-byte blocks
 
 Bytes that span two aligned blocks are written by two compare-and-swaps, and another thread can run the code in

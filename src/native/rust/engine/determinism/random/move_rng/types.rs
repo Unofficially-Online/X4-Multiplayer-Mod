@@ -45,6 +45,8 @@ pub mod ask {
     pub const PLAY_REMAINING: u32 = 3;
     /// X4's elapsed time at a play.
     pub const PLAY_ELAPSED: u32 = 4;
+    /// A motion's whole length (never a row).
+    pub const LENGTH: u32 = 5;
 }
 
 /// One Move that drew (C's mrng_row_t), written whole.

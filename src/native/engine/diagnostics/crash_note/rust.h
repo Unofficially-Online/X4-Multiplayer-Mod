@@ -53,6 +53,10 @@ void x4cnote_crash_note_write(const char *text, int length);
 static inline void crash_note_write(const char *text, int length) {
     x4cnote_crash_note_write(text, length);
 }
+void x4cnote_crash_note_write_out(void);
+static inline void crash_note_write_out(void) {
+    x4cnote_crash_note_write_out();
+}
 int x4cnote_crash_note_teardown_seen(void);
 static inline int crash_note_teardown_seen(void) {
     return x4cnote_crash_note_teardown_seen();

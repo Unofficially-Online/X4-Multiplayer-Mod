@@ -76,3 +76,20 @@ pub fn other(scene: Option<&Scene>) -> bool {
 pub fn live_owner() -> u32 {
     STATE.scenes.iter().find(|e| e.used.get() != 0 && e.owner.get() != 0).map_or(0, |e| e.owner.get())
 }
+
+/// The slot whose live stream runs now: the owner of the first listed scene in X4's cinematic mode; 0 none, or a
+/// stream whose streamer this client does not know (it joined during it). A save closes it on the streamer's client
+/// (C: mfs_stream_owner).
+pub fn stream_owner() -> u32 {
+    let the_manager = manager();
+    STATE
+        .scenes
+        .iter()
+        .find(|e| {
+            e.used.get() != 0
+                && e.owner.get() != 0
+                && listed(the_manager, cutscene_manager::CUTSCENES, e.cutscene.get(), e.id.get())
+                && e.cutscene.get().offset(cutscene::CINEMATIC).read::<u8>().is_some_and(|cinematic| cinematic != 0)
+        })
+        .map_or(0, |e| e.owner.get())
+}

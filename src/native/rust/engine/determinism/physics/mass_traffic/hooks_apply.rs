@@ -7,6 +7,7 @@ use super::types::{
     QUIT_MS, SYNC,
 };
 use super::{c_api, join_apply, passes_hold};
+use crate::diagnostics::crash_note::note_aside;
 
 /// Reset the per-frame counters only on the first counted try of a new frame.
 fn roll() {
@@ -216,6 +217,7 @@ pub fn quit_wait(handle: Address, ms: u32) -> u32 {
                     c_api::quit_save(0);
                 }
                 quit_note("quit_given_up", quit_value(), os::tick_count64().wrapping_sub(start));
+                note_aside::write_out_at_end(); // no EXIT_NOTE of the process's end comes behind this
                 c_api::end_process();
             }
             _ => {}

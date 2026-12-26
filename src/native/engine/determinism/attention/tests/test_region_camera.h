@@ -5329,6 +5329,8 @@ static void test_rc_traffic_pass(void) {
             status,
             "view,zones:5,calls:7,late:2/2,early:2/2,place:2/2/4,turned:0/0/0/0/0@0,filter:1/1/2,draw_skip:2,relative:1,grown:0,near:6/4,"));
     assert(strstr(status, ",render:2/1/0,still:2/0/0,quiet:"));
+    test_tp_members();
+    test_tp_lanes();
     tp_reset();
     tp_status(status, sizeof(status));
     assert(!strcmp(status, "off"));

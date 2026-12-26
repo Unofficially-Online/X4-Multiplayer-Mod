@@ -21,6 +21,7 @@
  *   crash_note_write(text, n)       every module that writes to the note file: session/join/join.h and
  *                                   join_world.h dumps, diagnostics/watches/step_watch.h, session/leave.h,
  *                                   players/player_gone.h, the mass traffic teardown, core/gate.c's sinks
+ *   crash_note_write_out()          determinism/physics/mass_traffic/quit.h, before it ends the process
  *   crash_note_teardown_seen()      diagnostics/watches/step_watch.h: has the session's world begun to go
  *   crash_note_quiet, crash_note_left, crash_note_armed   set or read by step_watch.h and session/leave.h */
 
@@ -171,6 +172,9 @@ static void crash_note_write(const char *text, int length) {
         FlushFileBuffers(file);
         CloseHandle(file);
     }
+}
+/* Before the process is ended from inside: the rows the Rust module has put aside. Here each is written at once. */
+static void crash_note_write_out(void) {
 }
 
 /* ---- Last chance ---- */

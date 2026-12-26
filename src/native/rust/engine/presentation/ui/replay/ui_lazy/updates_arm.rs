@@ -1,4 +1,4 @@
-//! The arming (ul_arm), before the snapshot load and the first admitted frame, on the MoveWorker: the five lazy
+//! The arming (ul_arm), before the snapshot load and the first admitted frame, on the MoveWorker: the lazy
 //! updates' pins, the Lua runtime's range, the ring and our page, the code on it, the counters, then each
 //! target's jump.
 use x4::os;
@@ -87,6 +87,8 @@ fn clear_counters() {
     STATE.restored.set(0);
     STATE.map_blocked.set(0);
     STATE.map_passed.set(0);
+    c_api::clear_needs();
+    c_api::clear_money();
     STATE.display_blocked.set(0);
     STATE.display_passed.set(0);
     STATE.display_target.fill(0);

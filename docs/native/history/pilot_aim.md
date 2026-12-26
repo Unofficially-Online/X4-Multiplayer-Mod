@@ -183,3 +183,9 @@ or cockpit camera), shifting `paim_cone`'s cosine (`0.9893` vs `0.9888`) and fol
 replayed manual aim point already transforms from) rather than `uirep_slot_player(slot)`. Both the simulation and
 `pilot_aim_present` share `paim_cone`, so the lock icon and simulation cone stay aligned and immune to local camera
 drift on `P_k`.
+
+## 25 Dec: X4's key for the aim assist
+
+The option was each player's own since 17 Dec, but the action 0x14b (`0x122c070`: it turns the mode word `0x2f4b9c4`)
+stayed refused: a player of 0.29.3 pressed it five times in one game, and nothing happened. It runs on the presser's PC
+now, as X4's key for auto roll does; nothing of it reaches the simulation but the aim decided there.

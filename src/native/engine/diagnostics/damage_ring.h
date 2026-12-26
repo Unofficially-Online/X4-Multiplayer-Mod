@@ -144,6 +144,25 @@ static void dring_write_kills(dring_out *o, LONG64 kills, unsigned *rows, unsign
     }
 }
 
+#ifndef X4MP_RUST_HIT_NATIVE
+/* The last shots (determinism/physics/hit_native/hit_log.h, UI thread as this), oldest first: step, gun, its ship, whom it
+ * aims at, the way the shot flies, the target's published speed / the one of its flight state. */
+static void dring_write_shots(dring_out *o, unsigned *rows) {
+    char line[256], key[3][24];
+    const uint64_t seen = hitn_shots_seen;
+    for (uint64_t i = seen > HITN_SHOTS_KEPT ? seen - HITN_SHOTS_KEPT : 0; i < seen; i++) {
+        const hitn_shot_kept *s = &hitn_shots_kept[i % HITN_SHOTS_KEPT];
+        const uint32_t *d = s->direction, *p = s->speed[0], *f = s->speed[1];
+        const unsigned cut = o->cut;
+        dring_put(o, line,
+                  snprintf(line, sizeof(line), "S %llu %s %s %s %08x,%08x,%08x %08x,%08x,%08x/%08x,%08x,%08x\n",
+                           (unsigned long long)s->step, dring_key(key[0], s->gun), dring_key(key[1], s->ship),
+                           dring_key(key[2], s->target), d[0], d[1], d[2], p[0], p[1], p[2], f[0], f[1], f[2]));
+        *rows += o->cut == cut;
+    }
+}
+#endif
+
 static void dring_write_entries(dring_out *o, LONG64 claimed, unsigned *rows, unsigned *torn) {
     char line[1024];
     for (LONG64 s = claimed > (LONG64)DRING_ENTRIES ? claimed - (LONG64)DRING_ENTRIES + 1 : 1; s <= claimed;
@@ -213,6 +232,9 @@ static int dring_write(HANDLE file, uint64_t tick, unsigned *rows, unsigned *tor
         dring_put(o, "\n", 1);
     }
     dring_write_kills(o, kills, rows, torn);
+#ifndef X4MP_RUST_HIT_NATIVE
+    dring_write_shots(o, rows);
+#endif
     dring_write_entries(o, claimed, rows, torn);
     dring_write_areas(o, areas, rows, torn);
     n = snprintf(line, sizeof(line), "END rows=%u torn=%u cut=%u\n", *rows, *torn, o->cut);

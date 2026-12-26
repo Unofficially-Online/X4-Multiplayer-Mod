@@ -1082,18 +1082,53 @@ class HostJob(netplay.Job):
                                       for k in sorted(plan['starts']))
                           + (f"; returning player(s) {', '.join(map(str, back))} may join while the game runs" if back else '')
                           + (f" ({plan['note']})" if plan['note'] else ''))
-            extra = {'open_slots': plan['open']} if plan['open'] else {}
+            extra = {'players': players, 'new_start': plan['new_start'], **({'open_slots': plan['open']} if plan['open'] else {})}
             try:
-                return what(saved, self.session_progress, self.cancelled, players=players, new_start=plan['new_start'],
-                            **extra)
+                return what(saved, self.session_progress, self.cancelled, **extra)
             except TypeError:   # a backend of before (a test's stand-in): no new players there
                 raise netplay.JobFailed('This launcher cannot add players to a saved game.') from None
             except netkit.KitError as error:
-                raise netplay.JobFailed(*netkit.failure_lines('The saved game cannot be continued:', error)) from None
+                return self.from_an_earlier_save(saved, error, what, extra)
         try:
             return what(saved, self.session_progress, self.cancelled)
         except netkit.KitError as error:
-            raise netplay.JobFailed(*netkit.failure_lines('The saved game cannot be continued:', error)) from None
+            return self.from_an_earlier_save(saved, error, what, {})
+
+    def from_an_earlier_save(self, saved, error, what, extra):
+        """saved cannot be continued (25 Dec, two players: the launcher offered the refused save five times, until they
+        thought of an older one). The game's furthest save before it that can be is found by making its session, as its own
+        CONTINUE would (and takes it: it is kept). The round after a Resync goes on from it by itself: the other players wait
+        for this game, as they do when the press's save cannot be made (rejoin.SAVE_FALLBACK_S). Who chose the save is told
+        which one to choose."""
+        from . import savedgames
+        failed = netkit.failure_lines('The saved game cannot be continued:', error)
+        runs = self.flow.saved_games_folder()
+        again = bool(getattr(self.config, 'rejoin', None))   # the round after a Resync
+        # Not the save's fault, or perhaps that of the new players and starts asked for with it: no other one would do.
+        if getattr(error, 'save', None) is None or runs is None or (extra and not again):
+            raise netplay.JobFailed(*failed) from None
+        refused = self.flow.refused_saves
+        refused.add(saved['id'])
+        for one in savedgames.earlier_saves(runs, saved, refused):
+            self.check()
+            self.flow.log(f"netplay: CONTINUE: {saved['save'].name} cannot be continued ({error}): {one['save'].name} is tried")
+            try:
+                files = what(one, self.session_progress, self.cancelled, **extra)
+            except netkit.KitError as refusal:
+                refused.add(one['id'])
+                self.flow.log(f'netplay: CONTINUE: nor can this one: {refusal}')
+                continue
+            when = savedgames.when_text(one['saved_at'])
+            self.flow.named_saves.add(one['id'])
+            self.flow.show_saved_games()   # the refused ones behind the others
+            if not again:
+                raise netplay.JobFailed(*failed, f"An earlier save of this game can be continued: {when}, "
+                                        f"{savedgames.played_text(one['played_s'])} played. Choose it in the list of this game's saves.") from None
+            self.flow.log(f"netplay: CONTINUE: the game goes on from {one['save'].name}")
+            self.saved = with_older_names(one, runs)
+            self.open_note = f'The newest save could not be continued. The game goes on from an earlier one: {when}.'
+            return files
+        raise netplay.JobFailed(*failed) from None
 
     def can_open(self, slot):
         """(can, why) for new players who join while a continued game runs (a drop-in slot): the host as player 1 of the

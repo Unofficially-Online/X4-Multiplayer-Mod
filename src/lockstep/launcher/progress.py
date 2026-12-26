@@ -1449,8 +1449,7 @@ PLAIN = (
      "player's PC makes for you did not come. Join again; if it says the same, the host can press Resync to bring you in."),
     (re.compile(r'the join was refused: [^()]*\((\S+)\)'), lambda m: 'The copy of the running game that was made for you '
      f'did not pass its check ({m.group(1)}). Join again; if it says the same, the host can press Resync to bring you in.'),
-    (re.compile(r'is not an X4 build the gate accepts', re.I), lambda: 'This X4 is a version X4 Online does not '
-     'support. ' + _supported() + ' Let Steam update X4, then try again.'),
+    (re.compile(r"is not the X4 build that is played \([^()]*\): (This PC's X4 [^\r\n]+)"), lambda m: m.group(1)),
     (re.compile(r"(Cannot access X4's multiplayer profile folder at [^\r\n]+)"), lambda m: m.group(1)),
     (re.compile(r'(?:FileNotFoundError|PermissionError|OSError): \[WinError (?:2|3|5|396|1920)\][^\r\n]*OneDrive[^\r\n]*', re.I),
      "Cannot access X4's multiplayer profile folder because Windows' Documents folder points to a OneDrive folder "
@@ -1460,14 +1459,6 @@ PLAIN = (
      "Cannot access X4's multiplayer profile folder in Windows' Documents folder. Check that your Documents folder "
      "exists and is writable; if Windows Security Controlled folder access is enabled, allow X4 Online, then try again."),
 )
-
-
-def _supported():
-    try:
-        from .game import supported_text
-        return supported_text()
-    except Exception:   # noqa: BLE001 - the words without the list
-        return 'X4 Online works only with the X4 versions it was made for.'
 
 
 def plain_reason(text, limit=300):

@@ -282,6 +282,12 @@ static void fpres_leave(void) {
     if (!fpres_open) {
         return;
     }
+    if (!fpres_cell_open) { /* the other thread's exit gave everything back already: only this thread's flag is left */
+        fpres_open = 0;
+        fpres_why = "left_empty";
+        InterlockedIncrement64(&fpres_broken);
+        return;
+    }
     fpres_player_back();
     InterlockedIncrement64(&fpres_left);
     if (*fpres_cell_open != fpres_own) {

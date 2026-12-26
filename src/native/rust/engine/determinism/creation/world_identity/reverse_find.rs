@@ -183,55 +183,129 @@ pub fn runtime_of(saved: u64) -> u64 {
     0
 }
 
-/// Find a unique saved runtime ID whose portable check (`lockstep::mix(saved) as u32 | 1`) equals `check`.
-/// Fails closed (`Found::Nothing` / `Found::Several`) unless exactly one saved entry matches.
-pub(crate) fn find_by_portable_check(check: u32) -> Found {
+/// The most runtime IDs one search keeps: with 32 bits of check two of them are already rare.
+const MATCHES: usize = 8;
+
+/// The runtime IDs a search by the portable check met, each once. A search fills this under its table's lock; whether
+/// the objects live is asked behind the lock, because X4's own lookup may wait for a thread that is just putting an
+/// object into the same table.
+pub(crate) struct Matches {
+    /// The runtime IDs met, the first `count`.
+    at: [u64; MATCHES],
+    /// How many of `at` are filled.
+    count: usize,
+    /// More were met than `at` holds.
+    more: bool,
+}
+
+impl Matches {
+    /// Nothing met yet.
+    pub(crate) const fn new() -> Self {
+        Self { at: [0; MATCHES], count: 0, more: false }
+    }
+
+    /// One entry with the check: its runtime ID.
+    pub(crate) fn note(&mut self, runtime: u64) {
+        if self.at.iter().take(self.count).any(|met| *met == runtime) {
+            return;
+        }
+        match self.at.get_mut(self.count) {
+            Some(slot) => {
+                *slot = runtime;
+                self.count += 1;
+            }
+            None => self.more = true,
+        }
+    }
+
+    /// The only one whose object is `living`; `Several` when two are, or when more were met than are kept.
+    pub(crate) fn one_living(&self, living: impl Fn(u64) -> bool) -> Found {
+        if self.more {
+            return Found::Several;
+        }
+        let mut found = Found::Nothing;
+        for &runtime in self.at.iter().take(self.count) {
+            if living(runtime) {
+                if found != Found::Nothing {
+                    return Found::Several;
+                }
+                found = Found::One(runtime);
+            }
+        }
+        found
+    }
+}
+
+/// Find a unique saved runtime ID whose portable check (`lockstep::mix(saved) as u32 | 1`) equals `check` and whose
+/// object is `living` here. This table never forgets, and a late joiner's was made from a newer save: a dead object with
+/// the same check would make two of one on one PC only. The living objects are the same on every PC in step.
+/// Fails closed (`Found::Nothing` / `Found::Several`) unless exactly one such entry matches.
+pub(crate) fn find_by_portable_check(check: u32, living: impl Fn(u64) -> bool) -> Found {
     if check == 0 {
         return Found::Nothing;
     }
     let Some(table) = TABLE.get() else {
         return Found::Nothing;
     };
-    if SEALED.load(Ordering::SeqCst) != 0 {
-        let sealed_match = STATE.rev_lock.with_shared(|| {
+    let is_it = |saved: u64| saved != 0 && (x4::lockstep::mix(saved) as u32 | 1) == check;
+    let sealed = if SEALED.load(Ordering::SeqCst) != 0 {
+        STATE.rev_lock.with_shared(|| {
             if !valid() {
                 return None;
             }
             let n = REV_N.get() as usize;
             let rev = STATE.rev.get()?;
             Some(rev.with(|all| {
-                let mut found = Found::Nothing;
-                for entry in &all[..n] {
-                    if entry.saved != 0 && (x4::lockstep::mix(entry.saved) as u32 | 1) == check {
-                        match found {
-                            Found::Nothing => found = Found::One(entry.runtime),
-                            Found::One(prev) if prev == entry.runtime => {}
-                            _ => return Found::Several,
-                        }
-                    }
+                let mut met = Matches::new();
+                for entry in all.iter().take(n).filter(|entry| is_it(entry.saved)) {
+                    met.note(entry.runtime);
                 }
-                found
+                met
             }))
-        });
-        if let Some(found) = sealed_match {
-            return found;
-        }
-    }
-    STATE.lock.with_shared(|| {
-        let mut found = Found::Nothing;
-        for i in 0..CAPACITY {
-            let entry = table.at(i);
-            if entry.runtime != 0
-                && entry.saved != 0
-                && (x4::lockstep::mix(entry.saved) as u32 | 1) == check
-            {
-                match found {
-                    Found::Nothing => found = Found::One(entry.runtime),
-                    Found::One(prev) if prev == entry.runtime => {}
-                    _ => return Found::Several,
+        })
+    } else {
+        None
+    };
+    let met = sealed.unwrap_or_else(|| {
+        STATE.lock.with_shared(|| {
+            let mut met = Matches::new();
+            for i in 0..CAPACITY {
+                let entry = table.at(i);
+                if entry.runtime != 0 && is_it(entry.saved) {
+                    met.note(entry.runtime);
                 }
             }
+            met
+        })
+    });
+    met.one_living(living)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Found, MATCHES, Matches};
+
+    #[test]
+    fn only_a_living_object_counts_and_two_living_ones_are_several() {
+        let mut met = Matches::new();
+        assert_eq!(met.one_living(|_| true), Found::Nothing);
+        met.note(0x3056);
+        met.note(0x3056);
+        assert_eq!(met.one_living(|_| true), Found::One(0x3056));
+        assert_eq!(met.one_living(|_| false), Found::Nothing);
+        met.note(0x4056);
+        assert_eq!(met.one_living(|_| true), Found::Several);
+        assert_eq!(met.one_living(|runtime| runtime == 0x4056), Found::One(0x4056));
+    }
+
+    #[test]
+    fn more_than_are_kept_is_several() {
+        let mut met = Matches::new();
+        for i in 1..=MATCHES as u64 {
+            met.note(i);
         }
-        found
-    })
+        assert_eq!(met.one_living(|runtime| runtime == 3), Found::One(3));
+        met.note(99);
+        assert_eq!(met.one_living(|runtime| runtime == 3), Found::Several);
+    }
 }

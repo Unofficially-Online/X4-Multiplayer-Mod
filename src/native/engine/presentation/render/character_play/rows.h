@@ -89,6 +89,7 @@ static void cplay_status_invalid(status_row *row) {
     status_append_i64(row, cplay_lookup_absent);
     status_append_text(row, "/");
     status_append_i64(row, cplay_lookup_loaded);
+    status_u64(row, "late", cplay_lookup_late);
     status_key(row, "keep");
     status_append_int(row, cplay_keep_on);
     status_append_text(row, ":");

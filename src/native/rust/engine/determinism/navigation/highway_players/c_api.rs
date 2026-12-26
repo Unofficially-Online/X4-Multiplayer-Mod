@@ -74,6 +74,25 @@ pub fn free_ship(scene: Address, ship: Address) -> bool {
     free_ship_c(scene, ship) != 0
 }
 
+/// The hand-over's site ours from here on (kept C, hwp_hand_install); false: it is not X4's call.
+pub fn install_hand() -> bool {
+    install_hand_c() != 0
+}
+
+/// The hand-over's site is ours (kept C, c_shared.h).
+pub fn hand_installed() -> i32 {
+    hand_installed_c()
+}
+
+/// Ships kept out of a highway's traffic at a park (kept C, c_shared.h).
+pub fn kept_out() -> i64 {
+    kept_out_c()
+}
+/// Ships that were given to it after all: their player left them for good while parked.
+pub fn given() -> i64 {
+    given_c()
+}
+
 /// The ship seated in player slot `k` (the test's stand-in when set), or the one it is taking now; NULL none.
 pub fn seated_ship(k: u32) -> Address {
     if k != 0 && STATE.taking.load(Ordering::SeqCst) == k {
@@ -217,6 +236,10 @@ x4::c_api! {
         fn accept_ui_c() -> c_int = "accept_ui()";
         fn arm_c() -> c_int = "hwp_arm()";
         fn free_ship_c(scene: Address, ship: Address) -> c_int = "hwp_free_ship(scene, ship)";
+        fn install_hand_c() -> c_int = "hwp_hand_install()";
+        fn hand_installed_c() -> c_int = "hwp_hand_installed";
+        fn kept_out_c() -> i64 = "hwp_kept_out";
+        fn given_c() -> i64 = "hwp_given";
     }
     constants {
         HWP_STOP_REASON = STOP_REASON;

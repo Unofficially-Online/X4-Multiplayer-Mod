@@ -215,7 +215,19 @@ TEXT = {
     'look_out': 'This PC could not come into the running game. If the host presses Resync within {minutes} minutes, this PC '
                 'comes along by itself: you can wait here.',
     'look_out_over': 'This PC could not come into the running game, and the host has not pressed Resync: you can join again.',
+    # beside the ended page's own words (what happened, where the save is): the way back into the game (GONE_LINE)
+    'look_gone': 'The way back: ask the host to press Resync once your connection works. This PC then comes back into the game '
+                 'by itself. It looks for that for {minutes} minutes: you can wait here. If the host tells you a new code, join '
+                 'with that one.',
+    'look_gone_over': 'The host has not pressed Resync in the last {minutes} minutes: go back to the Multiplayer page and join '
+                      'with the code the host tells you.',
+    'look_left': 'If the host comes back within {minutes} minutes and continues this game, this PC joins it by itself: you can '
+                 'wait here. If the host tells you a new code, join with that one.',
+    'look_left_over': 'The host has not continued this game under its code in the last {minutes} minutes.',
 }
+# A host whose line was gone for more than about two minutes gets a new code from the lobby server: the look here goes by the
+# old one, so these name the new one.
+BESIDE = ('look_gone', 'look_left')   # these stand beside the ended page's own words, the others in their place
 JOIN_STEP = {'told': 'is told to leave and load the host\'s game', 'dropped': 'left the session (its slot is free for its '
              'rejoin)', 'requested': 'asks to join again', 'queued': 'waits for the join save', 'saved': 'the join save is '
              'made', 'ready': 'the join files are ready', 'catching_up': 'loaded and catches up', 'handover': 'is handed over',
@@ -299,6 +311,9 @@ JOIN_CHECK_S = 75      # after the last 'joined': no new split for this long (on
 RELAY_JOIN = re.compile(r'NATIVE_GATE JOIN slot=(\d+) (\w+)')
 UNEQUAL_JOIN = re.compile(r'digest_mismatches=([1-9]\d*)(?: first_digest_mismatch=(\d+))?')   # an observed join's
 RELAY_DROP = re.compile(r'NATIVE_GATE DROP slot=(\d+) ')
+RELAY_LOST = re.compile(r'NATIVE_GATE DROP slot=\d+ .*\bwhy=(?:silent|busy)\b')   # its line or its PC went: it may come back
+# The same on the host's own X4, for a game on the server's relay (native_gate_chat.lua: not a player who left by the page)
+CLIENT_LOST = re.compile(r'NATIVE_GATE PLAYER_LOST slot=(\d+) ')
 RELAY_REJOIN = re.compile(r'NATIVE_GATE RESYNC_REJOIN slot=(\d+) ')
 # A join in the log of this PC's own X4 (native_gate_join_core.lua, on every client at the same step). A game on the
 # server's relay has no relay rows here: before 24 Dec its host never heard that a player was back, and every join resync
@@ -316,6 +331,12 @@ CLIENT_TICK = re.compile(r'NATIVE_GATE \w+ tick=(\d{1,18})\b')   # the step this
 LOST_LINE = re.compile(r'NATIVE_GATE SESSION_ENDED slot=\S+ cause=stop reason=8 ')   # the relay is gone
 REFUSED_LINE = re.compile(r'NATIVE_GATE SESSION_ENDED slot=\S+ cause=stop reason=1 tick=(\d+) ')   # the relay ended it
 LOOK_APART_S = 600    # after that (Watch.late): the host has to see it and press Resync first
+# A player who was in the game and lost it with the connection, theirs or the host's (25 Dec, 3c9618: the relay silent for 60 s,
+# a socket error, let go by the relay while its line was dead; or the host left): the way back in is the host's Resync, which
+# this launcher waits for by the same look. Not a join into the running game: that one parts too often.
+GONE_LINE = re.compile(r'NATIVE_GATE SESSION_ENDED slot=\S+ cause=(?:(host_left) |lost |stop reason=(?:7|8|104|106|107|108|193) )')
+LOOK_GONE_S = 1200    # the line has to come back, and the host has to see it and press Resync
+LOOK_LATER_S = 15     # between two looks once LOOK_S is over
 LOOK_S = 240          # looked for this long: the host's end, its X4's change and its new lobby took 25 to 60 s
 LOOK_EVERY_S = 5
 GONE_EVERY_S = 2      # Watch.gone is asked so often while X4 loads the running game
@@ -934,6 +955,9 @@ class Watch:
                      'is off in this X4 until it restarts')
         if self.role == 'host' and not self.own_relay and 'NATIVE_GATE ' in line:
             self.client_join(line)
+            lost = CLIENT_LOST.search(line)
+            if lost:
+                self.may_come_back(int(lost.group(1)))
         if self.late and self.handed_at is None and 'NATIVE_GATE JOIN_HANDOVER ' in line:   # one join at a time: its own
             found = CLIENT_JOIN.search(line)
             self.handed_at = int(found.group(4) or found.group(2)) if found else None
@@ -978,7 +1002,10 @@ class Watch:
             self.stopped = stopped.group(1)   # the session is over here: a restart needs no relay and no wait
             self.mark('stopped')
             begun = len(self.steps_seen) > 1
-            if self.look is not None and LOST_LINE.search(line) and (self.late or not begun):
+            gone = GONE_LINE.search(line) if self.look is not None else None
+            if gone and (begun or ' reason=193 ' in line) and (not self.late or self.handed_at is not None and not LOST_LINE.search(line)):
+                self.lost('look_left' if gone.group(1) else 'look_gone')
+            elif gone and not gone.group(1) and (not begun or LOST_LINE.search(line)):
                 self.lost('look_on' if begun else 'look')
             elif self.look is not None and self.late:
                 refused = REFUSED_LINE.search(line)   # behind the finished join the relay's stop is everybody's
@@ -1036,8 +1063,14 @@ class Watch:
             elif state == 'dropped' or self.came.get(slot, 0) is None:   # not the row behind a mismatch
                 self.came.pop(slot, None)
 
+    def may_come_back(self, slot):
+        """Host: slot's line went. Its launcher looks for the continued game (GONE_LINE), so a Resync waits for it as for the
+        others (rejoin.START_AFTER_S at most, when nothing is heard of it)."""
+        if self.phase == 'play' and not (self.manual or self.restarting or self.relay_over):
+            self.came[slot] = self.clock() + LOOK_GONE_S
+
     def came_now(self):
-        """Host: the slots whose players came into the running game and are waited for in the next round."""
+        """Host: the slots whose players came into the running game, or lost their line, and are waited for in the next round."""
         return sorted(k for k, until in self.came.items() if until is None or until > self.clock())
 
     def server_desync(self, desync):
@@ -1103,6 +1136,8 @@ class Watch:
             self.dropped_slots.add(int(dropped.group(1)))
         if dropped:
             self.note_came(int(dropped.group(1)), 'dropped')
+            if RELAY_LOST.match(line):
+                self.may_come_back(int(dropped.group(1)))
         joined_back = RELAY_JOIN.match(line)
         if joined_back:
             self.note_came(int(joined_back.group(1)), joined_back.group(2), 'reason=mismatch' in line)
@@ -1698,7 +1733,7 @@ class Watch:
 
     def look_for(self):
         """Seconds the continued game is looked for."""
-        return LOOK_APART_S if self.look_text in ('look_apart', 'look_out') else LOOK_S
+        return LOOK_GONE_S if self.look_text in BESIDE else LOOK_APART_S if self.look_text in ('look_apart', 'look_out') else LOOK_S
 
     def lost(self, text='look'):
         """The game is gone for this PC (text: why): the one its host continues is looked for (look_again)."""
@@ -1706,7 +1741,9 @@ class Watch:
             self.lost_at, self.look_at, self.look_text = self.clock(), self.clock(), text
             why = {'look_on': 'the game ended for this PC, which had joined it late',
                    'look_apart': "the relay ended this PC's join: its game did not match the others'",
-                   'look_out': "this PC's X4 ended its join before it was finished"}.get(
+                   'look_out': "this PC's X4 ended its join before it was finished",
+                   'look_gone': 'this PC fell out of the running game',
+                   'look_left': 'the host left the game'}.get(
                        text, 'the game ended while this PC was still loading it')
             self.log(f'rejoin: {why}: if the host continues it within {self.look_for()} s, this PC joins it by itself')
             self.tell_ended(text)
@@ -1723,13 +1760,14 @@ class Watch:
             self.lost()
 
     def tell_ended(self, key):
-        """A joiner's ended page says TEXT[key] in place of its own words (the probe's X4LAN_RESTART_UI.watch); None: its
-        own again."""
+        """A joiner's ended page says TEXT[key] in place of its own words (the probe's X4LAN_RESTART_UI.watch), or beside them
+        (BESIDE: the state's `wait`); None: its own again."""
         if self.share is None:
             return
         try:
-            self.share({'phase': 'restarting', 'text': TEXT[key].format(minutes=self.look_for() // 60)} if key else
-                       {'phase': 'play'})
+            text = TEXT[key].format(minutes=self.look_for() // 60) if key else ''
+            self.share({'phase': 'play', 'wait': text} if self.look_text in BESIDE else
+                       {'phase': 'restarting', 'text': text} if key else {'phase': 'play'})
         except Exception as error:   # noqa: BLE001 - the page's line is never worth the session
             self.log(f'rejoin: the ended page was not told: {type(error).__name__}: {error}')
 
@@ -1747,7 +1785,7 @@ class Watch:
             self.log(f'rejoin: no continued game in {self.look_for()} s')
             self.tell_ended(f'{self.look_text}_over')
         elif now >= self.look_at:
-            self.look_at = now + LOOK_EVERY_S
+            self.look_at = now + (LOOK_EVERY_S if now - self.lost_at < LOOK_S else LOOK_LATER_S)
 
             def ask():
                 try:
@@ -2055,7 +2093,7 @@ def next_info(result, info, log=print):
         info = {k: v for k, v in info.items() if k != 'came'}   # the round before's
         if came:
             info.update(came=came, parked=[k for k in info.get('parked') or () if int(k) not in came])
-            log(f"rejoin: player(s) {', '.join(map(str, came))} came into the ended round while it ran: waited for as the others")
+            log(f"rejoin: player(s) {', '.join(map(str, came))} came into the ended round while it ran, or lost their line: waited for as the others")
         return info
     where = (r or {}).get('where') if isinstance(r, dict) else None
     if not isinstance(where, dict) or not where.get('kept'):

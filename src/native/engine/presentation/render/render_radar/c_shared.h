@@ -25,7 +25,7 @@ static struct {
     int model;
     unsigned char *camera, *anchor, *holomap, *zone, *ship;
     uint32_t anchor_vt, chain_vt[RRADAR_CHAIN_SHOWN];
-    uint64_t focus;
+    uint64_t focus, chain_id[RRADAR_CHAIN_SHOWN]; /* the chain's runtime IDs: whose cockpit the radar hangs in */
 } rradar_seen;
 /* Counters, maxima and residuals: the MoveWorker; the status reads them unlocked (diagnostic). */
 static uint64_t rradar_calls, rradar_idle, rradar_found, rradar_no_focus, rradar_table, rradar_frame_miss,

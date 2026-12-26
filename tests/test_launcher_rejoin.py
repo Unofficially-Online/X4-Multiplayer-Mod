@@ -1004,11 +1004,43 @@ class JoinWatchTests(unittest.TestCase):
                 pass_s(20)
             self.assertFalse(w.ended or w.over() or len(asked) > 1, lines)
 
-    def test_a_player_in_the_game_who_loses_it_is_joined_to_nothing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            w, pass_s, lines, asked = self.lost_watch(tmp, [True], ticks=(2123, 2160))
-            pass_s(30)
-        self.assertFalse(w.ended or asked, lines)
+    ENDED = '[X4LAN] NATIVE_GATE SESSION_ENDED slot=p2 cause={} tick=18869 text=The connection was lost.'
+
+    def test_a_player_who_lost_the_running_game_comes_back_with_the_hosts_resync(self):
+        # 25 Dec, two players' games (3c9618, 619c9e): the relay silent for player 2, who then played on alone. The page keeps
+        # its own words (the save), the way back beside them; the host's Resync may come many minutes later.
+        for end, late, text in (('stop reason=7', False, 'look_gone'), ('stop reason=8', False, 'look_gone'),
+                                ('stop reason=193', False, 'look_gone'), ('lost reason=0', False, 'look_gone'),
+                                ('host_left reason=0', False, 'look_left')):
+            for pressed in (True, False):
+                with self.subTest(end=end, pressed=pressed), tempfile.TemporaryDirectory() as tmp:
+                    looks = rejoin.LOOK_S // rejoin.LOOK_EVERY_S + 20   # past LOOK_S they come every LOOK_LATER_S
+                    w, pass_s, lines, asked = self.lost_watch(tmp, [False] * looks + [True] * pressed, ticks=(2123, 2160), late=late,
+                                                              end=self.ENDED.format(end))
+                    pass_s(rejoin.LOOK_GONE_S + 20)
+                self.assertIs(w.over(), pressed, lines)
+                self.assertLess(len(asked), 48 + (rejoin.LOOK_GONE_S - rejoin.LOOK_S) // rejoin.LOOK_LATER_S + 3)
+                said = [rejoin.TEXT[text].format(minutes=20)] + [rejoin.TEXT[text + '_over'].format(minutes=20)] * (not pressed)
+                self.assertEqual(self.page, [{'phase': 'play', 'wait': line} for line in said])
+        for end in ('left reason=1', 'over reason=1', 'error reason=0', 'stop reason=155', 'stop reason=161'):
+            with self.subTest(end=end), tempfile.TemporaryDirectory() as tmp:   # theirs to leave, or a fault: nothing to wait for
+                w, pass_s, lines, asked = self.lost_watch(tmp, [True], ticks=(2123, 2160), end=self.ENDED.format(end))
+                pass_s(30)
+            self.assertFalse(w.ended or asked or self.page, lines)
+
+    def test_the_host_waits_at_its_resync_for_a_player_whose_line_went(self):
+        drop = 'NATIVE_GATE DROP slot={} tick=18870 waited_ms=30004 total=1 why={} at=2026-12-25T12:00:00.000Z'
+        for line, own, waited in ((drop.format(2, 'silent'), True, True), (drop.format(2, 'busy'), True, True),
+                                  (drop.format(2, 'left'), True, False),
+                                  ('[X4LAN] NATIVE_GATE PLAYER_LOST slot=2 why=dropped', False, True),
+                                  ('[X4LAN] NATIVE_GATE JOIN_DROPPED tick=18870 k=2 mask=02', False, False)):
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp:
+                clock, lines = Clock(), []
+                w = rejoin.Watch('host', tmp, clock() - 600, lines.append, clock=clock, own_relay=own)
+                w.relay_line(line) if own else w.client_line(1, line)
+                self.assertEqual(w.came_now(), [2] if waited else [], lines)
+                clock.now += rejoin.LOOK_GONE_S + 1   # its launcher has stopped looking
+                self.assertEqual(w.came_now(), [])
 
     def test_a_late_joiner_who_catches_up_goes_along_with_the_resync(self):
         # 25 Dec, a test game: the host's save at step 7670, the joiner at 5844: its X4 lost the relay without a word of the

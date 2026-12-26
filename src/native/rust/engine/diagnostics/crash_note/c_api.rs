@@ -12,7 +12,7 @@ use x4::{Address, CText, Row};
 use super::state::STATE;
 use super::teardown_find;
 use super::types::*;
-use super::{crash_filter, exit_write, first_chance_filter, line_write, lua_export, note_arm, note_write};
+use super::{crash_filter, exit_write, first_chance_filter, line_write, lua_export, note_arm, note_aside};
 
 /// The 9.00 image's span from its base (virtual_players' VPL_IMAGE_SPAN).
 pub const VPL_IMAGE_SPAN: usize = x4::image::IMAGE_SPAN as usize;
@@ -51,7 +51,8 @@ x4::c_api! {
         fn crash_note_exit_text(out: *mut c_char, capacity: usize) -> c_int =
             exit_write::text(&mut Row::begin_c(out, capacity));
         fn crash_note_write(text: *const c_char, length: c_int) =
-            note_write::write(refer_slice(text.cast::<u8>(), usize::try_from(length).unwrap_or(0)));
+            note_aside::write(refer_slice(text.cast::<u8>(), usize::try_from(length).unwrap_or(0)));
+        fn crash_note_write_out() = note_aside::write_out_at_end();
         fn crash_note_teardown_seen() -> c_int = teardown_find::seen();
         fn crash_note_process_exit() = exit_write::process_exit();
         fn crash_note_arm(note: *const c_char, log: *const c_char) -> c_int =

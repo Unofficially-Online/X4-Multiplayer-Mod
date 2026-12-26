@@ -25,6 +25,17 @@ static int sorder_row_text(uint64_t index, char *out, size_t cap) {
     status_uint(&row, "children", r->count);
     return status_end(&row);
 }
+/* " name=type:index", a file's key as the hang text writes it; "-" for none. */
+static void sorder_file_text(status_row *row, const char *name, uint64_t key) {
+    status_key(row, name);
+    if (!key) {
+        status_append_text(row, "-");
+        return;
+    }
+    status_append_uint(row, (unsigned)((key >> 32) & 0xffu));
+    status_append_text(row, ":");
+    status_append_hex_digits(row, (unsigned)(key & 0xffffffu), 6);
+}
 static int sorder_status(char *out, size_t cap) {
     status_row row = status_begin(out, cap);
     status_text(&row, "mode", sorder_mode_name());
@@ -68,5 +79,9 @@ static int sorder_status(char *out, size_t cap) {
     status_u64(&row, "held", sorder_held);
     status_u64(&row, "held_full", sorder_held_full);
     status_u64(&row, "direct", sorder_direct);
+    status_u64(&row, "given_up", sorder_given_up);
+    sorder_file_text(&row, "given_up_file", sorder_given_up_file);
+    status_u64(&row, "late", sorder_late);
+    sorder_file_text(&row, "late_file", sorder_late_file);
     return status_end(&row);
 }

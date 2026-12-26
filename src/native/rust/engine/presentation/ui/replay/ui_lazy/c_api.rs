@@ -1,5 +1,5 @@
 //! What the C unit sees of UI lazy while C code still reads it (tools/dev/rust_shell.py), and what it asks of C:
-//! the kept C parts (the stack walk, the rows' ring, the five detours, our page's code, the Lua runtime's range:
+//! the kept C parts (the stack walk, the rows' ring, the detours, our page's code, the Lua runtime's range:
 //! ui_lazy/c_kept_*.h, detours.h), the C data (ui_lazy/c_shared*.h), the gate's frame state, the world
 //! identities, the UI replay, the status rows.
 use core::ffi::{c_char, c_int, c_uint, c_void};
@@ -13,7 +13,7 @@ use super::sites_find;
 use super::state::STATE;
 use super::types::{
     CALLERS, CHAIN, Caller, MODE_BLOCK, MODE_KEY, MODE_OBSERVE, MODE_OFF, Observation, RING, TARGET_BUILD,
-    TARGET_CARGO, TARGET_TRADE, TARGETS,
+    TARGET_CARGO, TARGET_MONEY, TARGET_NEED, TARGET_NOTE, TARGET_TRADE, TARGETS,
 };
 use super::{
     hooks_restore, hooks_verify, lua_export, queries_resolve, status_write, updates_arm, window_set,
@@ -127,7 +127,7 @@ pub fn row_text(index: u64, out: &mut [u8]) -> c_int {
     status_write::observation(index, || Row::begin(out))
 }
 
-/// ul_ui_query's C form: the five kept detours ask it for every call.
+/// ul_ui_query's C form: the kept detours ask it for every call.
 fn ui_query(target: c_uint, container: *const c_void, a1: u64, a2: u64) -> c_int {
     flag(queries_resolve::resolve_query(target, Address::new(container as usize), a1, a2))
 }
@@ -217,6 +217,13 @@ x4::c_api! {
             "view_cas_bytes(ul_targets[i].rva, expected, value, 5)";
         fn clear_rows() = "(void)(ul_rows = 0)";
         fn rows() -> i64 = "(int64_t)ul_rows";
+        fn clear_needs() = "ul_need_clear()";
+        fn clear_money() = "ul_money_clear()";
+        fn money_looks() -> u64 = "ul_moneys.looks";
+        fn money_us() -> u64 = "ul_money_us()";
+        fn need_copies() -> u64 = "ul_needs.copies";
+        fn need_copy_us() -> u64 = "ul_need_us()";
+        fn need_none() -> u64 = "ul_needs.none";
         fn status_done_c(name: CText, out: *mut c_char, capacity: usize, answer: c_int) -> c_int =
             "srow_done(name, out, capacity, answer)";
         fn published_rows() -> i64 = "InterlockedCompareExchange64(&ul_rows, 0, 0)";
@@ -235,6 +242,9 @@ x4::c_api! {
         UL_CARGO = TARGET_CARGO;
         UL_TRADE = TARGET_TRADE;
         UL_BUILD = TARGET_BUILD;
+        UL_NOTE = TARGET_NOTE;
+        UL_NEED = TARGET_NEED;
+        UL_MONEY = TARGET_MONEY;
     }
     layouts {
         type ul_row_t = Observation {

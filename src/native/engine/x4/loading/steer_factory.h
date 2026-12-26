@@ -46,6 +46,7 @@ static void *lstr_dispatch(void *model, int type, void *r8, void *r9) {
     if (lstr_mode == LSTR_ON) {
         InterlockedIncrement64(&lstr_counts.keyed);
         timed = lstr_retime((unsigned char *)result, pm, game);
+        timed |= lstr_retime_crazy((unsigned char *)result, pm, game, start);
     }
     if (exit != start) {
         InterlockedIncrement64(&lstr_counts.drew);

@@ -1,6 +1,9 @@
 """Exercise the Linux observer's explicit configuration and bounds."""
+import sys
 import unittest
+from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools/dev'))   # also when this file runs alone
 import check_gate_options
 import economy_watch_config
 import test_lockstep_gate_linux as linux_tests

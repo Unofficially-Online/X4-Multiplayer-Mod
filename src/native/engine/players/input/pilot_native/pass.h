@@ -200,6 +200,7 @@ static int pnat_pass(uint64_t tick, unsigned char *controller, pilot_refresh_fn 
     }
     /* Enforce canonical session control options from tick 1 (before slot seating and flight physics). */
     if (pnat_mode == PNAT_MODE_STOCK && tick <= pilot_stop) {
+        pstk_fly_step(); /* each player's own flight options (pilot_stock/c_kept_flight.h) */
         pstk_settings_hold(pnat_base);
     }
     /* A failure found outside the pass stops here, on the frame thread, with its own stage and reason. */

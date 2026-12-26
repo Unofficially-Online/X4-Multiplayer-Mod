@@ -59,6 +59,8 @@ pin get_asset_whole  0x14bab90  len=0x246  in=get_asset  status=proposed  -- Get
 pin queue_load_whole  0x14bb1d0  len=0x158  in=queue_load  status=proposed  -- the load queue, whole: the synchronous load calls it under the queue lock
 const last_type  0xf  status=proposed  -- the highest asset type byte GetAssetIntern accepts (it rejects a type outside 1..15)
 const queue_record_size  0x28  status=proposed  -- bytes of one queue record: queue i is at (i * queue_stride + queues) records
+const entry_flags  0x20  status=proposed  -- in a table entry: its u32 of flags
+const entry_queued  0x40  status=proposed  -- flag: the file waits for the loader thread (queue_load sets it; the item load clears it at its end, after a good file went into the cache and on the ready lists, and also when the file could not be read)
 
 class asset_key
 global null_index  0x2f529d8  status=proposed  -- the index word of the null asset key (its type byte is null_type)

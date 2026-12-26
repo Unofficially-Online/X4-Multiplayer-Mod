@@ -80,8 +80,7 @@ static int pstk_menu_hold_wanted(unsigned slot, unsigned char flight, uint64_t a
 
 /* ---- The replayed edge ---- */
 
-/* The simulation half of X4's SPACE edge on every client, in X4's order; the input object's two flags that
- * the handoff and the release write are put back (they follow this client's UI). */
+static void pstk_space_edge(unsigned slot, unsigned char active, double now, int hud);
 static void pstk_space_replay_slot(unsigned slot, unsigned char active, double now) {
     if (slot >= 2 && slot <= PILOT_SLOTS && pstk_menu_hold_on) {
         const unsigned char flight = *PNAT_U8(PNAT_FLIGHT);
@@ -98,6 +97,19 @@ static void pstk_space_replay_slot(unsigned slot, unsigned char active, double n
             return;
         }
     }
+    pstk_space_edge(slot, active, now, 1);
+}
+/* Slot 2..N turned 'stop ship in menus' on inside a held menu: X4's own player's ship stops in that very step, as
+ * its flight control is off under a menu, so the edge the hold kept back comes now (the HUD has had it). After
+ * the record's events, in the slot's scope. */
+static void pstk_menu_hold_turned(unsigned slot, const pstk_record *r, double now) {
+    if (pstk_fly_stops[slot - 1] && !(r->flags & PSTK_FLAG_ACTIVE) && *PNAT_U8(PNAT_FLIGHT)) {
+        pstk_space_edge(slot, 0, now, 0);
+    }
+}
+/* The simulation half of X4's SPACE edge on every client, in X4's order; the input object's two flags that
+ * the handoff and the release write are put back (they follow this client's UI). */
+static void pstk_space_edge(unsigned slot, unsigned char active, double now, int hud) {
     unsigned char *controller = (unsigned char *)pnat_fn.controller(X4B(pnat_base, PNAT_CONTROLLER_KEY)),
                   *player = pnat_player();
     volatile unsigned char *input = pnat_input;
@@ -144,8 +156,9 @@ static void pstk_space_replay_slot(unsigned slot, unsigned char active, double n
         pstk_flight = active ? 1u : 0u;
         pstk_flight_known = 1;
     }
-    /* this client's own slot: its HUD's flight control event (players/slots/pilot_slots.h) */
-    phud_edge(slot, active, now);
+    if (hud) { /* this client's own slot: its HUD's flight control event (players/slots/pilot_slots.h) */
+        phud_edge(slot, active, now);
+    }
     InterlockedIncrement64(&pstk_space_replayed);
 }
 static void pstk_space_replay(unsigned char active, double now) {

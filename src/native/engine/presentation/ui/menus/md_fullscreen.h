@@ -19,7 +19,7 @@
  * the Lua surface is presentation/ui/menus/md_fullscreen/md_fullscreen_lua.h).
  *   mfs_arm()                          gate.md_fullscreen(1): the probe, after gate.md_media(1)
  *   mfs_frame()                        gate.md_media_frame(): once per step, the install and table upkeep
- *   mfs_live_owner()                   gate.md_fullscreen_owner(): the probe's waiting save
+ *   mfs_live_owner(), mfs_stream_owner()  gate.md_fullscreen_owner(): the probe's waiting save
  *   mfs_status(out, capacity)          gate.md_fullscreen_status(): the MD_FULLSCREEN row
  *   mfs_restore()                      at the stop
  *   mfs_before(), mfs_after(marked, owner)  presentation/ui/menus/md_media.h mdv_action, in MD frames

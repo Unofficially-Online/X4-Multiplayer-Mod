@@ -520,6 +520,33 @@ static void test_view_points(void) {
         assert(x4_component_pointer(view_points[1]) == &test_vp_guest.far_object);
         pres_parent_swapped = swapped;
         pres_parent_saved = saved_parent;
+        /* Player one's ship is lost while they walk elsewhere: they are the view point where they stand, so X4 goes on
+         * moving that place and everybody's player. Dead, still aboard the dying ship, or not looked for yet: none. */
+        pilot_slots[0].resolved = 0;
+        pilot_slots[0].object = NULL;
+        assert(view_frame(9) && view_count == 1 && view_slots[0] == 2);
+        pilot_slots[0].reversed = 1;
+        assert(view_frame(9) && view_count == 2 && view_slots[0] == 1 && view_slots[1] == 2);
+        assert(x4_component_pointer(view_points[0]) == &test_vp_guest.far_object &&
+               view_ids[0] == test_vp_guest.far_object.id);
+        pilot_slots[0].dead = 1;
+        assert(view_frame(9) && view_count == 1 && view_slots[0] == 2);
+        pilot_slots[0].dead = 0;
+        pilot_slots[0].runtime = test_vp_guest.far_object.id;
+        assert(view_frame(9) && view_count == 1 && view_slots[0] == 2);
+        pilot_slots[0].runtime = test_vp_a.id;
+        /* The same of player 2, whose ship was let go. */
+        pilot_slots[1].resolved = 0;
+        pslots[2].ship = NULL;
+        assert(view_frame(9) && view_count == 1 && view_slots[0] == 1);
+        pslots[2].walking = 1;
+        assert(view_frame(9) && view_count == 2 && view_slots[1] == 2);
+        assert(x4_component_pointer(view_points[1]) == &test_vp_guest.far_object);
+        pslots[2].walking = 0;
+        pilot_slots[1].resolved = 1;
+        pilot_slots[0].resolved = 1;
+        pilot_slots[0].reversed = 0;
+        pilot_slots[0].object = (unsigned char *)&test_vp_a;
         test_vp_player.parent = NULL;
         pslot_p1 = first;
         stats.slot = local;

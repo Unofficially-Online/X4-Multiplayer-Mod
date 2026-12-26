@@ -24,7 +24,7 @@ pub const CALL_MESH_REQUEST: usize = 4;
 /// The index of the apply's NotifyShapeChanged call.
 pub const CALL_NOTIFY: usize = 5;
 /// How long a pre-pass or a synchronous load may wait (C's SORDER_WAIT_MS).
-pub const WAIT_MS: u32 = 5000;
+pub const WAIT_MS: u32 = 30_000;
 /// The stop reason of a failure (C's SORDER_STOP_REASON).
 pub const STOP_REASON: u32 = 135;
 /// The most children a compound may have before the gate calls it broken (C's SORDER_MAX_CHILDREN).

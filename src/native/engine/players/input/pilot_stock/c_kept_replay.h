@@ -72,6 +72,7 @@ static int pstk_frame(uint64_t tick, const char **why) {
             }
             pstk_frame_events = q.count;
         }
+        pstk_fly_replay(1, NULL);
         pview_replay(1, tick, 0, 0, 0.0f, 0);
         pstk_fire_tick[0] = tick;
         pstk_fire_on[0] = 0;
@@ -100,6 +101,7 @@ static int pstk_frame(uint64_t tick, const char **why) {
             *why = "stock_time";
             return 0;
         }
+        pstk_fly_replay(1, &r);
         /* consumed and ignored: its hash stays in the declared state, cursor and aim stay neutral */
         if (pilot_slots[0].dead) {
             pview_replay(1, tick, 0, 0, 0.0f, 0);
@@ -191,6 +193,7 @@ static int pstk_frame(uint64_t tick, const char **why) {
                 f->tick = tick;
                 f->hash = 0;
             }
+            pstk_fly_replay(k, NULL);
             pview_replay(k, tick, 0, 0, 0.0f, 0);
             pstk_fire_tick[k - 1] = tick;
             pstk_fire_on[k - 1] = 0;
@@ -226,6 +229,7 @@ static int pstk_frame(uint64_t tick, const char **why) {
                 return 0;
             }
         }
+        pstk_fly_replay(k, &q);
         f->tick = tick;
         f->r = q;
         f->hash = pilot_held ? 0 : pstk_fnv(s->bytes, s->length, PSTK_DOMAIN + k);
@@ -271,6 +275,7 @@ static int pstk_slot_replay(unsigned k, double now) {
             pstk_hold(k, x);
         }
     }
+    pstk_menu_hold_turned(k, &f->r, now);
     InterlockedExchangeAdd64(&pstk_replayed, (LONG64)f->r.count);
     return 1;
 }

@@ -15,6 +15,7 @@ static int lua_runtime_ids_probe(lua_State *L) {
         if (InterlockedExchange(&rid_probe_frame, on) != on) {
             uicons_cid_probe(on); /* the station editor's ID draws (presentation/ui/menus/ui_construct.h) */
             uicode_probe(on);
+            ul_need_probe(on); /* the menus' copies of a container's needs (presentation/ui/replay/ui_lazy.h) */
         }
     }
     return 0;

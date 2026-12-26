@@ -305,6 +305,7 @@ x4::c_api! {
         fn body_release(k: c_uint) -> c_int = "pfbody_release_slot(k)";
         fn body_calls_set() -> c_int = "pfbody_connect != NULL && pfbody_filter != NULL";
         fn body_call(k: c_uint, fault: &mut c_int) -> CText = "pfbody_call(&pslots[k], NULL, fault)";
+        fn body_park_call(k: c_uint, fault: &mut c_int) -> CText = "pfbody_park_call(&pslots[k], fault)";
         fn body_call_into(k: c_uint, target: Address, fault: &mut c_int) -> CText = "pfbody_call(&pslots[k], target, fault)";
         fn body_guarded(k: c_uint, target: Address, fault: &mut c_int, deliver: Address, context: Address) -> CText = "pfbody_guarded(&pslots[k], target, fault, (pfbody_delivery_fn)(void *)deliver, context)";
         fn body_park_in(k: c_uint, room: Address, level: c_int) = "pfbody_park_in(&pslots[k], room, level)";

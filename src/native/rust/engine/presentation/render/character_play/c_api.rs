@@ -391,6 +391,7 @@ x4::c_api! {
         foreign: Volatile<i64> = "cplay_foreign";
         lookup_absent: Volatile<i64> = "cplay_lookup_absent";
         lookup_loaded: Volatile<i64> = "cplay_lookup_loaded";
+        lookup_late: u64 = "cplay_lookup_late";
         calls: u64 = "cplay_calls";
         frame_calls: u64 = "cplay_frame_calls";
         native: u64 = "cplay_native";

@@ -28,6 +28,7 @@ _Static_assert(_Generic(&(crash_note_left), volatile long *: 1, default: 0) == 1
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_text), int (const EXCEPTION_POINTERS *info, char *out, size_t capacity)), "c_api.rs function crash_note_text: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_exit_text), int (char *out, size_t capacity)), "c_api.rs function crash_note_exit_text: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_write), void (const char *text, int length)), "c_api.rs function crash_note_write: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_write_out), void (void)), "c_api.rs function crash_note_write_out: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_teardown_seen), int (void)), "c_api.rs function crash_note_teardown_seen: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_process_exit), void (void)), "c_api.rs function crash_note_process_exit: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(crash_note_arm), int (const char *note, const char *log)), "c_api.rs function crash_note_arm: not the C prototype");

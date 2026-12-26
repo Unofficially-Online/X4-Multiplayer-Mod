@@ -106,6 +106,30 @@ replay invokes `GameClient::OnInputAction(id)` on every client at the record's t
 X4 refuses every client's save while any cutscene is in its list (reason 9); the probe's waiting save names whose
 scene it waits for (`mfs_live_owner`).
 
+A live stream is such a cutscene in every client's world (X4's reason 9 all the same), but its player alone sees it and
+alone can end it (25 Dec), and may leave it open for an hour: a Resync's save would have been refused for 8,000 steps
+and given up, a third player's join refused at its one try. So a save the others wait for closes it (READING first; the
+games are ls-*-rs1, -rs2, -j2, -j3): `gate.md_fullscreen_owner(1)` = `mfs_stream_owner`, the owner of the listed scene in
+X4's cinematic mode; the probe's `X4LAN_STREAM.close` on the streamer's client presses X4's stop key (0xa5,
+`pilot_stock_local`), which rides the stock record as the player's own Escape: X4's script gets
+'deactivate_cinematic_camera' and ends the stream at one step on every client. When: at each refused try of a Resync's, a
+left host's or a long session's save, and from the order of a joiner's save to its step T. Row STREAM_CLOSE why= save=
+slot= pressed= (1 on the streamer's client, - on the others). An autosave and a player's own save wait, as for a call.
+A client that joined during the stream does not know the streamer and writes no row; the streamer's own always does.
+
 ## Not covered
 
 A joiner during a scene presents it (the join package carries no owner).
+
+## A later shot's cameras at an earlier shot's addresses (25 Dec 2026, issue #57)
+
+Reported: while one player sees a scene, the other sees fragments of it. MEASURED in the released 0.29.3 with X4's own
+scene at the gate out of Sol (several shots): one of its shots was drawn over the other player's cockpit, with its bars
+and its light, and the shots before and behind it were not. The cameras switched off went 2, 3, 3, 5 over four shots.
+
+An entry remembered the cameras it had switched off by their address, and a remembered address was never looked at
+again. X4 makes a shot's cameras anew and frees the shot's before, so a later shot's camera can stand at an address of
+an earlier one, with an activity tree that holds only the shot's own entry: on. Now a remembered address only counts
+while the camera answers 'off' itself (+0x870, which X4's recompute writes from the tree's highest entry); one that
+answers 'on' gets our entry. An entry with no place left still switches the camera off (it was left on before).
+MD_FULLSCREEN again= counts the cameras switched off at a remembered address, full= x/n those without a place.

@@ -10,7 +10,8 @@ static struct {
     uint32_t bounds_start, bounds_count;
     unsigned bounds_calls;
     __attribute__((aligned(16))) unsigned char system[0x800], scene[0x80];
-    unsigned pass_calls, files;
+    unsigned pass_calls, files, unread;
+    unsigned char asks[4][0x28];
     __attribute__((aligned(16))) unsigned char cache[0x100], node[0x40], desc[0x40],
             entry[2][SORDER_ENTRY_SIZE];
     unsigned char *manager;
@@ -81,18 +82,31 @@ static void test_so_bounds(void *compound, uint32_t start, uint32_t count) {
     so_mock.bounds_count = count;
     ++so_mock.bounds_calls;
 }
+/* A request's node in a system's map (left +8, right +0x10): the key of the file asked for at +0x20. */
+static void test_so_ask(unsigned i, uint8_t type, uint32_t index) {
+    memset(so_mock.asks[i], 0, sizeof(so_mock.asks[i]));
+    memcpy(so_mock.asks[i] + 0x20, &index, 4);
+    so_mock.asks[i][0x24] = type;
+}
 /* A step's system with two request maps (root +8, count +0x28 of +0x6c0 and
- * +0x700): the synthetic pre-pass applies one file per call. */
+ * +0x700): the synthetic pre-pass applies one file per call. The loader's mark
+ * is on the file while more are to come; with unread the request stays for
+ * good and the mark goes when unread has come down to 1. */
 static void test_so_pass(void *scene) {
     assert(scene == so_mock.scene);
     ++so_mock.pass_calls;
     if (so_mock.files && so_mock.files != UINT32_MAX) {
         --so_mock.files;
     }
-    uint64_t count = so_mock.files ? so_mock.files : 0;
-    void *root = count ? (void *)so_mock.system : NULL;
+    if (so_mock.unread > 1) {
+        --so_mock.unread;
+    }
+    uint64_t count = so_mock.unread ? 1 : so_mock.files;
+    void *root = count ? (void *)so_mock.asks[0] : NULL;
+    uint32_t flags = (so_mock.unread ? so_mock.unread > 1 : count != 0) ? SORDER_ENTRY_QUEUED : 0;
     memcpy(so_mock.system + 0x6c8, &root, 8);
     memcpy(so_mock.system + 0x6e8, &count, 8);
+    memcpy(so_mock.entry[0] + SORDER_ENTRY_FLAGS, &flags, 4);
 }
 /* A file cache (lock at +0, map head at +0x30, one node) and the engine's
  * synchronous load: an asset manager with two entries (types 7 and 8), and a
@@ -227,66 +241,6 @@ static void test_shape_order(void) {
     assert(sorder_failures == 1 && !strcmp(sorder_stage, "removal_unpaired"));
     sorder_failures = 0;
     sorder_cur.pending = 0;
-    /* Wait mode: the pass repeats until no request waits; place mode never waits; a file that never finishes times out. */
-    unsigned char *system = so_mock.system;
-    memcpy(so_mock.scene + 0x20, &system, 8);
-    memset(so_mock.system, 0, sizeof(so_mock.system));
-    sorder_mode = SORDER_PLACE;
-    so_mock.files = 3;
-    so_mock.pass_calls = 0;
-    sorder_prepass_with(test_so_pass, so_mock.scene, 1000);
-    assert(so_mock.pass_calls == 1 && !sorder_waits && !so_mock.scene[SORDER_SCENE_SYNC] &&
-           !sorder_scene_syncs);   /* place: no sync */
-    sorder_mode = SORDER_WAIT;
-    so_mock.files = 4;
-    so_mock.pass_calls = 0;
-    sorder_prepass_with(test_so_pass, so_mock.scene, 1000);
-    assert(so_mock.pass_calls == 4 && !so_mock.files && sorder_waits == 1 && sorder_wait_passes == 3 &&
-           sorder_last_pending == 3 && !sorder_failures);
-    /* The scene's first admitted step asks its write-back to sync every body (+0x4b), once per scene. */
-    assert(so_mock.scene[SORDER_SCENE_SYNC] == 1 && sorder_scene_syncs == 1);
-    so_mock.scene[SORDER_SCENE_SYNC] = 0;   /* the step clears it */
-    so_mock.pass_calls = 0;
-    sorder_prepass_with(test_so_pass, so_mock.scene, 1000);
-    assert(so_mock.pass_calls == 1 && sorder_waits == 1);
-    assert(!so_mock.scene[SORDER_SCENE_SYNC] && sorder_scene_syncs == 1);
-    static unsigned char other_scene[0x80];
-    memset(other_scene, 0, sizeof(other_scene));
-    memcpy(other_scene + 0x20, &system, 8);
-    assert(sorder_scene_first(other_scene) && other_scene[SORDER_SCENE_SYNC] == 1 &&
-           sorder_scene_syncs == 2);   /* same tick */
-    other_scene[SORDER_SCENE_SYNC] = 0;
-    sorder_scenes_count = 1;
-    ++stats.issued;   /* a scene first stepping at a later tick: no sync */
-    assert(!sorder_scene_first(other_scene) && !other_scene[SORDER_SCENE_SYNC] && sorder_scene_syncs == 2);
-    --stats.issued;
-    sorder_scene_syncs = 1;
-    void *busy = so_mock.system;
-    memcpy(so_mock.system + 0x708, &busy, 8); /* the second map */
-    so_mock.files = UINT32_MAX;
-    sorder_prepass_with(test_so_pass, so_mock.scene, 20);
-    assert(sorder_failures == 1 && !strcmp(sorder_stage, "load_timeout") && sorder_waits == 2);
-    sorder_failures = 0;
-    so_mock.files = 0;
-    memset(so_mock.system + 0x708, 0, 8);
-    boot_phase = 2;
-    so_mock.files = 5;
-    so_mock.pass_calls = 0;
-    sorder_prepass_with(test_so_pass, so_mock.scene, 1000);
-    assert(so_mock.pass_calls == 1);
-    boot_phase = 3;
-    char sync_status[1024];
-    assert(sorder_status(sync_status, sizeof(sync_status)) && strstr(sync_status, " scene_syncs=1"));
-    memset(sorder_scenes_seen, 0, sizeof(sorder_scenes_seen));
-    sorder_scenes_count = 0;
-    sorder_scene_syncs = 0;
-    char status[1024];
-    assert(sorder_status(status, sizeof(status)) && strstr(status, "mode=wait installed=1 ") &&
-           strstr(status, " total_moves=2 ") && strstr(status, " waits=2 ") &&
-           strstr(status, " boot_moves=1 "));
-    /* Sync: a missing file goes through the engine's synchronous load (queued with 0x21 under its lock, the
-     * loader's semaphore waited for), then the original finds it; cached files, no-load keys, resident
-     * assets and keys outside the manager's table pass straight through; a load that never ends times out. */
     InitializeCriticalSection((CRITICAL_SECTION *)so_mock.cache);
     memset(so_mock.node, 0, sizeof(so_mock.node));
     InitializeCriticalSection(&so_mock.sync_lock);
@@ -307,6 +261,107 @@ static void test_shape_order(void) {
                             so_mock.done,
                             (const unsigned char *)so_mock.limits,
                             NULL};
+    /* Wait mode: the pass repeats until the loader is through with every file asked for; place mode never waits. */
+    unsigned char *system = so_mock.system;
+    memcpy(so_mock.scene + 0x20, &system, 8);
+    memset(so_mock.system, 0, sizeof(so_mock.system));
+    InitializeCriticalSection((CRITICAL_SECTION *)(so_mock.system + SORDER_REQUESTS_LOCK));
+    test_so_ask(0, 7, 0x12345);
+    sorder_mode = SORDER_PLACE;
+    so_mock.files = 3;
+    so_mock.pass_calls = 0;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(so_mock.pass_calls == 1 && !sorder_waits && !so_mock.scene[SORDER_SCENE_SYNC] &&
+           !sorder_scene_syncs);   /* place: no sync */
+    sorder_mode = SORDER_WAIT;
+    so_mock.files = 4;
+    so_mock.pass_calls = 0;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(so_mock.pass_calls == 4 && !so_mock.files && sorder_waits == 1 && sorder_wait_passes == 3 &&
+           sorder_last_pending == 3 && !sorder_failures);
+    /* The scene's first admitted step asks its write-back to sync every body (+0x4b), once per scene. */
+    assert(so_mock.scene[SORDER_SCENE_SYNC] == 1 && sorder_scene_syncs == 1);
+    so_mock.scene[SORDER_SCENE_SYNC] = 0;   /* the step clears it */
+    so_mock.pass_calls = 0;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(so_mock.pass_calls == 1 && sorder_waits == 1);
+    assert(!so_mock.scene[SORDER_SCENE_SYNC] && sorder_scene_syncs == 1);
+    static unsigned char other_scene[0x80];
+    memset(other_scene, 0, sizeof(other_scene));
+    memcpy(other_scene + 0x20, &system, 8);
+    assert(sorder_scene_first(other_scene) && other_scene[SORDER_SCENE_SYNC] == 1 &&
+           sorder_scene_syncs == 2);   /* same tick */
+    other_scene[SORDER_SCENE_SYNC] = 0;
+    sorder_scenes_count = 1;
+    ++stats.issued;   /* a scene first stepping at a later tick: no sync */
+    assert(!sorder_scene_first(other_scene) && !other_scene[SORDER_SCENE_SYNC] && sorder_scene_syncs == 2);
+    --stats.issued;
+    sorder_scene_syncs = 1;
+    /* Files X4 could not read: their requests stay, the loader has nothing left to do. The step waits for the
+     * loader's mark only, then goes on, and no later step waits for them. Each file counts once, whatever the
+     * number of parts that ask for it; a key the manager rejects is one too. */
+    test_so_ask(1, 7, 0x12345);
+    test_so_ask(2, 8, 0x54321);
+    test_so_ask(3, 0, 5);
+    void *asks[3] = {so_mock.asks[1], so_mock.asks[2], so_mock.asks[3]};
+    memcpy(so_mock.asks[0] + 8, &asks[0], 8);
+    memcpy(so_mock.asks[0] + 0x10, &asks[1], 8);
+    memcpy(so_mock.system + 0x708, &asks[2], 8); /* the second map */
+    so_mock.unread = 4;
+    so_mock.pass_calls = 0;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(so_mock.pass_calls == 4 && sorder_waits == 2 && sorder_given_up == 3 && sorder_given_up_file == 5 &&
+           !sorder_failures && !sorder_late);
+    so_mock.pass_calls = 0;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(so_mock.pass_calls == 2 && sorder_waits == 2 && sorder_given_up == 3 && !sorder_failures);
+    /* A file the loader never finishes: named after the limit, the game goes on, and no step waits for it again
+     * until the loader is through with it. */
+    so_mock.unread = 0;
+    memset(so_mock.asks[0] + 8, 0, 16);
+    memset(so_mock.system + 0x708, 0, 8);
+    so_mock.files = UINT32_MAX;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 20);
+    assert(sorder_late == 1 && sorder_late_file == 0x0000000700012345ULL && sorder_waits == 3 &&
+           !sorder_failures);
+    so_mock.pass_calls = 0;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(so_mock.pass_calls == 1 && sorder_waits == 3 && sorder_late == 1);
+    so_mock.files = 0;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(!sorder_behind_file && sorder_late_file == 0x0000000700012345ULL);
+    so_mock.files = 3; /* the same file once more */
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(!so_mock.files && sorder_waits == 4 && sorder_late == 1 && !sorder_failures);
+    /* A mark left on a file that is there: nothing to wait for. */
+    void *there = so_mock.system;
+    memcpy(so_mock.entry[0], &there, 8);
+    so_mock.files = UINT32_MAX;
+    so_mock.pass_calls = 0;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(so_mock.pass_calls == 2 && sorder_waits == 4 && sorder_late == 1 && !sorder_failures);
+    memset(so_mock.entry[0], 0, 8);
+    boot_phase = 2;
+    so_mock.files = 5;
+    so_mock.pass_calls = 0;
+    sorder_prepass_with(test_so_pass, &loader, so_mock.scene, 1000);
+    assert(so_mock.pass_calls == 1);
+    boot_phase = 3;
+    char sync_status[1024];
+    assert(sorder_status(sync_status, sizeof(sync_status)) && strstr(sync_status, " scene_syncs=1"));
+    memset(sorder_scenes_seen, 0, sizeof(sorder_scenes_seen));
+    sorder_scenes_count = 0;
+    sorder_scene_syncs = 0;
+    char status[1024];
+    assert(sorder_status(status, sizeof(status)) && strstr(status, "mode=wait installed=1 ") &&
+           strstr(status, " total_moves=2 ") && strstr(status, " waits=4 ") &&
+           strstr(status, " boot_moves=1 ") &&
+           strstr(status, " given_up=3 given_up_file=0:000005 late=1 late_file=7:012345"));
+    DeleteCriticalSection((CRITICAL_SECTION *)(so_mock.system + SORDER_REQUESTS_LOCK));
+    memset(so_mock.entry, 0, sizeof(so_mock.entry));
+    /* Sync: a missing file goes through the engine's synchronous load (queued with 0x21 under its lock, the
+     * loader's semaphore waited for), then the original finds it; cached files, no-load keys, resident
+     * assets and keys outside the manager's table pass straight through; a load that never ends times out. */
     assert(sorder_entry(&loader, 0x0000000700012345ULL) == so_mock.entry[0] &&
            sorder_entry(&loader, 0x0000000800054321ULL) == so_mock.entry[1]);
     assert(!sorder_entry(&loader, 0x0000000000012345ULL) && !sorder_entry(&loader, 0x0000001000012345ULL) &&
@@ -562,6 +617,7 @@ static void test_shape_order(void) {
             sorder_boot_loads = sorder_boot_native = 0;
     sorder_mode = SORDER_OFF;
     sorder_waits = sorder_wait_passes = sorder_wait_us = sorder_wait_max_us = sorder_last_pending = 0;
+    sorder_given_up = sorder_given_up_file = sorder_late = sorder_late_file = sorder_behind_file = 0;
     sorder_installed = 0;
     /* Arming refusals on the zero image. */
     stats.active = 1;

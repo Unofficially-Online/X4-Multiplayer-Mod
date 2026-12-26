@@ -189,7 +189,7 @@ pub(crate) fn ensure_armed() {
     }
 }
 
-/// At the run's end: disarm (`pose_guard::restore` restores GetTransform).
+/// At the run's end: disarm (`pose_guard` keeps GetTransform's entry, `after_stop`).
 pub(crate) fn restore() -> bool {
     MODE.store(0, Release);
     TRIED.store(false, Release);

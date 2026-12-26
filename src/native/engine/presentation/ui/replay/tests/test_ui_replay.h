@@ -1123,14 +1123,17 @@ static void test_ui_replay(void) {
             test_uirep_target[0xd1] = 1;
             assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 1 &&
                    test_uirep_call_count == logged + 1);
-            /* its identity is lost with it: still stale, no stop; in the world another identity stops */
+            /* its identity is lost with it: still stale; in the world and another identity: a stranger, as stale */
+            const LONG64 strangers = uirep_strangers;
             test_uirep_portable_salt = 1;
             test_uirep_target[0xd1] = 0;
             assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 2 &&
                    test_uirep_call_count == logged + 1);
             test_uirep_target[0xd1] = 1;
-            assert(!uirep_run_section(1, &e, &why) && !strcmp(why, "ui_ref_mismatch") &&
-                   test_uirep_call_count == logged + 1);
+            assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 3 &&
+                   uirep_strangers == strangers + 2 && test_uirep_call_count == logged + 1);
+            uirep_stale = stale + 2;
+            uirep_strangers = strangers;
             test_uirep_portable_salt = 0;
             /* X4 has ended it (its life byte, in one step on every PC) and this PC's menus still hold it: gone as
              * well, its identity lost or not, whatever its place says; dying in this very step is not ended */
@@ -1141,7 +1144,9 @@ static void test_ui_replay(void) {
                        test_uirep_call_count == logged + 1);
             }
             test_uirep_target[0xd3] = 1;
-            assert(!uirep_run_section(1, &e, &why) && !strcmp(why, "ui_ref_mismatch"));
+            assert(uirep_strangers == strangers && uirep_run_section(1, &e, &why) &&
+                   uirep_strangers == strangers + 1 && test_uirep_call_count == logged + 1);
+            uirep_strangers = strangers;
             test_uirep_target[0xd3] = 0;
             test_uirep_portable_salt = 0;
             uirep_stale = stale + 2;
@@ -1149,8 +1154,9 @@ static void test_ui_replay(void) {
             memset(e.bytes + UIREP_HEAD + 2 + 8, 0, 4);
             assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 2 &&
                    test_uirep_call_count == logged + 2);
-            /* sector loading on: the sender's ID names another object here, then none; the identity finds it. With it
-             * off the first is a stop and the second is gone, as ever */
+            /* the sender's ID names another object here, then none: the identity finds it, with sector loading off (the
+             * IDs of two PCs can part) as with it on. Nobody has the identity: gone, and off, the first is counted as a
+             * stranger's */
             {
                 unsigned char *id = e.bytes + UIREP_HEAD + 2;
                 const LONG64 elsewhere = uirep_elsewhere;
@@ -1158,8 +1164,29 @@ static void test_ui_replay(void) {
                 test_uirep_sector[0xd1] = 1; /* the stranger is in the world */
                 uirep_put_ref(id, 0x7001);
                 id[0] = 0x03, id[1] = 0x7a;
-                assert(!uirep_run_section(1, &e, &why) && !strcmp(why, "ui_ref_mismatch"));
+                assert(uirep_run_section(1, &e, &why) && uirep_strangers == strangers + 1 &&
+                       uirep_stale == stale + 3 && test_uirep_call_count == logged + 2);
+                char row[1024];
+                assert(uirep_status(row, sizeof(row)) && strstr(row, " strangers="));
+                uirep_stale = stale + 2;
                 uirep_elsewhere_test = 0x7001;
+                assert(uirep_run_section(1, &e, &why) && uirep_elsewhere == elsewhere + 1 &&
+                       test_uirep_call_count == logged + 3);
+                id[1] = 0x7f;
+                assert(uirep_run_section(1, &e, &why) && uirep_elsewhere == elsewhere + 2 &&
+                       test_uirep_call_count == logged + 4 && uirep_stale == stale + 2);
+                uirep_elsewhere_test = 0x7a03; /* the search names an object of another identity: not taken */
+                assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 3 &&
+                       test_uirep_call_count == logged + 4);
+                id[1] = 0x7a;
+                assert(uirep_run_section(1, &e, &why) && uirep_strangers == strangers + 2 &&
+                       uirep_stale == stale + 4 && test_uirep_call_count == logged + 4);
+                uirep_strangers = strangers;
+                uirep_elsewhere = elsewhere;
+                uirep_stale = stale + 2;
+                test_uirep_call_count = logged + 2;
+                uirep_elsewhere_test = 0x7001;
+                uirep_apart_test = 1;
                 memset(id + 8, 0, 4); /* no identity sent: gone on every PC, whoever has the ID here */
                 assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 3 &&
                        uirep_elsewhere == elsewhere && test_uirep_call_count == logged + 2);
@@ -1199,6 +1226,8 @@ static void test_ui_replay(void) {
                 uirep_elsewhere_test = 0;
                 assert(uirep_run_section(1, &e, &why) && uirep_stale == stale + 7 &&
                        uirep_elsewhere == elsewhere + 2 && test_uirep_call_count == logged + 4);
+                uirep_apart_test = 0;
+                assert(uirep_strangers == strangers); /* with sector loading on a stranger is nothing to count */
                 uirep_elsewhere = elsewhere;
                 test_uirep_sector[0xd1] = sector_was;
             }
@@ -1221,7 +1250,7 @@ static void test_ui_replay(void) {
         pdeath_armed = 0;
         pdeath_dead = 0;
     }
-    /* A target gone is the same everywhere, a portable ID that differs stops. */
+    /* A target gone is the same everywhere, and so is one whose ID is another object's here. */
     {
         unsigned char gone[UIREP_HEAD + 2 + UIREP_REF] = {UIREP_VERSION,         210 & 0xff, 0,   1,
                                                           UIREP_OP_TARGET_CLEAR, UIREP_REF,  0x99};
@@ -1232,15 +1261,17 @@ static void test_ui_replay(void) {
         memset(uirep_ring, 0, sizeof(uirep_ring));
         assert(uirep_stage(2, section, length, 201, &why));
         test_uirep_portable_salt = 1;
-        assert(!uirep_frame(203, &why) && !strcmp(why, "ui_ref_mismatch") && uirep_failed);
+        const LONG64 strangers = uirep_strangers;
+        stale = uirep_stale;
+        assert(uirep_frame(203, &why) && !uirep_failed && uirep_frame_events == 2 && uirep_stale == stale + 2 &&
+               uirep_strangers == strangers + 2); /* the clear's object and the set's */
+        uirep_strangers = strangers;
         test_uirep_portable_salt = 0;
-        uirep_failed = 0;
-        uirep_why = "-";
     }
 #ifndef X4MP_RUST_UI_REPLAY /* the refusal is the C build's (apply.h's uirep_split) */
     /* Known out of sync (gate.ui_replay_split('apart')): the same section is refused whole and counted, the
      * replay runs on, its Lua-run events of the tick are dropped; a Lua-run event's reference is refused too.
-     * In sync again the same reference stops. */
+     * In sync again the same references are gone, each for itself. */
     {
         memset(uirep_ring, 0, sizeof(uirep_ring));
         assert(uirep_stage(2, section, length, 201, &why));
@@ -1258,11 +1289,11 @@ static void test_ui_replay(void) {
         uirep_split.apart = 0;
         memset(uirep_ring, 0, sizeof(uirep_ring));
         assert(uirep_stage(2, section, length, 201, &why));
-        assert(!uirep_frame(203, &why) && !strcmp(why, "ui_ref_mismatch") && uirep_failed);
+        const LONG64 strangers = uirep_strangers;
+        assert(uirep_frame(203, &why) && !uirep_failed && uirep_strangers == strangers + 2);
         assert(uirep_split.sections == sections + 1);
+        uirep_strangers = strangers;
         test_uirep_portable_salt = 0;
-        uirep_failed = 0;
-        uirep_why = "-";
         uirep_split.drop_mask = 0;
     }
 #endif
@@ -1490,8 +1521,10 @@ static void test_ui_replay(void) {
             char row[1024], shown[40];
             snprintf(shown, sizeof(shown), " ended=%lld ", (long long)uirep_ended_refs);
             assert(uirep_status(row, sizeof(row)) && strstr(row, shown));
-            assert(uirep_section_refs_differ(&e) && !uirep_run_section(2, &e, &w) &&
-                   !strcmp(w, "ui_ref_mismatch"));
+            const LONG64 stale = uirep_stale, strangers = uirep_strangers;
+            assert(!uirep_section_refs_differ(&e) && uirep_run_section(2, &e, &w) && !w &&
+                   uirep_stale == stale + 3 && uirep_strangers >= strangers + 6);
+            uirep_strangers = strangers;
             test_uirep_portable_salt = 0;
         }
         /* The second call's arguments were the weapon group's: ids as ids, the bool, the word. */
@@ -2150,7 +2183,7 @@ static void test_ui_replay(void) {
             at = UIREP_HEAD + 2u + section[UIREP_HEAD + 1];
             assert(uirep_queue_run(2, section + at + 2, section[at + 1], what, sizeof(what)) == 1 &&
                    test_uirep_call_args[1] == 4 && uirep_q_mapped == 5);
-            /* Gone: nothing runs, the create is numbered all the same; references that differ and a bad length stop. */
+            /* Gone: nothing runs, the create is numbered all the same; a bad length stops. */
             unsigned char gone[64];
             unsigned n = 0;
             gone[n++] = UIREP_H_CREATE3;
@@ -2173,9 +2206,13 @@ static void test_ui_replay(void) {
                    !strcmp(what, "CreateOrder3 gone") && uirep_q_calls == calls && uirep_q_applied[1] == 4 &&
                    uirep_q_skipped == 1 && uirep_q_map(2, 0x9999, 9, 0) == 0);
             assert(uirep_queue_run(2, gone, n - 1, what, sizeof(what)) == -1 && !strcmp(what, "decode"));
+            /* Its ship's ID is another object's here: gone too, as at the sender, where that ship has ended. */
+            const LONG64 strangers = uirep_strangers;
             test_uirep_portable_salt = 1;
-            assert(uirep_queue_run(2, events[3], lengths[3], what, sizeof(what)) == -1 &&
-                   !strcmp(what, "ref_mismatch"));
+            assert(uirep_queue_run(2, events[3], lengths[3], what, sizeof(what)) == 0 &&
+                   !strcmp(what, "EnableOrder gone") && uirep_q_calls == calls && uirep_q_skipped == 2 &&
+                   uirep_strangers == strangers + 1);
+            uirep_strangers = strangers;
             test_uirep_portable_salt = 0;
             /* Another player's ship runs nothing, the same everywhere; the slot's own while its player holds a post on it
              * neither, and on foot it runs (playtest of 7 Dec: player 1's own ship's orders refused while it walked). */
@@ -2186,7 +2223,7 @@ static void test_ui_replay(void) {
             pilot_slots[0].object = saved_object;
             char status[1024];
             assert(uirep_status(status, sizeof(status)) &&
-                   strstr(status, "queue=9/9/2 creates=4 mapped=6 moved=3"));
+                   strstr(status, "queue=9/9/3 creates=4 mapped=6 moved=3"));
             LONG64 calls2 = uirep_q_calls, skipped2 = uirep_q_skipped;
             pilot_slots[1].object = test_uirep_target;
             test_uirep_post[2] = test_uirep_target;

@@ -208,6 +208,13 @@ static int uics_teleport_decide(unsigned index, const uint64_t *frame, uint64_t 
                         instant = (unsigned char)uiguard_arg(frame, 2),
                         force = (unsigned char)uiguard_arg(frame, 3);
     uics_last = UICS_CLASS_TELEPORT;
+    /* The open map's teleport key: X4's fade would run on this PC only, so the menu's way
+     * (c_kept_teleport.h). */
+    if (uirep_capture_now() && ship && !allow && !instant && !force) {
+        uics_go_ask(ship);
+        *ret = 1;
+        return 1;
+    }
     if (!uirep_capture_now() || !pstk_capturing || !ship || allow || !instant ||
         !uics_goto_may(pstk_capture_slot, 1)) {
         InterlockedIncrement64(&uics_goto_refused);

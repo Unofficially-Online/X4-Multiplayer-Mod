@@ -27,7 +27,14 @@ static void *cplay_lookup_with(cplay_lookup_fn original, const sorder_loader *na
         return result;
     }
     const sorder_loader loader = native_loader ? *native_loader : sorder_native_loader();
-    if (cplay_residency(&loader, key) != CPLAY_ABSENT) {
+    const int state = cplay_residency(&loader, key);
+    if (state == CPLAY_RESIDENT) {
+        /* X4 answered none and queued the file, and its loader thread was done before this look. Asked again:
+         * else the body starts a step later here than on a client that had to load the file itself. */
+        ++cplay_lookup_late;
+        return original(self, out, key, a4, a5, a6);
+    }
+    if (state != CPLAY_ABSENT) {
         return result;
     }
     if (cplay_view_pass &&

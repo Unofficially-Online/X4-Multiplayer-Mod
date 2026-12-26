@@ -106,4 +106,8 @@ typedef uintptr_t (*ptrv_fn)(void *ship, double duration); /* the disrupt reads 
 #define PTRV_CRUISE_ROLL_INPUT 0x2f4b758u
 #define PTRV_CRUISE_THROTTLE 0x2f4b760u
 #define PTRV_CRUISE_FORWARD 0x2f4b790u
-#define PTRV_CRUISE_AUTOROLL 0x2f4b9beu /* the user option, the session's on every client */
+#define PTRV_CRUISE_AUTOROLL 0x2f4b9beu /* the user option */
+/* The autopilot (U::Path::PlayerAutoPilotBehaviour2): its slot 5 answers the user option, whoever's ship. */
+#define PTRV_AUTO_VTABLE 0x2c4d6d0u
+#define PTRV_AUTO_ROLL_SLOT 5u
+#define PTRV_AUTO_ROLL 0xed8a00u /* movzx eax, byte [the option]; ret */

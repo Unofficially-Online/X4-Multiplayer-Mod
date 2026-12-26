@@ -39,6 +39,7 @@ static void swatch_poll(void) {
     }
     swatch_follow(&swatch_threads[0], main_thread);
     swatch_follow(&swatch_threads[1], ui_thread);
+    swatch_stand(since, age);
     if (!swatch_open) {
         /* The base of the + figures: the last poll that saw the gate's own code or a young stretch. */
         if (!since || age < SWATCH_PERIOD_MS || !swatch_have_base) {

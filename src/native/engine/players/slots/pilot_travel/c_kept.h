@@ -2,11 +2,31 @@
  * rust.h at its end): the two vtable swaps of the cruise and their check, the site bytes, the trampolines and
  * the page near the sites, the pins, install and uninstall through view_cas_bytes, the tick check and arm
  * (RESHAPE CORE-REQUESTS: pilot_travel). */
+static void **ptrv_auto_entry(void) {
+    return (void **)(void *)(X4P(PTRV_AUTO_VTABLE) + 8u * PTRV_AUTO_ROLL_SLOT);
+}
+/* X4's answer there is the option and nothing else. */
+static int ptrv_auto_pin(void) {
+    const unsigned char *const at = X4P(PTRV_AUTO_ROLL);
+    unsigned char now[8];
+    int32_t rel;
+    if (!read_local(at, now, 8) || now[0] != 0x0f || now[1] != 0xb6 || now[2] != 0x05 || now[7] != 0xc3) {
+        return 0;
+    }
+    memcpy(&rel, now + 3, 4);
+    return at + 7 + rel == X4P(PTRV_CRUISE_AUTOROLL);
+}
 static int ptrv_cruise_install(void) {
     if (!script_rng_slot_swap(PTRV_CRUISE_SPEED_ENTRY, X4P(PTRV_CRUISE_SPEED), (void *)ptrv_cruise_speed)) {
         return 0;
     }
     if (!script_rng_slot_swap(PTRV_CRUISE_ROLL_ENTRY, X4P(PTRV_CRUISE_ROLL), (void *)ptrv_cruise_roll)) {
+        (void)script_rng_slot_swap(PTRV_CRUISE_SPEED_ENTRY, (void *)ptrv_cruise_speed,
+                                   X4P(PTRV_CRUISE_SPEED));
+        return 0;
+    }
+    if (!pnat_swap8(ptrv_auto_entry(), X4P(PTRV_AUTO_ROLL), (void *)ptrv_auto_roll, 1)) {
+        (void)script_rng_slot_swap(PTRV_CRUISE_ROLL_ENTRY, (void *)ptrv_cruise_roll, X4P(PTRV_CRUISE_ROLL));
         (void)script_rng_slot_swap(PTRV_CRUISE_SPEED_ENTRY, (void *)ptrv_cruise_speed,
                                    X4P(PTRV_CRUISE_SPEED));
         return 0;
@@ -22,7 +42,8 @@ static void ptrv_cruise_restore(void) {
             script_rng_slot_swap(PTRV_CRUISE_SPEED_ENTRY, (void *)ptrv_cruise_speed, X4P(PTRV_CRUISE_SPEED));
     const int b =
             script_rng_slot_swap(PTRV_CRUISE_ROLL_ENTRY, (void *)ptrv_cruise_roll, X4P(PTRV_CRUISE_ROLL));
-    if (!a || !b) {
+    const int c = pnat_swap8(ptrv_auto_entry(), (void *)ptrv_auto_roll, X4P(PTRV_AUTO_ROLL), 1);
+    if (!a || !b || !c) {
         ptrv_why = "restore";
     }
     ptrv_cruise_done = 0;
@@ -30,7 +51,8 @@ static void ptrv_cruise_restore(void) {
 static int ptrv_cruise_owned(void) {
     return !ptrv_cruise_done ||
            (*(void *volatile *)(X4P(PTRV_CRUISE_SPEED_ENTRY)) == (void *)ptrv_cruise_speed &&
-            *(void *volatile *)(X4P(PTRV_CRUISE_ROLL_ENTRY)) == (void *)ptrv_cruise_roll);
+            *(void *volatile *)(X4P(PTRV_CRUISE_ROLL_ENTRY)) == (void *)ptrv_cruise_roll &&
+            *(void *volatile *)ptrv_auto_entry() == (void *)ptrv_auto_roll);
 }
 
 static unsigned ptrv_length(unsigned i) {
@@ -79,6 +101,10 @@ static int ptrv_pins(void) {
             pin_failed_rva = s->site;
             return 0;
         }
+    }
+    if (!ptrv_auto_pin()) {
+        pin_failed_rva = PTRV_AUTO_ROLL;
+        return 0;
     }
     return 1;
 }

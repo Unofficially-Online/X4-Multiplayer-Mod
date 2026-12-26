@@ -64,6 +64,12 @@ static void test_pstk_foreign(int id, unsigned char active) {
 static void test_pstk_local_handler(int id) {
     test_pstk_log('l', id, 0, NULL);
 }
+static unsigned char test_pstk_roll_seen;
+static void test_pstk_roll_handler(int id) { /* as X4's: the option's byte turned */
+    assert(id == PSTK_KEY_AUTO_ROLL);
+    test_pstk_roll_seen = pnat_base[X4_RVA_OPTIONS_OPTION_AUTOROLL];
+    pnat_base[X4_RVA_OPTIONS_OPTION_AUTOROLL] = !test_pstk_roll_seen;
+}
 static void test_pstk_cursor_original(void *controller) {
     assert(controller == test_pnat_controller);
     float *out = (float *)(pnat_base + 0x2f4b738);
@@ -293,8 +299,16 @@ static void test_pstk_codec(void) {
     assert(pstk_decode(b, n, &d) && d.aim[0] == 1.5f && d.aim[1] == -2.0f && d.aim[2] == 3.0f &&
            d.steer == 1 && !d.count);
     memcpy(c, b, n);
-    c[28] = 8;
-    assert(!pstk_decode(c, n, &d));   /* bits 1 and 2: players/input/pilot_aim.h */
+    c[28] = (PSTK_FLY_KNOWN + 1u) << PSTK_FLY_SHIFT;
+    assert(!pstk_decode(c, n, &d)); /* bits 1 and 2: players/input/pilot_aim.h; a flight option nobody knows */
+    /* The player's own flight options, beside the steering bits and without the aim. */
+    r.fly = PSTK_FLY_NO_ROLL;
+    n = pstk_encode(&r, b);
+    assert(b[28] == 9 && pstk_decode(b, n, &d) && d.steer == 1 && d.fly == PSTK_FLY_NO_ROLL);
+    memset(&r, 0, sizeof(r));
+    r.fly = PSTK_FLY_NO_ROLL;
+    n = pstk_encode(&r, b);
+    assert(!b[1] && b[28] == 8 && pstk_decode(b, n, &d) && !d.steer && d.fly == PSTK_FLY_NO_ROLL);
     memcpy(c, b, n);
     c[16] = 0;
     c[17] = 0;
@@ -399,6 +413,130 @@ static void test_pstk_lever(unsigned char *input, unsigned char *map, unsigned t
                    test_pstk_range_switch == 1 && input[PSTK_THROTTLE_TWO_WAY] == sw);
         }
     }
+}
+/* Each player's own flight options: X4's byte is slot 1's while the world runs, slot k's in its scope, this PC's
+ * while its UI runs, and its own again when the session stops. */
+static void test_pstk_flight(unsigned char *region) {
+    unsigned char *const roll = region + X4_RVA_OPTIONS_OPTION_AUTOROLL,
+                         *const avoid = region + X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST,
+                         *const boost = region + X4_RVA_OPTIONS_OPTION_TOGGLE_BOOST,
+                         *const menus = region + X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS;
+    const int own_was = pstk_own_options;
+    const unsigned char roll_was = *roll, avoid_was = *avoid, boost_was = *boost, menus_was = *menus;
+    char text[128];
+    *avoid = 1;
+    *boost = *menus = 0;
+    pstk_record on, off;
+    memset(&on, 0, sizeof(on));
+    memset(&off, 0, sizeof(off));
+    off.fly = PSTK_FLY_NO_ROLL;
+    pstk_own_options = 0; /* every option is the session's: nothing here touches it */
+    assert(pstk_verdict(PSTK_ACTION, PSTK_KEY_AUTO_ROLL) == PSTK_REFUSE &&
+           pstk_verdict(PSTK_ACTION, PSTK_KEY_AIM_ASSIST) == PSTK_REFUSE);
+    pstk_fly_start();
+    *roll = 0;
+    pstk_fly_step();
+    pstk_fly_show();
+    pstk_fly_shown();
+    pstk_fly_replay(1, &off);
+    pstk_fly_enter(2);
+    pstk_fly_leave();
+    pstk_fly_stop();
+    assert(!*roll && pstk_fly_rolls(1) && pstk_fly_rolls(2) && !pstk_fly_told);
+    pstk_own_options = 1;
+    assert(pstk_verdict_slot(PSTK_ACTION, PSTK_KEY_AUTO_ROLL, 1) == PSTK_LOCAL &&
+           pstk_verdict_slot(PSTK_ACTION, PSTK_KEY_AUTO_ROLL, 2) == PSTK_LOCAL &&
+           pstk_verdict_slot(PSTK_ACTION, PSTK_KEY_AIM_ASSIST, 1) == PSTK_LOCAL &&
+           pstk_verdict_slot(PSTK_ACTION, PSTK_KEY_AIM_ASSIST, 2) == PSTK_LOCAL);
+    pstk_fly_start(); /* off on this PC: X4's default until the first record says it */
+    pstk_fly_step();
+    assert(*roll == 1 && pstk_fly_own == PSTK_FLY_NO_ROLL && pstk_fly_rolls(1));
+    pstk_fly_show();
+    assert(!*roll); /* the menu and the HUD show this PC's */
+    pstk_fly_shown();
+    assert(*roll == 1 && !pstk_fly_turned);
+    pstk_fly_replay(1, &off);
+    pstk_fly_replay(2, &on);
+    pstk_fly_replay(PILOT_SLOTS, &off);
+    assert(!*roll && !pstk_fly_rolls(1) && pstk_fly_rolls(2) && !pstk_fly_rolls(PILOT_SLOTS) &&
+           pstk_fly_told == 2);
+    pstk_fly_enter(2);
+    assert(*roll == 1);
+    pstk_fly_leave();
+    assert(!*roll);
+    pstk_fly_enter(PILOT_SLOTS);
+    assert(!*roll);
+    pstk_fly_leave();
+    pstk_fly_step(); /* nobody turned anything */
+    assert(!*roll && pstk_fly_own == PSTK_FLY_NO_ROLL && !pstk_fly_turned);
+    pstk_fly_show();
+    *roll = 1; /* turned on in the options menu: this PC's, the ship's not before a record says it */
+    pstk_fly_shown();
+    assert(!*roll && !pstk_fly_own && pstk_fly_turned == 1 && !pstk_fly_rolls(1));
+    pstk_fly_show();
+    assert(*roll == 1);
+    pstk_fly_shown();
+    pstk_fly_replay(1, &on);
+    assert(*roll == 1 && pstk_fly_rolls(1) && pstk_fly_told == 3);
+    *roll = 0; /* turned outside the menu, by the key: taken over at the next step */
+    pstk_fly_step();
+    assert(*roll == 1 && pstk_fly_own == PSTK_FLY_NO_ROLL && pstk_fly_turned == 2);
+    pstk_fly_replay(PILOT_SLOTS, NULL); /* a slot without a record: X4's default */
+    assert(pstk_fly_rolls(PILOT_SLOTS) && pstk_fly_told == 4);
+    assert(pstk_fly_status(text, sizeof(text)) && !strcmp(text, " fly=1/0.0.0.0.0.0.0.0/2/4") &&
+           !pstk_fly_status(text, 8));
+    pstk_fly_start(); /* a load in the running game: this PC's own is read again, not slot 1's */
+    assert(!*roll);
+    pstk_fly_step();
+    assert(*roll == 1 && pstk_fly_own == PSTK_FLY_NO_ROLL);
+    pstk_fly_stop();
+    assert(!*roll);
+    pstk_fly_step(); /* over: X4's byte is this PC's */
+    pstk_fly_show();
+    pstk_fly_shown();
+    assert(!*roll && *avoid == 1);
+    /* Every option by itself: on this PC, in the record, in slot k's scope, in the menu. */
+    static const struct {
+        unsigned rva;
+        unsigned char bit, plain;
+    } options[] = {{X4_RVA_OPTIONS_OPTION_AUTOROLL, 1, 1},
+                   {X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST, 2, 1},
+                   {X4_RVA_OPTIONS_OPTION_TOGGLE_BOOST, 4, 0},
+                   {X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS, 8, 0}};
+    assert(PSTK_COUNT(options) == PSTK_COUNT(pstk_fly_options));
+    for (unsigned i = 0; i < PSTK_COUNT(options); i++) {
+        unsigned char *const byte = region + options[i].rva;
+        const unsigned char plain = options[i].plain;
+        pstk_fly_start();
+        for (unsigned j = 0; j < PSTK_COUNT(options); j++) {
+            region[options[j].rva] = options[j].plain ^ (j == i); /* only this one is not X4's plain value */
+        }
+        pstk_fly_step();
+        assert(pstk_fly_own == options[i].bit && *byte == plain);
+        assert(pstk_fly_toggles() == (byte == boost)); /* the look ahead asks for the own, not slot 1's byte */
+        off.fly = options[i].bit;
+        pstk_fly_replay(2, &off);
+        pstk_fly_enter(2);
+        for (unsigned j = 0; j < PSTK_COUNT(options); j++) {
+            assert(region[options[j].rva] == (options[j].plain ^ (j == i)));
+        }
+        pstk_fly_leave();
+        pstk_fly_show();
+        assert(*byte == !plain);
+        *byte = plain; /* turned back in the menu */
+        pstk_fly_shown();
+        assert(!pstk_fly_own && pstk_fly_turned == 1 && *byte == plain);
+        pstk_fly_stop();
+        assert(*byte == plain);
+    }
+    pstk_fly_start();
+    *boost = 1; /* without a session X4's byte answers */
+    assert(pstk_fly_toggles());
+    pstk_own_options = own_was;
+    *roll = roll_was;
+    *avoid = avoid_was;
+    *boost = boost_was;
+    *menus = menus_was;
 }
 static void test_pilot_stock(void) {
     pstk_focus_forced = 1;
@@ -703,6 +841,30 @@ static void test_pilot_stock(void) {
         }
         pstk_local_keys_text(keys, sizeof(keys));
         assert(!strncmp(keys, "8:s:43,", 7) && strstr(keys, ",8:s:4a"));
+        pstk_local_key_count = saved_count;
+        /* The auto roll key turns this PC's own choice; the ships of the step it falls in fly by their records. */
+        {
+            unsigned char *const roll = pnat_base + X4_RVA_OPTIONS_OPTION_AUTOROLL;
+            const unsigned char roll_was = *roll;
+            const int own_was = pstk_own_options;
+            pstk_own_options = 1;
+            pstk_fly_start();
+            *roll = 1;
+            pstk_fly_step();
+            pstk_fly_slots[0] = PSTK_FLY_NO_ROLL; /* player 1 has it off */
+            pstk_fly_place(PSTK_FLY_NO_ROLL);
+            test_pnat_insert(map, PSTK_KEY_AUTO_ROLL, (void *)test_pstk_roll_handler);
+            pnat_dispatch_action(map, PSTK_KEY_AUTO_ROLL);
+            assert(test_pstk_roll_seen == 1 && !*roll && (pstk_fly_own & PSTK_FLY_NO_ROLL) &&
+                   pstk_fly_turned == 1 && pstk_build.count == 4);
+            pnat_dispatch_action(map, PSTK_KEY_AUTO_ROLL);
+            assert(!test_pstk_roll_seen && !*roll && !(pstk_fly_own & PSTK_FLY_NO_ROLL) &&
+                   pstk_fly_turned == 2);
+            pstk_fly_stop();
+            pstk_fly_start();
+            pstk_own_options = own_was;
+            *roll = roll_was;
+        }
         pstk_local_key_count = saved_count;
     }
     /* Cursor: the stock body inside a flight window (local active, replayed off), outputs kept, zero to d95180. */
@@ -1107,7 +1269,11 @@ static void test_pilot_stock(void) {
     test_pnat_insert(states, 0x11, (void *)test_pstk_foreign); /* a second, foreign handler under BOOST */
     pstk_record_event(PSTK_STATE, 0x11, 0);
     stats.issued = 13;
+    pstk_own_options = 1;
+    pstk_fly_own = PSTK_FLY_NO_ROLL; /* this PC's own flight options go with every record */
     assert(pstk_capture(13, again, &length2, &why) && pstk_stage(1, again, length2, 13));
+    assert(again[28] >> PSTK_FLY_SHIFT == PSTK_FLY_NO_ROLL);
+    pstk_own_options = pstk_fly_own = 0;
     *(uint64_t *)(region + 0x2f4b750) = ~0ULL;
     *(uint64_t *)(region + 0x2f4b794) = ~0ULL;
     pstk_ring[0][14 % PSTK_RING].present = 0; /* tick 14 missing, checked below */
@@ -1179,28 +1345,36 @@ static void test_pilot_stock(void) {
         }
         assert(!pstk_settings_poke(PSTK_HELD));
         test_pstk_preferences_in_menu(region, input, fp);
-        /* Own options (native_gate_pilot_aim_own_options): the aim assist words and "shoot at the cursor"
-         * are neither in the fingerprint nor held (each player's own); the other options are still held. */
+        test_pstk_flight(region);
+        /* Own options (native_gate_pilot_aim_own_options): the aim assist words, "shoot at the cursor" and auto
+         * roll are neither in the fingerprint nor held (each player's own); the other options are still held. */
         pstk_own_options = 1;
         {
             const size_t MODE = X4_RVA_OPTIONS_OPTION_AIM_ASSIST_MODE,
                          OTHER = X4_RVA_OPTIONS_OPTION_AIM_ASSIST,
                          FORCE = X4_RVA_OPTIONS_OPTION_FORCE_SHOOT_AT_CURSOR,
+                         ROLL = X4_RVA_OPTIONS_OPTION_AUTOROLL,
                          STOPSHIP = X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS;
             const uint64_t own_fp = pstk_settings_using(region);
             const LONG64 back = pstk_held_back;
             region[MODE] ^= 1;
             region[OTHER] ^= 2;
             region[FORCE] ^= 1;
+            region[ROLL] ^= 1;
             pstk_settings_after_ui();
             pstk_settings_hold(region);
             assert(pstk_settings_using(region) == own_fp && pstk_held_back == back);
-            region[STOPSHIP] ^= 1; /* stop ship in menus: still the session's */
+            region[STOPSHIP] ^= 1; /* stop ship in menus: a player's own too */
+            pstk_settings_hold(region);
+            assert(pstk_held_back == back && pstk_settings_using(region) == own_fp);
+            region[STOPSHIP] ^= 1;
+            input[0x905b] ^= 1; /* inverted mouse steering: still the session's */
             pstk_settings_hold(region);
             assert(pstk_held_back == back + 1 && pstk_settings_using(region) == own_fp);
             region[MODE] ^= 1;
             region[OTHER] ^= 2;
             region[FORCE] ^= 1;
+            region[ROLL] ^= 1;
         }
         pstk_own_options = 0;
         assert(pstk_settings_using(region) == fp);
@@ -1235,13 +1409,14 @@ static void test_pilot_stock(void) {
             pstk_held_last = "-";
             pstk_settings_hold(region);
             assert(pstk_held_set == 1 && pstk_held_back == 0);
-            assert(region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 &&
-                   region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] == 0 &&
-                   region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] == 1 &&
-                   region[X4_RVA_OPTIONS_OPTION_TOGGLE_BOOST] == 0 && input[0x905b] == 0 &&
-                   input[0x905c] == 1 && *(uint32_t *)(input + 0x912c) == 0u);
+            assert(input[0x905b] == 0 && input[0x905c] == 1 && *(uint32_t *)(input + 0x912c) == 0u);
             assert(region[X4_RVA_OPTIONS_OPTION_AIM_ASSIST_MODE] == 2 &&
+                   region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 0 &&
+                   region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] == 0 &&
+                   region[X4_RVA_OPTIONS_OPTION_TOGGLE_BOOST] == 1 &&
+                   region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] == 1 &&
                    region[X4_RVA_OPTIONS_OPTION_FORCE_SHOOT_AT_CURSOR] == 1);
+            region[X4_RVA_OPTIONS_OPTION_TOGGLE_BOOST] = 0;
             assert(pstk_settings_using(region) == clean_fp);
             /* Custom game_parameters (e.g. from a mod's parameters.xml) are preserved and held. */
             *(uint32_t *)(config + 0x68) = 0x3f400000u;
@@ -1250,7 +1425,9 @@ static void test_pilot_stock(void) {
             assert(*(uint32_t *)(config + 0x68) == 0x3f400000u);
             *(uint32_t *)(config + 0x68) = saved_cfg;
             /* pnat_pass enforces canonical defaults on tick 1 (before take=7 and before go_live=8),
-             * and reverts any toggle on tick 2 before simulation steps. */
+             * and reverts any toggle on tick 2 before simulation steps; the flight options are this PC's own, and
+             * X4's defaults for the ship until a record says them. */
+            pstk_fly_start();
             region[X4_RVA_OPTIONS_OPTION_AUTOROLL] = 0;
             region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] = 1;
             region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] = 0;
@@ -1262,12 +1439,21 @@ static void test_pilot_stock(void) {
             assert(pstk_held_set == 1 && pstk_held_back == 0 && region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 &&
                    region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] == 0 &&
                    region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] == 1 &&
+                   pstk_fly_own == (PSTK_FLY_NO_ROLL | PSTK_FLY_NO_AVOID | PSTK_FLY_MENU_STOPS) &&
                    pstk_settings_using(region) == clean_fp);
-            region[X4_RVA_OPTIONS_OPTION_AUTOROLL] = 0;
+            region[X4_RVA_OPTIONS_OPTION_AUTOROLL] = 0; /* the key */
+            input[0x905b] = 1;
             assert(pnat_pass(2, controller, test_pnat_refresh, counter, contexts, flight,
                              pnat_authority_stock));
-            assert(region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 && pstk_held_back == 1 &&
-                   !strcmp(pstk_held_last, "Auto roll"));
+            assert(region[X4_RVA_OPTIONS_OPTION_AUTOROLL] == 1 &&
+                   pstk_fly_own == (PSTK_FLY_NO_AVOID | PSTK_FLY_MENU_STOPS) && pstk_held_back == 1 &&
+                   input[0x905b] == 0 && region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] == 0 &&
+                   region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] == 1);
+            pstk_fly_stop();
+            pstk_fly_start();
+            region[X4_RVA_OPTIONS_OPTION_AUTOROLL] = 1;
+            region[X4_RVA_OPTIONS_OPTION_COLLISION_ASSIST] = 1;
+            region[X4_RVA_OPTIONS_OPTION_STOP_SHIP_IN_MENUS] = 0;
             region[X4_RVA_OPTIONS_OPTION_AIM_ASSIST_MODE] = saved_mode;
             region[X4_RVA_OPTIONS_OPTION_FORCE_SHOOT_AT_CURSOR] = saved_force;
             pstk_own_options = 0;
@@ -1567,6 +1753,62 @@ static void test_pilot_stock(void) {
                    pstk_slot_frames[k - 1].flight == 1);
         }
         assert(pstk_menu_holds == holds + 3 && pstk_menu_hold_ends == ends + 3);
+        /* 'stop ship in menus' turned on inside the held menu: the release in that step, once; not at a slot's first
+         * record (a joiner's), not with the flight control in the player's hands */
+        {
+            const int own_was = pstk_own_options;
+            const unsigned char placed_was = pstk_fly_placed;
+            const int known_was = pstk_fly_known;
+            const unsigned char slot_was = pstk_fly_slots[1], had_was = pstk_fly_had[1];
+            const LONG64 told_was = pstk_fly_told;
+            pstk_record turned;
+            memset(&turned, 0, sizeof(turned));
+            pstk_own_options = 1;
+            pstk_fly_slots[1] = 0;
+            for (unsigned step = 0; step < 5; step++) {
+                /* first record says so already; back; turned in flight; back; turned in the menu */
+                turned.fly = step == 1 || step == 3 ? 0u : PSTK_FLY_MENU_STOPS;
+                turned.flags = step == 2 ? PSTK_FLAG_ACTIVE : 0u;
+                pstk_fly_had[1] = step != 0;
+                *flight = 1;
+                test_pstk_call_count = 0;
+                pstk_fly_replay(2, &turned);
+                pstk_menu_hold_turned(2, &turned, 1.0);
+                assert(*flight == (step != 4) && test_pstk_count('L') == (step == 4) &&
+                       test_pstk_count('-') == (step == 4));
+            }
+            assert(!pstk_slot_frames[1].flight);
+            pstk_fly_replay(2, &turned);
+            *flight = 1;
+            test_pstk_call_count = 0;
+            pstk_menu_hold_turned(2, &turned, 1.0);
+            assert(*flight == 1 && !test_pstk_count('L')); /* the next step: said before */
+            {
+                /* a load in the running game: the first record behind it says so already, and is a first record on
+                 * this PC as on one that came with a new X4 */
+                const unsigned char own = pstk_fly_own;
+                const LONG64 turns = pstk_fly_turned;
+                const int ended = pstk_fly_ended;
+                assert(pstk_fly_had[1] && pstk_fly_slots[1]);
+                pstk_fly_known = 0; /* X4's bytes stay as they are: not this test's */
+                pstk_fly_start();
+                assert(!pstk_fly_had[1] && !pstk_fly_slots[1] && !pstk_fly_stops[1]);
+                *flight = 1;
+                test_pstk_call_count = 0;
+                pstk_fly_replay(2, &turned);
+                pstk_menu_hold_turned(2, &turned, 1.0);
+                assert(*flight == 1 && !test_pstk_count('L') && pstk_fly_slots[1] == PSTK_FLY_MENU_STOPS);
+                pstk_fly_own = own;
+                pstk_fly_turned = turns;
+                pstk_fly_ended = ended;
+            }
+            pstk_own_options = own_was;
+            pstk_fly_placed = placed_was;
+            pstk_fly_known = known_was;
+            pstk_fly_slots[1] = slot_was;
+            pstk_fly_had[1] = had_was;
+            pstk_fly_told = told_was;
+        }
         /* player 1: X4's release (flight control off, the release and the stopped event), then its handoff */
         *flight = 1;
         test_pstk_call_count = 0;

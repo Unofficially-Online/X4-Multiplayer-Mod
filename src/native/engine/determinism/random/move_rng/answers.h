@@ -10,7 +10,7 @@
 static volatile LONG bclk_observe_on;
 static volatile LONG64 bclk_observed, bclk_refined;
 static double (*bclk_x4_override)(unsigned which, void *self, uint64_t character,
-                                  uint64_t motion); /* tests only: 1 remaining, 2 elapsed */
+                                  uint64_t motion); /* tests only: 1 remaining, 2 elapsed, 5 whole length */
 static double bclk_x4(unsigned which, void *self, uint64_t character, uint64_t motion) {
     if (bclk_x4_override) {
         return bclk_x4_override(which, self, character, motion);
@@ -29,11 +29,49 @@ static int bclk_load_t0_set;
 static volatile LONG64 bclk_load_notes, bclk_load_applied, bclk_load_boot;
 static uint64_t bclk_load_digest, bclk_load_x4_digest;
 
+/* X4 starts a clip of the load at a random place of each PC's own, and 'remaining' says the whole length until a
+ * picture has moved the body once; from then on it is shorter by that place. So elapsed + remaining is not the
+ * same on two PCs: the length itself is asked for, slot 31 of the character class (this, motion). */
+#define BCLK_LENGTH_SLOT 31u
+#define BCLK_LENGTH_SIZE 0x6cu
+typedef double (*bclk_length_fn)(void *, uint64_t);
+static bclk_length_fn bclk_length_x4; /* NULL: not the function we know */
+/* Load notes that took it, and of them those a picture of this PC had moved before. */
+static volatile LONG64 bclk_length_taken, bclk_length_moved;
+/* The function, when its bytes without the asset manager's place and the call's are the ones we know. */
+static bclk_length_fn bclk_length_find(void) {
+    unsigned char *at = NULL, code[BCLK_LENGTH_SIZE];
+    if (!read_local(X4P(BCLK_VTABLE) + BCLK_LENGTH_SLOT * 8u, &at, 8) || !at ||
+        !read_local(at, code, sizeof(code))) {
+        return NULL;
+    }
+    memset(code + 9, 0, 4);
+    memset(code + 25, 0, 4);
+    return hash_ok(code, sizeof(code), "fa39748441772b189b4dc7d082a80ad494fb763b6b5aec954746b45b8847ac1e")
+                   ? (bclk_length_fn)(void *)at
+                   : NULL;
+}
+/* The motion's whole length, or X4's sum when it is not known. */
+static double bclk_load_whole(void *self, uint64_t motion, double sum) {
+    const double length = bclk_x4_override ? bclk_x4_override(5, self, 0, motion)
+                          : bclk_length_x4 ? bclk_length_x4(self, motion)
+                                           : 0.0;
+    if (!(length > 0.0) || !isfinite(length)) {
+        return sum;
+    }
+    InterlockedIncrement64(&bclk_length_taken);
+    if (fabs(sum - length) > 2.0 / BCLK_WHOLE_GRAIN) {
+        InterlockedIncrement64(&bclk_length_moved);
+    }
+    return length;
+}
+
 static void bclk_load_reset(void) {
     bclk_load_t0 = 0;
     bclk_load_t0_set = 0;
     bclk_load_notes = bclk_load_applied = bclk_load_boot = 0;
     bclk_load_digest = bclk_load_x4_digest = 0;
+    bclk_length_taken = bclk_length_moved = 0;
 }
 
 static void bclk_load_first(double now) {
@@ -48,7 +86,7 @@ static uint64_t bclk_load_fold(uint64_t digest, uint64_t npc, uint32_t motion, u
     return lockstep_mix(digest ^ lockstep_mix(npc ^ detail));
 }
 
-static int bclk_load_rule(uint64_t npc, uint32_t motion, double now, double *start, double *whole) {
+static int bclk_load_rule(void *self, uint64_t npc, uint64_t clip, double now, double *start, double *whole) {
     const LONG mode = InterlockedCompareExchange(&bclk_load_mode, 0, 0);
     if (!mode || !stats.issued) {
         return 0;
@@ -57,7 +95,8 @@ static int bclk_load_rule(uint64_t npc, uint32_t motion, double now, double *sta
     if (!(*start <= bclk_load_t0 + BCLK_LOAD_SLACK)) {
         return 0;
     }
-    const double w = floor(*whole * BCLK_WHOLE_GRAIN + 0.5) / BCLK_WHOLE_GRAIN;
+    const uint32_t motion = bclk_motion_key(clip);
+    const double w = floor(bclk_load_whole(self, clip, *whole) * BCLK_WHOLE_GRAIN + 0.5) / BCLK_WHOLE_GRAIN;
     if (!(w > 0.0)) {
         return 0;
     }
@@ -179,7 +218,7 @@ static void bclk_observe(void *self, uint64_t character, uint64_t motion) {
         return;
     }
     double start = now - elapsed, whole = elapsed + remaining, seen = elapsed;
-    if (bclk_load_rule(bclk_npc, bclk_motion_key(motion), now, &start, &whole)) {
+    if (bclk_load_rule(self, bclk_npc, motion, now, &start, &whole)) {
         seen = INFINITY;
     }
     if (!e) {
@@ -359,6 +398,7 @@ static int bclk_load_arm(int mode) {
         return 0;
     }
     bclk_load_reset();
+    bclk_length_x4 = bclk_length_find();
     InterlockedExchange(&bclk_load_mode, mode);
     return 1;
 }

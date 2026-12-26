@@ -121,8 +121,10 @@ pub struct State {
     pub gone: AtomicI64,
     /// Scenes everybody's because the table was full.
     pub full: AtomicI64,
-    /// Cameras not hidden because an entry was full.
+    /// Cameras hidden without a place in their entry, which was full.
     pub camera_full: AtomicI64,
+    /// Cameras hidden at an address hidden before: a later shot's.
+    pub camera_again: AtomicI64,
     /// Scene keys recorded in the stock record.
     pub key_recorded: AtomicI64,
     /// Scene keys applied.
@@ -180,6 +182,7 @@ pub static STATE: State = State {
     gone: AtomicI64::new(0),
     full: AtomicI64::new(0),
     camera_full: AtomicI64::new(0),
+    camera_again: AtomicI64::new(0),
     key_recorded: AtomicI64::new(0),
     key_applied: AtomicI64::new(0),
     key_foreign: AtomicI64::new(0),

@@ -20,6 +20,35 @@ static void ul_display_status(status_row *row) {
         }
         status_append_u64(row, ul_display_target[i]);
     }
+    status_key(row, "note");
+    status_append_u64(row, ul_lua[UL_NOTE]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_sim[UL_NOTE]);
+    status_append_text(row, "/");
+    status_append_i64(row, ul_other[UL_NOTE]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_display_target[UL_NOTE]);
+    status_key(row, "need");
+    status_append_u64(row, ul_lua[UL_NEED]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_sim[UL_NEED]);
+    status_append_text(row, "/");
+    status_append_i64(row, ul_other[UL_NEED]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_display_target[UL_NEED]);
+    status_u64(row, "needcopies", ul_needs.copies);
+    status_u64(row, "needcopyus", ul_need_us());
+    status_u64(row, "neednone", ul_needs.none);
+    status_key(row, "money");
+    status_append_u64(row, ul_lua[UL_MONEY]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_sim[UL_MONEY]);
+    status_append_text(row, "/");
+    status_append_i64(row, ul_other[UL_MONEY]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_display_target[UL_MONEY]);
+    status_u64(row, "moneylooks", ul_moneys.looks);
+    status_u64(row, "moneyus", ul_money_us());
 }
 /* The ui_lazy_status row; the length, 0 when it does not fit. */
 static int ul_status(char *out, size_t cap) {

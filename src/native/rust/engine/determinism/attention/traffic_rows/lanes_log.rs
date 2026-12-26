@@ -53,9 +53,9 @@ fn header(traffic: Address, count: u32) -> [u32; 3] {
     [count, members, tree as u32]
 }
 
-/// Read both four-word endpoints before sampling the lane value.
+/// Read both four-word endpoints before sampling the lane's speed.
 fn lane(traffic: Address, index: u32, address: Address) {
-    use mass_traffic_lane::proposed::{END, START, VALUE_110};
+    use mass_traffic_lane::proposed::{END, SPEED, START};
 
     let Some(lane) = address.read::<Address>().filter(|p| !p.is_null()) else {
         return;
@@ -66,10 +66,10 @@ fn lane(traffic: Address, index: u32, address: Address) {
     let Some(end) = lane.offset(END).read::<[u32; 4]>() else {
         return;
     };
-    let mut value = 0u32;
-    c::read_into(lane.offset(VALUE_110), &mut value);
+    let mut speed = 0u32;
+    c::read_into(lane.offset(SPEED), &mut speed);
     let hash = end[0] ^ end[1].wrapping_mul(HASH_FACTOR) ^ end[2].wrapping_mul(2_246_822_507);
-    c::lane_row(traffic, &start, &[index, hash, value]);
+    c::lane_row(traffic, &start, &[index, hash, speed]);
 }
 
 /// In view mode the RNG word is recorded even when the lane vector is unreadable.

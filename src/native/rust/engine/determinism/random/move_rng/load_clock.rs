@@ -1,9 +1,54 @@
 //! A body animation already running at load ends on the same simulation step on each client.
+use x4::c::Opaque;
 use x4::math::{floor, llround};
-use x4::{Ordering, gate};
+use x4::{Address, Ordering, gate, image, mem};
 
-use super::c_api::lockstep_mix;
+use super::c_api::{LengthAnswer, lockstep_mix};
+use super::notes_find::motion_key;
+use super::sites::LENGTH_ENTRY;
 use super::state::STATE;
+use super::types::ask;
+
+/// Rounded lengths are multiples of this part of a second.
+const GRAIN: f64 = 4096.0;
+/// Bytes of X4's length answer.
+const LENGTH_BYTES: usize = 0x6c;
+
+/// X4's answer for a motion's whole length, when its bytes are the ones we know (the asset manager's place and
+/// the call's displacement left out).
+fn length_find() -> Option<LengthAnswer> {
+    let at = image::address(LENGTH_ENTRY.0).offset(LENGTH_ENTRY.1).read::<Address>()?;
+    let mut code = [0; LENGTH_BYTES];
+    if at.is_null() || !at.read_into(&mut code) {
+        return None;
+    }
+    code[9..13].fill(0);
+    code[25..29].fill(0);
+    if !mem::hash_ok(&code, c"fa39748441772b189b4dc7d082a80ad494fb763b6b5aec954746b45b8847ac1e") {
+        return None;
+    }
+    at.as_c_fn::<LengthAnswer>()
+}
+
+/// X4 starts a clip of the load at a random place of each PC's own, and `remaining` says the whole length until a
+/// picture has moved the body once; from then on it is shorter by that place. So elapsed + remaining (`sum`) is
+/// not the same on two PCs: the length itself is asked for. The sum when it is not known.
+fn whole_length(object: Opaque, clip: u64, sum: f64) -> f64 {
+    let clock = &STATE.clock;
+    let length = match (clock.x4_override.get(), clock.length_x4.get()) {
+        (Some(test), _) => test(ask::LENGTH, object, 0, clip),
+        (None, Some(x4)) => x4(object, clip),
+        (None, None) => 0.0,
+    };
+    if !(length > 0.0) || !length.is_finite() {
+        return sum;
+    }
+    clock.length_taken.fetch_add(1, Ordering::SeqCst);
+    if (sum - length).abs() > 2.0 / GRAIN {
+        clock.length_moved.fetch_add(1, Ordering::SeqCst);
+    }
+    length
+}
 
 /// Clear the first ask and counters before the session starts.
 pub fn reset() {
@@ -15,6 +60,8 @@ pub fn reset() {
     clock.load_boot.store(0, Ordering::Relaxed);
     clock.load_digest.set(0);
     clock.load_x4_digest.set(0);
+    clock.length_taken.store(0, Ordering::Relaxed);
+    clock.length_moved.store(0, Ordering::Relaxed);
 }
 
 /// A mode change requires an armed observation clock and no issued step.
@@ -34,6 +81,7 @@ pub fn arm(mode: i32) -> bool {
         return false;
     }
     reset();
+    clock.length_x4.set(length_find());
     clock.load_mode.swap(mode, Ordering::SeqCst);
     true
 }
@@ -47,12 +95,14 @@ pub fn first(now: f64) {
     }
 }
 
-/// Allow one second for the first sample. Round the sum of two animation floats to 1/4096 s.
-fn duration(base: f64, start: f64, whole: f64) -> Option<f64> {
-    if !(start <= base + 1.0) {
-        return None;
-    }
-    let rounded = floor(whole * 4096.0 + 0.5) / 4096.0;
+/// Allow one second for the first sample; a later start is no clip of the load.
+fn of_load(base: f64, start: f64) -> bool {
+    start <= base + 1.0
+}
+
+/// Round a clip's length, a float or the sum of two, to 1/4096 s.
+fn rounded(whole: f64) -> Option<f64> {
+    let rounded = floor(whole * GRAIN + 0.5) / GRAIN;
     (rounded > 0.0).then_some(rounded)
 }
 
@@ -63,7 +113,7 @@ fn fold(digest: u64, npc: u64, motion: u32, value: u64) -> u64 {
 }
 
 /// In observe mode collect the same digests and let the original note stand.
-pub fn note(npc: u64, motion: u32, now: f64, start: f64, whole: f64) -> Option<(f64, f64)> {
+pub fn note(object: Opaque, npc: u64, clip: u64, now: f64, start: f64, sum: f64) -> Option<(f64, f64)> {
     let clock = &STATE.clock;
     let mode = clock.load_mode.load(Ordering::SeqCst);
     if mode == 0 || gate::tick() == 0 {
@@ -71,17 +121,20 @@ pub fn note(npc: u64, motion: u32, now: f64, start: f64, whole: f64) -> Option<(
     }
     first(now);
     let base = clock.load_t0.get();
-    let rounded = duration(base, start, whole)?;
-    let ms = llround(start * 1000.0) as u64;
+    if !of_load(base, start) {
+        return None;
+    }
+    let whole = rounded(whole_length(object, clip, sum))?;
+    let (motion, ms) = (motion_key(clip), llround(start * 1000.0) as u64);
     clock.load_notes.fetch_add(1, Ordering::SeqCst);
-    let digest = fold(clock.load_digest.get(), npc, motion, rounded.to_bits());
+    let digest = fold(clock.load_digest.get(), npc, motion, whole.to_bits());
     clock.load_digest.set(digest);
     clock.load_x4_digest.set(fold(clock.load_x4_digest.get(), npc, motion, ms));
     if mode != 2 {
         return None;
     }
     clock.load_applied.fetch_add(1, Ordering::SeqCst);
-    Some((base, rounded))
+    Some((base, whole))
 }
 
 #[cfg(test)]
@@ -92,13 +145,12 @@ mod tests {
     #[test]
     fn two_clients_share_a_duration_only_for_load_animations() {
         let base = 100.0333;
-        let a = duration(base, base - 0.1667, 0.1667 + 2.8334);
-        let b = duration(base, base - 0.0333, 0.0333 + 2.9667);
+        let (a, b) = (rounded(0.1667 + 2.8334), rounded(0.0333 + 2.9667));
         assert_eq!(a, Some(3.0));
         assert_eq!(a, b);
-        assert_eq!(duration(base, base + 1.0, 1.5), Some(1.5));
-        assert_eq!(duration(base, base + 1.001, 1.5), None);
-        assert_eq!(duration(base, base, 0.00001), None);
-        assert_eq!(duration(base, f64::NAN, 1.0), None);
+        assert_eq!(rounded(1.5), Some(1.5));
+        assert_eq!(rounded(0.00001), None);
+        assert!(of_load(base, base - 0.1667) && of_load(base, base + 1.0));
+        assert!(!of_load(base, base + 1.001) && !of_load(base, f64::NAN));
     }
 }

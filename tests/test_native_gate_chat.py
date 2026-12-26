@@ -1644,10 +1644,13 @@ class HudTests(unittest.TestCase):
         x.update()
         texts = x.lua.eval('''(function() local o={} for _,l in ipairs(X4LAN_CHAT.lines) do
           local s={} for _,p in ipairs(l.segments) do s[#s+1]=p[1] end o[#o+1]=table.concat(s) end return o end)()''')
-        self.assertEqual(items(texts)[-5:], ['Vex: hi', 'Vex left the game.', 'Player 3 dropped out of the game.', 'Player 3 joined the game.',
+        self.assertEqual(items(texts)[-5:], ['Vex: hi', 'Vex left the game.', 'Player 3 dropped out of the game. Your next Resync brings '
+                                             'them back once their connection works.', 'Player 3 joined the game.',
                                              'The multiplayer session has ended. The connection to the other players was lost.'])
         self.assertEqual(x.plain()[-2:], ['The multiplayer session has ended. The connection to the', '  other players was lost.'])
         self.assertTrue(any('CHAT_EVENT tick=600 kind=joined slot=3' in line for line in x.logs()))
+        self.assertEqual([line for line in x.logs() if 'PLAYER_LOST' in line],   # the host's launcher waits for them (rejoin.py)
+                         ['[X4LAN] NATIVE_GATE PLAYER_LOST slot=3 why=dropped'])
         self.assertEqual(x.lua.eval("{X4LAN_CHAT.say('say','after')}")[1], False)   # after the end nobody receives it
         self.assertEqual(x.plain()[-1] if False else x.lua.eval("X4LAN_CHAT.lines[#X4LAN_CHAT.lines].segments[1][1]"),
                          'The session has ended: nobody receives this.')

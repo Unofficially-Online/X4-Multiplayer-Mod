@@ -236,6 +236,7 @@ pub fn pass(tick: u64, controller: Address, controls: Controls) -> bool {
         c_api::head_frame();
     }
     if stock() && tick <= pilot_stop() {
+        c_api::stock_fly_step(); // each player's own flight options (pilot_stock/c_kept_flight.h)
         c_api::stock_settings_hold();
     }
     if !slot_modules(tick, controller) {

@@ -208,9 +208,9 @@ static void othr_tick(othr_run *r, const pstk_record *rec, double dt, int order_
         r->smoothed = othr_smoothed(r->smoothed, r->desired, r->up, r->down, dt);
     }
 }
+/* This PC's player's own "Boost Toggle" (pilot_stock/c_kept_flight.h; X4's option byte without own options). */
 static int othr_toggle(void) {
-    unsigned char on = 0;
-    return pnat_base && read_local(X4B(pnat_base, OTHR_BOOST_TOGGLE), &on, 1) && on;
+    return pstk_fly_toggles();
 }
 static void othr_run_start(othr_run *r, const othr_bank *b, const opred_held *h, double now) {
     memset(r, 0, sizeof(*r));

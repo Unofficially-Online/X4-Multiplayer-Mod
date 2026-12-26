@@ -230,3 +230,37 @@ the last are the same on every PC.
 
 Changes of zone nearer than 50 km gave no row and no crash, but the craft was wrong for a step all the same; they count
 too. PROOF: unit test `test_rc_traffic_settle`. No game has shown it yet.
+
+## 2026-12-24: a running sum over the traffic's members (X4MP_TRAFFIC_SUM, on)
+
+A test game of the build before the cure above parted by itself: the traffic's draws of the two PCs were 0, 1, 3, 2, 1, 0
+and 0 apart in seven rows, 60 steps from row to row, with everything else equal. The count comes level again, the members do
+not have to: a group that is chosen in a later pass gets another seed, so other lanes and other start times, and one of
+its ships becomes real beside a player much later, at another place on each PC (the shape of a player's report).
+
+So `traffic_rows/members.h` sums the members themselves: at Zone::Move's ready check, in every 16th step (until 25 Dec every
+4th: 0.045 ms a step, `traffic_members_us` of a game of 5,600 steps with 1,500 members), each member of the
+zone's network by X4's own key (0x8bd190: its way's place in the object's list, ten times the start time), the zone's world identity
+and the object's place in its network. The order in a list and the addresses do not count. REGION_CAMERA has
+`traffic_members=FROM/COUNTED/SUM` (a running sum: once apart it stays apart) and `traffic_members_now=STEP/MEMBERS/SUM`
+(that step alone: are they level now), `traffic_members_bad` (lists that could not be read) and `traffic_members_us` (its
+own time). It starts again 64 steps behind a join's restart. It only reads and stops nothing.
+
+`traffic_rows/lanes.h` (the same switch) says one step earlier whether two PCs part: at every switch-on of a traffic object
+(0x8aacb0, seen from off to on) it sums the lanes X4 just laid: start, end and speed of each. REGION_CAMERA has
+`traffic_lanes=SWITCH-ONS/LANES/SUM/ORDER` (SUM does not know the order in the list, ORDER does), `traffic_lanes_last=
+STEP/LANES` and `traffic_lanes_bad`. Members apart with the lanes equal: look at the times and the dice. Lanes apart: look
+at the path trees and at what the lane builder reads of the objects. It reads some views that follow a PC's own pictures
+(0x8aae20 and the builder's helpers read the published component views); in November the lane builder was given the
+simulation's own instead and nothing changed, so that is a place to look and no finding.
+
+## 2026-12-25: SUM and ORDER of traffic_lanes read the word behind a lane until now
+
+A lane is 0x90 bytes long. The sum also took the word at +0x110, which is the next lane's speed, and for the last lane of
+a list whatever the PC has there. So SUM and ORDER came apart by chance: at 11 of 17 switch-ons of a game whose world,
+members and dice were equal to its end. The counts were right. In the memory of three running games all 2,878 lanes had
+the same start and end on both PCs, to the last bit and in the same order. The speed is the lane's own now (+0x80), and
+the lane's size stands beside it as a check of the compiler. Rows of builds before this one: only the counts say anything.
+The word at +0x110 the members' sum takes is right: a member points to its way, which is longer and has
+its place in the object's list of ways there (called a count of lanes here until later that day). A member that is apart for
+fewer than 16 steps can be missed; one on another way stays apart as long as it is there.

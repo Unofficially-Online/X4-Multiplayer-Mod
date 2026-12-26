@@ -355,6 +355,7 @@ static int pslot_enter(unsigned k) {
     *(unsigned char *volatile *)(universe + VPS_SINGLETON) = s->player;
     pstk_scope_slot = k;
     InterlockedExchange(&pslot_in_scope, 1);
+    pstk_fly_enter(k); /* slot k's own flight options (players/input/pilot_stock/c_kept_flight.h) */
     pslot_post_enter(k, s); /* ship k's pilot post answers P_k inside the scope */
     mpp_active_enter(k, 0); /* slot k's active mission (players/missions/mission_owners.h) */
     rsch_slot_enter(k); /* a slot of X4's player faction reads and adds to the one shared research list */
@@ -418,6 +419,7 @@ static int pslot_leave(unsigned k) {
         pslot_take_answers(s);
         pslot_set_routes(s, 0);
     }
+    pstk_fly_leave();
     pslot_post_leave(k, s);
     mpp_active_leave(k, 1);
     rsch_slot_leave(k);

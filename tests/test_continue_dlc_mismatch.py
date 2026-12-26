@@ -244,11 +244,10 @@ class ContinueDlcMismatchFlowTests(FlowCase):
         joiner.backend.chat_name = lambda: 'Lanterna'
         joiner.backend.installed_dlcs = lambda: dict(SEVEN_DLCS)
         joiner.request(f'JOINCODE|{game["code"]}')
-        self.wait_phase(joiner, 'error', 20)
-        self.assertIn('This PC has DLC the host\'s game does not use', ' '.join(joiner.state.lines))
-        self.assertEqual(self.builds, [])
+        self.wait_phase(joiner, 'waiting', 20)
+        self.assertTrue(any('the host\'s game runs without' in line for line in joiner.logs), joiner.logs)
 
-    def test_a_host_without_dlcs_refuses_a_joiner_with_seven(self):
+    def test_a_joiner_with_seven_leaves_them_out_for_a_host_without(self):
         self.check_host_without_dlcs({})
 
     def test_a_host_without_dlcs_refuses_that_joiner_while_its_x4_still_starts(self):
@@ -302,7 +301,7 @@ class ContinueDlcUnitTests(unittest.TestCase):
         self.assertIn('Hyperion Pack', msg)
         self.assertIn('Envoy Pack', msg)
 
-    def test_a_host_without_any_dlc_refuses_a_joiner_with_them(self):
+    def test_a_host_without_any_dlc_makes_a_joiner_leave_theirs_out(self):
         """Report bbf3eb (24 Dec): X4 writes no <patches> into a save of the base game only; read as 'unknown' the check
         was skipped and a joiner with seven DLCs entered: another world from step 1."""
         save = self.root / 'session-save.xml.gz'
@@ -310,8 +309,10 @@ class ContinueDlcUnitTests(unittest.TestCase):
         job = netjoin.JoinJob.__new__(netjoin.JoinJob)
         job.flow = mock.Mock()
         job.flow.backend.installed_dlcs.return_value = dict(SEVEN_DLCS)
-        with self.assertRaises(netplay.JobFailed) as caught:
-            job.check_dlcs(save, recipe={})                   # the recipe came before the host's X4 was up: it names none
+        job.check_dlcs(save, recipe={})                       # the recipe came before the host's X4 was up: it names none
+        self.assertIn('this PC\'s X4 leaves them out for it', job.flow.log.call_args.args[0])
+        with self.assertRaises(netplay.JobFailed) as caught:   # the host's X4 runs more than its save says
+            job.check_dlcs(save, recipe={'dlcs': FIVE_DLCS})
         self.assertIn('This PC has DLC the host\'s game does not use', caught.exception.lines[0])
         job.flow.backend.installed_dlcs.return_value = {}
         job.check_dlcs(save, recipe={})                       # one without DLCs enters

@@ -9,8 +9,9 @@
 #ifndef X4MP_RUST_HUD_EVENTS /* the C module; Rust: src/native/rust/engine */
 /* Entry points (callers in core/gate.c; the Lua surface is presentation/ui/lua/hud_events_lua.h).
  *   hudev_raise(kind)              gate.hud_event: the UI replay's HUD watch, slot 2..N's client (UI thread),
- *                                  1 weaponGroupChanged, 2 teleportSucceeded, 6 the radar made anew (inside the
- *                                  client's presentation scope: its ship is the one the radar hangs in)
+ *                                  1 weaponGroupChanged, 2 teleportSucceeded, 6 the radar made anew (player 1's
+ *                                  client too; slot 2..N's inside its presentation scope: the ship the player of
+ *                                  that scope sits in is the one the radar hangs in)
  *   hudev_mission()                gate.hud_mission: the probe, at the window's start, a joiner's handover,
  *                                  on every client at one tick
  *   hudev_status(out, capacity)    gate.hud_event_status: the probe's HUD_MISSION line */
@@ -92,7 +93,8 @@ static int hudev_raise(int kind) {
     if (kind <= 0 || kind >= HUDEV_KINDS) {
         return hudev_refuse("kind");
     }
-    if (own < 2 || own > (int)PILOT_SLOTS) {
+    const int least = kind == HUDEV_RADAR ? 1 : 2;
+    if (own < least || own > (int)PILOT_SLOTS) {
         return hudev_refuse("slot");
     }
     if (GetCurrentThreadId() != ui_thread) {

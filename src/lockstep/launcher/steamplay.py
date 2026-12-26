@@ -741,15 +741,16 @@ def game_refusal(kit, locate=None):
         return ('X4 Online could not find X4: Foundations on this PC.',
                 ["X4 Online looks for X4 in the game folders this PC's Steam knows, and X4 is in none of them."],
                 list(NOT_FOUND_HELP))
-    if source == 'chosen' and chosen is None:   # a folder chosen earlier: X4 may have been updated there since
+    if chosen is None:   # Steam's X4, or a folder chosen earlier: Steam may not have updated it yet, or have since
+        exe = Path(folder) / game.x4_executable_name()
         try:
-            build = game.exe_build(Path(folder) / 'X4.exe')
-        except OSError:
-            build = None
-        if build is None:
-            return ('The X4 in the chosen folder is a version X4 Online does not support.',
-                    [f'X4 Online uses X4 from {folder}.', game.supported_text()],
-                    ['Press "Choose the X4 folder" and pick an X4 of a supported version.'])
+            why = game.refusal(exe, game.exe_build(exe))
+        except OSError as error:   # the start of X4 says it again (game.verify_exe)
+            why = f'X4 Online could not read {exe} ({error.strerror or error}).' if source == 'chosen' else None
+        if why:
+            return ('This X4 cannot play with X4 Online yet.', [why, f'X4 Online uses X4 from {folder}.'],
+                    ['In Steam: right-click X4: Foundations, Properties. Updates: let Steam finish them. Betas: choose none.',
+                     *(['Or press "Choose the X4 folder" and pick another X4.'] if source == 'chosen' else [])])
     return None
 
 
@@ -1744,7 +1745,7 @@ class JoinHandOver(netjoin.JoinJob):
         plan = self.flow.join_plan(self.request)
         kind, value, entry = plan
         if kind == 'invalid':
-            raise netplay.JobFailed(value)
+            raise netplay.NothingToJoin(value)
         text = netplay.plan_text(plan)
         if kind == 'game':
             self.step('joining the game at the master server')
@@ -1775,7 +1776,7 @@ X4S_EVERY_S = 30    # how often the background preparation asks which X4s run (P
 
 def read_build(install, verify=None):
     """game.verify_exe(install) (game.local_build then names it to the master and the host), or netplay.JobFailed with
-    a line for the player: their X4 is not a build X4 Online plays, or its X4.exe could not be read."""
+    a line for the player: their X4 is not the build that is played (game.refusal), or its X4.exe could not be read."""
     exe = Path(install) / 'X4.exe'
     try:
         return (verify or game.verify_exe)(install)
@@ -1783,10 +1784,8 @@ def read_build(install, verify=None):
         raise netplay.JobFailed(f"X4 Online could not read this PC's X4 ({exe}: {error.strerror or error}). Check in Steam "
                                 "that X4 is installed completely (Properties, Installed Files, Verify integrity of game "
                                 "files), then try again.") from None
-    except SystemExit:
-        builds = ', '.join(f"{b['name']} (Steam build {b['steam']})" for b in game.BUILDS)
-        raise netplay.JobFailed(f"This PC's X4 ({exe}) is a version X4 Online does not play: it plays {builds}. Let Steam "
-                                "update X4 (or verify its files in Steam), then try again.") from None
+    except SystemExit as refused:
+        raise netplay.JobFailed(progress.plain_reason(refused, limit=400)) from None
 
 
 class NetHelper:

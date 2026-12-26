@@ -70,6 +70,16 @@ pub struct Counts {
     pub wait_max_us: Cell<u64>,
     /// Requests waiting when the last wait began.
     pub last_pending: Cell<u64>,
+    /// The most files a pre-pass did not wait for, because X4 could not read them.
+    pub given_up: Cell<u64>,
+    /// The key of one of them.
+    pub given_up_file: Cell<u64>,
+    /// Waits ended by the time limit.
+    pub late: Cell<u64>,
+    /// The key of the file the last of them waited for.
+    pub late_file: Cell<u64>,
+    /// That key while the loader is not through with the file: no step waits meanwhile (0: none).
+    pub behind_file: Cell<u64>,
     /// File lookups seen in synchronous frames.
     pub requests: Cell<u64>,
     /// Lookups whose file was cached.
@@ -185,6 +195,11 @@ pub static STATE: State = State {
         wait_us: Cell::new(0),
         wait_max_us: Cell::new(0),
         last_pending: Cell::new(0),
+        given_up: Cell::new(0),
+        given_up_file: Cell::new(0),
+        late: Cell::new(0),
+        late_file: Cell::new(0),
+        behind_file: Cell::new(0),
         requests: Cell::new(0),
         cached_hits: Cell::new(0),
         loads: Cell::new(0),

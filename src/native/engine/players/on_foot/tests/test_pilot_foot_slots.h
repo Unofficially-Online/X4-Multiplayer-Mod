@@ -1576,6 +1576,7 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
                !test_pfbody_target && *(void **)(p2 + 0x70) == room && !strcmp(pfbody_stage, "parked") &&
                test_pslot_singleton() == p1 && !pstk_scope_slot);
         pfoot_state = PFOOT_WALKING;
+        assert(test_pfbody_parking && !hwp_parking); /* parked: its ship stays out of a highway's traffic */
         assert(pfbody_guard(22) && pfbody_parks == 1 && pfbody_pass(23, 1) &&
                !strcmp(pfbody_stage, "parked"));
         pfoot_state = PFOOT_SEATED; /* adopted: it sat down again */

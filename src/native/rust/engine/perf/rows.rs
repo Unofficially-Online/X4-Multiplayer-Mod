@@ -294,13 +294,13 @@ mod tests {
             r.u64("pg_asks", 1234);
             r.u64("pg_slot_asks", 56);
             r.u64("pg_wait_ns", 45678);
-            r.u64("pg_free_off_frame", 0);
+            r.u64("pg_open_asks", 0);
         });
         assert!(row.fits());
         let len = row.finish();
         let text = core::str::from_utf8(&buf[..len]).expect("valid utf8");
         assert!(text.contains("bw_par=1"), "bw_par missing from BACKGROUND row ({len} B)");
-        assert!(text.contains("pg_free_off_frame=0"), "tail pg_* missing from BACKGROUND row ({len} B)");
+        assert!(text.contains("pg_open_asks=0"), "tail pg_* missing from BACKGROUND row ({len} B)");
     }
 
     /// Verify `rows::write_wave2` emits a compact `w2=on` row that never cuts inside 2048 bytes.

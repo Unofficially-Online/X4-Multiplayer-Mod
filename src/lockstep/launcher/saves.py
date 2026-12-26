@@ -81,6 +81,9 @@ SAVE_SLOT = re.compile(r'NATIVE_GATE SAVE_SLOT name=(\S+) tick=(\d+) slot=([1-8]
 # how far its throttle was open then (X4's save has its own player's only); stands: where a slot from 2 on stood on foot
 SAVE_SLOT_AFTER = re.compile(r'NATIVE_GATE SAVE_SLOT_AFTER name=(\S+) tick=(\d+) slot=([1-8]) inventory=(\S+)(?: throttle=(-?[\d.e+-]{1,20}|-))? at=(\d+)'
                              r'(?: stands=(\S{1,200}))?')
+# slot k's blueprints, own companies, 50 a row: part I/N of COUNT; 'error': the probe could not read them all
+SAVE_SLOT_BLUEPRINTS = re.compile(r'NATIVE_GATE SAVE_SLOT_BLUEPRINTS name=(\S+) tick=(\d+) slot=([2-8]) part=(\d{1,4})/(\d{1,4}) of=(\d{1,5}) '
+                                  r'wares=([A-Za-z0-9_,]{1,8000}) at=\d+')
 ACTIVE = re.compile(r'([1-9]\d{0,4}):([A-Za-z0-9_]{1,40}|-)')   # slot k's active mission: its place in the list and its type
 MILESTONE_REACHED = re.compile(r'NATIVE_GATE MILESTONE reached name=(\S+) age=(\S+) due=(\d+) save=(\S+)')
 MILESTONE_NAME = re.compile(r'([a-z][a-z0-9_]{0,31})-M(\d{1,3})-slot([1-8])')
@@ -822,6 +825,7 @@ class Collector:
         self.milestones, self.milestone_pending = {}, []   # name -> what its sidecar says; saves to collect (both kinds)
         self.players = {}                                  # a person's saves: name -> what its sidecar says
         self.slot_rows, self.reached = {}, {}              # (client, name, tick) -> {slot: row}; name -> reached row
+        self.blueprint_parts = {}                          # (client, name, tick, slot) -> {part: wares}, until all are there
         self.zipper = Gzipper()                            # raw saves (.xml) gzipped off the steps
         self.owed, self.owed_at = {}, 0.0                  # records the disk did not take: path -> data; the next try
         self.trouble = self.game_trouble = False           # the disk does not take something of ours / of X4's: said once
@@ -923,6 +927,18 @@ class Collector:
                 self.slot_rows[(client, name, int(tick))][int(slot)]['inventory_failed'] = True
             if aboard and aboard != '-':   # ...of another ship than its own: the post and the room there
                 self.slot_rows[(client, name, int(tick))][int(slot)]['aboard'] = {'post': aboard.split(':')[0], 'room': hex_id(aboard.split(':')[1])}
+            return True
+        match = SAVE_SLOT_BLUEPRINTS.search(line)
+        if match:   # behind the slot's row; they count once every part is there
+            name, tick, slot, part, parts, count, got = match.groups()
+            row = (self.slot_rows.get((client, name, int(tick))) or {}).get(int(slot))
+            if row is not None and got != 'error':
+                read = self.blueprint_parts.setdefault((client, name, int(tick), int(slot)), {})
+                read[int(part)] = got.split(',')
+                every = [ware for i in sorted(read) for ware in read[i]]
+                if sorted(read) == list(range(1, int(parts) + 1)) and len(every) == int(count):
+                    row['blueprints'] = sorted(set(every))
+                    del self.blueprint_parts[(client, name, int(tick), int(slot))]
             return True
         match = SAVE_SLOT_AFTER.search(line)
         if match:   # the read nearest the save wins: an item spent or gained between the row and the save is as saved

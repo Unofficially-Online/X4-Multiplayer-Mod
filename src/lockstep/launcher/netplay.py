@@ -1214,7 +1214,7 @@ class Job:
         except JobFailed as failure:
             self.flow.log(f'netplay: {type(self).__name__} failed at {self.step_text!r}: {" ".join(failure.lines)}')
             self.failing(failure.lines)
-            self.flow.failed(self, failure.lines)
+            self.flow.failed(self, failure.lines, report=not isinstance(failure, NothingToJoin))
         except SystemExit as error:   # the launcher's own refusals (netkit, session) carry the reason as text
             self.flow.log(f'netplay: {type(self).__name__} failed at {self.step_text!r}: {error}')
             self.flow.failed(self, (str(error),))
@@ -1243,6 +1243,10 @@ class JobFailed(Exception):
     def __init__(self, *lines):
         super().__init__(' '.join(lines))
         self.lines = lines
+
+
+class NothingToJoin(JobFailed):
+    """No code, or not one: the player's slip, said on the page. No problem report is sent of it."""
 
 
 LAN_SCAN_S = 2.5          # landisco.scan's listening time
@@ -1442,12 +1446,29 @@ class Heartbeat:
         self.state = state or (lambda: ('lobby', 0))
         self.interval = interval
         self.stopped = threading.Event()
+        self.sooner = threading.Event()
         self.beats = 0
         self.thread = threading.Thread(target=self.run, name='netplay-heartbeat', daemon=True)
         self.thread.start()
 
+    def every(self, interval):
+        """Another period from now on; the wait that runs counts by it too."""
+        self.interval = interval
+        self.sooner.set()
+
+    def turn(self):
+        """Waits until the next beat; False when stopped."""
+        began = time.monotonic()
+        while not self.stopped.is_set():
+            left = began + self.interval - time.monotonic()
+            if left <= 0:
+                return True
+            if self.sooner.wait(left):
+                self.sooner.clear()
+        return False
+
     def run(self):
-        while not self.stopped.wait(self.interval):
+        while self.turn():
             state, tick = self.state()
             try:
                 self.client.heartbeat(self.game_id, self.auth, tick=tick, state=state)
@@ -1457,6 +1478,7 @@ class Heartbeat:
 
     def stop(self):
         self.stopped.set()
+        self.sooner.set()
 
 
 def player_rows(answer, fallback=()):
@@ -1803,6 +1825,8 @@ class Flow:
         # The game's mods (mods.py): the Host form's Mods rows; a joiner's missing Workshop items (GETMODS)
         self.mods_wanted = []
         self.mods_busy = False
+        self.refused_saves = set()   # ids of the saves a CONTINUE of this launcher could not go on from (nethost)
+        self.named_saves = set()     # ids of the earlier saves it found instead
         self._mods_lock = threading.RLock()
         self._mods_gen = 0
         self._mods_pending = None
@@ -2241,8 +2265,9 @@ class Flow:
         custom = game.chosen_saves_folder() is not None
         self.state.stick(saves_folder=str(folder), saves_folder_custom=custom)
         try:
-            savedgames.tidy(folder, log=self.log)
-            rows = savedgames.page_rows(folder, self.chat_name())
+            refused = getattr(self, 'refused_saves', set())
+            savedgames.tidy(folder, log=self.log, spare=refused | getattr(self, 'named_saves', set()))
+            rows = savedgames.page_rows(folder, self.chat_name(), refused=refused)
         except OSError as error:
             self.log(f'netplay: the saved games could not be listed: {error}')
             return
@@ -2613,7 +2638,8 @@ class Flow:
         if request.kind == 'JOIN':
             text = self.backend.clipboard_get()[:JOIN_TEXT_MAX]
             if not text.strip():
-                return 'invalid', 'The clipboard is empty: copy the join code or invite code first, then press Join.', None
+                why = getattr(self.backend, 'clipboard_missing', lambda: '')()   # it cannot be read here (Linux without the means)
+                return 'invalid', why or 'The clipboard is empty: copy the join code or invite code first, then press Join.', None
         nat = self.net.get('nat')
         target = join_target(text, getattr(nat, 'normalize_code', None))
         if target.kind == 'invalid':
@@ -3495,7 +3521,7 @@ class Flow:
             job.cancel.set()
             if not job.idle.wait(self.DESYNC_FINAL_WAIT_S):
                 self.log('netplay: a part of the desync report is still being sent; the game-end report goes on')
-        kind = report.game_end_kind(result, run_dir)
+        kind = report.game_end_kind(result, run_dir, self.desync_tick)
         outside = report.outside_end_why(result, run_dir) if kind == 'ended' else {}
         self.end_why = '; '.join(f'{client}: {why}' for client, why in sorted(outside.items()))
         if outside:   # ended from outside (End task, taskkill): no crash; the page says so in plain words
@@ -3956,13 +3982,13 @@ class Flow:
         self.auto_report('error')
         self.host_problem('error')
 
-    def failed(self, job, lines):
+    def failed(self, job, lines, report=True):
         with self.lock:
             if self.job is job:
                 kind = getattr(getattr(job, 'request', None), 'kind', '')
                 retry = self.retry_text if kind in RETRY_KINDS and self.retry_text else None
                 self.state.set('error', [*lines, 'Cancel to go back.'], **({'retry': retry} if retry else {}))
-        if not job.cancelled.is_set():
+        if report and not job.cancelled.is_set():
             self.auto_report('error')
             self.host_problem('error')
 
@@ -4164,6 +4190,9 @@ class Backend:
 
     def clipboard_get(self):
         return lobby.clipboard_get()
+
+    def clipboard_missing(self):
+        return lobby.clipboard_missing()
 
     def clipboard_set(self, text):
         return lobby.clipboard_set(text)

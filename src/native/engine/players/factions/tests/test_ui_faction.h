@@ -799,8 +799,10 @@ static void test_ui_faction(void) {
     tuf_client_reset();
     assert(tuf_apply(2, "player", NULL) == -3 && strstr(tuf_rows, "stop:ui_faction_view"));
     tuf_client_reset();
-    tuf_salt = 1;
-    assert(tuf_apply(2, "x4lan_player2", NULL) == -3 && strstr(tuf_rows, "subject_mismatch"));
+    tuf_salt = 1; /* another object has the subject's ID here: gone, the same everywhere */
+    assert(tuf_apply(2, "x4lan_player2", NULL) == 1 &&
+           strstr(tuf_rows, "SetControllableBlacklist skipped=gone|") &&
+           !tuf_calls[tuf_claim("SetControllableBlacklist")]);
     tuf_salt = 0;
     /* Gone: the record names a runtime ID the map does not know (any more), the same everywhere. */
     tuf_client_reset();

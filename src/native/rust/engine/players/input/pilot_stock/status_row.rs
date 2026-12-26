@@ -141,7 +141,7 @@ pub fn status(out: &mut [u8]) -> c_int {
     if !row.fits() {
         return 0;
     }
-    if !add_part(&mut row, c_api::view_status) {
+    if !add_part(&mut row, c_api::fly_status) || !add_part(&mut row, c_api::view_status) {
         return 0;
     }
     if c_api::slots_armed() && !add_part(&mut row, c_api::slots_status) {

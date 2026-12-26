@@ -90,6 +90,12 @@ pub fn skip(at: usize) {
     ROOTS.set_at(at, 0);
 }
 
+/// A join begins to capture at `tick`: until `settle` an object captured now waits for its model's choice, also in the
+/// second and later rounds of a joiner's first join, which stay at one tick.
+pub fn open(tick: u64) {
+    SETTLED.set(SETTLED.get().min(tick));
+}
+
 /// Every object of this join is captured: each model without parts takes those of its lowest object.
 pub fn settle(count: usize, tick: u64, key_at: impl Fn(usize) -> u64) {
     let known = COUNT.get();

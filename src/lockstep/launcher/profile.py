@@ -156,9 +156,9 @@ def config_xml(width, height, fast=False, borderless=False):
     """borderless: X4's borderless window (it fills the screen and cannot be resized: a resize reloads X4's UI).
     X4's own option "confine mouse" is off: a test client that has the focus does not keep the cursor inside its window."""
     extra = ''.join(f'<{k}>{v}</{k}>' for k, v in FAST.items()) if fast else ''
-    # stopshipinmenu: the session's (it enters the replayed control path's settings fingerprint, so every client holds
-    # one value) is off, X4's own default being on: a menu does not stop a player's ship or end its travel mode (0.24
-    # report, 1 Dec: a player who plays with it off saw the map end its travel drive). ownsettings.FORCED the same.
+    # stopshipinmenu: off, X4's own default being on: a menu does not stop a player's ship or end its travel mode (0.24
+    # report, 1 Dec: a player who plays with it off saw the map end its travel drive). Each player's own since 25 Dec: who
+    # turns it over in a multiplayer game keeps that (ownsettings.MULTIPLAYER_ONLY).
     # speaktargetname: off (X4's default is on). The ship computer's reading of a new target's name is a spoken line,
     # simulation state, and X4 queues it only on a PC whose own input steers by mouse (input +0x9053): on the other PCs
     # it is not there (the session split at tick 16095). ownsettings.FORCED the same.

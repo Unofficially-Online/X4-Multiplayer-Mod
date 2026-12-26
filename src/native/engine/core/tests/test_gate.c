@@ -1393,6 +1393,7 @@ static void test_actor_registry_roles(void) {
 #include "players/input/tests/test_start_hands.h"
 #include "presentation/ui/tests/test_scan_mode.h"
 #include "session/tests/test_seta.h"
+#include "presentation/render/tests/test_picture_wait.h"
 #include "presentation/render/tests/test_parked.h"
 #include "players/slots/tests/test_pilot_deliver.h"
 #include "players/slots/tests/test_pilot_place.h" /* a slot's place events for the scripts nobody owns */
@@ -2055,6 +2056,7 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     test_display_clock();
     test_display_clock_main();
     test_scan_mode();
+    test_picture_wait();
     test_scan_mode_hud();
     test_seta();
     test_park();
@@ -2260,33 +2262,16 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
     *(uint32_t *)(radar_worker + 0x44) = 1;
     *(uint32_t *)(radar_worker + 0x40) = 0;
     assert(!gravidar_wait(radar_worker, 0));
-    /* The step waits: FIRST_STEP_WAIT_MS in the first FIRST_STEPS steps after the load, the normal bound after. A pass
-     * of 1.2 s is waited for at step 0 and times out at ~1 s from step FIRST_STEPS on. */
+    /* The step waits: STEP_PASS_WAIT_MS in every step, long after the load too; three of them end before the relay lets a busy player go
+     * (120 s). A pass of 1.2 s is waited for at step 5,000; one that does not come ends the wait at its bound. */
     {
         uint64_t saved_issued = stats.issued;
-        stats.issued = 0;
-        assert(STEP_WAIT_MS(1000) == FIRST_STEP_WAIT_MS && STEP_WAIT_MS(5000) == FIRST_STEP_WAIT_MS);
-        stats.issued = FIRST_STEPS - 1;
-        assert(STEP_WAIT_MS(1000) == FIRST_STEP_WAIT_MS);
-        stats.issued = FIRST_STEPS;
-        assert(STEP_WAIT_MS(1000) == 1000 && STEP_WAIT_MS(5000) == 5000);
-        {
-            const int based = join_rx.based;
-            const uint64_t at = join_rx.t.gate.tick;
-            join_rx.based = 1;
-            join_rx.t.gate.tick = 6000; /* a joiner from T=6000 */
-            stats.issued = 6001;
-            assert(STEP_WAIT_MS(1000) == FIRST_STEP_WAIT_MS);
-            stats.issued = 6000 + FIRST_STEPS;
-            assert(STEP_WAIT_MS(1000) == 1000);
-            join_rx.based = based;
-            join_rx.t.gate.tick = at;
-            stats.issued = FIRST_STEPS;
-        }
+        stats.issued = 5000;
+        assert(STEP_WAIT_MS(1000) == 30000u && STEP_WAIT_MS(5000) == 30000u && STEP_WAIT_MS(60000) == 60000u &&
+               3u * STEP_PASS_WAIT_MS < 120000u);
         *(uint32_t *)(radar_worker + 0x40) = 2;
         radar_worker[0x6988] = 0;
         gravidar_timeouts = 0;
-        stats.issued = 0;
         HANDLE late = CreateThread(NULL, 0, test_gravidar_publish_late, radar_worker, 0, NULL);
         assert(late);
         ULONGLONG t0 = GetTickCount64();
@@ -2295,10 +2280,8 @@ __attribute__((noinline, optnone)) int main(int argc, char **argv) {
         WaitForSingleObject(late, INFINITE);
         CloseHandle(late);
         radar_worker[0x6988] = 0;
-        stats.issued = FIRST_STEPS;
         t0 = GetTickCount64();
-        assert(!gravidar_wait(radar_worker, STEP_WAIT_MS(1000)) && gravidar_timeouts == 1 &&
-               GetTickCount64() - t0 < 5000);
+        assert(!gravidar_wait(radar_worker, 300) && gravidar_timeouts == 1 && GetTickCount64() - t0 < 5000);
         stats.issued = saved_issued;
         radar_worker[0x6988] = 1;
     }

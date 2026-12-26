@@ -603,6 +603,8 @@ x4::c_api! {
         fn mission_active_leave(k: c_uint, keep: c_int) = "mpp_active_leave(k, keep)";
         fn research_slot_enter(k: c_uint) = "rsch_slot_enter(k)";
         fn research_slot_leave(k: c_uint) = "rsch_slot_leave(k)";
+        fn fly_enter(k: c_uint) = "pstk_fly_enter(k)";
+        fn fly_leave() = "pstk_fly_leave()";
         fn record_refused_add(s: *const PslotSlot) =
             "(void)InterlockedIncrement64(&((pslot_slot *)s)->refused)";
         fn record_scopes_add(s: *const PslotSlot) =

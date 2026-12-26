@@ -100,6 +100,16 @@ fn call_c(s: *mut SlotRecord, target: *mut void, fault: *mut c_int) -> CText {
     guarded_c(s, target, fault, None, core::ptr::null_mut())
 }
 
+/// pfbody_park_call's C shape: the player off the tree, its seat goes on.
+fn park_call_c(s: *mut SlotRecord, fault: *mut c_int) -> CText {
+    let mut faulted = false;
+    let why = bodies_apply::park_call(record_player(s), &mut faulted);
+    if faulted {
+        x4::ffi::put(fault, 1);
+    }
+    why
+}
+
 /// pfbody_guarded's C shape: pfbody_call, or `deliver(player, context)` in place of X4's connect.
 fn guarded_c(
     s: *mut SlotRecord,
@@ -196,6 +206,7 @@ x4::c_api! {
         fn pfbody_walk_to(k: c_uint, room: Address) -> c_int = i32::from(rooms_apply::walk_to(k, room));
         fn pfbody_up_id(c: Address, cls: c_int) -> u64 = rooms_apply::up_id(c, cls);
         fn pfbody_call(s: *mut SlotRecord, target: *mut void, fault: *mut c_int) -> CText = call_c(s, target, fault);
+        fn pfbody_park_call(s: *mut SlotRecord, fault: *mut c_int) -> CText = park_call_c(s, fault);
         fn pfbody_guarded(s: *mut SlotRecord, target: *mut void, fault: *mut c_int, deliver: Option<extern "C" fn(*mut void, *mut void)>, context: *mut void) -> CText = guarded_c(s, target, fault, deliver, context);
         fn pfbody_park_in(s: *mut SlotRecord, room: Address, level_in: c_int) = bodies_apply::park_in(record_player(s), room, level_in);
         fn pfbody_parent(s: *const SlotRecord) -> Address = bodies_apply::parent(record_player(s));
@@ -221,6 +232,7 @@ x4::c_api! {
         lua_pilot_foot_bodies = lua_export::pilot_foot_bodies;
     }
     imports {
+        fn highway_park(on: c_int) = "hwp_park(on)";
         fn booth_status(out: *mut c_char, capacity: usize) -> c_int = "pftr_booth_status(out, capacity)";
         fn record_player_of(s: Address) -> Address = "((pslot_slot *)(void *)s)->player";
         fn lift_before(k: c_uint) = "pflift_drive_before(k)";

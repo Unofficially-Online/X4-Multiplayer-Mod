@@ -236,39 +236,34 @@ pub fn runtime_of(id: u64) -> u64 {
 }
 
 /// Find a unique live created runtime ID whose portable check (`lockstep::mix(created) as u32 | 1`) equals `check`.
-/// Fails closed (`Nothing` / `Several`) unless exactly one live created entry matches.
+/// Fails closed (`Nothing` / `Several`) unless exactly one such entry's object is `living` here: an ended object stays
+/// in this table until X4 gives up its ID, which a PC's own open menu can delay.
 pub(crate) fn find_by_portable_check(
     check: u32,
+    living: impl Fn(u64) -> bool,
 ) -> crate::determinism::creation::world_identity::PortableFound {
-    use crate::determinism::creation::world_identity::PortableFound;
+    use crate::determinism::creation::world_identity::{PortableFound, PortableMatches};
 
     if check == 0 || !enabled() {
         return PortableFound::Nothing;
     }
-    STATE.lock.with_shared(|| {
+    let met = STATE.lock.with_shared(|| {
+        let mut met = PortableMatches::new();
         let count = STATE.live_count.get() as usize;
-        if count == 0 {
-            return PortableFound::Nothing;
-        }
-        let Some(entries) = STATE.live.get() else {
-            return PortableFound::Nothing;
-        };
-        let mut found = PortableFound::Nothing;
-        for i in 0..count {
-            let entry = entries.at(i);
-            if entry.runtime != 0
-                && entry.created != 0
-                && (x4::lockstep::mix(entry.created) as u32 | 1) == check
-            {
-                match found {
-                    PortableFound::Nothing => found = PortableFound::One(entry.runtime),
-                    PortableFound::One(prev) if prev == entry.runtime => {}
-                    _ => return PortableFound::Several,
+        if let Some(entries) = STATE.live.get() {
+            for i in 0..count {
+                let entry = entries.at(i);
+                if entry.runtime != 0
+                    && entry.created != 0
+                    && (x4::lockstep::mix(entry.created) as u32 | 1) == check
+                {
+                    met.note(entry.runtime);
                 }
             }
         }
-        found
-    })
+        met
+    });
+    met.one_living(living)
 }
 
 /// The portable key of a runtime ID: the saved one, else the created one (C's world_identity_portable).

@@ -106,6 +106,8 @@ static volatile LONG64 sorder_rows, sorder_failures;
 static uint64_t sorder_removals, sorder_moves, sorder_appends, sorder_native, sorder_tick = UINT64_MAX,
                                                                               sorder_frame_moves;
 static uint64_t sorder_waits, sorder_wait_passes, sorder_wait_us, sorder_wait_max_us, sorder_last_pending;
+static uint64_t sorder_given_up, sorder_given_up_file, sorder_late, sorder_late_file,
+        sorder_behind_file; /* late_file while the loader is not through with it: no step waits meanwhile */
 static uint64_t sorder_requests, sorder_cached_hits, sorder_loads, sorder_load_us, sorder_load_max_us,
         sorder_passed, sorder_alt_keys, sorder_mass_forced;
 static uint64_t sorder_resident, sorder_invalid, sorder_unloaded, sorder_boot_moves, sorder_boot_forced,
@@ -141,9 +143,9 @@ static int sorder_live(void) {
 }
 
 #include "determinism/physics/shape_order/place.h"
-#include "determinism/physics/shape_order/wait.h"
 #include "determinism/physics/shape_order/cache.h"
 #include "determinism/physics/shape_order/hang.h"
+#include "determinism/physics/shape_order/wait.h"
 #include "determinism/physics/shape_order/sync_load.h"
 #include "determinism/physics/shape_order/sites.h"
 #include "determinism/physics/shape_order/rows.h"

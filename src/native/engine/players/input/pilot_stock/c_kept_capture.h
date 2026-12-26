@@ -110,6 +110,7 @@ static int pstk_capture(uint64_t tick, unsigned char out[PSTK_BYTES_MAX], unsign
         pstk_build.fov = 0.0f;
         pstk_build.target = 0;
     }
+    pstk_build.fly = pstk_own_options ? pstk_fly_own : 0u;
     pstk_build.flags |= pstk_hitch_mark(GetTickCount64());
     pstk_build.has_ledger = (unsigned char)pearly_ledger_at(tick, &pstk_build.ledger);
     *length = pstk_encode(&pstk_build, out);

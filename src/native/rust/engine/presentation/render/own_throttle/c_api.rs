@@ -4,7 +4,7 @@
 use x4::c::*;
 use crate::win_ffi::c_long;
 use x4::data::{input, input_mapping, options, player, player_controller, player_input};
-use x4::{Address, CText};
+use x4::CText;
 
 use super::state::STATE;
 use super::types::{
@@ -30,11 +30,6 @@ const HOOK_STUB: u32 = 0x20;
 pub const STATUS_BYTES: usize = 2048;
 /// The Lua frame method's buffer (`char out[512]`).
 pub const FRAME_ROW_BYTES: usize = 512;
-
-/// pilot_native's base of X4's image (or a C test's stand-in).
-pub fn image_base() -> Address {
-    pnat_base()
-}
 
 /// opred_bank_read into one field of a bank: own_predict's copy of a bank word of `slot` at X4's RVA `rva`.
 pub fn bank_read_into<T>(slot: u32, rva: u32, field: &mut T) -> bool {
@@ -216,7 +211,7 @@ x4::c_api! {
         lua_own_throttle_status = lua_export::own_throttle_status;
     }
     imports {
-        fn pnat_base() -> Address = "pnat_base";
+        fn boost_toggles() -> c_int = "pstk_fly_toggles()";
         fn bank_read(slot: c_uint, rva: c_uint, out: *mut void, size: c_uint) -> c_int =
             "opred_bank_read(slot, rva, out, size)";
         fn replay_state_index(id: c_uint) -> c_int = "opred_index(pstk_replay_states, OPRED_STATES, id)";

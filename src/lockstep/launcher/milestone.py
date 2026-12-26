@@ -141,30 +141,57 @@ def company_of(k, sidecar, mode):
     return 'player' if k == 1 else f'x4lan_player{k}'
 
 
+# A component's line, and a ship's own line of who holds its helm (<control><post id="aipilot" component="[0x...]"/>: X4's
+# pilot; playerpilot: a player). An empty post is not written.
+OWNED_LINE = re.compile(rb'\n[ \t]*<(?:(/)component>|component\b([^\n]*)|post id="(?:ai|player)pilot"[^\n]*\bcomponent=")')
+
+
 def _find_owned_ships(save, owners, exclude=()):
-    """{saved_id: {class, macro, owner, sector, zone}} of pilotable ships in `save` owned by a faction in `owners`
-    (excluding IDs in `exclude`; no wrecks). Only called on the rare fallback path when a walking/aboard slot's recorded
+    """{saved_id: {class, macro, owner, sector, zone, helm, cockpit}} of pilotable ships in `save` owned by a faction in
+    `owners` (excluding IDs in `exclude`; no wrecks, none still being built, no laser towers, which are ships to X4 too).
+    helm: somebody holds it; cockpit: it has one. Only called on the rare fallback path when a slot's recorded
     ship was sold to an NPC faction, dismantled or destroyed before the save."""
     owners = set(owners)
     exclude = set(exclude)
-    found, stack = {}, []
-    for closing, raw, empty in tools_lines().component_lines(save):
-        if closing:
+    found, stack, ids = {}, [], []
+    for m in (m for block in tools_lines().blocks(save) for m in OWNED_LINE.finditer(block)):
+        if m.group(1):
             if stack:
                 stack.pop()
+                ids.pop()
             continue
+        if m.group(2) is None:
+            if ids and ids[-1] in found:
+                found[ids[-1]]['helm'] = True
+            continue
+        raw, empty = m.group(2), m.group(2).rstrip().endswith(b'/>')
         a = _attrs(raw)
-        cls = a.get('class')
-        if cls in PILOTABLE_SHIPS and a.get('owner') in owners and a.get('state') != 'wreck':
+        cls, sid = a.get('class'), None
+        if cls == 'cockpit':
+            above = next((i for i in reversed(ids) if i in found), None)
+            if above:
+                found[above]['cockpit'] = True
+        if cls in PILOTABLE_SHIPS and a.get('owner') in owners and not a.get('state') and 'lasertower' not in (a.get('macro') or ''):
             sid = _saved(a.get('id'))
             if sid and sid not in exclude and a.get('macro'):
                 sector = next((m for c, m in reversed(stack) if c == 'sector' and m), None)
                 zone = next((m for c, m in reversed(stack) if c == 'zone' and m), None)
                 if sector:
-                    found[sid] = {'class': cls, 'macro': a['macro'], 'owner': a['owner'], 'sector': sector, 'zone': zone}
+                    found[sid] = {'class': cls, 'macro': a['macro'], 'owner': a['owner'], 'sector': sector, 'zone': zone,
+                                  'helm': False, 'cockpit': False}
         if not empty:
             stack.append((cls, a.get('macro')))
+            ids.append(sid)
     return found
+
+
+def _another_ship(pool, sector=None, seat=False, shared=False):
+    """The saved ID of the ship of `pool` a player goes on with whose own is sold or gone, or None. The same choice on every
+    PC: one nobody flies before one that X4's pilot flies (63 of 65 ships of a played company, 25 Dec), then one in SECTOR,
+    then the smallest ID. seat: they begin at its helm, so it must have one; shared: and the company is everybody's, so a
+    ship at work stays at work."""
+    fit = [i for i, ship in pool.items() if not seat or ship.get('cockpit') and not (shared and ship.get('helm'))]
+    return min(fit, key=lambda i: (bool(pool[i].get('helm')), pool[i].get('sector') != sector, i), default=None)
 
 
 def _replacement_hull(k, slot_info, first, catalog):
@@ -686,12 +713,12 @@ class BesideCopy:
     The fast copy (fast_on()) writes the continued save itself, no plain copy and no marks: it goes on to the save's first
     pool (three quarters of a busy save; every edit's line is after it) and waits there for the edits on its stdin."""
 
-    def __init__(self, save, out, keep, rest, popen=subprocess.Popen):
+    def __init__(self, save, out, keep, rest, popen=subprocess.Popen, pilots=()):
         import pickle
         self.keep, self.out, self.why, self.fast = keep, Path(out), '', fast_on()
         self.box = self.out.parent / (self.out.name + '.beside')
         self.box.mkdir(parents=True, exist_ok=True)
-        (self.box / 'args.pickle').write_bytes(pickle.dumps((str(save), str(out), keep, rest), protocol=4))
+        (self.box / 'args.pickle').write_bytes(pickle.dumps((str(save), str(out), keep, rest, tuple(pilots)), protocol=4))
         src = str(Path(__file__).resolve().parents[2])
         code = 'import sys; sys.path.insert(0, sys.argv[1]); from lockstep.launcher import milestone; milestone.beside_child(sys.argv[2])'
         with open(self.box / 'stderr.txt', 'wb') as err:
@@ -783,14 +810,15 @@ def beside_child(box):
     result.pickle = (kept, removed, report, tally, marks)."""
     import pickle
     box = Path(box)
-    save, out, keep, rest = pickle.loads((box / 'args.pickle').read_bytes())
+    save, out, keep, rest, pilots = pickle.loads((box / 'args.pickle').read_bytes())
     report, tally, marks = {}, {}, Marks()
     if fast_on():
-        kept, removed = one_player(Path(save), box / Path(out).name, keep, rest, report, lambda: pickle.load(sys.stdin.buffer), tally)
+        kept, removed = one_player(Path(save), box / Path(out).name, keep, rest, report, lambda: pickle.load(sys.stdin.buffer), tally,
+                                   pilots=pilots)
         tally['fast'] += ', beside the scan'
         marks = None
     else:
-        kept, removed = one_player(Path(save), box / 'plain', keep, rest, report, None, tally, writer=_plain_writer, marks=marks)
+        kept, removed = one_player(Path(save), box / 'plain', keep, rest, report, None, tally, writer=_plain_writer, marks=marks, pilots=pilots)
     (box / 'result.pickle.t').write_bytes(pickle.dumps((kept, removed, report, tally, marks), protocol=4))
     os.replace(box / 'result.pickle.t', box / 'result.pickle')
 
@@ -967,7 +995,7 @@ def flies_on(lines, rest=False):
             inner + b'<transition/>' + end, lines[-1]]
 
 
-def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=None, writer=None, marks=None):
+def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=None, writer=None, marks=None, pilots=()):
     """Copies a session's save with X4's own player only; returns (kept saved ID, {removed saved ID: state}). keep: the
     saved ID of X4's own player; else the one player object with a name (the game start names X4's own player, the gate's
     have none). X4 writes one element per line, so a component is its line through the matching </component>; each
@@ -981,7 +1009,9 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     pools, the MD and its values, which the copy writes as they are otherwise): every one must be written. tally (a dict):
     gets the copy's line counts, {'lines': every line, 'run_lines': those copied in runs (RUNS_SWITCH; 0 when off)}.
     edits may be a function that gives them (it may wait): asked at the save's first pool, which every edit's line is after
-    (the fast form; else before the copy)."""
+    (the fast form; else before the copy). pilots: (player object, its row's ship) of the slots that sat at their own helm: the
+    ship around X4's own player is one of theirs when it is a guest there, and flies on as every other one. The row's ship
+    counts for a player object that is not in the save (helms)."""
     late, edits = (edits, {}) if callable(edits) else (None, dict(edits or {}))
     refs = tools_refs() if edits else None
     found, stack, ships, vessels, homes = [], [], {}, {}, {}
@@ -1028,6 +1058,8 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
         raise ContinueError(f'{save}: no player object {keep}')
     own_ship = ships.get(keep)
     own_vessel = vessels.get(keep, (None, None))[1]
+    if own_vessel and any((vessels[p][1] if p in vessels else ship) == own_vessel for p, ship in pilots if p != keep):
+        own_vessel = None
     resting = set()
     if rest is not None:
         resting = {s for s in ships.values() if s} | {f'{int(s, 16):016x}' for s in rest if s} | set(homes.values())
@@ -1325,6 +1357,18 @@ def player_of(k, sidecar, removed, slots):
     return left[0] if unnamed == [k] and len(left) == 1 else None
 
 
+def blueprints_given(k, sidecar):
+    """Slot k's blueprints as the session that saved was given them: its continue block's, else its start's kit's. For a save
+    that does not name them itself, made while anybody was on foot: the gate then has every player object of the slots 2..N off
+    X4's tree (pilot_foot_body.h). What the player learned in that session is not in them. [] when neither has any."""
+    session = sidecar.get('session') or {}
+    block, slot = session.get('continue') or {}, (session.get('slots') or {}).get(str(k)) or {}
+    for had in ((block.get('slots') or {}).get(str(k)), slot.get('kit')):
+        if isinstance(had, dict) and had.get('blueprints'):
+            return list(had['blueprints'])
+    return []
+
+
 def slot_state(k, sidecar, removed, mode, slots=()):
     """(ship, state) of slot k (2..N) from the milestone: its ship as the probe's row names it (else the ship its saved
     player object sat in) and what the session gives it back (inventory; in factions mode its research and blueprints)."""
@@ -1336,16 +1380,20 @@ def slot_state(k, sidecar, removed, mode, slots=()):
     # player object's own wares are taken when it has some; with none (no object, or an empty one: slots 2..N's player
     # entities are the gate's own and a save need not hold their inventory, native_gate_ui_inventory_core.lua 'join')
     # there is nothing true to give back, and an empty inventory would lose what the player held (an outside reading, 16 Dec)
-    if row.get('inventory_failed') and row.get('inventory') is None and not saved.get('inventory'):
-        raise ContinueError(f'slot {k}: its inventory could not be read when this game was saved, and the save holds none '
-                            'of its player to take it from; not continued (an earlier save of this game may do)')
+    # (refused until 25 Dec; a save is refused only when X4 could not load it either: begun without, and said: prepare)
+    unread = bool(row.get('inventory_failed') and row.get('inventory') is None and not saved.get('inventory') and not before.get('inventory'))
     inventory = row.get('inventory') if row.get('inventory') is not None else saved.get('inventory') or before.get('inventory') or []
     state = {'inventory': sorted(inventory, key=lambda i: i['ware']), 'walking': bool(row.get('walking')),
              'player_saved': bool(saved), 'active': row.get('active') or before.get('active'), 'post': row.get('post') or before.get('post'),
-             'throttle': row.get('throttle')}
+             'throttle': row.get('throttle'), **({'inventory_unread': True} if unread else {})}
     if mode == 'factions':   # coop: the one shared library is X4's player's, kept in the save
         state['research'] = saved.get('research') or [w for w in row.get('research') or []] or list(before.get('research') or [])
-        state['blueprints'] = saved.get('blueprints') or list(before.get('blueprints') or [])
+        state['blueprints'], state['blueprints_as'] = saved.get('blueprints'), 'saved'
+        if not state['blueprints'] and row.get('blueprints'):   # no player object: the probe's own rows of them
+            state['blueprints'], state['blueprints_as'] = list(row['blueprints']), 'its row has them'
+        elif not state['blueprints']:   # nor rows (a build before 25 Dec: only what a new player on the start has)
+            state['blueprints'] = list(before.get('blueprints') or ([] if saved else blueprints_given(k, sidecar)))
+            state['blueprints_as'] = 'the session was given them' if state['blueprints'] else 'none'
     return ship, state
 
 
@@ -1461,22 +1509,84 @@ def player1_walks(sidecar):
     return bool(((sidecar.get('slots') or {}).get('1') or {}).get('walking'))
 
 
-def slot1_own_ship(header, sidecar, first, others, look):
+def at_helm(sidecar, k):
+    """Slot k sat in its own ship at the save (its row; without one: yes), not on foot and not at a post aboard another."""
+    return not ((sidecar.get('slots') or {}).get(str(k)) or {}).get('walking') and not aboard_of(sidecar, k)
+
+
+def helms(sidecar, removed, slots):
+    """{slot: the ship its player sat in at the save}, for the slots at_helm: the save's own world says it, else the slot's row.
+    The gate takes every player object of the slots 2..N off X4's tree while anybody is on foot (pilot_foot_body.h), the
+    seated ones too: a save made then has none of them (25 Dec: a guest standing aboard got the ship, its pilot a new one)."""
+    ships = {}
+    for k in slots:
+        player = player_of(k, sidecar, removed, slots) if at_helm(sidecar, k) else None
+        if player:
+            ships[k] = removed[player].get('ship') if player in removed else (sidecar['slots'][str(k)]).get('ship')
+    return {k: ship for k, ship in ships.items() if ship}
+
+
+def parked(sidecar, slots):
+    """{slot: its ship}, for the slots that left the helm of the ship they flew last, or whose player is not in the game (not
+    come back to it, or never joined: a row with a ship and no player), while player 1's row names another one, or none: player 1
+    standing or sitting inside such a ship is a guest there, as in one whose pilot sits at the helm. Nobody sat there on 26 Dec,
+    so the ship went to who stood in it and its own player got player 1's, 190 km away."""
+    rows = sidecar.get('slots') or {}
+    if 'ship' not in (rows.get('1') or {}):   # nothing says what player 1 flew last
+        return {}
+    own = rows['1']['ship']
+    ships = {k: (rows.get(str(k)) or {}).get('ship') for k in slots
+             if not at_helm(sidecar, k) or not (rows.get(str(k)) or {}).get('player')}
+    return {k: ship for k, ship in ships.items() if ship and ship != own}
+
+
+def suit_left(k, sidecar, first, removed, slots):
+    """The ship slot k, out in its spacesuit at the save, left: what its player object last controlled, else (it is off X4's tree
+    while anybody walks, or its player away) its ship at the session's start."""
+    return (removed.get(player_of(k, sidecar, removed, slots) or '') or {}).get('home') or (first.get('hulls') or {}).get(str(k))
+
+
+def theirs(sidecar, first, removed, slots, look, around=None):
+    """{slot: the ship that is its player's in the save}, those at whose helm somebody sits first. THE ONE RULE (26 Dec): a load
+    gives a ship of one of the players 2..N to no other player; player 1 inside it is a guest, and has their own or, without
+    one, gets one (slot1_new_ship). It is the ship they sit at the helm of (helms), the one they left (parked), or, out in the
+    spacesuit, which their row names then, the one the suit left; when the save does not say which, the one player 1 is a guest
+    in (around) and nobody else's. look(ids) -> their components."""
+    rows = sidecar.get('slots') or {}
+    own = (rows.get('1') or {}).get('ship')   # a slot without a row, and player 1's names that ship: player 1 flies it
+    seats = {k: ship for k, ship in helms(sidecar, removed, slots).items() if (rows.get(str(k)) or {}).get('player') or own != ship}
+    ships = {**seats, **{k: ship for k, ship in parked(sidecar, slots).items() if k not in seats}}
+    named = {k: (rows.get(str(k)) or {}).get('ship') for k in slots}
+    got = look(sorted({ship for ship in named.values() if ship})) if any(named.values()) else {}
+    for k in slots:
+        if (got.get(named[k]) or {}).get('class') == SUIT:
+            saved = (removed.get(player_of(k, sidecar, removed, slots) or '') or {}).get('home')
+            ships[k] = saved or (around if around and around not in (own, *ships.values()) else
+                                 suit_left(k, sidecar, first, removed, slots))
+    return {k: ship for k, ship in ships.items() if ship and (ship != own or seats.get(k) == ship)}
+
+
+def slot1_own_ship(header, sidecar, first, others, look, flown=()):
     """The header with a ship of player 1's own when X4's player is on foot aboard a ship that is not the players' at the
     save, or the ship they flew last is another's by now (given to another player, sold: the header's 'given'; until 25 Dec
     the continue made it theirs again, and was refused when its new owner flew it) (GitHub issue 47, 24 Dec: a host walking on a story's carrier; the continue took the ship around them for slot 1's
     and the identity plan's 'ship' step made the Boron carrier the players'). As for a host walking on a station: the ship
     slot 1 last flew is its own and player 1 stands where it stood; that ship is the first of these that is the players' and
     no other slot's (others): the one X4's player last controlled, the save's row of slot 1, the session's first. None is:
-    'shipless' where it stood (slot1_new_ship gives them one). look(ids) -> their components. Unchanged when the ship is the players', when player 1 does not
-    walk, or when another slot flies it (refused by continue_session, as before)."""
-    p = header['player']
-    if not (p.get('given') or p.get('owner') and p['ship'] not in others) or not player1_walks(sidecar):
+    'shipless' where it stood (slot1_new_ship gives them one). look(ids) -> their components.
+    flown: the ships of the other players (theirs). Player 1 is a guest aboard one of them, or it is the ship they flew last and
+    stand outside of: its player keeps it, player 1 stands where they stood (25 Dec: refused for everybody until then,
+    'another slot's too'). Unchanged when the ship is the players' and nobody else's, or when player 1
+    does not walk."""
+    p = {k: v for k, v in header['player'].items() if k != 'around'}
+    at = header['player'].get('around') or p
+    if p['ship'] not in flown and (not (p.get('given') or p.get('owner') and p['ship'] not in others) or not player1_walks(sidecar)):
+        header['player'].pop('around', None)
         return header
     row = ((sidecar.get('slots') or {}).get('1') or {}).get('ship')
-    named = [i for i in dict.fromkeys((p.get('last'), row, first.get('player_ship'))) if i and i != p['ship'] and i not in others]
+    named = [i for i in dict.fromkeys((at.get('last'), row, first.get('player_ship'))) if i and i != p['ship'] and i not in others]
     got = look(named) if named else {}
-    stands = {'aboard': False, 'room': p.get('room'), 'place': p.get('place'), 'place_macro': p.get('place_macro')}
+    stands = {'aboard': False, 'room': at.get('room'), 'place': at.get('place'), 'place_macro': at.get('place_macro')}
     for i in named:
         ship = got.get(i) or {}
         if ship.get('owner') == 'player' and ship.get('sector') and (ship['class'] or '').startswith('ship_') and not ship.get('wreck'):
@@ -1494,7 +1604,7 @@ def slot1_new_ship(header, first, others, fallback_ships, replacement_hull):
     p = {k: v for k, v in header['player'].items() if k != 'shipless'}
     pool = fallback_ships({'player'}, others) or {}
     if pool:
-        ship = sorted(pool)[0]
+        ship = _another_ship(pool, p.get('sector'))
         return {**header, 'player': {**p, 'ship': ship, 'macro': pool[ship]['macro'], 'sector': pool[ship]['sector']}}, None
     hull = replacement_hull(1, {'gamestart': first.get('base_start')})
     if hull is None:
@@ -1632,8 +1742,11 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
     # Ships already claimed by slot 1 or named by other slots' rows / saved player objects so fallback never steals another slot's ship.
     rows = sidecar.get('slots') or {}
     other_named = {j: {s for s in ((rows.get(str(j)) or {}).get('ship'),
-                                   (removed.get(player_of(j, sidecar, removed, all_slots) or '') or {}).get('ship')) if s}
+                                   (removed.get(player_of(j, sidecar, removed, all_slots) or '') or {}).get('ship'),
+                                   suit_left(j, sidecar, first, removed, all_slots)
+                                   if (components.get((rows.get(str(j)) or {}).get('ship')) or {}).get('class') == SUIT else None) if s}
                    for j in all_slots}
+    seats = helms(sidecar, removed, all_slots)
     for key in keys:
         k = int(key)
         row = rows.get(key) or {}
@@ -1644,9 +1757,15 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
             continue
         ship, state = slot_state(k, sidecar, removed, out['mode'], all_slots)
         on_foot_or_aboard = bool(state['walking'] or aboard_of(sidecar, k))
-        if not ship and not (k >= 2 and k not in fresh and (on_foot_or_aboard or row.get('player'))):
-            raise ContinueError(f'slot {k}: the milestone names no ship for it (no SAVE_SLOT row and no saved player object)')
         got = components.get(ship) if ship else None
+        sits = seats.get(k)
+        # The row's ship and the ship its saved player object sits in are one, for a slot seated in its own ship. Two that differ
+        # (rows of two slots swapped) would give each pilot another's ship and cargo (an outside reading, issue #10, 16 Dec): the
+        # save's own world says who sits where, so the row is not followed (refused until 25 Dec).
+        if sits and sits != ship and (got or {}).get('class') != SUIT and _vessel((components.get(sits) or {}).get('class')) \
+                and components[sits]['class'] != SUIT:
+            state.update(row_ship=ship, throttle=None)
+            ship, got = sits, components[sits]
         home = None
         if got is not None and got['class'] == SUIT:   # out in the spacesuit at the save: in it again, where it was
             saved = removed.get(player_of(k, sidecar, removed, all_slots) or '') or {}
@@ -1665,16 +1784,24 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
         # controls (every PC would stop at its take). Or nothing is left of it: a player killed in the spacesuit has no ship until
         # the session makes one 300 steps later, and the row names the suit. A slot on foot is one without a ship. One that sat
         # in it, or never joined (its parked ship was shot while its player still loaded), gets its start's ship again, as after
-        # a death. Not one whose saved player sits in another ship of the save: the save and its record disagree (issue #10).
+        # a death.
         wreck = bool(got and got.get('wreck'))
-        sits = (removed.get(player_of(k, sidecar, removed, all_slots) or '') or {}).get('ship')
-        lost_seat = (wreck or got is None and sits not in components) and k >= 2 and not on_foot_or_aboard
         missing_ship = not ship or got is None or not _vessel(got['class']) or wreck
         company = company_of(k, sidecar, out['mode'])
         foreign_owner = not missing_ship and got['owner'] not in ('player', company, f'x4lan_player{k}')
+        # Taken over by a faction of X4 or another player's company, under the player in its seat (boarded, or sold: X4 makes
+        # player 1 stand up at that, the others stay seated in what is no longer theirs) or where it was parked, its player away
+        # or never joined: as if it were destroyed, a new one. Player 1's own company: as before, they keep it (saves of one
+        # company continued apart have such ships too).
+        walks = on_foot_or_aboard and k not in fresh
+        # They sat in it when it was sold, given away or taken over: another ship of their own first (main, 25 Dec)
+        sat = foreign_owner and not walks and k not in fresh and bool(row.get('player') or state['player_saved'])
         # Player 1's company has it: k gave it to them, standing on foot (a seated player's ship cannot be given)
-        given = not missing_ship and on_foot_or_aboard and k not in fresh and got['owner'] == 'player' != company
-        if missing_ship or foreign_owner or given:
+        given = not missing_ship and walks and got['owner'] == 'player' != company
+        # In one company any player may fly any ship: another one sits in the ship this one left. Whoever sits in it keeps it.
+        shared = not missing_ship and (ship == header['player']['ship'] or ship in hulls.values()
+                                       or sits != ship and any(s == ship for j, s in seats.items() if j != k))
+        if missing_ship or foreign_owner or given or shared:
             state.update(throttle=None)   # another ship than the one it was open in
             bad_owner = got['owner'] if foreign_owner or given else None
             # A player standing on foot (or at a post aboard another ship) can sell their active ship at an NPC wharf
@@ -1682,29 +1809,38 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
             # SAVE_SLOT pointing at a ship now owned by that NPC faction, already dismantled, or cleared ('-').
             # Recover via another ship of slot k's company, else a deterministic replacement hull via X4LAN_LateHulls
             # while keeping all saved inventory, library, missions, stories and on-foot position.
-            # Or they gave it to another player (25 Dec): it stays with its new owner. Never for a seated slot whose ship is
-            # another's: that is a save and a record that disagree (issue #10).
-            if lost_seat or on_foot_or_aboard and k >= 2 and k not in fresh:
+            # Or they gave it to another player (25 Dec): it stays with its new owner.
+            # A slot that stands nowhere (seated, away, never joined, just dead) begins at the helm of a new one; one that sat
+            # in a ship which is somebody else's now, at the helm of another of its company's when there is one (_another_ship).
+            # NOTHING ELSE of a slot's ship refuses a save (main, 25 Dec: only what X4 itself could not load is refused).
+            said = {'from': ship, 'owner': bad_owner, **({'wreck': True} if wreck else {}), **({'shared': True} if shared and not bad_owner else {}),
+                    **({'away': True} if not row.get('player') and not state['player_saved'] else {})}
+            if k >= 2:
                 company_owners = {company}
                 taken = {header['player']['ship'], *hulls.values()} | {s for j, ss in other_named.items() if j != k for s in ss}
                 preferred = (first.get('hulls') or {}).get(key)
                 pool = {sid: rec for sid, rec in components.items()
                         if sid not in taken and rec.get('class') in PILOTABLE_SHIPS
                         and rec.get('owner') in company_owners and rec.get('macro') and rec.get('sector') and not rec.get('wreck')}
-                if lost_seat:
+                was = (got or {}).get('sector')
+                if not walks:
                     pool = {}   # none of the company's other ships: a new one, begun at its helm
+                    if sat and fallback_ships is not None:
+                        own = fallback_ships(company_owners, taken) or {}
+                        alt = _another_ship(own, was, seat=True, shared=any(company_of(j, sidecar, out['mode']) == company for j in [1, *all_slots] if j != k))
+                        pool = {alt: own[alt]} if alt else {}
                     state.update(post=None)
-                    state.pop('suit', None)
+                    for part in ('suit', 'home', 'foot'):
+                        state.pop(part, None)
                 elif not pool:
                     if fallback_ships is not None:
                         pool = fallback_ships(company_owners, taken) or {}
                     elif Path(save).is_file():
                         pool = _find_owned_ships(save, company_owners, taken)
                 if pool:
-                    alt = preferred if preferred in pool else sorted(pool)[0]
-                    orig = ship
+                    alt = preferred if preferred in pool else _another_ship(pool, was)
                     ship, got = alt, pool[alt]
-                    state['recovered'] = {'from': orig, 'owner': bad_owner, 'how': 'owned', 'ship': alt, **({'wreck': True} if wreck else {})}
+                    state['recovered'] = {**said, 'how': 'owned', 'ship': alt, **({} if walks else {'seat': True})}
                     missing_ship, foreign_owner = False, False
                 elif replacement_hull is not None:
                     hull = replacement_hull(k, out['slots'][key])
@@ -1713,26 +1849,21 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
                         slot = out['slots'][key]
                         slot.update({'sector': hull['sector'], 'ship': hull['macro'], 'hull': hull, 'late': True,
                                      'kit': (first['slots'][key] or {}).get('kit') if k in fresh else None})
-                        state['recovered'] = {'from': ship, 'owner': bad_owner, 'how': 'late_hull', **({'wreck': True} if wreck else {})}
+                        state['recovered'] = {**said, 'how': 'late_hull'}
                         replaced_late.append(k)
                         slots_state[key] = state
                         continue
         if missing_ship:
             if not ship:
                 raise ContinueError(f'slot {k}: the milestone names no ship for it (' + ('on foot with no remaining owned ship' if on_foot_or_aboard
-                                    else 'its player had just died') + ' and no replacement hull available)')
+                                    else 'its player had just died' if row.get('player') else 'no SAVE_SLOT row and no saved player object')
+                                    + ' and no replacement hull available)')
             raise ContinueError(f'slot {k}: ship {ship} was destroyed before the save (its wreck is still there)' if wreck else
                                 f'slot {k}: ship {ship} is not a ship of the save ({got and got["class"]})')
         if foreign_owner:
             raise ContinueError(f"slot {k}: ship {ship} belongs to {got['owner']}, not to the players")
         if ship == header['player']['ship'] or ship in hulls.values():
             raise ContinueError(f'slot {k}: ship {ship} is another slot\'s too (two players in one ship cannot continue)')
-        # The row's ship and the ship its saved player object sits in are one, for a slot seated in its own ship (not on
-        # foot, at a post aboard another ship or in its suit): two that differ (rows of two slots swapped) would give each
-        # pilot another's ship and cargo (an outside reading, issue #10, 16 Dec)
-        if sits and sits != ship and not state['walking'] and not aboard_of(sidecar, k) and got['class'] != SUIT:
-            raise ContinueError(f'slot {k}: its row names ship {ship}, its saved player sits in {sits}: the save and its '
-                                'record disagree about who flies what; not continued')
         hulls[key] = ship
         slot = out['slots'][key]
         slot.update({'sector': got['sector'], 'ship': (components[home] if home else got)['macro'], 'kit': None})
@@ -2403,6 +2534,9 @@ def prepare(o, log=print):
     save, out = Path(o.milestone), Path(o.out)
     if not save.is_file():
         raise ContinueError(f'{save}: no such milestone save')
+    test = os.environ.get('X4LS_TEST_REFUSE_SAVE')   # a test only: every save with this in its name is refused
+    if test and test in save.name:
+        raise ContinueError(f'{save}: refused by a test (X4LS_TEST_REFUSE_SAVE)')
     if out.exists():
         raise ContinueError(f'{out} exists (a session folder is made once; pick a new --out)')
     sidecar = read_sidecar(save, o.session)
@@ -2472,6 +2606,9 @@ def prepare(o, log=print):
     log(f"continue: {sidecar['name']} ({sidecar.get('title') or '-'}), tick {sidecar['tick']}, {save.stat().st_size / 1e6:.1f} MB")
     rest = None if o.keep_flight else [((sidecar.get('slots') or {}).get(str(k)) or {}).get('ship') for k in range(1, first['players'] + 1)]
     flight = {}
+    pilots = [(row['player'], row.get('ship')) for k in range(2, first['players'] + 1)
+              if (row := (sidecar.get('slots') or {}).get(str(k)) or {}).get('player') and at_helm(sidecar, k)]
+    pilots += [('', ship) for ship in parked(sidecar, range(2, first['players'] + 1)).values()]
     data = {}
 
     def game_data():   # this PC's unpacked game data: looked up once in a continue, and only when something needs it
@@ -2497,7 +2634,7 @@ def prepare(o, log=print):
     beside = None
     if beside_on():
         try:
-            beside = BesideCopy(save, prepared, keep, rest)
+            beside = BesideCopy(save, prepared, keep, rest, pilots=pilots)
         except OSError as error:
             log(f'one player: the copy beside the scan did not start ({error}): it runs after the scan')
     try:
@@ -2513,10 +2650,11 @@ def prepare(o, log=print):
         log('one player: the copy made beside the scan is taken' if took else f'one player: the copy made beside the scan is '
             f'not taken ({beside.why}): copied after the scan')
     try:
-        kept, removed = took if took else one_player(save, prepared, refs['keep'] or keep, rest, flight, refs['edits'], tally)
+        kept, removed = took if took else one_player(save, prepared, refs['keep'] or keep, rest, flight, refs['edits'], tally,
+                                                       pilots=pilots)
     except ContinueError:
         if keep and not o.keep_player and not refs['keep']:   # the row's ID is not in the file: try X4's own by its name
-            kept, removed = one_player(save, prepared, None, rest, flight, tally=tally)
+            kept, removed = one_player(save, prepared, None, rest, flight, tally=tally, pilots=pilots)
         else:
             raise
     log(f"one player: X4's own player object {kept} kept" + (f", {len(removed)} other slot(s)' taken out ({', '.join(sorted(removed))})" if removed else ''))
@@ -2530,7 +2668,9 @@ def prepare(o, log=print):
     used = time.thread_time()
     ships = [s for s in (((sidecar.get('slots') or {}).get(str(k)) or {}).get('ship') for k in range(2, first['players'] + 1)) if s]
     ships += [v['ship'] for v in removed.values() if v.get('ship')]
-    ships += [v['home'] for v in removed.values() if v.get('home')] + list((first.get('hulls') or {}).values())   # suits' ships
+    ships += [v['home'] for v in removed.values() if v.get('home')]   # suits' ships
+    named = set(ships)   # the other slots' by the save: what player 1 flew last is theirs, though it was another slot's start ship
+    ships += (first.get('hulls') or {}).values()
     looked_at = None
     if look_on():
         try:
@@ -2544,7 +2684,7 @@ def prepare(o, log=print):
             scenarios.snapshot_header(prepared, ship=((sidecar.get('slots') or {}).get('1') or {}).get('ship'))
     except ValueError as error:
         header = None
-        if player1_walks(sidecar) and 'on foot' in str(error):
+        if 'on foot' in str(error):   # whatever its row says, or without one: the save says where it stands (25 Dec)
             # Slot 1 was on foot and sold/dismantled its last controlled ship (e.g. SAVE_SLOT ship=-):
             # they stand there again, their ship is found or made below (slot1_new_ship).
             try:
@@ -2558,14 +2698,34 @@ def prepare(o, log=print):
         if header is None:
             raise ContinueError(f"{save}: X4's own player has no ship there ({error}): neither aboard one nor one it last "
                                 'controlled') from None
+    def on_foot(sidecar):   # the save says that player 1 stands, their row does not
+        if header['player'].get('aboard') is not False or player1_walks(sidecar):
+            return sidecar
+        log(f'{save.name}: slot 1 has no row that says so, but player 1 stands on foot in the save: as the save has it')
+        rows = sidecar.get('slots') or {}
+        return {**sidecar, 'slots': {**rows, '1': {**(rows.get('1') or {}), 'walking': True}}}
+    sidecar = on_foot(sidecar)
     if header['start'] != first['base_start']:
         raise ContinueError(f"{save}: a save of {header['start']}, the session's base start is {first['base_start']}")
     around = header['player']
-    header = slot1_own_ship(header, sidecar, first, set(ships), lambda ids: session_start.components(prepared, ids))
+    rows, slots = sidecar.get('slots') or {}, range(2, first['players'] + 1)
+    flown = theirs(sidecar, first, removed, slots, lambda ids: looked_at[2] if looked_at else session_start.components(prepared, ids),
+                   None if around.get('aboard') is False or 'ship' not in (rows.get('1') or {}) else around['ship'])
+    seats, unsaid = helms(sidecar, removed, slots), set(flown.values()) - set(ships)   # unsaid: a suit's, no row names it
+    others = named | {ship for ship in ships if ship != (rows.get('1') or {}).get('ship')}
+    # A company each, and no row names the ship around player 1, standing or sitting (another one of theirs): its owner says whose it is.
+    guest = around.get('aboard') is not False and str(around.get('owner') or '').startswith('x4lan_player') \
+        and (rows.get('1') or {}).get('ship', around['ship']) != around['ship']
+    header = slot1_own_ship(header, sidecar, first, others, lambda ids: session_start.components(prepared, ids),
+                            {*flown.values(), *([around['ship']] if guest else [])})
     if header['player'] is not around:
+        pilot = next((k for k, ship in flown.items() if ship == around['ship']), None)
         whose = f"the ship player 1 flew last ({around['macro']}) is {around['given']}'s now" if around.get('given') else \
+            f"player {pilot} {'flies' if seats.get(pilot) == around['ship'] else 'left'} {around['macro']}, " + (
+                'the ship player 1 flew last' if around.get('aboard') is False else 'player 1 is a guest aboard') if pilot else \
             f"player 1 stands aboard {around['macro']} of {around['owner']}"
         log(f"{save.name}: {whose}: it stays theirs; slot 1's own ship is {header['player']['macro'] or 'none (shipless)'}")
+    sidecar = on_foot(sidecar)
     if looked_at:
         places, components = looked_at[1:]
     else:
@@ -2588,8 +2748,10 @@ def prepare(o, log=print):
     def fallback_ships(owners, exclude):
         if not owned_cache:
             all_owners = {'player'} | {f'x4lan_player{j}' for j in range(2, first['players'] + 1)}
+            began = time.monotonic()
             owned_cache.append(_find_owned_ships(prepared, all_owners))
-        return {sid: rec for sid, rec in owned_cache[0].items() if sid not in exclude and rec['owner'] in owners}
+            log(f"the players' companies have {len(owned_cache[0])} ships in this save (looked through in {time.monotonic() - began:.1f} s)")
+        return {sid: rec for sid, rec in owned_cache[0].items() if sid not in exclude and sid not in unsaid and rec['owner'] in owners}
 
     def replacement_hull(k, slot_info):
         cat = get_catalog(required=False)
@@ -2655,19 +2817,25 @@ def prepare(o, log=print):
         if rec:
             if rec.get('from'):
                 why = ('was destroyed' if rec.get('wreck') else f"belongs to {rec['owner']}" if rec.get('owner')
-                       else 'is no longer in the save')
+                       else 'is flown by another player' if rec.get('shared') else 'is no longer in the save')
                 desc = f"saved ship {rec['from']} {why}"
             else:
                 desc = 'had no ship at save' + (' (sold or dismantled)' if state['walking'] or aboard_of(sidecar, int(key)) else '')
             if rec['how'] == 'owned':
-                log(f"slot {key}: {desc} (on foot at save); continuing with owned ship "
+                log(f"slot {key}: {desc} ({'in it' if rec.get('seat') else 'on foot'} at save); continuing with owned ship "
                     f"{session['hulls'][key]} ({session['slots'][key]['ship']} in {session['slots'][key]['sector']})")
             else:
                 how = ('never joined' if int(key) in (session['continue'].get('fresh') or ()) else
                        'on foot at save, no other owned ships' if state['walking'] or aboard_of(sidecar, int(key)) else
-                       'in it at the save' if rec.get('wreck') else 'its player had just died')
+                       'its player was away' if rec.get('away') else
+                       'in it at the save' if rec.get('wreck') or rec.get('owner') or rec.get('shared') else 'its player had just died')
                 log(f"slot {key}: {desc} ({how}); spawning "
                     f"replacement {session['slots'][key]['ship']} in {session['slots'][key]['sector']}")
+        if 'row_ship' in state:
+            log(f"slot {key}: its row names ship {state['row_ship'] or '-'}, its saved player sits in another: as the save has it")
+        if state.get('inventory_unread'):
+            log(f'slot {key}: its inventory could not be read when this game was saved: it begins with none (an earlier save of this '
+                'game may still have it)')
         log(f"slot {key}: ship {session['hulls'][key]} ({session['slots'][key]['ship']} in {session['slots'][key]['sector']}), "
             f"{len(state['inventory'])} ware(s) back"
             + (f", in room {state['foot']['room']} again" if state.get('foot') else
@@ -2677,7 +2845,8 @@ def prepare(o, log=print):
             + (f" (its figure was in room {state['figure']})" if state.get('figure') else '')
             + (f", at the post {state['foot']['post']} there" if (state.get('foot') or {}).get('post') else '')
             + (f", out in its spacesuit again (left {state['home'] or 'no ship'})" if state.get('suit') else '')
-            + ('' if state['player_saved'] else ', its player object was not in the save (on foot: parked)'))
+            + ('' if state['player_saved'] else ', its player object was not in the save (on foot: parked)')
+            + (f", {len(state['blueprints'])} blueprint(s) as {state['blueprints_as']}" if state.get('blueprints') else ''))
     overlay_args = resume.overlay_command(recipe, prepared, out / SESSION_JSON, o.gate_dll, out / 'overlay',
                                           o.minutes, o.sets, o.save_every, build_play_overlay.PLAY_LUA_BLOCK)
     sessioned = time.monotonic()

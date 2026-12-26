@@ -17,12 +17,17 @@
 #define SORDER_DIRECT_QUEUE 3u
 #define SORDER_ENTRY_TABLE 0xad68u
 #define SORDER_ENTRY_SIZE 0x58u
+/* an entry's flags; queued: the loader thread has the file still before it */
+#define SORDER_ENTRY_FLAGS 0x20u
+#define SORDER_ENTRY_QUEUED 0x40u
+/* the lock of a system's two request maps */
+#define SORDER_REQUESTS_LOCK 0x698u
 #define SORDER_CACHE X4_RVA_COLLISION_FILE_CACHE_INSTANCE
 /* the asset manager's loading flag: while it is set, X4 loads synchronously itself */
 #define SORDER_LOADING 0x104660u
 #define SORDER_NOTIFY 0x14061e0u
 #define SORDER_CALLS 6u
-#define SORDER_WAIT_MS 5000u
+#define SORDER_WAIT_MS 30000u
 #define SORDER_STOP_REASON 135u
 #define SORDER_SUBSHAPE 0x28u
 #define SORDER_MAX_CHILDREN 65536u
@@ -57,6 +62,11 @@ typedef struct {
     sorder_direct_fn direct;
 } sorder_loader;
 #include "determinism/physics/shape_order/direct.h"
+/* The files the request maps ask for, each once (0: no such file). */
+typedef struct {
+    uint64_t under_way;       /* the key of a file the loader has not finished */
+    uint64_t done, done_file; /* how many files it is through with, the key of one */
+} sorder_asked;
 typedef void (*sorder_notify_fn)(void *, void *, void *, uint64_t, uint64_t);
 typedef struct {
     uint64_t tick;

@@ -87,6 +87,7 @@ static int pnat_arm_stock_using(int capture, unsigned slots) {
     pstk_held_set = 0;
     pstk_held_back = 0;
     pstk_held_last = "-";
+    pstk_fly_start();
     memset(pstk_held_states, 0, sizeof(pstk_held_states));
     memset(pstk_held_ranges, 0, sizeof(pstk_held_ranges));
     pstk_releases = pstk_released_events = 0;

@@ -95,6 +95,9 @@ static void noct_snap_note(uint64_t id, uint32_t flag) {
     noct_bloom_mark(id);
     ++noct_snap_count;
     noct_snap_fresh[noct_snap_fresh_count++] = key;
+    if (noct_snap_event) {
+        ResetEvent(noct_snap_event); /* the last join left it set: the builder thread would wait in a circle */
+    }
 }
 /* Under the lock: an invalidation drops the object's snapshots. */
 static void noct_snap_drop(uint64_t id) {
@@ -254,6 +257,7 @@ static void noct_snap_capture(uint64_t tick) {
         SetEvent(noct_snap_event);
     }
 }
+static void noct_live_note(const unsigned char *builder); /* live_note.h */
 /* Builder slot 1 (vtable entry): from the snapshot when the object has one. */
 static void noct_slot1_with(noct_slot1_fn original, noct_append_fn append, unsigned char *builder) {
     noct_tls_snapshot = 0;
@@ -273,6 +277,7 @@ static void noct_slot1_with(noct_slot1_fn original, noct_append_fn append, unsig
     if (!created_read(builder + X4_OFF_OBJECT_NAV_OCTREE_BUILDER_OBJECT, &object, 8) || !object ||
         !created_read(object + 8, &id, 8) || !id) {
         ++noct_snap_live;
+        noct_live_note(builder);
         original(builder);
         return;
     }
@@ -309,6 +314,8 @@ static void noct_slot1_with(noct_slot1_fn original, noct_append_fn append, unsig
                    !InterlockedCompareExchange64(&noct_failures, 0, 0);
         if (wait) {
             ++noct_snap_waits;
+        } else {
+            noct_model_count_use(key); /* from the living object: own */
         }
         LeaveCriticalSection(&noct_lock);
         if (!wait) {
@@ -317,6 +324,7 @@ static void noct_slot1_with(noct_slot1_fn original, noct_append_fn append, unsig
         WaitForSingleObject(noct_snap_event, 50);
     }
     ++noct_snap_live;
+    noct_live_note(builder);
     original(builder);
 }
 static void noct_slot1(void *builder) {

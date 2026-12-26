@@ -31,6 +31,7 @@ static uint64_t mfs_end_word, *mfs_end_rng;
 static int mfs_key_foreign_now;
 /* Counters of the status row: interlocked. */
 static volatile LONG64 mfs_seen, mfs_owned, mfs_hidden, mfs_shown, mfs_cameras, mfs_passes, mfs_skipped,
-        mfs_held, mfs_listener_local, mfs_rng_moved, mfs_gone, mfs_full, mfs_camera_full;
+        mfs_held, mfs_listener_local, mfs_rng_moved, mfs_gone, mfs_full, mfs_camera_full,
+        mfs_camera_again;
 static volatile LONG64 mfs_key_recorded, mfs_key_applied, mfs_key_foreign, mfs_key_unpresented,
         mfs_key_unfocused, mfs_key_dropped, mfs_key_masked, mfs_key_raises;

@@ -266,6 +266,7 @@ static int pvehk_pass(unsigned k, uint64_t tick) {
         if (!pvehk_seat(k, d->suit, "suited")) {
             return 0;
         }
+        hwp_player_left(left_ship); /* on a highway: its traffic's now, as X4 has it; the suit started where it was */
         pvehk_watch_start(k, suit, tick);
         pvehk_changed(k, left_object, left_room); /* MD: its player changed object and room */
         pvehk_control(k, 1); /* ...and took the suit's controls */

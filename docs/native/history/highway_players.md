@@ -104,3 +104,37 @@ last two must be 0.
 
 Not covered: a player 2..N on foot in a ship whose pilot flies the highway as traffic rides on as its passenger (X4
 takes such a ship out of the traffic for player 1); what a highway's scene holds is in no late join's package.
+
+## 2026-12-25: somebody on foot makes the others' ships traffic (GitHub 49, the cause)
+The change above was not it: a game through a resync on a highway ends well without it, too. What both reported games
+have in common stands in their logs. Player 1 is on foot from the load on; player 2's body is put into its seat in
+step 36 and taken off it again by step 39 (`connects=1/1 parks=1/0`), and never comes back; in the very steps of that
+park the ship jumps (2.3 km in one of them), and from then on the camera's rule is asked by the traffic's controller
+(`last_local=` site 7) with `players=0`, until the autopilot takes the ship out.
+
+READING (X4 9.00). While anybody is on foot, the bodies of slots 2..N hang off the world tree (players/on_foot/
+pilot_foot_body): X4's own ConnectTo with no target. To X4 the player has left the ship, and its change of a player's
+parent (0x702f40) gives the ship a player left on a highway to the highway's traffic (0x5f0320): a new controller, the
+scene as the ship's parent, a place in the traffic's lanes. Coming back into the seat (0x5f04a0) undoes it. So it
+needs no resync: any player who gets up holds every other player on a highway in its traffic until all sit again, and
+a take's freeing (above) is undone by the park three steps later. The step before a join's save parks as well.
+
+Now that one call goes to `hwp_hand`: while a player leaves the tree and the seat goes on (`hwp_park` around the park,
+and around a walking player's parking behind a move to another room) the ship keeps its player and the call is left
+out; when a seat ends, X4 does as before. A walking player who goes through the airlock into a suit was parked before
+their seat ends, and X4 asks only once: `hwp_player_left` gives that ship to the traffic then, behind the suit's start
+(`given=`). The site lies in a function the foot bodies pin whole, so it is ours only from the first take of a ship
+on. Status: `hand=` 1 the site is ours, `kept_out=` ships kept out of the traffic.
+The fault was played red on the released build five times (player 1 gets up while player 2 rides, on the last highway
+and on the first; a resync with player 1 on foot): player 2's ship stands at one place at the highway's end until
+player 1 sits again. The cure is not played yet.
+
+A second look found the same fault by another road (READING): X4 asks of the player who moves only whether their ship
+changed, never who else is aboard, because it has one player. So a passenger who teleports off a ship on a highway gave
+it to the traffic under the hands of the player who flies it. `hwp_hand` now asks for the last player: the ship stays
+out of the traffic while it is the first ship up from the place of any player, seated or on foot, parked or not (a
+player in a fighter docked aboard counts for the fighter, as in X4). The same question stands before
+`hwp_player_left`. A ship a player comes aboard leaves the traffic, X4's own way, and goes back when the last one has
+left. The site is ours from the first park on, too: a player who never took a ship can be the passenger. At the stop
+`hwp_installed` stays 1 when the site could not be put back, so the stop reports it.
+Not covered: a player who walks from a ship that rides a highway into a ship docked aboard it gives nothing back.

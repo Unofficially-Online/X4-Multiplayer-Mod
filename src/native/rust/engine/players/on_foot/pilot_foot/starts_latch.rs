@@ -3,7 +3,7 @@ use x4::data::{component, player, player_controller, walking_bank};
 use x4::{Address, CText};
 
 use super::bank_compute;
-use super::posts_resolve::{aboard_at, post_aboard, post_player, ship_docked_seat};
+use super::posts_resolve::{aboard_at, at_post, in_pilot_seat, post_aboard, post_player, ship_docked_seat};
 use super::state::{STATE, count};
 use super::types::FootState;
 use super::{at, base, c_api, read_pointer};
@@ -15,13 +15,19 @@ fn take(state: FootState, tick: u64, stage: &'static core::ffi::CStr) {
     STATE.stage.set(CText::of(stage));
 }
 
-/// A save made at a secondary post of the stock slot's ship starts there: true = POST taken (pfoot_post_start).
+/// A save made at a secondary post of the stock slot's ship, or of a ship another player flies, starts there as it was
+/// (check_resolve's rule): true = POST taken (pfoot_post_start). Until 25 Dec only its own ship's: every PC stopped at the
+/// take of a game saved while player 1 sat as a guest in another player's ship.
 pub fn post_start(tick: u64, controller: Address, ship: Address) -> bool {
-    if !STATE.armed.is_set() || !controller.is_null() || ship.is_null() || !post_aboard(post_player(), ship) {
+    let player = post_player();
+    if !STATE.armed.is_set() || !controller.is_null() || ship.is_null() || !at_post(player, ship) {
         return false;
     }
     take(FootState::POST, tick, c"post");
     count(&STATE.posts);
+    if !post_aboard(player, ship) {
+        count(&STATE.posts_other);
+    }
     true
 }
 
@@ -42,7 +48,8 @@ pub fn docked_start(tick: u64, controller: Address, ship: Address) -> bool {
 }
 
 /// A save made on foot starts walking (FirstPersonController, no PlayerController, the same on every PC):
-/// true = WALKING taken (pfoot_walking_start); a shipless start walks with no ship.
+/// true = WALKING taken (pfoot_walking_start); a shipless start walks with no ship. So does one who sits at a post of a ship
+/// that no player flies, as while playing (at_post).
 pub fn walking_start(tick: u64, controller: Address, ship: Address) -> bool {
     // A shipless start (slot 1's saved ID the placeholder, no ship yet: Queen's Herald, Stranded, Boso) is
     // the state a slot 1 whose ship was lost while it walked is in, until it sits down in a ship
@@ -58,7 +65,7 @@ pub fn walking_start(tick: u64, controller: Address, ship: Address) -> bool {
     }
     let Some(position) = player_object.offset(player::CONTROL_POSITION).read::<i32>() else { return false };
     let Some(none) = at(player::global::CONTROL_POSITION_NONE.rva).read::<i32>() else { return false };
-    if position != none {
+    if position != none && (position == 0 || in_pilot_seat(player_object) || at_post(player_object, ship)) {
         return false;
     }
     match read_pointer(player_object.offset(component::PARENT.offset)) {

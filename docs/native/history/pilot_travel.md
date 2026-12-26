@@ -54,3 +54,11 @@ Agent's top speed `+0x364`. The pathing pass calls it, where those globals are p
 player 1's throttle. Slot 5 `0xed09f0` (does the ship roll level) reads player 1's roll input and assist likewise. Both
 vtable entries now go through a rule: for slot k's ship the same answer from slot k's own stored values; for any other
 ship, or with slot k's own scope open, X4's answer.
+
+## 25 Dec: the autopilots and auto roll
+
+Auto roll became each player's own (`docs/native/history/pilot_stock.md`). The cruise under a menu asks slot k's choice
+instead of X4's option. The autopilot, U::Path::PlayerAutoPilotBehaviour2, has the option alone as its slot 5 (`0xed8a00`:
+`movzx eax, byte [option]; ret`); the pathing pass calls it outside every scope, where the option is slot 1's, so its
+entry now answers with the choice of the slot whose ship it flies. It is taken with the two entries of the cruise and
+checked the same way; the function's own bytes are its pin.

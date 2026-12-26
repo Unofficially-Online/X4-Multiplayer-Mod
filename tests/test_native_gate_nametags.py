@@ -177,13 +177,13 @@ class FakeNametagsEnv:
                         for i, v in ipairs(View.menus) do
                             if v.id == id then
                                 replaced = v.numframes or 0
-                                View.menus[i] = {id = id, name = name, numframes = n}
+                                View.menus[i] = {id = id, name = name, numframes = n, properties = props}
                                 View.currentFrames = View.currentFrames - replaced + n
                                 return
                             end
                         end
                         if View.currentFrames + n > View.maxFrames then return end
-                        View.menus[#View.menus + 1] = {id = id, name = name, numframes = n}
+                        View.menus[#View.menus + 1] = {id = id, name = name, numframes = n, properties = props}
                         View.currentFrames = View.currentFrames + n
                     end,
                 }
@@ -486,6 +486,156 @@ class RuntimeNametagsTests(unittest.TestCase):
         before = built()
         env.run("for i = 1, 20 do step(i * 10) end")
         self.assertGreater(built() - before, 15)
+
+    def flying(self, cfg='{}', small=True, bar=True):
+        """Two ships in sight and X4's top bar in the view, with X4's drawing functions (tests/test_native_gate_chat.py)."""
+        env = FakeNametagsEnv()
+        env.run(chat_tests.ANARK)
+        env.run("""
+            state.sectors['1001'], state.sectors['2002'], state.sectors['3003'] = 500, 500, 500
+            state.distances['1001:2002'], state.distances['1001:3003'] = 800, 1520
+            state.screen['2002'] = {x = 101, y = 40, onScreen = true}
+            state.screen['3003'] = {x = -300, y = -60, onScreen = true}
+            gate_state.ships[2], gate_state.ships[3] = 2002, 3003
+            function step(n) for _ = 1, n or 1 do clock = clock + 0.05; X4LAN_NAMETAGS.update() end end
+            logs = {}
+            DebugError = function(s) logs[#logs + 1] = s end
+            View.unregisterMenu = function(id)
+                for i, v in ipairs(View.menus) do
+                    if v.id == id then View.currentFrames = View.currentFrames - v.numframes; table.remove(View.menus, i); return end
+                end
+            end
+        """)
+        if bar:
+            env.run(f"top_bar({'true' if small else 'false'})")
+        env.run(f"X4LAN_NAMETAGS.start{{cfg = {cfg}, gate = gate, slot = 1, clients = 3}} step()")
+        return env
+
+    def cells(self, env):
+        """(text, middle, upper edge) of every tag cell that shows, in Helper's pixels."""
+        out = []
+        if env.g.x4_slide() != 'miniwidgets':
+            return out
+        for c in (env.g.X4LAN_NAMETAGS.own.cells or {}).values():
+            if c.cell.slide == 'text':
+                a, t = c.cell.attributes, c.text.attributes
+                out.append((t.textstring, a['position.x'] + t['position.x'] + 960, 540 - a['position.y'] - t['position.y']))
+        return out
+
+    def way(self, env):
+        tags = env.g.X4LAN_NAMETAGS
+        return bool(tags.shown), tags.way, len(env.g.frames_built)
+
+    def test_in_flight_the_tags_stand_without_a_frame_where_the_frames_stood(self):
+        """25 Dec, measured: a frame for the tags turned X4's full pool of menu parts on, 6 to 15 ms a step while another
+        player was in sight."""
+        env, old = self.flying(), self.flying('{native_gate_nametags = {own_cells = false}}')
+        self.assertEqual((self.way(env), self.way(old)), ((True, 'own', 0), (True, 'frame', 1)))
+        self.assertEqual((env.g.x4_slide(), old.g.x4_slide()), ('miniwidgets', 'widgets'))
+        frame = old.g.frames_built[1]
+        rows = []
+        for table in frame.tables.values():
+            cell = table.rows[1].cells[1]
+            x, y = frame.properties.x + table.props.x, frame.properties.y + table.props.y
+            rows.append((cell.text, x + table.props.width / 2 + 2, y))    # 2: half of the text's margin of 5, never half a pixel
+        self.assertEqual(self.cells(env), rows)
+        self.assertEqual(len(rows), 2)
+        text, props = env.g.X4LAN_NAMETAGS.own.cells[1].text.attributes, frame.tables[1].rows[1].cells[1].props
+        self.assertEqual((text.font, text.size, text.horzalign, text.wordwrap), (props.font, props.fontsize, 1, False))
+        self.assertEqual((text['textcolor.r'], text['textcolor.g'], text['textcolor.b'], text.opacity),
+                         (props.color.r, props.color.g, props.color.b, props.color.a))
+        self.assertAlmostEqual(text.boxwidth, (frame.tables[1].props.width - 5) / 880)
+        self.assertEqual([line for line in env.g.logs.values() if 'NAMETAGS_WAY' in line],
+                         ['[X4LAN] NAMETAGS_WAY way=own pool=small mode=world tags=2'])
+        # nothing moved: nothing is written; one ship moved: its place alone
+        before = (env.g.writes, env.g.slide_calls)
+        env.run('step(100)')
+        self.assertEqual((env.g.writes, env.g.slide_calls), before)
+        env.run("state.screen['2002'].x = 111; step()")
+        self.assertEqual((env.g.writes, env.g.slide_calls), (before[0] + 1, before[1]))
+        env.run("state.screen['2002'].y = 60; state.distances['1001:2002'] = 900; step()")
+        self.assertEqual(env.g.writes, before[0] + 3)
+        self.assertIn('900 m', self.cells(env)[0][0])
+        self.assertEqual((env.g.late_slides, self.way(env)), (0, (True, 'own', 0)))
+
+    def test_a_ship_out_of_sight_takes_its_cell_along_and_so_do_the_switches(self):
+        env = self.flying()
+        env.run("state.screen['3003'].onScreen = false; step()")
+        self.assertEqual([c[0] for c in self.cells(env)], [env.g.X4LAN_NAMETAGS.last_tags[1].colored])
+        env.run("state.screen['3003'].onScreen = true; step()")
+        self.assertEqual(len(self.cells(env)), 2)
+        for off, on in (("state.screen['2002'].onScreen, state.screen['3003'].onScreen = false, false",
+                         "state.screen['2002'].onScreen, state.screen['3003'].onScreen = true, true"),
+                        ("X4LAN_NAMETAGS.toggle('off')", "X4LAN_NAMETAGS.toggle('on')"),
+                        ("state.hud_active = false", "state.hud_active = true"),
+                        ("state.cutscene = true; state.fs_any = true", "state.cutscene = false; state.fs_any = false")):
+            env.run(off + '; step(3)')
+            self.assertEqual((self.cells(env), bool(env.g.X4LAN_NAMETAGS.shown)), ([], False), off)
+            writes = env.g.writes
+            env.run('step(50)')
+            self.assertEqual(env.g.writes, writes)
+            env.run(on + '; step(3)')
+            self.assertEqual((len(self.cells(env)), self.way(env)), (2, (True, 'own', 0)), on)
+        self.assertEqual((env.g.late_slides, env.g.frames_cleared), (0, 0))
+
+    def test_a_menu_or_a_help_box_takes_the_tags_into_the_frame_and_gives_them_back(self):
+        env = self.flying()
+        for _ in range(3):
+            env.run("View.registerMenu('Helper6', 'Helper', nil, nil, {[6] = true}, 'HelpTextMenu', {}); local n = #frames_built; step(3); made = #frames_built - n")
+            self.assertEqual((env.g.X4LAN_NAMETAGS.way, env.g.made, self.cells(env)), ('frame', 1, []))
+            self.assertEqual([c.text.attributes.textstring for c in env.g.X4LAN_NAMETAGS.own.cells.values()], ['', ''])
+            env.run("View.unregisterMenu('Helper6'); step(3)")
+            self.assertEqual((env.g.X4LAN_NAMETAGS.way, len(self.cells(env)), env.g.x4_slide()), ('own', 2, 'miniwidgets'))
+        self.assertEqual((env.g.late_slides, env.g.frames_cleared), (0, 3))
+        # The frame stays while X4's menus are not at rest: no cells beside it.
+        env.run("View.registerMenu('Helper6', 'Helper', nil, nil, {[6] = true}, 'HelpTextMenu', {}); step(2)")
+        env.run("X4LAN_VIEW_REST = {ours = {X4LanNametags = true}, picture = function() end, free = function() return rest end}; View.unregisterMenu('Helper6'); step(3)")
+        self.assertEqual((env.g.X4LAN_NAMETAGS.way, self.cells(env)), ('frame', []))
+        env.run('rest = true; step(3)')
+        self.assertEqual((env.g.X4LAN_NAMETAGS.way, len(self.cells(env))), ('own', 2))
+
+    def test_a_ship_that_goes_while_the_small_pool_is_away_leaves_no_name_behind(self):
+        env = self.flying()
+        texts = lambda: [c.text.attributes.textstring for c in env.g.X4LAN_NAMETAGS.own.cells.values()]
+        env.run("stuck = true; step(3); state.screen['3003'].onScreen = false; step(3); stuck = false; step(3)")
+        self.assertEqual((len(self.cells(env)), texts()[1]), (1, ''))
+        env.run("X4LAN_NAMETAGS.toggle('off'); step(3)")
+        self.assertEqual((self.cells(env), texts()), ([], ['', '']))
+        env.run("X4LAN_NAMETAGS.toggle('on'); state.screen['3003'].onScreen = true; step(3); stuck = true; step(3); X4LAN_NAMETAGS.toggle('off'); stuck = false; step(3)")
+        self.assertEqual((texts(), env.g.late_slides), (['', ''], 0))   # emptied while the pool was away: nothing to be seen
+
+    def test_the_chats_lines_and_the_tags_do_not_keep_each_other_in_their_frames(self):
+        env = self.flying()
+        both = '''
+            X4LAN_CHAT = {MENU_NAME = 'X4LanChat', shown = 'hud', own = {}, section = X4LAN_CHAT and X4LAN_CHAT.section}
+            View.registerMenu('Helper4', 'Helper', nil, nil, {[4] = true}, 'DockedMenu', {})
+            View.registerMenu('Helper3', 'Helper', nil, nil, {[3] = true}, 'X4LanChat', {})
+            step(3)
+            was = X4LAN_NAMETAGS.way
+            View.unregisterMenu('Helper4')
+            step(3)'''
+        env.run(both)
+        self.assertEqual((env.g.was, env.g.X4LAN_NAMETAGS.way), ('frame', 'own'))   # the tags go first ...
+        env.run("View.unregisterMenu('Helper3'); step(3)")                              # ... and the lines behind them
+        self.assertEqual((len(self.cells(env)), env.g.x4_slide()), (2, 'miniwidgets'))
+        for held in ("X4LAN_CHAT.shown = 'input'", 'X4LAN_CHAT.own.no = true', 'X4LAN_CHAT.own.off = true'):
+            env.run(both + f"; {held}; X4LAN_NAMETAGS.toggle('off'); X4LAN_NAMETAGS.toggle('on'); step(3)")
+            self.assertEqual(env.g.X4LAN_NAMETAGS.way, 'frame', held)                   # an open box, a frame that stays: full
+
+    def test_without_the_small_pool_the_tags_are_the_frame(self):
+        self.assertEqual(self.way(self.flying(bar=False)), (True, 'frame', 1))      # on foot: no menu, X4 draws no panel
+        self.assertEqual(self.way(self.flying(small=False)), (True, 'frame', 1))
+        env = self.flying(bar=False)
+        env.run("clone = function() error('no such element') end; X4LAN_NAMETAGS.hide(); top_bar(true); step(4)")
+        self.assertEqual(self.way(env)[:2], (True, 'frame'))
+        env.run('step(50)')
+        off = [line for line in env.g.logs.values() if 'NAMETAGS_OWN off' in line]
+        self.assertEqual(len(off), 1)
+        self.assertIn('no such element', off[0])
+        env = self.flying()
+        env.run('stuck = true; step(130)')                                            # the panel does not do as the view says
+        self.assertEqual(self.way(env), (True, 'frame', 1))
+        self.assertTrue(any('NAMETAGS_OWN off why=the small pool stays off' in line for line in env.g.logs.values()))
 
     def test_hides_on_hud_hide_startmenu_and_non_map_fullscreen_menus(self):
         env = FakeNametagsEnv()

@@ -272,6 +272,18 @@ class Backend(unittest.TestCase):
             self.assertEqual(self.backend.host_session(2, None, None), 'made')
             self.assertEqual(([entry[3] for entry in made[-2:]], self.game.held), ([True, False], 1))
         beside_fails.clear()
+        with mock.patch.dict(netlobby.os.environ, {netlobby.SAME_X4_ENV: '1'}), \
+                mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
+                mock.patch.object(netlobby.netkit, 'beside_fits', lambda **kwargs: True), \
+                mock.patch.object(netlobby.netkit, 'make_session') as made_by:
+            # the page's X4 makes a new game itself, not when it runs without a DLC of this PC: that game would have none either
+            self.game.x4_open, self.game.target = True, self.game
+            self.backend.host_session(2, None, None)
+            self.assertIn('same_x4', made_by.call_args.kwargs)
+            self.game.dlcs_left_out = lambda: ('ego_dlc_mini_01',)
+            self.backend.host_session(2, None, None)
+            self.assertNotIn('same_x4', made_by.call_args.kwargs)
+            del self.game.dlcs_left_out, self.game.target
         with mock.patch.dict(netlobby.os.environ, {netlobby.SAME_X4_ENV: '0'}), \
                 mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
                 mock.patch.object(netlobby.netkit, 'make_session', make), \

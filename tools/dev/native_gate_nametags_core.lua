@@ -71,6 +71,7 @@ function K.parse_config(cfg)
     max_foot_dist_m = K.MAX_FOOT_DIST_M,
     show_distance = true,
     show_on_map = true,
+    own_cells = true,
     refresh_hz = K.DEFAULT_REFRESH_HZ,
   }
   if raw == false or raw == 'off' then
@@ -85,6 +86,7 @@ function K.parse_config(cfg)
     end
     if raw.show_distance == false then out.show_distance = false end
     if raw.show_on_map == false then out.show_on_map = false end
+    if raw.own_cells == false then out.own_cells = false end
     if tonumber(raw.refresh_hz) and tonumber(raw.refresh_hz) >= 1 then
       out.refresh_hz = clamp(tonumber(raw.refresh_hz), 1, 120)
     end

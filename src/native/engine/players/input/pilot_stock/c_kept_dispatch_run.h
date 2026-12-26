@@ -4,9 +4,16 @@
  * client's scope). */
 static void pstk_local_run(unsigned kind, unsigned char *map, int id, uint32_t value) {
     int presented = pres_local_enter();
+    const int fly = kind == PSTK_ACTION && id == PSTK_KEY_AUTO_ROLL;
+    if (fly) {
+        pstk_fly_show(); /* X4's handler turns this PC's own choice and says what it is now */
+    }
     InterlockedIncrement(&uirep_dispatch_depth);
     pstk_walk(map + 0x40 * kind, kind, id, value);
     InterlockedDecrement(&uirep_dispatch_depth);
+    if (fly) {
+        pstk_fly_shown(); /* at once: the ships are flown behind this in the same step */
+    }
     pres_local_leave(presented);
 }
 /* Same, skipping one simulation-only handler (e.g. X4's walking range handler on mouselook). */

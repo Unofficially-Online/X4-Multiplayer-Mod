@@ -350,6 +350,29 @@ static void test_ui_compslot_goto(void) {
         (void)uics_teleport_decide(12, frame, &ret);
         assert(!ret && !uics_goto_captured && uics_goto_refused == 1 && uics_last == UICS_CLASS_TELEPORT);
         pstk_capturing = 1;
+        /* the open map's teleport key (not instant): kept for the Lua core, no event; outside the player's own
+         * UI not */
+        {
+            const LONG replaying = uirep_replaying;
+            const DWORD thread = ui_thread;
+            const LONG64 asked = uics_go_asked, refused = uics_goto_refused;
+            const int depth = uirep_ui_depth;
+            frame[1] = frame[2] = 0;
+            uics_go = 0;
+            uirep_replaying = 1;
+            (void)uics_teleport_decide(12, frame, &ret);
+            assert(!ret && !uics_go && uics_goto_refused == refused + 1);
+            uirep_replaying = 0;
+            ui_thread = GetCurrentThreadId();
+            uirep_ui_depth = 1;
+            assert(uics_teleport_decide(12, frame, &ret) == 1 && ret == 1 && uics_go == 0x77 &&
+                   uics_go_take() == 0x77 && uics_goto_refused == refused + 1 && !uics_goto_captured);
+            uirep_ui_depth = depth;
+            ui_thread = thread;
+            uirep_replaying = replaying;
+            uics_go_asked = asked;
+            uics_goto_refused = refused;
+        }
     }
     /* Slot one keeps force and sets instant without taking control. */
     teleport_test.calls = 0;

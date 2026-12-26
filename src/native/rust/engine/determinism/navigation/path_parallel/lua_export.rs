@@ -91,6 +91,8 @@ enum StatusKind {
     Perf,
     /// Dedicated 200-tick `STEP_BREAKDOWN` row (`perf/step_breakdown::status_fields`).
     Step,
+    /// The lock on a player's two lists, `PLAYER_LISTS` (`perf/pose_guard::status`).
+    Lists,
 }
 
 /// gate.path_parallel_status(): the PATH_PARALLEL row, or nil.
@@ -114,6 +116,7 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
         Some(b"background") => StatusKind::Background,
         Some(b"perf") => StatusKind::Perf,
         Some(b"step") => StatusKind::Step,
+        Some(b"lists") => StatusKind::Lists,
         _ => StatusKind::Default,
     };
     let mut out = [0u8; OUT];
@@ -123,6 +126,7 @@ pub fn path_parallel_status(lua: &mut Lua) -> i32 {
                 StatusKind::Background => crate::perf::rows::write(row),
                 StatusKind::Perf => crate::perf::rows::write_perf_engine(row),
                 StatusKind::Step => crate::perf::step_breakdown::status_fields(row),
+                StatusKind::Lists => crate::perf::pose_guard::status(row),
                 StatusKind::Default => write_status(row),
             }
             row.end()

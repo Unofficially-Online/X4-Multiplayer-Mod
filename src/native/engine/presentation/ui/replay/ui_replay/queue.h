@@ -231,8 +231,8 @@ static uint64_t uirep_queue_call(unsigned hook, uint64_t a[UIREP_ARGS]) {
     return c->returns == UIREP_RET_ONE;
 }
 /* One queue event of slot `slot` (the probe's frame, every client): 1 = X4 ran it (its answer in what), 0 =
- * nothing ran, the same everywhere (the controllable is gone or a slot ship), -1 = stop (decode, references
- * differ). */
+ * nothing ran, the same everywhere (the controllable is gone or a slot ship), -1 = stop (decode; known out of
+ * sync and the references differ). */
 static int uirep_queue_run(unsigned slot, const unsigned char *data, unsigned n, char *what,
                            size_t capacity) {
     const uirep_call_spec *c = n ? uirep_queue_spec_of(data[0]) : NULL;

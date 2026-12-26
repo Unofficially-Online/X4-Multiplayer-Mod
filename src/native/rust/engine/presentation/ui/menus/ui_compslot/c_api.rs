@@ -532,6 +532,9 @@ x4::c_api! {
         fn claimed_transport(index: c_uint) -> c_int = "(index < UIGUARD_MAX && uiguard_claimed[index] && uiguard_claim_by[index] == uics_transport_decide)";
         fn claimed_teleport(index: c_uint) -> c_int = "(index < UIGUARD_MAX && uiguard_claimed[index] && uiguard_claim_by[index] == uics_teleport_decide)";
         fn claimed_hack(index: c_uint) -> c_int = "(index < UIGUARD_MAX && uiguard_claimed[index] && uiguard_claim_by[index] == uics_hack_decide)";
+        // the two teleport keys (c_kept_teleport.h)
+        fn go_ask(place: u64) = "uics_go_ask(place)";
+        fn go_clear() = "(void)uics_go_take()";
         fn capturing() -> c_int = "pstk_capturing";
         fn capture_slot() -> c_uint = "pstk_capture_slot";
         fn scope_slot() -> c_uint = "pstk_scope_slot";

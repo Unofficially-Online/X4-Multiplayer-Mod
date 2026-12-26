@@ -41,6 +41,7 @@ static int mpp_arm(void) {
     memset(mpp_course, 0, sizeof(mpp_course));
     memset(mpp_course_base, 0, sizeof(mpp_course_base));
     mpp_active_open = 0;
+    mpp_order_open = 0;
     mpp_active_pres = 0;
     mpp_active_presented = 0;
     mpp_a1_open = mpp_a1_known = mpp_a1_guidance = 0;

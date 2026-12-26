@@ -14,6 +14,7 @@ static void hitn_after_cast(hitn_cast_fn original, unsigned char *bullet, void *
     unsigned shooter_slot = e->shooter_slot;
     float fraction = *(volatile float *)(result + 0x20);
     unsigned char *component = *(unsigned char *volatile *)(result + 0x28);
+    hitn_shot_keep(e, bullet, ray, tick);
     if (hitn_log_on()) {
         hitn_log_flight(e, bullet, origin, ray, tick);
         hitn_log_cast_done(original, system, e, bullet, origin, ray, tail, fraction, component, tick);

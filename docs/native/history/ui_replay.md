@@ -223,3 +223,19 @@ event (the world check has read such an object as absent since 14 Nov, world_has
 them on the PC that still had the object, so the PCs' numbers differ. A wreck was not ended: X4 turns
 a destroyed ship into one with the kill that leaves the life byte 0, so orders to salvage it run as before. People and
 goods, which have no place of their own, are why the calls do not ask +0xd1.
+
+## 25 Dec: an object whose number is another one here
+
+A players' game of 0.29.3, in step for 534,134 steps: one shot of one gun left it at step 534,134 on one PC and at 534,135 on
+the other. A shot takes runtime IDs, so for some hundred steps each new object had another ID on the two PCs while every ship
+stood alike (both world lists afterwards are equal line for line). In that time player 2 clicked an object made a moment
+before: the reference (the sender's ID and the check of its lasting identity) named nothing on the host, was counted stale
+there and dropped; player 2's guns followed that target for 19 steps on one PC only. The search by the identity stood there
+already, for sector loading and for a journal's replay. Now every reference whose ID does not name its object is searched
+by its identity first; only when nobody has it is it gone. In a game in step the ID names it and nothing changes.
+`elsewhere=` counts the objects found so. Only an object that lives here
+counts for the search: the tables keep the identities of ended objects, and not for the same time on every PC.
+Until then an ID that named another object stopped the session (`ui_ref_mismatch`). With parted IDs that is what one PC
+sees when the clicked object has ended before the click is carried out, while at the sender nothing has the ID any more: gone
+on every PC now, counted in `strangers=`. An object that only one PC has is the step's check to find. A game known out of
+sync refuses the whole section as before.

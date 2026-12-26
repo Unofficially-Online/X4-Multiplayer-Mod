@@ -31,6 +31,8 @@ pub const INT3: u8 = 0xcc;
 pub const ENTRIES: usize = 2;
 /// A held job runs anyway after this long (SCW_PHASE_WAIT_MS).
 pub const PHASE_WAIT_MS: u32 = 10000;
+/// So many of them while steps run: longer than the relay waits for anybody, 120 s (SCW_PHASE_HOLDS).
+pub const PHASE_HOLDS: u32 = 15;
 /// A drain longer than this stops the gate (SCW_DRAIN_MS).
 pub const DRAIN_MS: u32 = 25000;
 /// The reach a stub keeps from the end of rel32's range (C's `INT32_MIN + 0x2000`, `INT32_MAX - 0x2000`).

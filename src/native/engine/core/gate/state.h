@@ -42,12 +42,13 @@ typedef struct {
 #endif
 /* The common load may outlast a normal permit. Zero keeps the normal timeout. */
 #define FIRST_WAIT_MAX_MS 900000u
-/* A busy save's first Gravidar pass makes every contact at once: the first steps' waits allow more. */
-#define FIRST_STEPS 300u
-#define FIRST_STEP_WAIT_MS 30000u
-/* A hot joiner's first steps follow its own load: the same allowance from its save tick on. */
-#define STEP_WAIT_MS(normal) \
-    (stats.issued < join_tick_base() + FIRST_STEPS ? FIRST_STEP_WAIT_MS : (unsigned)(normal))
+/* A step waits this long for each of its passes, in every step (`normal`: what a pass asks for itself, when that is more). The bound ends
+ * a game whose thread never comes back, not one whose PC is slow for a moment: with 5 s for the pathing pass and 1 s for the radar's a stand
+ * of 5 s ended the game for everybody (25 Dec, reason 23), and the first 300 steps had this bound already. The others wait four times as long
+ * for a player whose game says that a step of it runs (NGBUSY, the relay's --stall-busy-ms: 120 s); the pass's wait has two halves and the
+ * radar's comes behind it, so three of these must stay below that. */
+#define STEP_PASS_WAIT_MS 30000u
+#define STEP_WAIT_MS(normal) ((normal) > STEP_PASS_WAIT_MS ? (unsigned)(normal) : STEP_PASS_WAIT_MS)
 #ifndef X4MP_RUST_GATE /* C's record; Rust: the shell's typedef (#[c_typedef], core/gate c_api.rs) */
 /* A kept pass (the limits: HASH_KEPT_*). */
 typedef struct {

@@ -254,9 +254,10 @@ extern "C" fn aim_at(gun: usize, direction: usize, velocity: usize, flag: usize)
     {
         abandon(i, Why::Aim);
     }
-    if aim_trace::on() {
-        let serial = GUNS.mine(Part::Serial);
-        if let Some(i) = serial.or_else(|| GUNS.mine(Part::Parallel)) {
+    let serial = GUNS.mine(Part::Serial);
+    if let Some(i) = serial.or_else(|| GUNS.mine(Part::Parallel)) {
+        aim_trace::count(gun, GUNS.item(i).key);
+        if aim_trace::on() {
             aim_trace::note(i, serial.is_some(), gun, direction, velocity);
         }
     }

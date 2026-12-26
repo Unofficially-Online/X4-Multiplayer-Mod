@@ -55,3 +55,12 @@ behind its write of the setting, which is not called here). The script then take
 this client's presentation. The events of the contracts are kept one by one, so both arrive. When: each new ship of a slot
 2..N (hud_watch, K.hud_radar), only while the player has the radar on and the story has given it; told again, five times at
 most, until the map is another one. Row UI_HUD_RADAR says made_anew or kept.
+
+## 25 Dec, later: the radar that leaves with a passenger
+
+Two test games, mirror images of each other: one player flies, the other rides along and teleports off the ship. From that
+step the driver's radar was turned by another ship in every picture to the end (3,209 with player 1 as the passenger,
+3,064 and 3,105 with player 2), on 0.29.3 as well: the ship its map hangs in stood in a zone while the driver was on a
+highway. The row RENDER_RADAR names the map's parents now (ids: map, cockpit, ship, ...), and every client looks whether
+the third is the ship its own player occupies; at the second look in a row where it is not, the map is made anew as above
+(why=left). Player 1's client too, without the scope; there the events for the weapons and the ship stay X4's own.

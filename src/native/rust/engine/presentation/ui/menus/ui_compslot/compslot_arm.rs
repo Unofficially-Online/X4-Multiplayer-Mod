@@ -152,6 +152,7 @@ pub fn arm() -> i32 {
     clear(&STATE.counts.seat_picks);
     clear(&STATE.counts.instant);
     STATE.talk.set(0);
+    c_api::go_clear();
     clear(&STATE.counts.talks);
     clear(&STATE.counts.talks_taken);
     STATE.call.mode.swap(MODE_PASS, Ordering::SeqCst);

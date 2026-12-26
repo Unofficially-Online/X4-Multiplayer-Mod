@@ -1341,6 +1341,7 @@ def make_milestone_session(kit, milestone, players, open_slots, progress, log, p
         shutil.rmtree(work, ignore_errors=True)
         refusal = KitError(refusal_reason(error, milestone))
         refusal.help = getattr(error, 'help', None)
+        refusal.save = Path(milestone).name   # the save is what cannot be continued, not the kit: another one may
         raise refusal from None
     _replace_dir(work, final)
     if progress:
@@ -2253,10 +2254,28 @@ def session_with_p2p(kit, files, choice, log=print, run=None):
     return session_changed(kit, files, {'set': kept + ([f'{P2P_KEY}=true'] if wanted else [])}, log, run)
 
 
+def session_shared_keys(kit, files, log=print, run=None):
+    """The session to host without the settings its joiners would leave out (joiner_recipe_sets, the same list and the same
+    X4LS_RECIPE_TEST_KEYS): a save of a test game or of a command line carries them, and a host that kept one would play
+    with another number than everybody else and part from them. Unchanged when it has none; else its overlay built again.
+    One that cannot be built again is not hosted (KitError)."""
+    given = list(files.recipe.get('set') or ())
+    dropped = []
+    kept = joiner_recipe_sets(given, dropped.append)
+    if len(kept) == len(given):
+        return files
+    for row in dropped:
+        log(row)
+    log(f'netplay: the session\'s overlay is built again without {len(given) - len(kept)} setting(s) no joiner would take')
+    return session_changed(kit, files, {'set': kept}, log, run)
+
+
 def session_unlimited(kit, files, log=print, run=None):
-    """The session to host without the 40-minute end of the sessions made by releases up to 0.26 (session.game_minutes):
-    unchanged when it has another length; else its overlay built again with no limit, so its recipe gives the joiners
-    and the master's relay the same. An overlay that cannot be built again is hosted as it is."""
+    """The session to host: with the settings its joiners take too (session_shared_keys), and without the 40-minute end of
+    the sessions made by releases up to 0.26 (session.game_minutes): unchanged when it has another length; else its overlay
+    built again with no limit, so its recipe gives the joiners and the master's relay the same. An overlay that cannot be
+    built again for its length is hosted as it is."""
+    files = session_shared_keys(kit, files, log, run)
     minutes = session.game_minutes(files.recipe.get('minutes'))
     if minutes == files.recipe.get('minutes'):
         return files

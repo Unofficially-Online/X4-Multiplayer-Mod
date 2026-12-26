@@ -70,8 +70,10 @@ a save that lacks it. The joiner checks this after the session download and befo
 `<patches>` header (not its `<history>`). The joiner's set is each `extensions/ego_dlc_*` folder with a
 `content.xml`, with that file's `version`. The page names what differs:
 - a DLC the host's game uses and this PC lacks ("install them in Steam");
-- a DLC this PC has and the host's game does not use ("turn them off for X4 in Steam (Properties, DLC), or the host
-  starts a new game with them");
+- a DLC this PC has and the host's X4 does not run is no refusal since 0.29.4: this PC's X4 leaves it out for the session
+  (below; the log says `the host's game runs without ...`), and starts again once for it. Only where the host's X4 runs
+  more DLCs than its save names is it still one ("turn them off for X4 in Steam (Properties, DLC), or the host starts a
+  new game with them");
 - another version of a DLC.
 
 Nothing is checked when the save has no `<patches>` header or the backend cannot name its installation (the joiner's
@@ -86,6 +88,11 @@ above refuses it). 4 Dec 2026: a continue of a game saved with
 `X4LS_DLC_OFF=ego_dlc_mini_01,ego_dlc_mini_02`, loaded where both are installed, made their sectors at the load; a
 Paranid station being built there had 47, 39 or 27 of its modules' turrets and shields at the first step, so the
 three clients were apart from tick 1 (only the `world` digest part).
+
+A new game has every DLC of the host's PC. The page's X4 waits with the session played last and leaves out what that one
+was made without, so it does not make a new game then (`LobbyGame.dlcs_left_out`; the log says `this X4 runs without ...`):
+the second X4 does, and the page's starts again for it. 25 Dec 2026: a host turned two DLCs on again for a friend who had
+bought them, and every new game was still made without them.
 
 Ventures (`ego_dlc_ventures`, X4's online seasons) is in no client's game: views leave it out, each profile's
 content.xml turns it off and neither DLC set counts it (`game.NOT_IN_VIEWS`). X4 names it in a save's `<history>`
@@ -1408,6 +1415,22 @@ word and no save. Now a netplay game ends with its host, after the others saved 
   `saves.py` hashes itself once X4 has finished writing the file: `RUN/saves/player/connection-lost-t<T>`) and ends its
   session ("No word from the host for 60 s: the connection was lost."). With reconnect on (`gate.reconnect_status`
   says `reconnect=1`: resync games) the limit is 660 s, past reconnect's own 600 s, and a client catching up is left alone.
+- **The 60 s are real seconds** (25 Dec, two players' games). A client that waits for a permit draws no frame, so the
+  probe's own count stood still with the game, and the wait ended only after 300 s. Now the gate counts them itself, at every
+  permit and not at the first alone (`relay_gone`, reason 7, `why=relay_silent`; behind the first step once the relay has
+  pinged this player). The page and the save come as above.
+- **A UI that was loaded anew at that moment** (X4 makes a reload the gate held back in its next frame, so no UI saw the
+  stop) finds an ended session without a note: it writes the row the launcher reads (`STOP ... why=ui_reload`), makes the
+  save, shows the page and starts nothing (`mp_menu.end_resume`). Before, it tried to start the session, was refused, and
+  the player went on alone without a word.
+- **The way back in** is the host's Resync. The launcher of a player who had begun and lost the game (reasons 7, 8, 104,
+  106 to 108 and 193, or the host left) asks for 20 minutes whether the game's code names a continued game, joins it by
+  itself, and says so on the page beside the page's own words (`rejoin.GONE_LINE`, the state's `wait`). The host's launcher
+  waits at that Resync for a player whose line went (`DROP ... why=silent|busy`, or its own X4's row `PLAYER_LOST`), at
+  most as long as for any player. Not a join into the running game: a late join is a harder road than a Resync. Over the
+  lobby server the code of a running game whose host sent no heartbeat any more is kept one minute after the game was counted
+  as gone (90 s of silence): a host who is away for longer gets a new code with their Resync, and the page of the lost player
+  names that way too. A LAN game has no code to ask for: its players join again by hand.
 - **At the first desync** the host asks once for a save when the split verdict is `apart`. A split that heals
   leaves this save available for a later desync. Set `native_gate_desync_save_apart=false` to ask immediately at the
   first difference, or `native_gate_desync_save=false` to disable automatic desync saves. A manual Resync still asks
@@ -1448,8 +1471,9 @@ X4's main thread, so the relay cannot tell such a step from a crash by its own d
   (10 Dec: a test client stopped at step 4915, alive and silent until it was dropped).
 - **The relay** (`--stall-busy-ms`, default 120000 with a stall drop; `--stall-grace-ms`, default 60000): a slot whose
   launcher spoke within 10 s is waited for up to 120 s (`NATIVE_GATE BUSY slot=S tick=T ... why=busy` once past 15 s;
-  dropped after 120 s with `DROP ... why=busy`); one whose launcher went quiet (X4 exited or crashed) after the 15 s as
-  before (`why=silent`); a slot that never spoke (an older launcher) gets the 120 s too when its stall began within 60 s
+  dropped after 120 s with `DROP ... why=busy`); one whose launcher went quiet after 30 s (`why=silent`: 15 s until
+  25 Dec. An X4 that ended is said by its launcher at once, so a quiet launcher is a lost connection or a PC that is off,
+  and a router needs 20 s and more to come back); a slot that never spoke (an older launcher) gets the 120 s too when its stall began within 60 s
   of the plan (`why=grace`: the first steps after a load), else the 15 s. The host is no different (its own relay hears
   its launcher on 127.0.0.1). A clean leave (`NGLEAVE`) still drops at once. The 120 s stay well inside every waiting
   client's own wait for a permit (300 s).

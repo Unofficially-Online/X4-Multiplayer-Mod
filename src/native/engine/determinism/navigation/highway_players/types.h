@@ -12,6 +12,10 @@
 /* A ship out of the scene's traffic (rcx the scene, rdx the ship). Not pinned here: the pinned blocks end before
  * X4's calls of it; its address comes from the table of builds. */
 #define HWP_LEAVE_SCENE X4_RVA_HIGHWAY_SCENE_REMOVE_TRAFFIC
+/* A ship into the scene's traffic (rcx the scene, rdx the ship), and the one call of it in X4's change of a player's
+ * parent (0x702f40, pinned by players/on_foot/pilot_foot_body): the ship that player has left. */
+#define HWP_ADD_SCENE X4_RVA_HIGHWAY_SCENE_ADD_TRAFFIC
+#define HWP_HAND_SITE 0x7034efu
 #define HWP_PAGE 0x1000u
 #define HWP_TRAMP 32u /* bytes per trampoline */
 #define HWP_DEPTH 12u

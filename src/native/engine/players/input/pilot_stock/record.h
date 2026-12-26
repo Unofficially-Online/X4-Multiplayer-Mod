@@ -7,8 +7,9 @@
  *   1        flags (PSTK_FLAG_*)
  *   2..3     the capture tick's low 16 bits
  *   4..15    cursor outputs, three float32 (zero bits without PSTK_FLAG_CURSOR)
- *   16..27   aim point in the ship's frame, three float32 (zero without PSTK_FLAG_AIM, as 28)
- *   28       steering byte: bit 0 mouse steering, bits 1 and 2 pilot_aim's manual aim and aim assist
+ *   16..27   aim point in the ship's frame, three float32 (zero without PSTK_FLAG_AIM)
+ *   28       steering byte: bit 0 mouse steering, bits 1 and 2 pilot_aim's manual aim and aim assist (zero
+ *            without PSTK_FLAG_AIM); bits 3..7 the player's own flight options (PSTK_FLY_*), in every record
  *   29       view bits: 1 cockpit, 2 floating (zero without PSTK_FLAG_VIEW, as 30..41)
  *   30..33   FOV factor, float32
  *   34..41   soft target, u64 portable ID (1 unportable, 0 none)
@@ -39,7 +40,7 @@ static unsigned pstk_encode(const pstk_record *r, unsigned char *out) {
             out[16 + 4 * i + b] = (unsigned char)(v >> (8 * b));
         }
     }
-    out[28] = r->steer;
+    out[28] = (unsigned char)(r->steer | r->fly << PSTK_FLY_SHIFT);
     out[29] = r->view;
     {
         uint32_t v;
@@ -103,7 +104,8 @@ static int pstk_decode(const unsigned char *in, unsigned length, pstk_record *r)
     r->flags = in[1];
     r->capture16 = (uint16_t)(in[2] | in[3] << 8);
     r->count = events;
-    r->steer = in[28];
+    r->steer = in[28] & ((1u << PSTK_FLY_SHIFT) - 1u);
+    r->fly = in[28] >> PSTK_FLY_SHIFT;
     r->view = in[29];
     if (ledger) {
         r->has_ledger = 1;
@@ -152,7 +154,7 @@ static int pstk_decode(const unsigned char *in, unsigned length, pstk_record *r)
             return 0;
         }
     }
-    if (r->steer > (1u | PAIM_STEER_MANUAL | PAIM_STEER_ASSIST) ||
+    if (r->steer > (1u | PAIM_STEER_MANUAL | PAIM_STEER_ASSIST) || (r->fly & ~PSTK_FLY_KNOWN) ||
         (!(r->flags & PSTK_FLAG_AIM) && r->steer)) {
         return 0;
     }

@@ -6,7 +6,7 @@ use x4::{Ordering, Row};
 
 use super::c_api;
 use super::state::STATE;
-use super::types::{PLACE, RING, SYNC, WAIT};
+use super::types::{KEY_INDEX_MASK, PLACE, RING, SYNC, WAIT};
 
 /// The armed mode's name (C's sorder_mode_name).
 fn mode_name() -> &'static str {
@@ -91,4 +91,19 @@ fn write_tail(row: &mut Row<'_>) {
     row.u64("held", files.held.get());
     row.u64("held_full", files.held_full.get());
     row.u64("direct", c.direct.get());
+    row.u64("given_up", c.given_up.get());
+    write_file(row, "given_up_file", c.given_up_file.get());
+    row.u64("late", c.late.get());
+    write_file(row, "late_file", c.late_file.get());
+}
+
+/// ` name=type:index`, a file's key as the hang text writes it; '-' for none (C's sorder_file_text).
+fn write_file(row: &mut Row<'_>, name: &str, key: u64) {
+    row.key(name);
+    if key == 0 {
+        row.append_text("-");
+        return;
+    }
+    row.append_uint(((key >> 32) & 0xff) as u32).append_text(":");
+    row.append_hex_digits((key as u32) & KEY_INDEX_MASK, 6);
 }

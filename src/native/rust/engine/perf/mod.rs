@@ -30,7 +30,7 @@ pub(crate) mod pipe_hud;
 pub(crate) mod pipe_line;
 pub(crate) mod pipe_sound;
 pub(crate) mod pipe_walk;
-pub(crate) mod pose_guard;
+pub mod pose_guard;
 pub(crate) mod pres_hooks;
 pub(crate) mod rows;
 pub(crate) mod space_guard;
@@ -85,12 +85,13 @@ pub(crate) fn step_begin(tick: u64) {
             x4::perf_hooks::satt_merges_this_tick(),
         );
     }
+    pose_guard::step_begin(); // whoever works in this step: a player's lists are locked for every thread
 }
 
 /// Put back the sites the perf modules own at the gate's stop; false when any site stays armed.
 pub(crate) fn restore() -> bool {
     let mut ok = fight_move::restore();
-    ok &= pose_guard::restore();
+    pose_guard::after_stop(); // stays in X4: its own threads run beside the frame again
     ok &= camera_guard::restore();
     ok &= font_guard::restore();
     ok &= space_guard::restore();

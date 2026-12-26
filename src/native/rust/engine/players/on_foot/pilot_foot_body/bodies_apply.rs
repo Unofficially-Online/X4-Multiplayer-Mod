@@ -21,6 +21,15 @@ pub fn call(player: Address, target: Address, fault: &mut bool) -> CText {
     guarded(player, target, fault, None)
 }
 
+/// `player` off the tree while its seat goes on: the ship it leaves keeps its player, so X4's call that gives a ship
+/// on a highway to the traffic is left out (pfbody_park_call).
+pub fn park_call(player: Address, fault: &mut bool) -> CText {
+    c_api::highway_park(1);
+    let why = call(player, Address::NULL, fault);
+    c_api::highway_park(0);
+    why
+}
+
 /// `call`, or with `deliver` (and its context) an event that calls ConnectTo itself, delivered with the same
 /// protection for its whole delivery in place of X4's connect (pfbody_guarded).
 pub fn guarded(
@@ -173,7 +182,11 @@ pub fn disconnect_slot_as(k: u32, place: bool) -> bool {
     }
     let level_in = c_api::slot_player(k).offset(component::ATTENTION.offset).read::<i32>().unwrap_or(-1);
     let mut fault = false;
-    let why = call(c_api::slot_player(k), Address::NULL, &mut fault);
+    let why = if place {
+        park_call(c_api::slot_player(k), &mut fault)
+    } else {
+        call(c_api::slot_player(k), Address::NULL, &mut fault)
+    };
     let parent = parent_of(c_api::slot_player(k));
     if !fault && parent.is_null() {
         c_api::slot_player(k).offset(component::PARENT.offset).store_plain(c_api::slot_room(k).value());

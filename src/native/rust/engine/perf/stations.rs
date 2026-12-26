@@ -23,6 +23,7 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_PIPE_HUD", c"4"),
     (c"X4MP_PIPE_ANIM", c"2"),
     (c"X4MP_WAKE_SPOT", c"2"),
+    (c"X4MP_SECTOR_SPEEDS", c"2"),
     (c"X4MP_UNDOCK_LAST", c"2"),
     (c"X4MP_PICTURE_STILL", c"2"),
 ];

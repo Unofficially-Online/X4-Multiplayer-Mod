@@ -39,7 +39,12 @@ static int pstk_status(char *out, size_t capacity) {
         return 0;
     }
     n += own_n;
-    int more = pview_status(out + n, capacity - (size_t)n);
+    int more = pstk_fly_status(out + n, capacity - (size_t)n);
+    if (!more) {
+        return 0;
+    }
+    n += more;
+    more = pview_status(out + n, capacity - (size_t)n);
     if (!more) {
         return 0;
     }

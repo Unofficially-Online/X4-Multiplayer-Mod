@@ -135,4 +135,9 @@ pub fn status_write(row: &mut Row<'_>) {
     row.append_hex64(clock.load_digest.get());
     row.append_text("/");
     row.append_hex64(clock.load_x4_digest.get());
+    row.key("length");
+    row.append_int(i32::from(clock.length_x4.get().is_some()));
+    row.append_text("/");
+    row.append_i64(load(&clock.length_taken));
+    row.i64("moved_before", load(&clock.length_moved));
 }

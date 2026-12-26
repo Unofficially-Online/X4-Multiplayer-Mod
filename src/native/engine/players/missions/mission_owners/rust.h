@@ -327,6 +327,12 @@ volatile int64_t *x4mpp_state_mpp_course_unheard(void);
 #define mpp_course_unheard (*x4mpp_state_mpp_course_unheard())
 volatile int64_t *x4mpp_state_mpp_course_ended(void);
 #define mpp_course_ended (*x4mpp_state_mpp_course_ended())
+volatile int64_t *x4mpp_state_mpp_course_kept(void);
+#define mpp_course_kept (*x4mpp_state_mpp_course_kept())
+volatile int64_t *x4mpp_state_mpp_order_back(void);
+#define mpp_order_back (*x4mpp_state_mpp_order_back())
+volatile int64_t *x4mpp_state_mpp_order_left(void);
+#define mpp_order_left (*x4mpp_state_mpp_order_left())
 unsigned (*(*x4mpp_state_mpp_local_slot_test(void)))(void);
 #define mpp_local_slot_test (*x4mpp_state_mpp_local_slot_test())
 void (*(*x4mpp_state_mpp_hud_refresh_test(void)))(void);

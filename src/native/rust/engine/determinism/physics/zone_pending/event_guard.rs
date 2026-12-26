@@ -28,7 +28,7 @@ use x4::sync::X4Lock;
 use x4::{Address, Cell, Row, gate, image, mem, os};
 
 use crate::core::gate::c_api::join_pool_step_c;
-use crate::diagnostics::crash_note::note_write;
+use crate::diagnostics::crash_note::note_aside;
 use crate::perf::picture::events_lock;
 
 /// Zero-argument `extern "C"` X4 routine (`BodyPass` `0x83e960` and `FlushCommandQueue` `0x99abe0`).
@@ -199,7 +199,7 @@ fn log_offthread(count: u64) {
     row.append_text("\r\n");
     let len = row.len();
     if len > 0 && len < LOG_BYTES {
-        note_write::write(&buf[..len]);
+        note_aside::write(&buf[..len]);
     }
 }
 

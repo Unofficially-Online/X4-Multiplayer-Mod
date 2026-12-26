@@ -390,16 +390,17 @@ static int pkey_stock_status(char *out, size_t capacity) {
     const int n = pstk_status(out, capacity);
     if (n <= 0 || (size_t)n >= capacity ||
         !(pkey_presses | uics_comm_asked | uics_comm_refused | uics_comm_lost | uics_repeat_sent |
-          uics_repeat_none | uics_wing_asked)) {
+          uics_repeat_none | uics_wing_asked | uics_go_asked | uics_go_refused)) {
         return n;
     }
     const int m = snprintf(
             out + n, capacity - (size_t)n,
-            " item_keys=%lld flares=%lld/%lld item_ties=%lld flares_aside=%lld comm_keys=%lld/%lld/%lld repeat_keys=%lld/%lld wing_keys=%lld",
+            " item_keys=%lld flares=%lld/%lld item_ties=%lld flares_aside=%lld comm_keys=%lld/%lld/%lld repeat_keys=%lld/%lld wing_keys=%lld teleport_keys=%lld/%lld",
             (long long)pkey_presses, (long long)pkey_flares_out, (long long)pkey_flares_early,
             (long long)pkey_ties_named, (long long)pkey_flares_aside, (long long)uics_comm_asked,
             (long long)uics_comm_refused, (long long)uics_comm_lost, (long long)uics_repeat_sent,
-            (long long)uics_repeat_none, (long long)uics_wing_asked);
+            (long long)uics_repeat_none, (long long)uics_wing_asked, (long long)uics_go_asked,
+            (long long)uics_go_refused);
     if (m <= 0 || (size_t)m >= capacity - (size_t)n) {
         out[n] = 0;
         return n;

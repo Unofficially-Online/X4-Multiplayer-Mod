@@ -340,6 +340,40 @@ mod perf_bridges {
         engine::perf::pipe_events::image_test(on != 0)
     }
 
+    /// `pose_guard` in, X4's bytes read through it, a fault inside its lock, and out again on the image test's copy of
+    /// X4 (0: all held).
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pose_guard_image_test() -> u32 {
+        engine::perf::pose_guard::image_test()
+    }
+
+    /// One of `pose_guard`'s entry jumps stands inside `[source, source + bytes)`.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub extern "C" fn x4perf_pose_guard_overlaps(source: *const c_void, bytes: usize) -> c_int {
+        c_int::from(engine::perf::pose_guard::overlaps(x4::Address::new(source as usize), bytes))
+    }
+
+    /// Undo `pose_guard`'s entry jumps inside `copy[..bytes]` read from `source`.
+    ///
+    /// # Safety
+    /// `copy` must be null or point to `bytes` writable bytes.
+    #[cfg(feature = "engine")]
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn x4perf_pose_guard_unpatch_copy(
+        source: *const c_void,
+        copy: *mut u8,
+        bytes: usize,
+    ) {
+        if copy.is_null() || bytes == 0 {
+            return;
+        }
+        // SAFETY: Caller (`core/gate/view.h` `fp_patch_view`) passes a writable `bytes`-byte buffer.
+        let slice = unsafe { core::slice::from_raw_parts_mut(copy, bytes) };
+        engine::perf::pose_guard::unpatch_copy(x4::Address::new(source as usize), slice);
+    }
+
     /// Undo any live `camera_guard` entry jump inside `copy[..bytes]` read from `source`.
     ///
     /// # Safety

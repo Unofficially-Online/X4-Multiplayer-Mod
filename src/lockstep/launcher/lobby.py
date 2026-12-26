@@ -241,6 +241,11 @@ def clipboard_get():
         user.CloseClipboard()
 
 
+def clipboard_missing():
+    """Why this PC's clipboard cannot be read at all, for the page; '' = it can (Windows; Linux: linuxplat's)."""
+    return ''
+
+
 def clipboard_set(text):
     if os.name != 'nt':
         return False

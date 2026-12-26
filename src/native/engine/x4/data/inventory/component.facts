@@ -355,6 +355,7 @@ field override_prices  0x798  status=verified  -- small vector of price entries
 field reference_prices  0x808  status=verified  -- small vector of price entries
 field next_trade_update  0x928  status=verified  -- next trade offer update (-1 after a load)
 field needs_current  0x931  status=verified  -- byte: the need maps are current
+field production_money  0x938  status=proposed  -- the money two hours of its production need, less what is in store; below 0: to be worked out (0x425260)
 field needs  0x940  status=verified  -- first ware need map
 field needs_second  0x948  status=verified  -- second ware need map
 field dock_doors_ready  0x9c9  status=verified  -- byte: the dock doors are set up

@@ -10,7 +10,7 @@ SOURCE = (Path(__file__).resolve().parents[1] / 'tools/dev/native_gate_probe.lua
 class SettingsHeld(unittest.TestCase):
     def lua(self, cfg='{}', gate='{pilot_settings_held=function() return count,"Auto roll" end,pilot_settings_poke=poke}'):
         at = SOURCE.index('function ticklog.settings_options()')
-        body = SOURCE[at:SOURCE.index('\nlocal function pilot_frame', at)]
+        body = SOURCE[at:SOURCE.index('\nend\n', SOURCE.index('function ticklog.settings_held(tick)', at)) + 5]
         lua = LuaRuntime(unpack_returned_tuples=True)
         lua.execute("count=0;rows={};told={};poked={};ticklog={write=function(t) rows[#rows+1]=t end,notice=function(t) told[#told+1]=t end}\n"
                     "function poke(i) if i>2 then return nil end;poked[#poked+1]=i;count=count+1;return 'Setting '..i end\n"
