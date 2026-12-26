@@ -412,7 +412,8 @@ K.HUD_CDEF={'UniverseID GetPlayerOccupiedShipID(void);','uint32_t GetActivePrima
  'typedef struct { const char* icon; uint32_t damageState; bool active; bool usesAmmo; uint32_t ammo; int32_t currentclip; int32_t maxclip; '..
  'uint32_t mode; float reloadPercent; bool isAutoReloading; double clipReloadTime; uint32_t heatState; float heatPercent; float nextShotHeatPercent; '..
  'float lockPercent; uint64_t counterMeasureTarget; } WeaponDetails4;',
- 'TurretDetails GetTurret(size_t turretnum);','WeaponDetails4 GetWeaponDetails3(size_t weaponnum, bool issecondary);'}
+ 'TurretDetails GetTurret(size_t turretnum);','WeaponDetails4 GetWeaponDetails3(size_t weaponnum, bool issecondary);',
+ 'bool IsHUDRadarActive(void);','bool IsStoryFeatureUnlocked(const char* featureid);'}
 function K.hud_look(w)
  local C,ffi=w.C,w.ffi
  if not w.ready then
@@ -440,7 +441,39 @@ function K.hud_look(w)
   end)
  end
  each(out[5],'t',function(i) local v=C.GetTurret(i);return ffi.string(v.icon)..(v.usesAmmo and '+' or '-') end)
- return ship,table.concat(out,','),(w.flight and w.flight()) and true or false
+ local radar=ask(function() return C.IsHUDRadarActive() and C.IsStoryFeatureUnlocked('x4ep1_gravidar') end)==true
+ return ship,table.concat(out,','),(w.flight and w.flight()) and true or false,radar
+end
+-- X4 has one radar, hung in the cockpit its player sat in when the HUD's script made it. On every client that is player 1's
+-- at the load, and it stays there until the script makes another: a slot 2..N's radar had its own ship in the middle and was
+-- turned like player 1's (player report, 25 Dec). So each new ship of a slot 2..N has it made anew by the event X4's own radar
+-- option raises, off and on (hud_events.h kind 6; no setting is written), again until the radar is another one. Not where
+-- its player has it off, or the story has not given it yet (radar). Returns tell(tick,ship,new,radar), called at each look
+-- with a ship. UI only. Row UI_HUD_RADAR.
+K.RADAR_TRIES=5
+function K.hud_radar(p,gate,log)
+ local due
+ local function is()
+  local ok,row=pcall(function() return gate.render_radar_status() end)
+  return ok and tostring(row):match(' holomap=(%x+)') or '?'
+ end
+ return function(tick,ship,new,radar)
+  if new then due=radar and {ship=ship,tries=0} or nil end
+  if not due then return end
+  local now=is()
+  if due.tries>0 and (now~=due.was or now=='?') or due.tries>=K.RADAR_TRIES then
+   log('UI_HUD_RADAR tick='..tick..' slot='..p.own_slot..' ship='..due.ship..' '..(now~=due.was and 'made_anew' or now=='?' and 'told' or 'kept')..
+    ' was='..due.was..' is='..now..' tries='..due.tries)
+   due=nil
+   return
+  end
+  if not p.present(true) then return end
+  if p.local_mark then p.local_mark(0) end
+  pcall(gate.hud_event,6)
+  if p.local_mark then p.local_mark(1) end
+  p.present(false)
+  due.was,due.tries=now,due.tries+1
+ end
 end
 K.SEND_ROOM=48   -- of the 64 calls a client can have waiting to be sent (S.spread_orders)
 -- The menus' order entries that run once per ship (S.wrap_spread): each call is one ship's order, a unit of the waiting list.
@@ -3467,14 +3500,15 @@ function K.session(p)
  -- panel) as X4's weaponGroupChanged; another ship (a suit, a respawn) and the first look (the load, a join, a UI reload) as
  -- X4's teleportSucceeded. That one switches the crosshair off and, only with flight control, on again: without it
  -- weaponGroupChanged does (the crosshair is off then and comes up with the new counts). Not while the player is on no
- -- ship. What the UI did not take is told again at the next look. UI only. Row UI_HUD_EVENT.
+ -- ship. What the UI did not take is told again at the next look. UI only. Row UI_HUD_EVENT. The radar: K.hud_radar.
  local hud_ship,hud_seen,hud_failed
+ S.hud_radar=K.hud_radar(p,gate,log)
  local function hud_watch(tick)
   local w=p.hud_weapons
   if not w or not gate.hud_event or (p.own_slot or 1)<2 or not p.present or tick%K.HUD_EVERY~=0 then return end
   if not p.present(true) then return end
   if p.local_mark then p.local_mark(0) end
-  local ok,ship,seen,flight=pcall(K.hud_look,w)
+  local ok,ship,seen,flight,radar=pcall(K.hud_look,w)
   if p.local_mark then p.local_mark(1) end
   p.present(false)
   if ok and not ship then return end
@@ -3482,12 +3516,13 @@ function K.session(p)
   if not ok then why,result='look','error:'..tostring(ship)
   else
    why=(ship~=hud_ship and 'ship') or (seen~=hud_seen and 'weapons') or nil
-   if not why then return end
+   if not why then return S.hud_radar(tick,ship) end
    local kind=(why~='weapons' and flight) and 2 or 1
    local okc,done=pcall(gate.hud_event,kind)
    if okc and done==1 then
     hud_ship,hud_seen,hud_failed=ship,seen,nil
     log('UI_HUD_EVENT tick='..tick..' slot='..p.own_slot..' why='..why..' event='..(kind==2 and 'ship' or 'weapons')..' ship='..ship..' seen='..seen)
+    S.hud_radar(tick,ship,why=='ship',radar)
     return
    end
    result=okc and 'refused' or 'error:'..tostring(done)

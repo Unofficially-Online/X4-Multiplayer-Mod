@@ -2,17 +2,15 @@
 use x4::Row;
 use x4::lua::Lua;
 
-use super::types::{ACTIVITY, SHIP, WEAPONS};
+use super::types::{ACTIVITY, RADAR, SHIP, WEAPONS};
 use super::{c_api, event_apply, mission_apply, status_write};
 
-/// gate.hud_event(kind): 1 queued (kind 1 weaponGroupChanged, 2 teleportSucceeded, 3 playerActivityChanged), else 0.
+/// gate.hud_event(kind): 1 queued (kind 1 weaponGroupChanged, 2 teleportSucceeded, 3 playerActivityChanged, 6 the radar
+/// made anew), else 0.
 pub fn hud_event(lua: &mut Lua) -> i32 {
     let kind = lua.number(1);
-    let queued = if kind == f64::from(WEAPONS) || kind == f64::from(SHIP) || kind == f64::from(ACTIVITY) {
-        event_apply::raise(x4::float::to_i32_c(kind))
-    } else {
-        false
-    };
+    let is_known = [WEAPONS, SHIP, ACTIVITY, RADAR].iter().any(|&known| kind == f64::from(known));
+    let queued = is_known && event_apply::raise(x4::float::to_i32_c(kind));
     lua.push_flag(queued);
     1
 }

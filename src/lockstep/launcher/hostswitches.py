@@ -127,6 +127,9 @@ OWN = frozenset((
 # What every PC starts its own X4 with when its player set nothing: a PC's own business, so nobody sends it (config_lines).
 OWN_DEFAULTS = {
     'X4MP_HOLO_MAP_STRIDE': '0',   # the map is drawn as often as X4 draws it (the library's own value leaves pictures out)
+    # Every picture is drawn in one place, as up to 0.29.0.2. The library's own values draw one step in 25 to 32 early, on a
+    # helper, where the player's own ship is not at its shown place; measured, that earns no time.
+    'X4MP_PICTURE': '0', 'X4MP_PICTURE_WINDOW': '0',
 }
 
 NO_LIST = ('switches: no list from the host (an older launcher, or it could not be read): this PC keeps its own; if a part is '

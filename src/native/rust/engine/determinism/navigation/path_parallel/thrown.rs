@@ -24,10 +24,10 @@ const JUMP: f32 = 2e4;
 const TRAFFIC_JUMP: f32 = 500.0;
 /// Rows of a game, at most: of ships out there and back, and of a station's traffic,
 const ROWS: u64 = 600;
-/// and of the jumps of all others. Nearly each of these is a ship that lands or starts: its place counts from what it
-/// lands on, then from the zone again (MEASURED: 504 of 510 in far-g-1). They had used up all the rows of far-c-1 after
-/// 3,415 steps.
-const JUMP_ROWS: u64 = 60;
+/// and of the jumps of all others: none. Nearly each of these is a ship that lands or starts: its place counts from what
+/// it lands on, then from the zone again (MEASURED: 504 of 510 in far-g-1). The pass itself forces every row to the disk,
+/// and where several ships start at once a slow disk held the pass, and with it the step, for seconds.
+const JUMP_ROWS: u64 = 0;
 /// Ships that are out there and known, at most.
 const KNOWN: usize = 256;
 /// The agent: the zone it is in,

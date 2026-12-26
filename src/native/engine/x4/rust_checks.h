@@ -1743,12 +1743,15 @@ int64_t x4hudev_const_HUDEV_WEAPONS(void);
 int64_t x4hudev_const_HUDEV_SHIP(void);
 int64_t x4hudev_const_HUDEV_FLIGHT_STARTED(void);
 int64_t x4hudev_const_HUDEV_FLIGHT_STOPPED(void);
+int64_t x4hudev_const_HUDEV_RADAR(void);
 int64_t x4hudev_const_HUDEV_UI(void);
 int64_t x4hudev_const_HUDEV_UI_CELL(void);
 int64_t x4hudev_const_HUDEV_HINT_SIZE(void);
 int64_t x4hudev_const_HUDEV_HINT_MISSION(void);
 int64_t x4hudev_const_HUDEV_RAISE(void);
 int64_t x4hudev_const_HUDEV_RAISE_SLOT(void);
+int64_t x4hudev_const_HUDEV_RADAR_TELL(void);
+int64_t x4hudev_const_HUDEV_RADAR_SLOT(void);
 int64_t x4hudev_const_HUDEV_VTABLE(void);
 int64_t x4hudev_const_HUDEV_INFO(void);
 int64_t x4hudev_const_HUDEV_ALLOCATE(void);
@@ -22560,6 +22563,11 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4hudev_const_HUDEV_RADAR() != X4_RUST_CONST_BITS(HUDEV_RADAR)) {
+        printf("rust shells: presentation/ui/hud_events: HUDEV_RADAR differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4hudev_const_HUDEV_UI() != X4_RUST_CONST_BITS(HUDEV_UI)) {
         printf("rust shells: presentation/ui/hud_events: HUDEV_UI differs from C's\n");
         abort();
@@ -22587,6 +22595,16 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4hudev_const_HUDEV_RAISE_SLOT() != X4_RUST_CONST_BITS(HUDEV_RAISE_SLOT)) {
         printf("rust shells: presentation/ui/hud_events: HUDEV_RAISE_SLOT differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4hudev_const_HUDEV_RADAR_TELL() != X4_RUST_CONST_BITS(HUDEV_RADAR_TELL)) {
+        printf("rust shells: presentation/ui/hud_events: HUDEV_RADAR_TELL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4hudev_const_HUDEV_RADAR_SLOT() != X4_RUST_CONST_BITS(HUDEV_RADAR_SLOT)) {
+        printf("rust shells: presentation/ui/hud_events: HUDEV_RADAR_SLOT differs from C's\n");
         abort();
     }
     ++checked;

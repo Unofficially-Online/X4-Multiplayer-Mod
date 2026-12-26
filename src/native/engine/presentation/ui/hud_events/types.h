@@ -5,6 +5,8 @@
 
 #define HUDEV_RAISE 0xb41af0u /* UI::CUIController slot 0x200 (this, &name {text, length}, named) */
 #define HUDEV_RAISE_SLOT 0x200u
+#define HUDEV_RADAR_TELL 0xb447d0u /* its slot 0x268 (this, on): enableRadar on every HUD script, no setting */
+#define HUDEV_RADAR_SLOT 0x268u
 #define HUDEV_VTABLE 0x2bc07f0u /* UI::CUIController */
 #define HUDEV_UI 0x6cf1520u /* +0x3b8 -> -> the CUIController (presentation/ui/mode_tint.h's HUD object) */
 #define HUDEV_UI_CELL 0x3b8u
@@ -29,16 +31,18 @@ enum {
     HUDEV_ACTIVITY = 3,
     HUDEV_FLIGHT_STARTED = 4,
     HUDEV_FLIGHT_STOPPED = 5,
-    HUDEV_KINDS = 6
+    HUDEV_RADAR = 6, /* the radar taken away and made anew, for the ship the player sits in */
+    HUDEV_KINDS = 7
 };
 static const char *const hudev_names[HUDEV_KINDS] = {
         NULL, "weaponGroupChanged", "teleportSucceeded", "playerActivityChanged",
-        "flightControlStarted", "flightControlStopped"};
+        "flightControlStarted", "flightControlStopped", "enableRadar"};
 typedef struct {
     const char *text;
     size_t length;
 } hudev_view;
 typedef unsigned char (*hudev_raise_fn)(void *controller, const hudev_view *name, unsigned char named);
+typedef void (*hudev_radar_fn)(void *controller, unsigned char on);
 
 /* ---- The active mission ---- */
 

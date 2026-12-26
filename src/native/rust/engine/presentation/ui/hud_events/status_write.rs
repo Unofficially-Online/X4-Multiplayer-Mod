@@ -2,12 +2,13 @@
 use x4::Row;
 
 use super::state::STATE;
-use super::types::{SHIP, WEAPONS};
+use super::types::{RADAR, SHIP, WEAPONS};
 
-/// weapons= ship= mission=<posts>:<id hex> refused= why= (C: hudev_status).
+/// weapons= ship= radar= mission=<posts>:<id hex> refused= why= (C: hudev_status).
 pub fn status(row: &mut Row) {
     row.u64("weapons", STATE.raised.at(WEAPONS as usize));
     row.u64("ship", STATE.raised.at(SHIP as usize));
+    row.u64("radar", STATE.raised.at(RADAR as usize));
     row.key("mission");
     row.append_u64(STATE.missions.get());
     row.append_text(":");

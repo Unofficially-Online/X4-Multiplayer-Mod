@@ -2065,6 +2065,9 @@ static const x4_function x4_fn_ui_controller_show_hud_after_cutscene = {0xb3fd90
 /* unverified: HUDEV_RAISE: UI::CUIController slot 64 (+0x200): raise(this, &name {text, length}, named); pinned, 0x1f bytes */
 #define X4_RVA_UI_CONTROLLER_RAISE_LUA_EVENT 0xb41af0u
 static const x4_function x4_fn_ui_controller_raise_lua_event = {0xb41af0u, 0x0u, "", "ui_controller.raise_lua_event"};
+/* unverified: UI::CUIController slot 77 (this, on): the event enableRadar on every HUD script, as X4's option does behind its setting; writes no setting (compared with its vtable slot before a call) */
+#define X4_RVA_UI_CONTROLLER_TELL_RADAR 0xb447d0u
+static const x4_function x4_fn_ui_controller_tell_radar = {0xb447d0u, 0x0u, "", "ui_controller.tell_radar"};
 /* unverified: XVbiHandler vtable slot 1 (byte +8 at 0x2bc07d8): slot 6's move (own_predict_hud names the entry x4_ui_controller_vbi_slot_move; was the byte offset 8) */
 #define X4_SLOT_UI_CONTROLLER_VBI_HANDLER_SLOT_MOVE 1u
 /* unverified: slot 6's object +0x10: the Anark controller */
@@ -2074,6 +2077,8 @@ static const x4_function x4_fn_ui_controller_raise_lua_event = {0xb41af0u, 0x0u,
 #define X4_SLOT_UI_CONTROLLER_RAISE_LUA_EVENT 64u
 /* unverified: set soft target: slot 72 of UI::CUIController (value is the slot index, byte offset 0x240); Shows a soft target set. The return rule is result below 6 means success. */
 #define X4_SLOT_UI_CONTROLLER_SET_SOFT_TARGET 72u
+/* unverified: slot 77 of the CUIController vtable (byte offset 0x268) */
+#define X4_SLOT_UI_CONTROLLER_TELL_RADAR 77u
 /* unverified: slot 104 of the UI controller (byte offset 0x340): set the HUD colours r, g, b */
 #define X4_SLOT_UI_CONTROLLER_UPDATE_HUD_COLORS 104u
 /* unverified: slot 105 of the UI controller (byte offset 0x348): reset the HUD colours to the defaults */

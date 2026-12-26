@@ -9,7 +9,8 @@
 #ifndef X4MP_RUST_HUD_EVENTS /* the C module; Rust: src/native/rust/engine */
 /* Entry points (callers in core/gate.c; the Lua surface is presentation/ui/lua/hud_events_lua.h).
  *   hudev_raise(kind)              gate.hud_event: the UI replay's HUD watch, slot 2..N's client (UI thread),
- *                                  1 weaponGroupChanged, 2 teleportSucceeded
+ *                                  1 weaponGroupChanged, 2 teleportSucceeded, 6 the radar made anew (inside the
+ *                                  client's presentation scope: its ship is the one the radar hangs in)
  *   hudev_mission()                gate.hud_mission: the probe, at the window's start, a joiner's handover,
  *                                  on every client at one tick
  *   hudev_status(out, capacity)    gate.hud_event_status: the probe's HUD_MISSION line */
@@ -64,6 +65,27 @@ static int hudev_refuse(const char *why) {
     ++hudev_refused;
     return 0;
 }
+/* X4's own radar option without its setting: off, then on. X4 has one radar; its HUD script takes it away at off and
+ * makes it in the cockpit the player sits in at on. 0: the class is not the one read, or a fault. */
+static int hudev_radar(unsigned char *controller) {
+    unsigned char *vtable = NULL;
+    void *tell = NULL;
+    if (!read_local(controller, &vtable, 8) || !read_local(vtable + HUDEV_RADAR_SLOT, &tell, 8) ||
+        tell != (void *)X4P(HUDEV_RADAR_TELL)) {
+        return hudev_refuse("radar");
+    }
+    __try {
+        ((hudev_radar_fn)tell)(controller, 0);
+        ((hudev_radar_fn)tell)(controller, 1);
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION ? EXCEPTION_EXECUTE_HANDLER
+                                                                 : EXCEPTION_CONTINUE_SEARCH) {
+        hudev_ok = 0;
+        return hudev_refuse("fault");
+    }
+    ++hudev_raised[HUDEV_RADAR];
+    hudev_why = "-";
+    return 1;
+}
 /* 1: the event is in the UI's queue. */
 static int hudev_raise(int kind) {
     const int own = hudev_own_slot_test ? hudev_own_slot_test() : (int)stats.slot;
@@ -82,6 +104,9 @@ static int hudev_raise(int kind) {
     void *controller = hudev_controller();
     if (!controller) {
         return hudev_refuse("controller");
+    }
+    if (kind == HUDEV_RADAR) {
+        return hudev_radar(controller);
     }
     const hudev_view name = {hudev_names[kind], strlen(hudev_names[kind])};
     unsigned char queued = 0;
@@ -195,6 +220,7 @@ static int hudev_status(char *out, size_t capacity) {
     status_row row = status_begin(out, capacity);
     status_u64(&row, "weapons", hudev_raised[HUDEV_WEAPONS]);
     status_u64(&row, "ship", hudev_raised[HUDEV_SHIP]);
+    status_u64(&row, "radar", hudev_raised[HUDEV_RADAR]);
     status_key(&row, "mission");
     status_append_u64(&row, hudev_missions);
     status_append_text(&row, ":");

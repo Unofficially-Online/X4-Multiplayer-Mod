@@ -134,6 +134,35 @@ static void test_hud_mission(void) {
     hudev_missions = hudev_mission_shown = 0;
     thudev_own = 2;
 }
+/* The radar, off and on: X4's own function of the controller's slot 77, stood in for here; no event goes into the queue. */
+static unsigned thudev_radar_calls;
+static unsigned char thudev_radar_on[2];
+static void thudev_radar(void *controller, unsigned char on) {
+    assert(controller == thudev_controller_at && thudev_radar_calls < 2);
+    thudev_radar_on[thudev_radar_calls++] = on;
+}
+static void test_hud_radar(void) {
+    static const unsigned char jmp[6] = {0xff, 0x25, 0, 0, 0, 0};
+    void *tell = X4P(HUDEV_RADAR_TELL), *stand_in = (void *)thudev_radar, *other = X4P(HUDEV_RAISE);
+    const unsigned locks = thudev_locks;
+    memcpy(tell, jmp, 6);
+    memcpy((unsigned char *)tell + 6, &stand_in, 8);
+    memcpy(X4P(HUDEV_VTABLE) + HUDEV_RADAR_SLOT, &tell, 8);
+    const int slots[3] = {2, 3, 8};
+    for (unsigned i = 0; i < 3; i++) {
+        thudev_own = slots[i];
+        thudev_radar_calls = 0;
+        assert(hudev_raise(HUDEV_RADAR) && thudev_radar_calls == 2 && !thudev_radar_on[0] && thudev_radar_on[1] == 1);
+    }
+    assert(hudev_raised[HUDEV_RADAR] == 3 && thudev_locks == locks);
+    /* refused: player 1 (X4's own way is theirs), another function in the slot */
+    thudev_own = 1;
+    assert(!hudev_raise(HUDEV_RADAR) && !strcmp(hudev_why, "slot"));
+    thudev_own = 2;
+    memcpy(X4P(HUDEV_VTABLE) + HUDEV_RADAR_SLOT, &other, 8);
+    assert(!hudev_raise(HUDEV_RADAR) && !strcmp(hudev_why, "radar") && thudev_radar_calls == 2);
+    memcpy(X4P(HUDEV_VTABLE) + HUDEV_RADAR_SLOT, &tell, 8);
+}
 static void test_hud_events_native_image(const char *path) {
     unsigned char *const prior = image, *const prior_base = pnat_base;
     const DWORD prior_ui = ui_thread;
@@ -232,7 +261,8 @@ static void test_hud_events_native_image(const char *path) {
         assert(((hudev_raise_fn)(void *)X4P(HUDEV_RAISE))(controller, &name, 0) == 1 && queue[at][0x20] == 0);
         ++at;
     }
-    uint64_t refused = 0;
+    test_hud_radar();
+    uint64_t refused = 2;
     thudev_own = 1;
     assert(!hudev_raise(HUDEV_SHIP) && !strcmp(hudev_why, "slot") && hudev_refused == ++refused);
     thudev_own = (int)PILOT_SLOTS + 1;
@@ -261,7 +291,7 @@ static void test_hud_events_native_image(const char *path) {
     manager[0x3f0] = 1;
     ++refused;
     assert(hudev_refused == refused && hudev_status(status, sizeof(status)) > 0 &&
-           strstr(status, "weapons=3 ship=3 mission=0:0 refused=9 why=ui"));
+           strstr(status, "weapons=3 ship=3 radar=3 mission=0:0 refused=11 why=ui"));
     test_hud_mission();
     VirtualFree(image, 0, MEM_RELEASE);
     image = prior;

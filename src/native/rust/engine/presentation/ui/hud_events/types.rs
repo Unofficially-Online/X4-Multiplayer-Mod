@@ -11,8 +11,10 @@ pub const ACTIVITY: i32 = 3;
 pub const FLIGHT_STARTED: i32 = 4;
 /// flightControlStopped.
 pub const FLIGHT_STOPPED: i32 = 5;
+/// The radar taken away and made anew, for the ship the player sits in (enableRadar, off and on).
+pub const RADAR: i32 = 6;
 /// One past the last kind (C: HUDEV_KINDS).
-pub const KINDS: usize = 6;
+pub const KINDS: usize = 7;
 
 /// X4's event names by kind (kind 0 has none).
 pub const NAMES: [&CStr; KINDS] = [
@@ -22,6 +24,7 @@ pub const NAMES: [&CStr; KINDS] = [
     c"playerActivityChanged",
     c"flightControlStarted",
     c"flightControlStopped",
+    c"enableRadar",
 ];
 
 /// The mission hint event's size in bytes (C: HUDEV_HINT_SIZE).
@@ -42,7 +45,8 @@ mod tests {
         assert_eq!(ACTIVITY, 3);
         assert_eq!(FLIGHT_STARTED, 4);
         assert_eq!(FLIGHT_STOPPED, 5);
-        assert_eq!(KINDS, 6);
+        assert_eq!(RADAR, 6);
+        assert_eq!(KINDS, 7);
         assert_eq!(NAMES.len(), KINDS);
         assert_eq!(NAMES[0], c"");
         assert_eq!(NAMES[WEAPONS as usize], c"weaponGroupChanged");
@@ -50,5 +54,6 @@ mod tests {
         assert_eq!(NAMES[ACTIVITY as usize], c"playerActivityChanged");
         assert_eq!(NAMES[FLIGHT_STARTED as usize], c"flightControlStarted");
         assert_eq!(NAMES[FLIGHT_STOPPED as usize], c"flightControlStopped");
+        assert_eq!(NAMES[RADAR as usize], c"enableRadar");
     }
 }

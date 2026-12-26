@@ -10,6 +10,13 @@ fn pointer_at(at: Address) -> Option<Address> {
     at.read::<usize>().filter(|&p| p != 0).map(Address::new)
 }
 
+/// The `controller` is X4's class with X4's radar event in its slot (C: hudev_radar's first test).
+pub fn tells_radar(controller: Component) -> bool {
+    let slot = ui_controller::proposed::slot::TELL_RADAR.offset();
+    let tell = pointer_at(Address::of(controller)).and_then(|vtable| pointer_at(vtable.offset(slot)));
+    tell == Some(image::address(ui_controller::proposed::function::TELL_RADAR.rva))
+}
+
 /// The UI controller, or None (C: hudev_controller).
 pub fn controller() -> Option<Component> {
     let controller = match c_api::controller_of_test() {

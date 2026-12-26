@@ -9,7 +9,7 @@ use x4::data::{
 use x4::{Address, CText, Component, image};
 
 use super::state::STATE;
-use super::types::{FLIGHT_STARTED, FLIGHT_STOPPED, HINT_BYTES, HINT_MISSION, KINDS, SHIP, WEAPONS};
+use super::types::{FLIGHT_STARTED, FLIGHT_STOPPED, HINT_BYTES, HINT_MISSION, KINDS, RADAR, SHIP, WEAPONS};
 use super::{event_apply, lua_export, mission_apply, pins_verify, status_write};
 
 /// Slots 1..N (pilot_inputs' PILOT_SLOTS).
@@ -30,6 +30,8 @@ pub struct NameView {
 
 /// X4's raise (UI controller slot 64): the controller, the name, named (C: hudev_raise_fn).
 type RaiseLuaEvent = extern "C" fn(Option<Component>, *const NameView, u8) -> u8;
+/// X4's radar event (UI controller slot 77): the controller, on (C: hudev_radar_fn).
+type TellRadar = extern "C" fn(Option<Component>, u8);
 /// X4's mission info update post: the manager, 0, 0.
 type PostInfoUpdate = extern "C" fn(Option<Component>, u8, u8);
 /// X4's SMem::Allocate(size, -, -, -, alignment).
@@ -157,6 +159,12 @@ pub fn raise_lua_event(controller: Component, name: &CStr) -> u8 {
     raise(Some(controller), &raw const view, 1)
 }
 
+/// X4 tells every HUD script the radar is `on` or off (the call C makes under its guard).
+pub fn tell_radar(controller: Component, on: bool) {
+    let tell = ui_controller::proposed::function::TELL_RADAR.as_c_fn::<TellRadar>();
+    tell(Some(controller), u8::from(on));
+}
+
 /// The eight bytes at `at` by the gate's sample read, 0 when it fails (C: sample_read(at, &id, 8)).
 pub fn sample_read_u64(at: Address) -> u64 {
     let mut value = 0u64;
@@ -182,7 +190,7 @@ x4::c_api! {
         hudev_checked: c_int = STATE.checked;
         hudev_ok: c_int = STATE.ok;
         hudev_why: CText = STATE.why;
-        hudev_raised: [u64; 6] = STATE.raised;
+        hudev_raised: [u64; 7] = STATE.raised;
         hudev_refused: u64 = STATE.refused;
         hudev_own_slot_test: Option<extern "C" fn() -> c_int> = STATE.own_slot_test;
         hudev_controller_test: Option<extern "C" fn() -> Opaque> = STATE.controller_test;
@@ -228,12 +236,15 @@ x4::c_api! {
         HUDEV_SHIP = SHIP;
         HUDEV_FLIGHT_STARTED = FLIGHT_STARTED;
         HUDEV_FLIGHT_STOPPED = FLIGHT_STOPPED;
+        HUDEV_RADAR = RADAR;
         HUDEV_UI = game_client::global::INSTANCE.rva;
         HUDEV_UI_CELL = x4::data::game_client::UI_CONTROLLER_CELL;
         HUDEV_HINT_SIZE = HINT_BYTES;
         HUDEV_HINT_MISSION = HINT_MISSION;
         HUDEV_RAISE = ui_controller::proposed::function::RAISE_LUA_EVENT.rva;
         HUDEV_RAISE_SLOT = ui_controller::proposed::slot::RAISE_LUA_EVENT.offset();
+        HUDEV_RADAR_TELL = ui_controller::proposed::function::TELL_RADAR.rva;
+        HUDEV_RADAR_SLOT = ui_controller::proposed::slot::TELL_RADAR.offset();
         HUDEV_VTABLE = ui_controller::global::VTABLE.rva;
         HUDEV_INFO = mission_manager::proposed::function::POST_INFO_UPDATE.rva;
         HUDEV_ALLOCATE = memory::function::ALLOCATE.rva;

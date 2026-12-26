@@ -38,3 +38,20 @@ The fix: the probe asks here once, at the same tick on every client (the window'
 post of the first event, and the second one made as X4 makes it (0x113cde0), with the mission the manager shows: in
 this client's presentation scope (slot k's, none or not), on client 1 as it is. Both are dispatched at once to the UI's
 listeners; the thread's random word is put back. Nothing of a mission changes.
+
+## 25 Dec: player 2's radar hung in player 1's ship
+
+In a new game player 2's radar had their own ship in its middle, but it was turned like player 1's ship: the arrows and
+the disc stood askew as soon as the two ships were not parallel. X4 has one radar map (the third of its map table,
+0x3d19a78). SetRadarRenderTarget2 (0xb0abb0) makes it only when there is none (0x773090), in the cockpit its player sits
+in at that moment, and UnsetRadarRenderTarget (0xb01aa0) takes it away. At the load X4's player is player 1 on every
+client, so the map is hung in player 1's cockpit. X4 itself gets rid of it on the way 'first person' to 'cockpit'
+(ui/core/lua/monitors.lua: allowRadar false, then true); a slot 2..N's first presentation runs both in one frame, and X4's
+UI keeps only the last (CXAnarkController::ChangeUI: "duplicated call"). 'teleportSucceeded' only gives the old map
+another ship to look at. In a player's log it stayed so for about 1,000 steps, in our games to the end or a Resync.
+
+The fix: the event X4's radar option raises, off and on (UI::CUIController slot 77, 0xb447d0; SetHUDRadarActive calls it
+behind its write of the setting, which is not called here). The script then takes the map away and makes it in the ship of
+this client's presentation. The events of the contracts are kept one by one, so both arrive. When: each new ship of a slot
+2..N (hud_watch, K.hud_radar), only while the player has the radar on and the story has given it; told again, five times at
+most, until the map is another one. Row UI_HUD_RADAR says made_anew or kept.

@@ -6,7 +6,7 @@
 #ifndef X4MP_RUST_HUD_EVENTS /* the C Lua methods; Rust: rust_lua.h */
 /* Entry points (UI thread).
  *   lua_hud_event(kind)       tools/dev/native_gate_ui_replay_core.lua: 1 weaponGroupChanged,
- *                             2 teleportSucceeded; 1 queued
+ *                             2 teleportSucceeded, 6 the radar made anew; 1 queued
  *   lua_hud_mission()         the probe: X4's HUD looks at the active mission again, on every client at one
  *                             tick; 1 told
  *   lua_hud_event_status()    the probe and the replay core: the counts */
@@ -15,7 +15,7 @@
 
 static int lua_hud_event(lua_State *L) {
     const double kind = p_lua_tonumber(L, 1);
-    p_lua_pushnumber(L, kind == 1 || kind == 2 ? hudev_raise((int)kind) : 0);
+    p_lua_pushnumber(L, kind == 1 || kind == 2 || kind == HUDEV_RADAR ? hudev_raise((int)kind) : 0);
     return 1;
 }
 static int lua_hud_mission(lua_State *L) {

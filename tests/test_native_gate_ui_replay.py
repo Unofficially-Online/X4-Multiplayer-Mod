@@ -2968,7 +2968,7 @@ class HudWatchTests(unittest.TestCase):
         lua.execute('''
           calls={};FLIGHT=true;ANSWER=1
           W={ship=700,slots=4,primary={},secondary={},turretslots=2,turrets={},group=1,group2=1,group1=1}
-          local M={GetPlayerOccupiedShipID=function() return W.ship end,GetNumWeaponSlots=function() return W.slots end,
+          M={GetPlayerOccupiedShipID=function() return W.ship end,GetNumWeaponSlots=function() return W.slots end,
             GetNumPrimaryWeapons=function() return #W.primary end,GetNumSecondaryWeapons=function() return #W.secondary end,
             GetNumTurretSlots=function() return W.turretslots end,GetNumTurrets=function() return #W.turrets end,
             GetActivePrimaryWeaponGroup=function() return W.group end,GetActiveSecondaryWeaponGroup=function() return W.group2 end,
@@ -3022,6 +3022,49 @@ class HudWatchTests(unittest.TestCase):
         self.assertEqual(g.look(20), 'event:1')
         lua.execute('FLIGHT=true')
         self.assertEqual(g.look(30), '')
+
+    def radar(self):
+        """X4's HUD script with the radar on; RADAR is the one radar, made anew by what TAKES says."""
+        lua, g = self.session()
+        lua.execute('''
+          RADAR='a1';TAKES=true;ON=true;GIVEN=true;local made=0;local tell=gate.hud_event
+          gate.hud_event=function(kind) if kind==6 and TAKES then made=made+1;RADAR='b'..made end;return tell(kind) end
+          gate.render_radar_status=function() return 'mode=rotate holomap='..RADAR..' focus=1' end
+          M.IsHUDRadarActive=function() return ON end
+          M.IsStoryFeatureUnlocked=function(name) assert(name=='x4ep1_gravidar');return GIVEN end
+        ''')
+        return lua, g, lambda: [l for l in values(g.logs) if l.startswith('UI_HUD_RADAR')]
+
+    def test_each_new_ship_has_its_radar_made_anew(self):
+        lua, g, rows = self.radar()
+        lua.execute('FLIGHT=false')                                                   # the load: seated a step ago
+        self.assertEqual([g.look(40), g.look(50), g.look(60)], ['event:1 event:6', '', ''])
+        self.assertEqual(rows(), ['UI_HUD_RADAR tick=50 slot=2 ship=700 made_anew was=a1 is=b1 tries=1'])
+        lua.execute("W.primary={'beam'}")
+        self.assertEqual([g.look(70), g.look(80)], ['event:1', ''])                   # a refit: the radar stays
+        lua.execute('FLIGHT=true;W.ship=701')
+        self.assertEqual([g.look(90), g.look(100), g.look(110)], ['event:2 event:6', '', ''])
+        self.assertEqual(rows()[1:], ['UI_HUD_RADAR tick=100 slot=2 ship=701 made_anew was=b1 is=b2 tries=1'])
+
+    def test_the_radar_is_told_in_the_scope_and_outside_the_mark(self):
+        lua, g, _ = self.radar()
+        g.look(10)
+        calls = values(g.calls)
+        at = calls.index('event:6')
+        self.assertEqual(calls[at - 2:at + 3], ['present:true', 'mark:0', 'event:6', 'mark:1', 'present:false'])
+
+    def test_a_radar_that_stays_is_told_again_five_times_at_most(self):
+        lua, g, rows = self.radar()
+        lua.execute('TAKES=false')
+        self.assertEqual([g.look(t) for t in range(10, 80, 10)], ['event:2 event:6'] + ['event:6'] * 4 + ['', ''])
+        self.assertEqual(rows(), ['UI_HUD_RADAR tick=60 slot=2 ship=700 kept was=a1 is=a1 tries=5'])
+
+    def test_a_player_without_the_radar_keeps_it_off(self):
+        for off in ('ON=false', 'GIVEN=false'):
+            lua, g, rows = self.radar()
+            lua.execute(off)
+            self.assertEqual([g.look(10), g.look(20)], ['event:2', ''], off)
+            self.assertEqual(rows(), [], off)
 
     def test_no_ship_waits_and_a_refusal_is_told_again(self):
         lua, g = self.session()

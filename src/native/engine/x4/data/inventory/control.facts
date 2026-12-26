@@ -898,11 +898,13 @@ function set_target  0xb3f7c0  pin=0  status=proposed  -- UI::CUIController vfun
 function hide_hud_for_cutscene  0xb3fc80  pin=0  status=proposed  -- UI controller slot 67: hides three HUD layers for a cutscene ID (comment only)
 function show_hud_after_cutscene  0xb3fd90  pin=0  status=proposed  -- UI controller slot 69: shows the HUD again (comment only)
 function raise_lua_event  0xb41af0  pin=0  status=proposed  -- HUDEV_RAISE: UI::CUIController slot 64 (+0x200): raise(this, &name {text, length}, named); pinned, 0x1f bytes
+function tell_radar  0xb447d0  pin=0  status=proposed  -- UI::CUIController slot 77 (this, on): the event enableRadar on every HUD script, as X4's option does behind its setting; writes no setting (compared with its vtable slot before a call)
 slot vbi_handler_slot_move  1  status=proposed  -- XVbiHandler vtable slot 1 (byte +8 at 0x2bc07d8): slot 6's move (own_predict_hud names the entry x4_ui_controller_vbi_slot_move; was the byte offset 8)
 field vbi_handler_anark_controller  0x10  status=proposed  -- slot 6's object +0x10: the Anark controller
 field message_manager  0x20  status=proposed  -- the UI's message manager
 slot raise_lua_event  64  status=proposed  -- HUDEV_RAISE_SLOT: slot 64 of the CUIController vtable
 slot set_soft_target  72  status=proposed  -- set soft target: slot 72 of UI::CUIController (value is the slot index, byte offset 0x240); Shows a soft target set. The return rule is result below 6 means success.
+slot tell_radar  77  status=proposed  -- slot 77 of the CUIController vtable (byte offset 0x268)
 slot update_hud_colors  104  status=proposed  -- slot 104 of the UI controller (byte offset 0x340): set the HUD colours r, g, b
 slot reset_hud_colors  105  status=proposed  -- slot 105 of the UI controller (byte offset 0x348): reset the HUD colours to the defaults
 field first_person  0x6f  status=proposed  -- byte: first-person controls on

@@ -5333,6 +5333,8 @@ pub mod ui_controller {
             pub const RAISE_LUA_EVENT: Slot = Slot(64);
             /// unverified: set soft target: slot 72 of UI::CUIController (value is the slot index, byte offset 0x240); Shows a soft target set. The return rule is result below 6 means success.
             pub const SET_SOFT_TARGET: Slot = Slot(72);
+            /// unverified: slot 77 of the CUIController vtable (byte offset 0x268)
+            pub const TELL_RADAR: Slot = Slot(77);
             /// unverified: slot 104 of the UI controller (byte offset 0x340): set the HUD colours r, g, b
             pub const UPDATE_HUD_COLORS: Slot = Slot(104);
             /// unverified: slot 105 of the UI controller (byte offset 0x348): reset the HUD colours to the defaults
@@ -5366,6 +5368,9 @@ pub mod ui_controller {
             /// unverified: HUDEV_RAISE: UI::CUIController slot 64 (+0x200): raise(this, &name {text, length}, named); pinned, 0x1f bytes
             pub const RAISE_LUA_EVENT: Function =
                 Function::new(0xb41af0, 0x0, c"", c"ui_controller.raise_lua_event");
+            /// unverified: UI::CUIController slot 77 (this, on): the event enableRadar on every HUD script, as X4's option does behind its setting; writes no setting (compared with its vtable slot before a call)
+            pub const TELL_RADAR: Function =
+                Function::new(0xb447d0, 0x0, c"", c"ui_controller.tell_radar");
         }
         pub mod pin {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
