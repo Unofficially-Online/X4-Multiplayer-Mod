@@ -6,5 +6,6 @@
 #define LOCKSTEP_PILOT_START_TYPES_H
 
 #define PSTART_LAG 2u /* ticks into the window: the walking hook is live by then (pfslot_pass from take on) */
+#define PSTART_ACTIVITY 1 /* a player's activity "travel" (ui_replay UIREP_ACTIVITY_TRAVEL) */
 
 #endif /* LOCKSTEP_PILOT_START_TYPES_H */

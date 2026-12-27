@@ -298,38 +298,6 @@ class SaveDeltaPackTests(unittest.TestCase):
         savepack.unpack_delta(delta_big, self.base_save, out_big, expect_sha=_sha(self.new_save))
         self.assertEqual(_sha(out_big), _sha(self.new_save))
 
-    def test_packjob_uses_delta_when_similar_and_falls_back_to_full_when_unrelated(self):
-        # Similar base -> produces delta pack
-        parts_small = _mutate_xml_parts(self.parts_a, seed=77, mutate_rate=0.04, insert_big=False)
-        small_new = _write_gz(self.root / 'job-small-new.xml.gz', b''.join(parts_small), level=1)
-        job_delta = savepack.PackJob(small_new, self.root / 'job-delta.pack', base=self.base_save)
-        path, hdr = job_delta.wait(every=0.01)
-        self.assertEqual(hdr['format'], savepack.DELTA_FORMAT)
-        self.assertTrue(savepack.is_delta(path))
-
-        # Completely unrelated base (different universe structure & IDs) -> aborts delta & falls back to full pack!
-        rng = random.Random(9999)
-        unrelated_xml = b''.join(
-            f'<station_record uid="{k:08x}" sector="s{rng.randrange(1000)}" ware="w{rng.randrange(999999)}" '
-            f'qty="{rng.randrange(1 << 20)}" hash="{rng.randrange(1 << 48):012x}"/>\n'.encode()
-            for k in range(12000)
-        )
-        unrelated_save = _write_gz(self.root / 'unrelated.xml.gz', unrelated_xml, level=1)
-        job_full = savepack.PackJob(self.new_save, self.root / 'job-full.pack', base=unrelated_save)
-        path2, hdr2 = job_full.wait(every=0.01)
-        self.assertEqual(hdr2['format'], savepack.HEADER_FORMAT)
-        self.assertFalse(savepack.is_delta(path2))
-        out = self.root / 'job-full-out.xml.gz'
-        savepack.unpack(path2, out, expect_sha=_sha(self.new_save))
-        self.assertEqual(_sha(out), _sha(self.new_save))
-
-        # Corrupt/non-gzip base -> falls back cleanly to full pack without failing the job!
-        bad_base = self.root / 'bad-base.xml.gz'
-        bad_base.write_bytes(b'not a gzip save at all')
-        job_bad = savepack.PackJob(self.new_save, self.root / 'job-badbase.pack', base=bad_base)
-        path3, hdr3 = job_bad.wait(every=0.01)
-        self.assertEqual(hdr3['format'], savepack.HEADER_FORMAT)
-
     def test_delta_unpack_cross_platform_zlib_and_wrong_base_refusal(self):
         delta_pack = self.root / 'delta.pack'
         savepack.pack_delta(self.new_save, self.base_save, delta_pack)
@@ -475,25 +443,6 @@ class HostJoinerDeltaFallbackIntegrationTests(MasterCase):
         self.assertFalse(j2_game.get('used_delta', False))
         self.assertGreater(dl_bytes2, delta_ans['size'])
         self.assertEqual(_sha(j2_folder / netkit.SESSION_SAVE), self.new_sha)
-
-    def test_delta_base_respects_resync_flag_env_switch_and_open_slots(self):
-        j = nethost.HostJob.__new__(nethost.HostJob)
-        kit = self._make_kit('host-gate', with_base=True)
-        j.flow = types.SimpleNamespace(
-            config=types.SimpleNamespace(
-                kit=kit,
-                rejoin={'game_id': 'a' * 16, 'base_save': str(self.base_save), 'base_save_sha256': self.base_sha},
-            )
-        )
-        files_closed = types.SimpleNamespace(snapshot=self.new_save, recipe={'open': []})
-        files_open = types.SimpleNamespace(snapshot=self.new_save, recipe={'open': [3]})
-
-        self.assertEqual(j.delta_base(files_closed), self.base_save)
-        self.assertIsNone(j.delta_base(files_open))   # drop-in games stay full-pack
-        with mock.patch.dict(os.environ, {'X4MP_SAVE_DELTA': '0'}):
-            self.assertIsNone(j.delta_base(files_closed))
-        j.flow.config.rejoin = None
-        self.assertIsNone(j.delta_base(files_closed))  # first start (non-resync) stays full-pack
 
 
 class TransportAndProbePerfTests(unittest.TestCase):

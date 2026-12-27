@@ -434,6 +434,8 @@ x4::c_api! {
         fn bump_hung() = "(void)++rradar_hung";
         fn hung_whole() -> u64 = "rradar_hung_whole";
         fn add_hung_whole(whole: c_uint) = "(void)(rradar_hung_whole += whole)";
+        fn map_turned() -> u64 = "rradar_map_turned";
+        fn bump_map_turned() = "(void)++rradar_map_turned";
     }
     constants {
         RRADAR_OFF = types::OFF;

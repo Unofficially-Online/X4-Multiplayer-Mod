@@ -183,5 +183,6 @@ static int rradar_status(char *out, size_t capacity) {
     status_append_u64(&row, rradar_hung);
     status_append_text(&row, "/");
     status_append_u64(&row, rradar_hung_whole);
+    status_u64(&row, "map_turned", rradar_map_turned);
     return status_end(&row);
 }

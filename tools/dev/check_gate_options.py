@@ -212,6 +212,7 @@ PROBE_OPTIONS = {
     'native_gate_pilot_helm': (('true',), (), None),
     'native_gate_pfslot_seed': (('true',), (), None),
     'native_gate_pfslot_settle': (('true',), (), None),
+    'native_gate_pfslot_owner': (('true',), (), None),
     'native_gate_pilot_teleport': (('true',), (), None),
     'native_gate_teleport_room_entry': (('true',), ('native_gate_pilot_teleport',), None),
     'native_gate_pilot_present_sound': (('true',), (), None),

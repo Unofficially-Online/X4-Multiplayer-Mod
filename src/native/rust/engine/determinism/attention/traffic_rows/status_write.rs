@@ -1,5 +1,5 @@
 //! The traffic_pass value as appended to the region camera and join rows.
-use x4::Row;
+use x4::{Row, float};
 use x4::data::mass_traffic_object::proposed::{ON, RESTART};
 
 use super::c_api as c;
@@ -24,7 +24,7 @@ fn pass(row: &mut Row<'_>) {
     row.append_text("/").append_i64(c::turned_kept.get());
     row.append_text("/").append_i64(c::turned_left.get());
     row.append_text("/").append_i64(c::turned_full.get());
-    row.append_text("/").append_i64(c::turned_metres.get() as i64);
+    row.append_text("/").append_i64(float::to_i64_c(c::turned_metres.get()));
     row.append_text("@").append_i64(c::turned_step.get());
     pair(row, ",filter:", c::filtered);
     row.append_text("/").append_u64(c::filter_skipped.get() as u64);

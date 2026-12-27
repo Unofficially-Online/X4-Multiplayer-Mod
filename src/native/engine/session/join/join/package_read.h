@@ -10,6 +10,48 @@ static void *join_copy(const unsigned char *p, uint64_t bytes) {
     }
     return q;
 }
+/* One hex digit's value, 16 for anything else. */
+static unsigned join_text_digit(char c) {
+    return c >= '0' && c <= '9' ? (unsigned)(c - '0') : c >= 'a' && c <= 'f' ? (unsigned)(c - 'a') + 10u : 16u;
+}
+/* The records of the text part's line `name` (join_text_put), taken out of the text: the probe's Lua, which gets that text,
+ * knows no such provider. 1: taken, or there is no such line; 0: twice there, empty, or no whole records. */
+static int join_text_take(join_tables *t, const char *name, size_t record, void **out, uint32_t *count) {
+    const size_t klen = strlen(name);
+    for (size_t at = 0; at < t->lua_len;) {
+        size_t end = at;
+        while (end < t->lua_len && t->lua[end] != '\n') {
+            ++end;
+        }
+        if (end - at <= klen || t->lua[at + klen] != '=' || memcmp(t->lua + at, name, klen)) {
+            at = end + 1u;
+            continue;
+        }
+        const char *hex = t->lua + at + klen + 1u;
+        const size_t digits = end - at - klen - 1u, n = digits / 2u / record;
+        if (*out || !n || digits != n * record * 2u || n > JOIN_MAX_RECORDS) {
+            return 0;
+        }
+        unsigned char *data = malloc(n * record);
+        if (!data) {
+            return 0;
+        }
+        *out = data;
+        *count = (uint32_t)n;
+        for (size_t i = 0; i < n * record; i++) {
+            const unsigned high = join_text_digit(hex[2u * i]), low = join_text_digit(hex[2u * i + 1u]);
+            if (high > 15u || low > 15u) {
+                return 0;
+            }
+            data[i] = (unsigned char)(high << 4 | low);
+        }
+        const size_t next = end < t->lua_len ? end + 1u : end;
+        memmove(t->lua + at, t->lua + next, t->lua_len - next);
+        t->lua_len -= next - at;
+        --t->nlua;
+    }
+    return 1;
+}
 /* Every hash, every record shape, the portable digest; 0 with *why set. */
 static int join_package_parse(const unsigned char *data, size_t size, join_tables *t, const char **why) {
     memset(t, 0, sizeof(*t));
@@ -584,6 +626,13 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
          JOIN_SEC_JOBE) != (((unsigned __int128)1 << (JOIN_SEC_BAYF - JOIN_SEC_JOBE + 1)) - 1u)) {
         return 0; /* v13: JOBE .. BAYF, all 67 (RRCS, VIEWM and ADAPT optional) */
     }
+    void *plans = NULL;
+    const int taken = join_text_take(t, JOIN_TEXT_PLANS, sizeof(join_plan_rec), &plans, &t->nplans);
+    t->plans = plans;
+    if (!taken) {
+        *why = "text_records";
+        return 0;
+    }
     size_t rrcs_bytes;
     if (t->nrrcs && !join_rrcs_bytes(t, &rrcs_bytes)) {
         *why = "rrcs_shape";
@@ -592,6 +641,23 @@ static int join_package_parse(const unsigned char *data, size_t size, join_table
     for (uint32_t i = 0; i < t->nviewm; i++) { /* VIEWM: by portable ID, each once */
         if (!t->viewm[i].portable || (i && t->viewm[i - 1].portable >= t->viewm[i].portable)) {
             *why = "viewm_shape";
+            return 0;
+        }
+    }
+    for (uint32_t i = 0; i < t->nplans; i++) { /* PLANS: by station, list, task and entry, each once; only numbers */
+        const join_plan_rec *r = &t->plans[i], *p = i ? r - 1 : NULL;
+        int fine = r->portable && r->list <= 2u && (r->list || !r->task) && r->entry < r->entries &&
+                   r->entries <= JOIN_PLANS_ENTRIES_MAX &&
+                   (!p || p->portable < r->portable ||
+                    (p->portable == r->portable &&
+                     (p->list < r->list ||
+                      (p->list == r->list &&
+                       (p->task < r->task || (p->task == r->task && p->entry < r->entry))))));
+        for (unsigned k = 0; fine && k < 12u; k++) {
+            fine = isfinite(r->place[k]) != 0;
+        }
+        if (!fine) {
+            *why = "plans_shape";
             return 0;
         }
     }

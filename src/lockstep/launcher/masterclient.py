@@ -63,6 +63,9 @@ NO_CARD = object()   # ready(card=NO_CARD): the ready's 'card' set to null (the 
 # 70-220 ms; measured on a real path: 4 MiB = 2-3.4x the speed at 7 ms). 4 MiB fills 150 Mbit/s at 220 ms.
 SEND_BUFFER = 4 * 1024 * 1024
 RECV_BUFFER = 4 * 1024 * 1024
+SEND_STALL_S = 30         # a file on its way up waits this long for a line that stands still: as long as the server does
+DRAIN_MAX_S = 120         # what the last bytes in the send buffer get at the longest: 4 MiB at 0.3 Mbit/s
+SLOWEST_BPS = 128 * 1024  # bytes a second: the line that is reckoned with when a file is too small to show its speed
 # One connect attempt while another address of the host remains. The master's name has an IPv6 address as well as its
 # IPv4 one: a PC with IPv6 that cannot reach it there waited the whole call timeout (10 s) on every call before IPv4.
 NET_FAST_VARIABLE = 'X4MP_NET_FAST'   # '0': the master's connections the old way (urllib's own connect, 64 KiB buffer)
@@ -111,14 +114,48 @@ def net_fast():
     return os.environ.get(NET_FAST_VARIABLE, '').strip() != '0'
 
 
-class _HTTPConnection(http.client.HTTPConnection):
+def drain_s(sent, seconds):
+    """How much longer than usual the server's answer may take when `sent` bytes were handed over in `seconds`: the last of
+    them, up to SEND_BUFFER, still lie in this PC's own buffer and go out at the line's speed (twice that long, for a line
+    that stumbles). The speed is what went out before them; a file no larger than the buffer shows none (SLOWEST_BPS), and
+    a longer one may show a slower line than that. Never more than DRAIN_MAX_S: nobody's Cancel is heard meanwhile. A small
+    request: nothing."""
+    left = min(sent, SEND_BUFFER)
+    gone = sent - left
+    rate = max(gone / seconds, SLOWEST_BPS / 8) if gone > left / 4 and seconds > 0 else SLOWEST_BPS
+    return min(2 * left / rate, DRAIN_MAX_S)
+
+
+class _Sending:
+    """A connection that waits for the answer until its own last bytes can have arrived. With the 10 s of every call, no
+    upload of more than a few MB ended on a line slower than 3.4 Mbit/s: each was given up behind its last byte, sent once
+    more from its start, and given up again."""
+    sent, began = 0, None
+
+    def send(self, data):
+        if self.began is None:
+            self.began = time.monotonic()
+        elif self.sent > UPLOAD_BLOCKSIZE and self.sock is not None and isinstance(self.timeout, (int, float)):
+            self.sock.settimeout(max(self.timeout, SEND_STALL_S))
+        super().send(data)
+        if isinstance(data, (bytes, bytearray, memoryview)):
+            self.sent += len(data)
+
+    def getresponse(self):
+        if self.sock is not None and isinstance(self.timeout, (int, float)):
+            usual = max(self.timeout, SEND_STALL_S) if self.sent > UPLOAD_BLOCKSIZE else self.timeout
+            self.sock.settimeout(usual + drain_s(self.sent, time.monotonic() - (self.began or 0)))
+        return super().getresponse()
+
+
+class _HTTPConnection(_Sending, http.client.HTTPConnection):
     def __init__(self, *args, **kwargs):
         kwargs.setdefault('blocksize', UPLOAD_BLOCKSIZE)
         super().__init__(*args, **kwargs)
         self._create_connection = connect
 
 
-class _HTTPSConnection(http.client.HTTPSConnection):
+class _HTTPSConnection(_Sending, http.client.HTTPSConnection):
     def __init__(self, *args, **kwargs):
         kwargs.setdefault('blocksize', UPLOAD_BLOCKSIZE)
         super().__init__(*args, **kwargs)
@@ -487,6 +524,25 @@ class MasterClient:
         if answer.get('sha256') != digest or answer.get('size') != size:
             raise MasterError('upload_mismatch', 'the server stored other bytes than were sent', response.status)
         return answer
+
+    def receiving(self, game_id, secret, name):
+        """True while the server is still taking in an earlier upload of `name`. Asked with one byte that is not the file (the
+        sum given with it says so): the answer is 'busy' then, else 'bad_sha256', and nothing is kept of it."""
+        headers = {'Content-Type': 'application/octet-stream', 'Content-Length': '1', SHA256_HEADER: '0' * 64}
+        request = self._request('PUT', f'/games/{_segment(game_id)}/files/{_segment(name)}', auth=secret, headers=headers, data=b'x')
+        try:
+            self._open(request).close()
+        except MasterError as error:
+            if error.code == 'unreachable' or error.slow_down:
+                raise
+            return error.code == 'busy'
+        return False
+
+    def stands(self, game_id, ticket, name, path):
+        """True when the game's file `name` at the server is this one, whole (its size and sum; the lobby answer lists them since
+        17 Dec, an older master's does not: False)."""
+        there = (self.lobby(game_id, ticket, since=0, wait=0).get('files') or {}).get(name) or {}
+        return there.get('size') == Path(path).stat().st_size and there.get('sha256') == _file_sha256(Path(path))
 
     def send_report(self, path, game_id, release, slot, kind, note='', names=False, auto=False, timeout=120,
                     extra=None, rate=None):

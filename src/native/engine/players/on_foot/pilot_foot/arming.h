@@ -96,6 +96,7 @@ static int pfoot_reset_state(void) {
     pfoot_on = 0;
     pfoot_local_fp = -1;
     pfoot_state = PFOOT_SEATED;
+    pfoot_script_seat = 0;
     pfoot_leave_tick = pfoot_transition_tick = 0;
     pfoot_stage = "armed";
     pfoot_why = "-";

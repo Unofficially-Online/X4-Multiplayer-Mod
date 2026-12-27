@@ -80,6 +80,7 @@ static int pfire_armed; /* players/slots/pilot_fire.h */
 /* presentation/ui/replay/conversation_owner/c_kept_stand.h: a conversation that only one PC has */
 static int cvo_key_kept(unsigned slot, unsigned id);
 static LONG cvo_talk_aside(LONG volatile **at);
+static LONG cvo_talk_aside_view(unsigned slot, LONG volatile **at);
 static void cvo_talk_back(LONG volatile *at, LONG state);
 /* presentation/ui/menus/ui_compslot/c_kept_comm.h: the comm key */
 static int uics_comm_on(void);

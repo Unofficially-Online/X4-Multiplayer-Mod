@@ -202,7 +202,10 @@ fn prepare() -> Option<(Page, [Option<Site>; SITES])> {
         });
     }
     let page = Page::near(&POST_EVENT, |page| {
-        found.iter().enumerate().all(|(i, f)| f.is_none_or(|(at, _)| jump(at, page, i, SPECS[i].len).is_some()))
+        found
+            .iter()
+            .enumerate()
+            .all(|(i, f)| f.is_none_or(|(at, _)| jump(at, page, i, SPECS[i].len).is_some()))
     })?;
     let mut sites = [None; SITES];
     for (i, f) in found.iter().enumerate() {
@@ -213,7 +216,8 @@ fn prepare() -> Option<(Page, [Option<Site>; SITES])> {
         sites.iter().enumerate().all(|(i, site)| {
             let (offset, len) = (i as u32 * STRIDE, SPECS[i].len);
             site.is_none_or(|s: Site| {
-                w.jump(offset, wrapper(i)) && w.trampoline(offset + BACK, &s.original[..len], s.at.offset(len))
+                w.jump(offset, wrapper(i))
+                    && w.trampoline(offset + BACK, &s.original[..len], s.at.offset(len))
             })
         })
     });
@@ -439,7 +443,10 @@ mod tests {
             assert!(SPECS[i + 1..].iter().all(|other| spec.rva != other.rva && spec.digest != other.digest));
         }
         assert!(SITES as u32 * STRIDE <= 4096 && SITES < 32);
-        assert_eq!([SOUND_ASK, VOICE_END, VOICES_GONE].map(|i| SPECS[i].rva), [0x14ee980, 0x14f75c0, 0x14f6c50]);
+        assert_eq!(
+            [SOUND_ASK, VOICE_END, VOICES_GONE].map(|i| SPECS[i].rva),
+            [0x14ee980, 0x14f75c0, 0x14f6c50]
+        );
     }
 
     /// Two changes one after the other are not two at once; one inside another is.

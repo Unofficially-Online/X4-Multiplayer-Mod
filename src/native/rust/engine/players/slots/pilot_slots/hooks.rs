@@ -316,8 +316,8 @@ fn in_mask(k: u32) -> bool {
     (c_api::mask() >> (k - 1)) & 1 != 0
 }
 
-/// The throttles of the save, to the slots whose player is here: nobody is at the controls of a parked slot
-/// (C's pslot_throttles).
+/// The throttles of the save, to the slots whose player is here: nobody is at the controls of a parked slot, and no
+/// ship goes into travel mode without its player (pilot_start) (C's pslot_throttles).
 fn throttles(take: u64) {
     for k in 2..=PLAYER_SLOTS {
         if c_api::start_throttled(k) != 0
@@ -326,6 +326,8 @@ fn throttles(take: u64) {
             && scope_store::throttle_open(k, c_api::start_throttle(k))
         {
             c_api::start_throttles_add();
+        } else if c_api::start_throttled(k) != 0 && c_api::start_travels(k) != 0 {
+            c_api::start_travel_clear(k);
         }
         c_api::start_throttle_clear(k);
     }

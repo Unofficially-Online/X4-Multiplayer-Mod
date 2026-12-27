@@ -71,6 +71,7 @@ static void mpp_status_faction(status_row *row) {
     status_append_i64(row, mpp_ai_refused);
     status_append_text(row, "/");
     status_append_i64(row, mpp_ai_aboard);
+    status_i64(row, "ai_scrap", mpp_ai_scrapped);
     status_key(row, "sched");
     status_append_int(row, mpp_sched_installed[0] + mpp_sched_installed[1] + mpp_sched_installed[2]);
     status_append_text(row, "/");
@@ -263,6 +264,9 @@ static int mpp_status(char *out, size_t cap) {
     }
     if (status_fits(&row)) {
         mpp_status_changes(&row);
+    }
+    if (status_fits(&row)) {
+        mpp_status_pay(&row);
     }
     return status_length(&row);
 }

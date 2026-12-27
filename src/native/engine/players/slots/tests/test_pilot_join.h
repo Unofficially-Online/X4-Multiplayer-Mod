@@ -551,7 +551,8 @@ static void test_pilot_join_hands(char *text, size_t capacity) {
                                                           : 0xa000000000000000ull | w;
             if (w >= JOIN_PCSV_AT && w < JOIN_PCSV_AT + JOIN_SOLVER_BYTES) {
 #ifndef X4MP_RUST_JOIN_WORLD
-                assert(joiner[w / 8] == session[w / 8]);
+                /* an axis list is each PC's own */
+                assert(joiner[w / 8] == (join_solver_list_word(w - JOIN_PCSV_AT) ? was : session[w / 8]));
 #endif
             } else if (test_hands_left(w) || w == 0x19390 || w == 0x19400 || other) {
                 assert(joiner[w / 8] == was); /* named, an address on one of the sides, or another ship */
@@ -805,7 +806,7 @@ static void test_pilot_join_modules(void) {
                pstart[4].place[0] == 1.5f && pstart[4].place[3] == 1.0f &&
                !strcmp(pstart[4].post, "gunnercontrol") && pstart[5].kind == PSTART_SUIT &&
                pstart[5].id == 0x3ce11u);
-        pjoin_m5_rx.start[4].kind = PSTART_SUIT + 1;
+        pjoin_m5_rx.start[4].kind = PSTART_TRAVEL + 1;
         assert(!pjoin_m5_check() && !strcmp(pjoin_resume_why, "start_kind"));
         memset(pstart, 0, sizeof(pstart));
         pfoot_state = PFOOT_WALKING; /* slot 1 on foot at T: carried (7 Dec), the joiner starts it walking */

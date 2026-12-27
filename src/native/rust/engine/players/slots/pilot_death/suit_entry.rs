@@ -64,12 +64,10 @@ fn destination(room: Opaque, suit: Opaque) -> Address {
     }
 }
 
-/// Let X4 move a boarding player only inside its own scope. Report leave failure before an entry fault.
+/// Let X4 move a boarding player only inside its own scope. Report leave failure before an entry fault. A slot whose
+/// left ship is not known (behind every load) or gone boards as every other; the board stands it there without a ship.
 fn board(k: u32, room: Opaque, suit: Opaque, original: impl FnOnce()) {
-    if home(k).is_null() {
-        c_api::board_no_home_add();
-        return;
-    }
+    let homeless = home(k).is_null();
     let ship = c_api::entry_ship(destination(room, suit));
     if c_api::entry_others(k, ship) != 0 {
         c_api::board_others_add();
@@ -86,6 +84,9 @@ fn board(k: u32, room: Opaque, suit: Opaque, original: impl FnOnce()) {
     }
     if result.is_err() {
         pins_verify::fail(CText::of(c"enter_fault"));
+    }
+    if homeless {
+        c_api::board_no_home_add();
     }
     c_api::enters_x4_add();
 }

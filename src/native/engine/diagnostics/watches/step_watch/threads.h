@@ -114,7 +114,8 @@ static void swatch_thread_start(HANDLE h, char *out, size_t capacity) {
     }
     swatch_where_text((uintptr_t)start, out, capacity);
 }
-/* X4's asset loader threads, by their description ('Asset...'), at each gate start. */
+/* X4's asset loader threads ('Asset...') and the thread that reads their files ('Async File Loader', which they
+ * sleep for), by their description, at each gate start. */
 static void swatch_loaders_find(void) {
     swatch_loader_count = 0;
     if (!swatch_threads_take(&swatch_tnow)) {
@@ -128,7 +129,7 @@ static void swatch_loaders_find(void) {
         }
         swatch_thread_name(h, name, sizeof(name));
         CloseHandle(h);
-        if (!strncmp(name, "Asset", 5)) {
+        if (!strncmp(name, "Asset", 5) || !strcmp(name, "Async_File_Loader")) {
             swatch_loader_ids[swatch_loader_count++] = swatch_tnow.t[i].id;
         }
     }
@@ -137,12 +138,24 @@ static void swatch_loaders_find(void) {
  * One STEP_HANG_STAND row for a stretch of SWATCH_STAND_MS or longer, whatever the threshold of the samples: every thread a step may wait
  * for (the pathing pass's, its helpers, the radar's, the octree's), awake or asleep, and every thread of X4 that is ready and has no
  * processor. All states are of one look, taken before anything else is asked. Then the one that is waited for: a helper without work sleeps
- * where the others sleep, so a sleeping thread whose stack no other one has gets a STEP_HANG_WAITED row. */
-#define SWATCH_STAND_TAIL 1000u /* bytes of the row kept free for its end, the main thread's stack */
+ * where the others sleep, so a sleeping thread whose stack no other one has gets a STEP_HANG_WAITED row.
+ * A test game may ask for shorter ones, X4LS_STAND_MS=250 to 999: which PC's thread held a pass for half a second. Its row ends with
+ * step=, the stack of the step's own thread, for which the main thread waits in X4's main loop. */
+#define SWATCH_STAND_TAIL 1000u /* bytes of the row kept free for its end, the main thread's stack (and as many for the step's) */
 #define SWATCH_STAND_NAMED 2400u /* and for the threads a step may wait for, before one that is only ready */
 static size_t swatch_stand_room = 8192; /* the row's bytes; a test takes fewer */
 static int64_t swatch_stand_of; /* the stretch that has its row (the watch thread) */
 static unsigned swatch_stand_rows;
+static unsigned swatch_stand_ms; /* from how long on; 0: not asked yet (the watch thread) */
+static unsigned swatch_stand_from(void) {
+    if (!swatch_stand_ms) {
+        char value[8];
+        const DWORD got = GetEnvironmentVariableA("X4LS_STAND_MS", value, sizeof(value));
+        const unsigned long ms = got && got < sizeof(value) ? strtoul(value, NULL, 10) : 0;
+        swatch_stand_ms = ms >= SWATCH_PERIOD_MS && ms < SWATCH_STAND_MS ? (unsigned)ms : SWATCH_STAND_MS;
+    }
+    return swatch_stand_ms;
+}
 /* The threads a step may wait for, by the names X4 gives them. */
 static int swatch_stand_wanted(const char *name) {
     static const char *const names[] = {"Pathing", "JobThread", "Gravidar", "Octree"};
@@ -164,7 +177,7 @@ static void swatch_stand(int64_t since, uint64_t age) {
         DWORD id;
         char name[48];
     } asleep[SWATCH_STAND_STACKS];
-    if (!since || age < SWATCH_STAND_MS || swatch_stand_of == since) {
+    if (!since || age < swatch_stand_from() || swatch_stand_of == since) {
         return;
     }
     swatch_stand_of = since;
@@ -182,12 +195,14 @@ static void swatch_stand(int64_t since, uint64_t age) {
             based && f.QuadPart > 0 ? (uint64_t)((swatch_tnow.at - swatch_tlast.at) * 1000 / f.QuadPart) : 0;
     const unsigned long long tick = stats.issued;
     int n = snprintf(line, sizeof(line),
-                     "[X4LAN] NATIVE_GATE STEP_HANG_STAND tick=%llu ms=%llu at=%s where=%ld path_pass=%ld radar=%d "
-                     "interval_ms=%llu threads=",
-                     tick, (unsigned long long)age, at, InterlockedCompareExchange(&swatch_where, 0, 0),
+                     "[X4LAN] NATIVE_GATE STEP_HANG_STAND tick=%llu ms=%llu at=%s from=%u where=%ld path_pass=%ld "
+                     "radar=%d interval_ms=%llu threads=",
+                     tick, (unsigned long long)age, at, swatch_stand_from(), InterlockedCompareExchange(&swatch_where, 0, 0),
                      InterlockedCompareExchange(&path_pass_open, 0, 0), gravidar_pending ? 1 : 0,
                      (unsigned long long)interval_ms);
     unsigned named = 0, slept = 0, ready = 0, left = 0;
+    const int with_step = swatch_stand_from() < SWATCH_STAND_MS; /* a test game's row */
+    const size_t tail = with_step ? 2 * SWATCH_STAND_TAIL : SWATCH_STAND_TAIL;
     const DWORD self = GetCurrentThreadId();
     for (unsigned i = 0; i < swatch_tnow.n; i++) {
         const swatch_tinfo *t = &swatch_tnow.t[i], *b = NULL;
@@ -209,7 +224,7 @@ static void swatch_stand(int64_t since, uint64_t age) {
             const uint64_t cpu_ms = b ? (t->kernel + t->user - b->kernel - b->user) / 10000 : 0;
             ready += (unsigned)waits;
             /* name:id:state/wait reason:priority:processors:+cpu ms:+switches; what finds no room is counted in left= */
-            const int more = n < 0 || (size_t)n + 160 + SWATCH_STAND_TAIL + (wanted ? 0 : SWATCH_STAND_NAMED) > swatch_stand_room
+            const int more = n < 0 || (size_t)n + 160 + tail + (wanted ? 0 : SWATCH_STAND_NAMED) > swatch_stand_room
                                      ? -1
                                      : snprintf(line + n, sizeof(line) - (size_t)n,
                                                 "%s%s:%lu:%u/%u:%d:%llx:+%llu:+%u", named ? "," : "",
@@ -240,6 +255,11 @@ static void swatch_stand(int64_t since, uint64_t age) {
                   left);
     swatch_follow(&swatch_threads[0], main_thread);
     n += swatch_stack(&swatch_threads[0], line + n, 900);
+    if (with_step) {
+        n += snprintf(line + n, sizeof(line) - (size_t)n, " step=");
+        swatch_follow(&swatch_threads[1], ui_thread);
+        n += swatch_stack(&swatch_threads[1], line + n, 900);
+    }
     n += snprintf(line + n, sizeof(line) - (size_t)n, "\r\n");
     crash_note_write(line, n);
     for (unsigned i = 0; i < slept; i++) {

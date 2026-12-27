@@ -7,8 +7,8 @@ use super::c_api;
 use super::callers_count::count_caller;
 use super::state::{STATE, bump};
 use super::types::{
-    BOOT_PHASE_FRAMES, CHAIN, FORCE_BYTE, MODE_BLOCK, TARGET_BUILD, TARGET_CARGO, TARGET_MONEY, TARGET_NEED,
-    TARGET_NOTE, TARGET_ORDERS, TARGET_TRADE,
+    BOOT_PHASE_FRAMES, CHAIN, FORCE_BYTE, MODE_BLOCK, TARGET_BUILD, TARGET_CARGO, TARGET_MAP, TARGET_NEED,
+    TARGET_ORDERS, TARGET_TRADE,
 };
 use crate::presentation::ui::replay::ui_replay::ui_scope::{self, Fence};
 
@@ -94,8 +94,7 @@ fn is_replayed_step(target: u32, a1: u64, a2: u64, depth: u32) -> bool {
         || target == TARGET_BUILD
         || target == TARGET_ORDERS
         || (target == TARGET_NEED && a2 & FORCE_BYTE != 0)
-        || (depth > 0
-            && (target <= TARGET_BUILD || matches!(target, TARGET_NOTE | TARGET_NEED | TARGET_MONEY)))
+        || (depth > 0 && target != TARGET_MAP)
 }
 
 /// Return the cached capacity only when X4 considers it current. The kept detour computes
@@ -118,6 +117,9 @@ fn cached_capacity(dirty: Option<u8>, total: impl FnOnce() -> Option<u32>) -> u6
 /// Cases in which a zero on the refit screen would hide available storage.
 #[cfg(test)]
 mod capacity_tests {
+    use super::super::types::{
+        TARGET_CARGO_AFTER, TARGET_MONEY, TARGET_NOTE, TARGET_RESERVED, TARGET_RESERVED_ALL,
+    };
     use super::*;
 
     /// Dirty caches are never consulted, even when the old value would be zero.
@@ -166,6 +168,11 @@ mod capacity_tests {
 
         // A ship's orders: a replayed click prunes them on every client, as X4 does.
         assert!(is_replayed_step(TARGET_ORDERS, 0, 0, 0));
+        // Reservations that are over: a replayed question leaves them; a replayed trade update takes them off.
+        for target in [TARGET_RESERVED, TARGET_RESERVED_ALL, TARGET_CARGO_AFTER] {
+            assert!(!is_replayed_step(target, 1, 1, 0));
+            assert!(is_replayed_step(target, 0, 0, 1));
+        }
 
         // Nested inside an admitted replayed step (e.g. UpdateTradeOffers calling unforced cargo/units):
         // cargo, trade, units, and build run; map (4) never does.

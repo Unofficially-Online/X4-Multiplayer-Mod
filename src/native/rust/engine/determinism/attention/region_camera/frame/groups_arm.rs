@@ -100,6 +100,7 @@ fn configure(g: u32) -> Result<(), CText> {
         group::POLICY => {
             c_api::set_policy(1);
             super::super::load_traffic::prepare();
+            super::super::script_place_resolve::prepare();
         }
         group::FIELD_STORES => STATE.field_stores.set(1),
         group::EFFECT_VIEWS => STATE.effect_views.set(1),

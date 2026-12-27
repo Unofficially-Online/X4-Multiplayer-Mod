@@ -43,7 +43,31 @@
      its earner on the NPC (the last one, as the stock keeps one reward per NPC), and the trigger hands the use case to
      that player's own relay (md/x4lan_slot_p<k>.xml, slot k's by its name): the use case, its call and lines, the
      callback's payment and its money notice run as that player's. Without the relay's answer (no players named, a
-     relay that cannot run as its player) the stock signal runs as before. -->
+     relay that cannot run as its player) the stock signal runs as before.
+
+     A station's surplus for the company it belongs to (26 Dec 2026, own companies). A station that holds more than its
+     limit gives the rest to 'the player' (PlayerOwnedMoneyUpdated). X4 reads those words as player 1's company when the
+     script loads, whoever's scope the cue runs in: player 2 put 2,000,000 Cr into their own station and 1,942,085 Cr of it
+     went to player 1 (MEASURED on 0.29.4 by the accounts' sums). Here the rest goes to the station's own owner. For a
+     station of X4's player company (player 1's, and everybody's in one company) that is the same company as before.
+
+     A bounty for the company whose player earned it (26 Dec 2026, own companies). The relay above gave player 2 the
+     thanks and the notice of a kill, not the money: the payment names 'the player' alone, and X4's pay action takes that
+     as player 1's company in whoever's scope it runs, so player 2's kill earned player 1 the bounty (MEASURED on 0.29.4,
+     26 Dec). The question before it, who holds the police's licence, and the relation bonus are in the scope's company
+     since 22 Dec; the question names the booking's company here, so both are one.
+     X4LAN_RewardCompany says the company of the player in whose scope the cue runs: a player 2..8's own one when it
+     keeps an account of its own (own companies), else X4's player company (player 1, and everybody in one company). The
+     licence is asked of that company, and the booking keeps it with the earner (entries 7 and 8), so the payment, 45 s
+     and more later, does not hang on who is there then. One entry per NPC and company: with one entry per NPC, as
+     stock, two players who earn with the same police within that time would have been paid as the last one. In one
+     company every entry is X4's player company's, so there is one entry per NPC as before. An entry of an older save has
+     neither and is paid as before. Rows REWARD_LICENCE, REWARD_BOOKED, REWARD_PAID.
+
+     An offence cancels the offender's rewards only (26 Dec 2026, own companies). X4 throws a faction's open rewards out
+     when the player attacks what that faction's station protects. The list was one for all: player 1's shot cancelled
+     player 2's bounty and thanks there. Here the bookings asked for and thrown out are those of the company of the
+     player who attacked. One company: every booking is that company's, as before. Row REWARD_CANCELLED. -->
 <diff>
  <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerDiscountCommission']/conditions">
   <check_value value="not @md.$X4LAN_QuietRelations"/>
@@ -72,12 +96,14 @@
  </add>
  <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='ReputationTriggerStart']/cues/cue[@name='ReputationTrigger']/actions/do_if/do_if/signal_cue_instantly[@cue='md.NPC_UseCases.UseCase']" pos="before">
   <set_value name="$X4LAN_Relay" exact="table[$done = false]"/>
-  <do_if value="global.$X4LAN_Players? and @$curdata.{1}.$X4LAN_RewardPlayer.exists">
-   <set_value name="$X4LAN_Use" exact="[$curdata.{1}.$X4LAN_RewardPlayer, md.NPC_UseCases.UseCase, table[ $name = '$IllegalActivity_Station_Defended', $actors = table[ $StationNPC = $curdata.{1} ], $callbackcue = IllegalActivityReward, $callbackparam = $curdata ], $X4LAN_Relay]"/>
+  <set_value name="$X4LAN_Earner" exact="if $curdata.count ge 8 then $curdata.{8} else @$curdata.{1}.$X4LAN_RewardPlayer"/>
+  <do_if value="global.$X4LAN_Players? and @$X4LAN_Earner.exists">
+   <set_value name="$X4LAN_Use" exact="[$X4LAN_Earner, md.NPC_UseCases.UseCase, table[ $name = '$IllegalActivity_Station_Defended', $actors = table[ $StationNPC = $curdata.{1} ], $callbackcue = IllegalActivityReward, $callbackparam = $curdata ], $X4LAN_Relay]"/>
    <include_actions ref="X4LAN_SlotRelay"/>
-   <debug_text text="'[X4LAN] REWARD_RELAY npc=%s player=%s relayed=%s time=%s'.[$curdata.{1}, $curdata.{1}.$X4LAN_RewardPlayer, $X4LAN_Relay.$done, player.age]"/>
+   <debug_text text="'[X4LAN] REWARD_RELAY npc=%s player=%s relayed=%s time=%s'.[$curdata.{1}, $X4LAN_Earner, $X4LAN_Relay.$done, player.age]"/>
    <remove_value name="$X4LAN_Use"/>
   </do_if>
+  <remove_value name="$X4LAN_Earner"/>
  </add>
  <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='ReputationTriggerStart']/cues/cue[@name='ReputationTrigger']/actions/do_if/do_if/signal_cue_instantly[@cue='md.NPC_UseCases.UseCase']" type="@chance">if $X4LAN_Relay.$done then 0 else 100</add>
  <add sel="/mdscript/cues">
@@ -93,6 +119,76 @@
     <do_elseif value="$X4LAN_K == 7"><signal_cue_instantly cue="md.X4LAN_SlotP7.Relay" param="$X4LAN_Use"/></do_elseif>
     <do_elseif value="$X4LAN_K == 8"><signal_cue_instantly cue="md.X4LAN_SlotP8.Relay" param="$X4LAN_Use"/></do_elseif>
     <remove_value name="$X4LAN_K"/>
+   </actions>
+  </library>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerOwnedMoneyUpdated']/actions/do_if/transfer_money/@to">$accountholder.owner</replace>
+ <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AttackResponse']/actions//do_if[@value='$policelicence.exists and faction.player.haslicence.{$policelicence}']" pos="before">
+  <include_actions ref="X4LAN_RewardCompany"/>
+  <debug_text text="'[X4LAN] REWARD_LICENCE police=%s company=%s has=%s time=%s'.[$policefaction.id, $X4LAN_Company.id, $policelicence.exists and $X4LAN_Company.haslicence.{$policelicence}, player.age]" chance="if global.$X4LAN_Players? then 100 else 0"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AttackResponse']/actions//do_if[@value='$policelicence.exists and faction.player.haslicence.{$policelicence}']/@value">$policelicence.exists and $X4LAN_Company.haslicence.{$policelicence}</replace>
+ <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AccumulateRewards']/actions/do_if[@value='$faction and $object']/set_value[@name='$index']" pos="after">
+  <include_actions ref="X4LAN_RewardCompany"/>
+  <do_if value="global.$X4LAN_Players?">
+   <set_value name="$index" exact="0"/>
+   <do_all exact="IllegalActivity.$rewardnpcdata.count" counter="$X4LAN_I">
+    <set_value name="$X4LAN_E" exact="IllegalActivity.$rewardnpcdata.{$X4LAN_I}"/>
+    <do_if value="$X4LAN_E.{1} == $npc and (if $X4LAN_E.count ge 7 then $X4LAN_E.{7} else faction.player) == $X4LAN_Company">
+     <set_value name="$index" exact="$X4LAN_I"/>
+    </do_if>
+   </do_all>
+  </do_if>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AccumulateRewards']/actions/do_if[@value='$faction and $object']/signal_cue[@cue='ReputationTriggerStart']" pos="before">
+  <do_if value="global.$X4LAN_Players?">
+   <do_if value="$curdata.count == 6">
+    <append_to_list name="$curdata" exact="$X4LAN_Company"/>
+    <append_to_list name="$curdata" exact="player.entity"/>
+   </do_if>
+   <do_elseif value="$curdata.count ge 8">
+    <set_value name="$curdata.{8}" exact="player.entity"/>
+   </do_elseif>
+   <debug_text text="'[X4LAN] REWARD_BOOKED npc=%s company=%s entry=%s of=%s time=%s'.[$npc, $X4LAN_Company.id, $index, IllegalActivity.$rewardnpcdata.count, player.age]"/>
+  </do_if>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='IllegalActivityReward']/actions/do_if[@value='event.param.{5}']/transfer_money/@to">if event.param.count ge 7 then event.param.{7} else faction.player</replace>
+ <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='IllegalActivityReward']/actions/do_if[@value='event.param.{5}']/transfer_money" pos="after">
+  <debug_text text="'[X4LAN] REWARD_PAID npc=%s company=%s bounty=%s time=%s'.[$rewardnpc, (if event.param.count ge 7 then event.param.{7} else faction.player).id, ($bounty / 1Cr)L, player.age]" chance="if global.$X4LAN_Players? then 100 else 0"/>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AttackResponse']/actions//do_if[@value='IllegalActivity.$rewardnpcs.indexof.{$tradenpc}']" pos="before">
+  <include_actions ref="X4LAN_RewardCompany"/>
+  <set_value name="$X4LAN_Booked" exact="0"/>
+  <do_all exact="IllegalActivity.$rewardnpcdata.count" counter="$X4LAN_I">
+   <set_value name="$X4LAN_E" exact="IllegalActivity.$rewardnpcdata.{$X4LAN_I}"/>
+   <do_if value="$X4LAN_E.{1} == $tradenpc and (if $X4LAN_E.count ge 7 then $X4LAN_E.{7} else faction.player) == $X4LAN_Company">
+    <set_value name="$X4LAN_Booked" exact="$X4LAN_I"/>
+   </do_if>
+  </do_all>
+ </add>
+ <add sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AttackResponse']/actions//do_if[@value='IllegalActivity.$rewardnpcs.indexof.{$tradenpc}']/do_all/do_if[@value='IllegalActivity.$rewardnpcdata.{$i}.{1}.owner == $tradenpc.owner']" pos="prepend">
+  <debug_text text="'[X4LAN] REWARD_CANCELLED npc=%s company=%s entry=%s of=%s time=%s'.[IllegalActivity.$rewardnpcdata.{$i}.{1}, $X4LAN_Company.id, $i, IllegalActivity.$rewardnpcdata.count, player.age]" chance="if global.$X4LAN_Players? then 100 else 0"/>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AttackResponse']/actions//do_if[@value='IllegalActivity.$rewardnpcs.indexof.{$tradenpc}']/do_all/do_if[@value='IllegalActivity.$rewardnpcdata.{$i}.{1}.owner == $tradenpc.owner']/@value">IllegalActivity.$rewardnpcdata.{$i}.{1}.owner == $tradenpc.owner and (if IllegalActivity.$rewardnpcdata.{$i}.count ge 7 then IllegalActivity.$rewardnpcdata.{$i}.{7} else faction.player) == $X4LAN_Company</replace>
+ <replace sel="/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AttackResponse']/actions//do_if[@value='IllegalActivity.$rewardnpcs.indexof.{$tradenpc}']/@value">$X4LAN_Booked</replace>
+ <add sel="/mdscript/cues">
+  <library name="X4LAN_RewardCompany" purpose="include_actions">
+   <actions>
+    <set_value name="$X4LAN_Company" exact="faction.player"/>
+    <do_if value="global.$X4LAN_Players?">
+     <set_value name="$X4LAN_K" exact="global.$X4LAN_Players.indexof.{player.entity}"/>
+     <do_if value="$X4LAN_K and global.$X4LAN_PlayerSlots?">
+      <set_value name="$X4LAN_K" exact="(global.$X4LAN_PlayerSlots.{$X4LAN_K})i"/>
+     </do_if>
+     <do_if value="$X4LAN_K gt 1">
+      <set_value name="$X4LAN_F" exact="@md.X4LAN_PlayerIdentity.State.$byId.{'$x4lan_player' + $X4LAN_K}"/>
+      <do_if value="typeof $X4LAN_F == datatype.faction and $X4LAN_F.hasownaccount">
+       <set_value name="$X4LAN_Company" exact="$X4LAN_F"/>
+      </do_if>
+      <remove_value name="$X4LAN_F"/>
+     </do_if>
+     <remove_value name="$X4LAN_K"/>
+    </do_if>
    </actions>
   </library>
  </add>

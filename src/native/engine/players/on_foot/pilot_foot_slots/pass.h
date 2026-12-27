@@ -11,9 +11,15 @@ static int pfslot_hook_install(void) {
         return 0;
     }
     pfslot_hook_installed = 1;
+    if (!pfslot_owner_install()) {
+        return 0;
+    }
     return 1;
 }
 static int pfslot_hook_uninstall(void) {
+    if (!pfslot_owner_uninstall()) {
+        return 0;
+    }
     if (!pfslot_hook_installed) {
         return 1;
     }

@@ -615,3 +615,45 @@ it was the one such call of the mass traffic without a rule of ours. It now give
 the simulation's transforms. Read, not proven to be the cause: the path tree is the other thing the two PCs can have
 apart. `repair_box=` parts asked / X4's place elsewhere, the sum of X4's answers and of ours: X4's sum apart between two
 PCs with ours equal proves it. Policy rows 0x123 (X4's place) and 0x124 (ours).
+
+## 2026-12-25: the places scripts ask about
+
+A game with two players parted in the place of one small ship with a pilot of its own. All that its pilot drew was the
+same on both PCs, the flight order was the same, and yet they flew to two different places, 11 degrees apart. X4's
+flight order `move_to` (`0x109c1a0`) works its goal out with `0x3dde10`: from the space given into the sector, from
+the sector into the zone there (made in that moment when there is none), and points ahead of the ship or beside the
+thing it flies to from the ship's own turn. That question is answered from the picture's copy, which holds a new zone,
+or a far ship's turn, on the PC that has drawn since and not yet on the other. A list of every script word that comes
+to that copy by one call gave 31 such calls: the search for a free place (3), a place reserved (1), a line of sight
+(2), a point on a surface (3), the flight orders `move_to`, `move_docking` and `move_approach_path` (11), places to
+dock and to park (5), and attach, detach, quadrant, obstructed area, free building place and a place in the traffic
+(6). With them go the two calls of the search for a free place in a zone (`0x835b80`) that a drop, a pod or a wreck
+makes. They are calls 104 to 136 and answer from the simulation's transforms, by way of the nearest parent both things
+share, so a sector's far place in its cluster costs no precision. Read, not proven to be that game's cause. Left as
+they were: two calls that name no space (`0xbb2854`, `0xbe42e1`), and X4's choice between two zones of one place
+(`0x7858e0` asks `0x3e0960` for a cached distance). At first it only counted, for no game had shown the fault.
+`script_place=` for each kind in this order: asked / X4's place more than 1 cm elsewhere, then the sum of X4's
+answers, the sum of ours, and `on` or `off`. Where the sum of X4's is another one on two PCs that asked as often and whose
+sums of ours are the same, the fault is shown. A desync's damage
+file ends with the last 4,096 of these questions (rows `P`: step, which of the 33 calls, whose script and its name,
+the thing, the space, the place given, our answer, X4's where it was another), so two players' reports name the first
+question or answer that was not the same. The thunks on the stub page moved from 0xd00 to 0x1120, the jump thunks from
+0x1400 to 0x1780.
+
+## 2026-12-26: the places scripts ask about, switched on
+
+Test games forced the fault: with an old place written into the picture's copy of eight far ships on one PC, the flight
+orders of exactly those ships went to another place there and the session parted some 20 steps later. With the simulation's
+places both PCs stayed together to the end while X4's own answers differed in 129 of 237 rows. X4 does not refresh that
+copy for ships far from every player, so its age can differ between two PCs. No game without the force has shown it (146
+test games with both sums alike), and no player's report either: possible, never seen. The simulation's places are the
+default now; `X4MP_SCRIPT_PLACE=0` (the host's choice, for all) gives the scripts X4's own again, counted as before. X4's own
+answer stays in two cases, both counted behind the sums: `none:` the two things share no parent (its answer goes into both
+sums, so a difference between two PCs shows in ours as well), and `helper:` another thread than the one that runs the steps
+asks, where a transform may be half written by a helper of the walk (in no sum, and it may differ between two PCs).
+
+The first form of that second case asked for the thread of X4's main loop. The steps and their scripts run on another one,
+the MoveWorker, so every question counted as a helper's and X4's own answer stayed everywhere: two kits held the change and
+it did nothing (`helper:` 144,485 and all else 0, in a game that stayed together as it had before). The C test had called
+its own thread the main loop's. It asks for the MoveWorker now, and the test keeps the two apart as X4 does. In a good
+game `helper:` is 0 and the kinds are counted.

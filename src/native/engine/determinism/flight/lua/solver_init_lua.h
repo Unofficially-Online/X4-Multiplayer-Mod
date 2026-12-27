@@ -64,10 +64,11 @@ static int lua_solver_init_row(lua_State *L) {
     }
     return 1;
 }
-/* gate.solver_init_status(): the SOLVER_INIT row, or nil. */
+/* gate.solver_init_status(): the SOLVER_INIT row; (1): the BOND_ENDED row (solver_init/nav_set.h); or nil. */
 static int lua_solver_init_status(lua_State *L) {
     char out[512];
-    int n = accept_ui() ? sinit_status(out, sizeof(out)) : 0;
+    const int bonds = p_lua_tonumber(L, 1) == 1;
+    int n = !accept_ui() ? 0 : bonds ? nset_status(out, sizeof(out)) : sinit_status(out, sizeof(out));
     if (n) {
         p_lua_pushlstring(L, out, (size_t)n);
     } else {

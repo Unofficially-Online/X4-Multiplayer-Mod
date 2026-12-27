@@ -13,7 +13,8 @@ use super::sites_find;
 use super::state::STATE;
 use super::types::{
     CALLERS, CHAIN, Caller, MODE_BLOCK, MODE_KEY, MODE_OBSERVE, MODE_OFF, Observation, RING, TARGET_BUILD,
-    TARGET_CARGO, TARGET_MONEY, TARGET_NEED, TARGET_NOTE, TARGET_ORDERS, TARGET_TRADE, TARGETS,
+    TARGET_CARGO, TARGET_CARGO_AFTER, TARGET_MAP, TARGET_MONEY, TARGET_NEED, TARGET_NOTE, TARGET_ORDERS,
+    TARGET_RESERVED, TARGET_RESERVED_ALL, TARGET_TRADE, TARGETS,
 };
 use super::{
     hooks_restore, hooks_verify, lua_export, queries_resolve, status_write, updates_arm, window_set,
@@ -221,6 +222,9 @@ x4::c_api! {
         fn clear_money() = "ul_money_clear()";
         fn money_looks() -> u64 = "ul_moneys.looks";
         fn money_us() -> u64 = "ul_money_us()";
+        fn clear_reserved() = "ul_reserved_clear()";
+        fn reserved_looks() -> u64 = "ul_reserves.looks";
+        fn reserved_left() -> u64 = "ul_reserves.left";
         fn need_copies() -> u64 = "ul_needs.copies";
         fn need_copy_us() -> u64 = "ul_need_us()";
         fn need_none() -> u64 = "ul_needs.none";
@@ -246,6 +250,10 @@ x4::c_api! {
         UL_NEED = TARGET_NEED;
         UL_MONEY = TARGET_MONEY;
         UL_ORDERS = TARGET_ORDERS;
+        UL_MAP = TARGET_MAP;
+        UL_RESERVED = TARGET_RESERVED;
+        UL_RESERVED_ALL = TARGET_RESERVED_ALL;
+        UL_CARGO_AFTER = TARGET_CARGO_AFTER;
     }
     layouts {
         type ul_row_t = Observation {

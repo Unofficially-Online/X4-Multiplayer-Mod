@@ -76,6 +76,26 @@ a save that lacks it. The joiner checks this after the session download and befo
   new game with them");
 - another version of a DLC.
 
+A host leaves packs out of a NEW game on the Host form (`DLC packs`, `Change ...`; request `DLC|<id>|on` or `off`, kept as
+`host_dlcs_off` in launcher-settings.json; `dlcs.py`), so that a friend without them can join. The X4 that makes the game
+runs without them, so the session save does not name them, and from then on the save's own list counts as above: for the
+joiners' check, a Continue, a Resync and a late join, whatever the Host form says then (`dlcs.for_save`: the host reads the
+game data, and the starts a late joiner may take, without exactly the packs the save lacks). Saved games keep the packs they were made with. A pack stays on, and
+its row says why, while another pack or a mod that is on needs it (a `<dependency>` of its content.xml that is not
+optional), or while a start chosen on the form lives in it. The Start list does not offer the starts of a pack that is off.
+The log says `this new game is made without ...`.
+
+X4's own Extensions page makes the same choice in X4 Online's X4 (`dlcs.look`). X4 writes a press on an official pack's
+On/Off into the profile's `content.xml` at once and reads it at its next start. The launcher makes that profile anew for
+every start (`profile.prepare`), so it reads the presses first and keeps them as `host_dlcs_off`: the Host form's row shows
+them within a second, and the newest press counts, wherever it was made. The file itself tells a press from what a launcher
+wrote: packs that run stand in front of our own extension's row, packs that do not behind it, and X4 changes a row where it
+stands; no file at all after X4 ran is that page's "defaults" button (every pack on). A pack that is off by the host's
+choice stays in X4's list: the view has a folder of its name with nothing but `content.xml` and its signature
+(`game.create_view`, `turned_off`), so it can be turned on again there and nothing of it can come into a game. One sentence
+above X4's own text on that page says that it counts for new games, and that a saved game keeps its packs. Test seats
+(`--display`) neither read nor change the choice; the player's own X4 profile is not looked at.
+
 Nothing is checked when the save has no `<patches>` header or the backend cannot name its installation (the joiner's
 log says `netplay: DLC check skipped: ...`; otherwise `netplay: DLC check: the host's game ..., this PC ...`).
 
@@ -198,6 +218,12 @@ JSON body or in the header `X-X4MP-Auth`.
 
 Join codes: 8 characters of `23456789ABCDEFGHJKLMNPQRSTUVWXYZ`, shown `XXXX-XXXX`, case and dash insensitive,
 unique among live games, gone with their game.
+
+A join asks each of its questions (`GET /health`, the code or the list, `POST .../join`) up to three times when no answer
+comes, waiting 8, 10 and 14 s (`netplay.MASTER_ASKS_S`, since 0.29.5; before: once). The page says "asking again" and Cancel
+ends it at once. Any answer stands, a refusal too. The join itself is repeated only for a game in its lobby and with the
+`launcher` id: there the master drops this launcher's earlier join and gives its slot again (`retake`). For a slot played
+before in a running game it would not, so a join into a running game is asked once.
 
 ### Starting a game: where the relay runs
 
@@ -2425,9 +2451,12 @@ the page and the chat ask for Send report as before).
   per player per game (`Flow.trouble_desync`). Not when no game runs here (the game-end report has it).
 - *Two small parts* (`report.collect_desync`, `Flow.desync_main`, kind `desync`, the query's `part` and `tick`): part 1
   five seconds after the desync is seen: the census records before the first differing step (the last two: the census
-  agreed there) and any at or after it already written, the X4 log's start (256 KB) and its rows around that step (6 MB,
-  40 % before it: `report.log_window`, a binary search on the rows' `tick=` fields, so a log of hundreds of MB costs a few
-  reads), the crash note, the game folder's small files (`launcher.log`, and on the host `desync-status.json`,
+  agreed there) and any at or after it already written, the X4 log's start (256 KB) and 6 MB from the line in which X4
+  wrote the split down (`DESYNC_RECORD first=N`, `report.offset_of_record`): the ships' rows of the steps around it are
+  there, and the rings dumped behind them go out first when room is short (`report.RECORD_DUMPS`, named in the window's
+  mark and in `report.json`; the whole log has them). A log without that line, and part 2: the rows around the step, 40 %
+  before it (`report.log_window`, a binary search on the rows' `tick=` fields, so a log of hundreds of MB costs a few
+  reads). Then the crash note, the game folder's small files (`launcher.log`, and on the host `desync-status.json`,
   `desyncs.log`, `relay.log`, `native-barrier.json` reduced to the rows around the first mismatch), the sync view's row
   and how it was seen (`desync` in `report.json`). Part 2 once the next two census captures after the step are written
   (at most 7 minutes): those records and the log around the first of them (`follows`: part 1's code). The census keeps

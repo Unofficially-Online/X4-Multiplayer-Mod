@@ -211,7 +211,11 @@ impl Resolved {
 
     /// Mode 1's deferral: the snapshot of X4's global stacks at this call (None: too many entries).
     #[allow(clippy::wrong_self_convention)] // from the globals this map names
-    pub(super) fn from_globals(&self, now: f64, out: &mut [SnapEntry; SNAP_MAX]) -> Option<(usize, u64, u64)> {
+    pub(super) fn from_globals(
+        &self,
+        now: f64,
+        out: &mut [SnapEntry; SNAP_MAX],
+    ) -> Option<(usize, u64, u64)> {
         let depth = ld::<u64>(self.spec_stack_depth) as usize;
         let stack = self.spec_stack;
         let mut k = 0;
@@ -531,7 +535,8 @@ pub(super) struct Walk {
 impl Walk {
     /// Allocate one reusable walk state per thread per pass (eliminates per-job 3.6 KB stack zeroing and FFI).
     pub(super) fn for_pass(bank: u32, now: f64, res: &Resolved) -> Self {
-        let cache_flags_none_val = if res.cache_flags_none != 0 { ld::<u32>(res.cache_flags_none) } else { 0 };
+        let cache_flags_none_val =
+            if res.cache_flags_none != 0 { ld::<u32>(res.cache_flags_none) } else { 0 };
         Self {
             bank,
             now,
@@ -1379,7 +1384,8 @@ mod tests {
     /// A component as `turns_a_part` reads it: class table, animations, model, the model's defaults.
     struct Turner {
         component: std::boxed::Box<[u64; 0x220 / 8]>,
-        _behind: (std::boxed::Box<[usize; 660]>, std::boxed::Box<[usize; 4]>, std::boxed::Box<[usize; 0x270 / 8]>),
+        _behind:
+            (std::boxed::Box<[usize; 660]>, std::boxed::Box<[usize; 4]>, std::boxed::Box<[usize; 0x270 / 8]>),
     }
 
     impl Turner {

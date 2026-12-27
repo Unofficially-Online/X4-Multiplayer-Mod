@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Terran way to the headquarters belongs to the player who takes it up (a session default: this patch ships with
+     md/setup.xml's player groups, tools/dev/native_gate_player_groups.xml, and the approach relays md/x4lan_approach_p<k>.xml).
+
+     The Terran cadet's story ends with an order to fly to a research ship; a story of its own, one per game, begins there and
+     ends with the headquarters. Players 2..N play the cadet's story as their own copies (Story_Yaki_P<k>; the Pioneer start's is
+     GS_Terran2_P<k>), and every copy hands over to that one script. Nobody accepts an offer in it, so it was nobody's, and nobody's steps ask player 1:
+     player 2 had the mission in its list, flew to the ship and nothing happened (a report of 26 Dec on 0.29.4).
+
+     Here the story goes to a player who was given the mission: a player whose own copy of the story before it has handed over
+     (that step is done, or cancelled with the chapter it ended). While the story's first step waits for the player at the ship:
+       player 1 was not given it: it is the lowest player's 2..N who was, at once (so the first one's who is given it), and
+         player 1, who only passes by the ship, no longer takes it;
+       player 1 was given it too: who comes to the ship first has it; player 1 coming first is X4's own step, untouched.
+     For that the player's own md.X4LAN_ApproachP<k>.Fire signals our step X4LAN_StoryTake. That step stands for the whole story
+     (players/missions/mission_owners.h MPP_STORY_STEP): the script's first cue is player k's from then on, as if player k had
+     accepted an offer. The stock step then asks player k, and so does every later chapter; the mission is in player k's list
+     alone, and saves, a continue and late guests keep it as they keep every accepted mission.
+     Player 1 the only one who was given it: nothing here runs, the story is as X4 has it. The same without the gate, and until
+     the probe has named the players.
+     Once the story is a player's, this check is that player's too: `player` in it is no longer player 1, so it asks no more. A
+     take that player k's relay refused (not seated yet) is asked for again ten seconds later.
+     An older save that stands at this step heals by being played on: X4 makes the cues its save does not know, and they wait
+     when the cue above them has run. Once the step has fired the story is whose it was.
+     The checks read simulation state alone (places, the scripts' own states), so every client decides at the same step.
+     Behind the story's last line Boso Ta talks to its player and sends the ship that picks them up: the last two changes here
+     and native_gate_hq_usual_way.xml. Open: the stock story only exists when the game's own start is a Terran one.
+     Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
+<diff>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues">
+  <cue name="X4LAN_StoryAsk" checkinterval="1s">
+   <conditions>
+    <check_value value="global.$X4LAN_Players? and global.$X4LAN_Players.count gt 1"/>
+    <check_value value="player.entity == global.$X4LAN_Players.{1}" comment="still nobody's: asked as player 1"/>
+    <check_value value="Ch1_Intro_At_Scientist.state == cuestate.waiting and @$ScientistShip.exists and $ScientistShip.sector.exists"/>
+    <check_any>
+     <check_all comment="player 1 was not given the mission: whoever was">
+      <check_value value="not (@$HasCustomGamestartSkip or (if player.module == 'x4ep1_gamestart_terran2' then (@md.GS_Terran2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2.Ch3_Complete.state == cuestate.cancelled) else (@md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled)))"/>
+      <check_any>
+       <check_value value="global.$X4LAN_Players.count ge 2 and (@md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.cancelled)"/>
+       <check_value value="global.$X4LAN_Players.count ge 3 and (@md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.cancelled)"/>
+       <check_value value="global.$X4LAN_Players.count ge 4 and (@md.Story_Yaki_P4.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P4.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P4.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P4.Ch3_Complete.state == cuestate.cancelled)"/>
+       <check_value value="global.$X4LAN_Players.count ge 5 and (@md.Story_Yaki_P5.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P5.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P5.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P5.Ch3_Complete.state == cuestate.cancelled)"/>
+       <check_value value="global.$X4LAN_Players.count ge 6 and (@md.Story_Yaki_P6.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P6.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P6.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P6.Ch3_Complete.state == cuestate.cancelled)"/>
+       <check_value value="global.$X4LAN_Players.count ge 7 and (@md.Story_Yaki_P7.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P7.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P7.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P7.Ch3_Complete.state == cuestate.cancelled)"/>
+       <check_value value="global.$X4LAN_Players.count ge 8 and (@md.Story_Yaki_P8.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P8.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P8.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P8.Ch3_Complete.state == cuestate.cancelled)"/>
+      </check_any>
+     </check_all>
+     <check_all comment="player 1 was given it too: another who was and is at the ship before player 1">
+      <check_value value="not (@global.$X4LAN_Players.{1}.exists and @global.$X4LAN_Players.{1}.sector.exists and global.$X4LAN_Players.{1}.sector == $ScientistShip.sector and global.$X4LAN_Players.{1}.distanceto.{$ScientistShip} lt 3km)"/>
+      <check_any>
+       <check_value value="global.$X4LAN_Players.count ge 2 and (@md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.cancelled) and @global.$X4LAN_Players.{2}.exists and @global.$X4LAN_Players.{2}.sector.exists and global.$X4LAN_Players.{2}.sector == $ScientistShip.sector and global.$X4LAN_Players.{2}.distanceto.{$ScientistShip} lt 3km"/>
+       <check_value value="global.$X4LAN_Players.count ge 3 and (@md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.cancelled) and @global.$X4LAN_Players.{3}.exists and @global.$X4LAN_Players.{3}.sector.exists and global.$X4LAN_Players.{3}.sector == $ScientistShip.sector and global.$X4LAN_Players.{3}.distanceto.{$ScientistShip} lt 3km"/>
+       <check_value value="global.$X4LAN_Players.count ge 4 and (@md.Story_Yaki_P4.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P4.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P4.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P4.Ch3_Complete.state == cuestate.cancelled) and @global.$X4LAN_Players.{4}.exists and @global.$X4LAN_Players.{4}.sector.exists and global.$X4LAN_Players.{4}.sector == $ScientistShip.sector and global.$X4LAN_Players.{4}.distanceto.{$ScientistShip} lt 3km"/>
+       <check_value value="global.$X4LAN_Players.count ge 5 and (@md.Story_Yaki_P5.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P5.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P5.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P5.Ch3_Complete.state == cuestate.cancelled) and @global.$X4LAN_Players.{5}.exists and @global.$X4LAN_Players.{5}.sector.exists and global.$X4LAN_Players.{5}.sector == $ScientistShip.sector and global.$X4LAN_Players.{5}.distanceto.{$ScientistShip} lt 3km"/>
+       <check_value value="global.$X4LAN_Players.count ge 6 and (@md.Story_Yaki_P6.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P6.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P6.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P6.Ch3_Complete.state == cuestate.cancelled) and @global.$X4LAN_Players.{6}.exists and @global.$X4LAN_Players.{6}.sector.exists and global.$X4LAN_Players.{6}.sector == $ScientistShip.sector and global.$X4LAN_Players.{6}.distanceto.{$ScientistShip} lt 3km"/>
+       <check_value value="global.$X4LAN_Players.count ge 7 and (@md.Story_Yaki_P7.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P7.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P7.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P7.Ch3_Complete.state == cuestate.cancelled) and @global.$X4LAN_Players.{7}.exists and @global.$X4LAN_Players.{7}.sector.exists and global.$X4LAN_Players.{7}.sector == $ScientistShip.sector and global.$X4LAN_Players.{7}.distanceto.{$ScientistShip} lt 3km"/>
+       <check_value value="global.$X4LAN_Players.count ge 8 and (@md.Story_Yaki_P8.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P8.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P8.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P8.Ch3_Complete.state == cuestate.cancelled) and @global.$X4LAN_Players.{8}.exists and @global.$X4LAN_Players.{8}.sector.exists and global.$X4LAN_Players.{8}.sector == $ScientistShip.sector and global.$X4LAN_Players.{8}.distanceto.{$ScientistShip} lt 3km"/>
+      </check_any>
+     </check_all>
+    </check_any>
+   </conditions>
+   <actions>
+    <set_value name="$X4LAN_Both" exact="@$HasCustomGamestartSkip or (if player.module == 'x4ep1_gamestart_terran2' then (@md.GS_Terran2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2.Ch3_Complete.state == cuestate.cancelled) else (@md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled))"/>
+    <set_value name="$X4LAN_Slot" exact="0"/>
+    <do_if value="$X4LAN_Slot == 0 and global.$X4LAN_Players.count ge 2 and (@md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P2.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P2.Ch3_Complete.state == cuestate.cancelled) and (not $X4LAN_Both or (@global.$X4LAN_Players.{2}.exists and @global.$X4LAN_Players.{2}.sector.exists and global.$X4LAN_Players.{2}.sector == $ScientistShip.sector and global.$X4LAN_Players.{2}.distanceto.{$ScientistShip} lt 3km))"><set_value name="$X4LAN_Slot" exact="2"/></do_if>
+    <do_if value="$X4LAN_Slot == 0 and global.$X4LAN_Players.count ge 3 and (@md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P3.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P3.Ch3_Complete.state == cuestate.cancelled) and (not $X4LAN_Both or (@global.$X4LAN_Players.{3}.exists and @global.$X4LAN_Players.{3}.sector.exists and global.$X4LAN_Players.{3}.sector == $ScientistShip.sector and global.$X4LAN_Players.{3}.distanceto.{$ScientistShip} lt 3km))"><set_value name="$X4LAN_Slot" exact="3"/></do_if>
+    <do_if value="$X4LAN_Slot == 0 and global.$X4LAN_Players.count ge 4 and (@md.Story_Yaki_P4.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P4.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P4.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P4.Ch3_Complete.state == cuestate.cancelled) and (not $X4LAN_Both or (@global.$X4LAN_Players.{4}.exists and @global.$X4LAN_Players.{4}.sector.exists and global.$X4LAN_Players.{4}.sector == $ScientistShip.sector and global.$X4LAN_Players.{4}.distanceto.{$ScientistShip} lt 3km))"><set_value name="$X4LAN_Slot" exact="4"/></do_if>
+    <do_if value="$X4LAN_Slot == 0 and global.$X4LAN_Players.count ge 5 and (@md.Story_Yaki_P5.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P5.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P5.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P5.Ch3_Complete.state == cuestate.cancelled) and (not $X4LAN_Both or (@global.$X4LAN_Players.{5}.exists and @global.$X4LAN_Players.{5}.sector.exists and global.$X4LAN_Players.{5}.sector == $ScientistShip.sector and global.$X4LAN_Players.{5}.distanceto.{$ScientistShip} lt 3km))"><set_value name="$X4LAN_Slot" exact="5"/></do_if>
+    <do_if value="$X4LAN_Slot == 0 and global.$X4LAN_Players.count ge 6 and (@md.Story_Yaki_P6.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P6.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P6.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P6.Ch3_Complete.state == cuestate.cancelled) and (not $X4LAN_Both or (@global.$X4LAN_Players.{6}.exists and @global.$X4LAN_Players.{6}.sector.exists and global.$X4LAN_Players.{6}.sector == $ScientistShip.sector and global.$X4LAN_Players.{6}.distanceto.{$ScientistShip} lt 3km))"><set_value name="$X4LAN_Slot" exact="6"/></do_if>
+    <do_if value="$X4LAN_Slot == 0 and global.$X4LAN_Players.count ge 7 and (@md.Story_Yaki_P7.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P7.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P7.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P7.Ch3_Complete.state == cuestate.cancelled) and (not $X4LAN_Both or (@global.$X4LAN_Players.{7}.exists and @global.$X4LAN_Players.{7}.sector.exists and global.$X4LAN_Players.{7}.sector == $ScientistShip.sector and global.$X4LAN_Players.{7}.distanceto.{$ScientistShip} lt 3km))"><set_value name="$X4LAN_Slot" exact="7"/></do_if>
+    <do_if value="$X4LAN_Slot == 0 and global.$X4LAN_Players.count ge 8 and (@md.Story_Yaki_P8.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.complete or @md.Story_Yaki_P8.Ch9_1_Conversation_HQ_Mission_Handover_Finished.state == cuestate.cancelled or @md.GS_Terran2_P8.Ch3_Complete.state == cuestate.complete or @md.GS_Terran2_P8.Ch3_Complete.state == cuestate.cancelled) and (not $X4LAN_Both or (@global.$X4LAN_Players.{8}.exists and @global.$X4LAN_Players.{8}.sector.exists and global.$X4LAN_Players.{8}.sector == $ScientistShip.sector and global.$X4LAN_Players.{8}.distanceto.{$ScientistShip} lt 3km))"><set_value name="$X4LAN_Slot" exact="8"/></do_if>
+    <do_if value="$X4LAN_Slot ge 2">
+     <set_value name="$X4LAN_Answer" exact="table[]"/>
+     <set_value name="$X4LAN_Ask" exact="[global.$X4LAN_Players.{$X4LAN_Slot}, X4LAN_StoryTake, $ScientistShip, $X4LAN_Answer]"/>
+     <do_if value="$X4LAN_Slot == 2"><signal_cue_instantly cue="md.X4LAN_ApproachP2.Fire" param="$X4LAN_Ask"/></do_if>
+     <do_elseif value="$X4LAN_Slot == 3"><signal_cue_instantly cue="md.X4LAN_ApproachP3.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_Slot == 4"><signal_cue_instantly cue="md.X4LAN_ApproachP4.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_Slot == 5"><signal_cue_instantly cue="md.X4LAN_ApproachP5.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_Slot == 6"><signal_cue_instantly cue="md.X4LAN_ApproachP6.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_Slot == 7"><signal_cue_instantly cue="md.X4LAN_ApproachP7.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <do_elseif value="$X4LAN_Slot == 8"><signal_cue_instantly cue="md.X4LAN_ApproachP8.Fire" param="$X4LAN_Ask"/></do_elseif>
+     <debug_text text="'[X4LAN] STORY_TAKEN story=Story_HQ_Discovery slot=%s player=%s fired=%s both=%s time=%s'.[$X4LAN_Slot, global.$X4LAN_Players.{$X4LAN_Slot}, @$X4LAN_Answer.$done, $X4LAN_Both, player.age]"/>
+     <remove_value name="$X4LAN_Ask"/>
+     <remove_value name="$X4LAN_Answer"/>
+    </do_if>
+    <remove_value name="$X4LAN_Slot"/>
+    <remove_value name="$X4LAN_Both"/>
+   </actions>
+   <cues>
+    <cue name="X4LAN_StoryAsk_Again">
+     <delay exact="10s"/>
+     <actions>
+      <do_if value="Ch1_Intro_At_Scientist.state == cuestate.waiting">
+       <reset_cue cue="X4LAN_StoryTake"/>
+       <reset_cue cue="X4LAN_StoryAsk"/>
+      </do_if>
+     </actions>
+    </cue>
+   </cues>
+  </cue>
+  <cue name="X4LAN_StoryTake">
+   <conditions><event_cue_signalled/></conditions>
+  </cue>
+ </add>
+ <!-- The story's last line hands the station to X4's usual headquarters script, which nobody owns: Boso Ta's talk came to player
+      1, who alone may answer a talk nobody owns, and the ship that picks the player up was made beside player 1. The player who
+      flew the chapter stood in the spacesuit in a far sector. So the last cue notes at its beginning who flies it (its mission
+      ends ten seconds before its last line, and with it what gives the story back to them behind a load), and its last line leaves
+      the station with that note in the usual script, which goes to that player first (X4LAN_PassKeep there).
+      Player 1, a player alone, numbers that are not the places in the list just now (one of several players left), or a usual
+      script without our cues: X4's own line. -->
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch3_HQ_EVA']/cues/cue[@name='Ch3_HQ_EVA_Objective']/cues/cue[@name='Ch3_HQ_Warping']/actions[1]">
+  <set_value name="$X4LAN_Flyer" exact="1"/>
+  <do_if value="global.$X4LAN_Players?">
+   <do_all exact="global.$X4LAN_Players.count" counter="$X4LAN_I">
+    <do_if value="@global.$X4LAN_Players.{$X4LAN_I} == player.entity"><set_value name="$X4LAN_Flyer" exact="$X4LAN_I"/></do_if>
+   </do_all>
+   <remove_value name="$X4LAN_I"/>
+  </do_if>
+ </add>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch3_HQ_EVA']/cues/cue[@name='Ch3_HQ_EVA_Objective']/cues/cue[@name='Ch3_HQ_Warping']/actions[10]/signal_cue_instantly">
+  <debug_text text="'[X4LAN] HQ_HANDOVER slot=%s keeper=%s station=%s time=%s'.[@$X4LAN_Flyer, @md.X4Ep1_Mentor_Subscriptions.X4LAN_HandOverLate.state, $HQ, player.age]"/>
+  <do_if value="$X4LAN_Flyer? and $X4LAN_Flyer ge 2 and not global.$X4LAN_PlayerSlots? and @md.X4Ep1_Mentor_Subscriptions.X4LAN_HandOverLate.state == cuestate.waiting">
+   <set_value name="md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_HandoverTime" exact="player.age"/>
+   <set_value name="md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_HolderSlot" exact="$X4LAN_Flyer"/>
+   <set_value name="md.X4Ep1_Mentor_Subscriptions.Start.$X4LAN_Handover" exact="$HandoverTable"/>
+  </do_if>
+  <do_else>
+   <signal_cue_instantly cue="md.X4Ep1_Mentor_Subscriptions.Phase_Terranborn" param="$HandoverTable"/>
+  </do_else>
+  <remove_value name="$X4LAN_Flyer"/>
+ </replace>
+</diff>

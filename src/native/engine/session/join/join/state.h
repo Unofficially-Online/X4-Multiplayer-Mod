@@ -336,6 +336,7 @@ static void join_tables_free(join_tables *t) {
     free(t->rrcs);
     free(t->viewm);
     free(t->adapt);
+    free(t->plans);
     memset(t, 0, sizeof(*t));
 }
 static uint64_t join_bits(double v) {

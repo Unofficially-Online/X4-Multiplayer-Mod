@@ -596,10 +596,11 @@ class MdScriptTests(unittest.TestCase):
         # storages an account of their own on the MD's clock (tests/test_native_gate_company_accounts_md.py) and answers none;
         # CompanyStationOfficers gives each company's station its defence officer and engineer (bug-dockstore,
         # tests/test_native_gate_company_station_officers_md.py); CompanyBuildManagers gives each company's build storage its
-        # manager (same test file as CompanyAccounts); StartCopyStations pays the plots of the stations a session's capture
+        # manager and CompanyStationSurplus hands a station's surplus to its company (same test file as CompanyAccounts); StartCopyStations pays the plots of the stations a session's capture
         # copied from a start (and in coop gives them their officers) once per save (tests/test_native_gate_start_copy_stations_md.py)
         self.assertEqual([c.get('name') for c in root.iter('cue')],
-                         ['State', 'Step', 'CompanyStationOfficers', 'StartCopyStations', 'CompanyAccounts', 'CompanyBuildManagers'])
+                         ['State', 'Step', 'CompanyStationOfficers', 'StartCopyStations', 'CompanyAccounts', 'CompanyStationSurplus',
+                          'CompanyBuildManagers'])
         for step in ('begin', 'faction', 'ship', 'start', 'relation', 'end'):
             self.assertIn(f"$a.$step == '{step}'", text)
         # Start placements: a fixed point (no safe-position search), read back by sector.
@@ -608,12 +609,14 @@ class MdScriptTests(unittest.TestCase):
         self.assertEqual([f.get('macro') for f in root.iter('find_sector')], ['macro.{$a.$sectormacro}'] + ['State.$known.{$i}'] * 2)
         self.assertIsNone(root.find('.//find_closest_safe_pos'))
         self.assertNotIn('refused_start_readback', text)  # the move applies after the block: Lua checks it
-        self.assertEqual(text.count('<debug_text '), 4)
+        self.assertEqual(text.count('<debug_text '), 6)
         # the others: CompanyStationOfficers, once per station that missed an officer, StartCopyStations, once per copied
         # station it changed, and CompanyBuildManagers, only when a build storage got its missing manager (never one per check)
         self.assertEqual(text.count('COMPANY_STATION_OFFICERS slot='), 1)
         self.assertEqual(text.count('START_COPY_STATION station='), 1)
         self.assertEqual(text.count('COMPANY_BUILD_MANAGER slot='), 1)
+        # CompanyStationSurplus: every ten minutes that it stands, and once for each payment
+        self.assertEqual(text.count('COMPANY_SURPLUS at='), 2)
         self.assertIn("'[X4LAN] PLAYER_IDENTITY_APPLIED %s result=%s %s time=%s'", text)
         events = [e.get('name') for e in root.iter('raise_lua_event')]
         self.assertEqual(events, ["'X4LAN_PlayerIdentity.Ship' + $a.$slotname", "'X4LAN_PlayerIdentity.Result'"])
@@ -732,8 +735,10 @@ class MdScriptTests(unittest.TestCase):
                                                        'aiscripts/lib.target.selection.xml', 'aiscripts/masstraffic.generic.xml',
                                                        'aiscripts/masstraffic.police.xml', 'aiscripts/masstraffic.watchdog.xml',
                                                        'aiscripts/move.seekenemies.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.wait.xml', 'aiscripts/orders.base.xml',
-                                                       'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'md/conversations.xml', 'md/cover.xml', 'md/encounters.xml', 'md/genericmissions.xml', 'md/guidance.xml',
-                                                       'md/lib_generic.xml', 'md/notifications.xml', 'md/npc_instantiation.xml', 'md/npc_state_machines.xml', 'md/playerreputation.xml', 'md/rml_barterwares.xml', 'md/setup.xml', 'md/signal_leaks.xml', 'md/tutorial_global.xml', 'md/upkeep_management.xml'])
+                                                       'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'extensions/ego_dlc_terran/md/story_hq_discovery.xml', 'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml',
+                                                       'md/conversations.xml', 'md/cover.xml', 'md/encounters.xml', 'md/genericmissions.xml', 'md/guidance.xml',
+                                                       'md/lib_generic.xml', 'md/notifications.xml', 'md/npc_instantiation.xml', 'md/npc_state_machines.xml', 'md/playerreputation.xml', 'md/rml_barterwares.xml', 'md/setup.xml', 'md/signal_leaks.xml', 'md/tutorial_global.xml', 'md/upkeep_management.xml',
+                                                       'md/x4ep1_mentor_subscription.xml'])
         cues = {'md/playerreputation.xml': "/mdscript/cues/cue[@name='TrackPlayerReputation']/cues/cue[@name='Base']/conditions",
                 'md/notifications.xml': "/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerDiscountCommission']/conditions"}
         # The third: the new-game hint's timeout on (four attribute values, one per show_help of the two hint cues), nothing else.
@@ -898,13 +903,17 @@ class MdScriptTests(unittest.TestCase):
                         'md/encounters.xml', 'md/lib_generic.xml', 'md/conversations.xml', 'md/rml_barterwares.xml',
                         'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'aiscripts/order.wait.xml', 'aiscripts/lib.request.orders.xml',
                         'md/upkeep_management.xml', 'aiscripts/lib.respond.inspected.xml', 'aiscripts/interrupt.attacked.xml',
-                        'aiscripts/orders.base.xml', 'aiscripts/move.undock.xml', 'md/npc_state_machines.xml') or name in COMBAT_AI_PATCHES:
+                        'aiscripts/orders.base.xml', 'aiscripts/move.undock.xml', 'md/npc_state_machines.xml',
+                        'extensions/ego_dlc_terran/md/story_hq_discovery.xml',
+                        'md/x4ep1_mentor_subscription.xml',
+                        'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml') or name in COMBAT_AI_PATCHES:
                 # the combat AI's: test_native_gate_player_combat_ai.py; md/cover.xml's: test_native_gate_cover_slots.py (npc_instantiation: _npc_spaces;
                 # encounters: _encounter_players; lib_generic: _approach_players; conversations: _player_askway;
                 # rml_barterwares: test_native_gate_barter_throttle.py; story_hyperion: test_native_gate_hyperion_quiet.py;
                 # order.wait: test_a_slot_ship_stays_docked_as_player_ones; lib.request.orders: test_native_gate_player_defaultorder.py;
                 # orders.base, move.undock, npc_state_machines: test_native_gate_player_waiting.py;
-                # upkeep_management, lib.respond.inspected, interrupt.attacked: test_native_gate_company_upkeep.py, test_native_gate_company_orders.py)
+                # upkeep_management, lib.respond.inspected, interrupt.attacked: test_native_gate_company_upkeep.py, test_native_gate_company_orders.py;
+                # story_hq_discovery: test_native_gate_hq_story_players.py; x4ep1_mentor_subscription: _hq_usual_way; story_timelines_epilogue: test_native_gate_raceship_payer.py)
                 continue
             diff = ET.fromstring((DEV / source).read_text(encoding='utf-8'))
             self.assertEqual(diff.tag, 'diff')
@@ -944,9 +953,25 @@ class MdScriptTests(unittest.TestCase):
         # the use case to that player's relay, the stock signal stays the fallback (tests/test_native_gate_kill_reward.py)
         illegal = "/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='%s']"
         use = (illegal % 'ReputationTriggerStart') + "/cues/cue[@name='ReputationTrigger']/actions/do_if/do_if/signal_cue_instantly[@cue='md.NPC_UseCases.UseCase']"
+        licence = (illegal % 'AttackResponse') + "/actions//do_if[@value='$policelicence.exists and faction.player.haslicence.{$policelicence}']"
+        booking = (illegal % 'AccumulateRewards') + "/actions/do_if[@value='$faction and $object']"
+        offence = (illegal % 'AttackResponse') + "/actions//do_if[@value='IllegalActivity.$rewardnpcs.indexof.{$tradenpc}']"
+        thrown = "/do_all/do_if[@value='IllegalActivity.$rewardnpcdata.{$i}.{1}.owner == $tradenpc.owner']"
+        payment = (illegal % 'IllegalActivityReward') + "/actions/do_if[@value='event.param.{5}']/transfer_money"
         self.assertEqual([(e.tag, e.get('sel'), e.get('pos'), e.get('type')) for e in notes[9:]],
                          [('add', (illegal % 'AccumulateRewards') + "/actions/do_if[@value='$faction and $object']", 'prepend', None),
-                          ('add', use, 'before', None), ('add', use, None, '@chance'), ('add', '/mdscript/cues', None, None)])
+                          ('add', use, 'before', None), ('add', use, None, '@chance'), ('add', '/mdscript/cues', None, None),
+                          # ...and gives a station's surplus to the station's own company (26 Dec)
+                          ('replace', "/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerOwnedMoneyUpdated']/actions/do_if/transfer_money/@to", None, None),
+                          # ...and a bounty to the company whose player earned it (26 Dec): the licence, the booking, the payment
+                          ('add', licence, 'before', None), ('replace', licence + '/@value', None, None),
+                          ('add', booking + "/set_value[@name='$index']", 'after', None),
+                          ('add', booking + "/signal_cue[@cue='ReputationTriggerStart']", 'before', None),
+                          ('replace', payment + '/@to', None, None), ('add', payment, 'after', None),
+                          # ...and an offence throws out the offender's company's rewards alone (26 Dec)
+                          ('add', offence, 'before', None), ('add', offence + thrown, 'prepend', None),
+                          ('replace', offence + thrown + '/@value', None, None), ('replace', offence + '/@value', None, None),
+                          ('add', '/mdscript/cues', None, None)])
         for (signal, var), (value, name) in zip(cooldowns, zip(notes[5::2], notes[6::2])):
             self.assertEqual(name.text, 'player.entity.$X4LAN_' + var)
             self.assertEqual(value.text.count('player.entity.$X4LAN_' + var), 2)
@@ -1485,6 +1510,12 @@ class PlayersBuilderTests(unittest.TestCase):
         self.assertTrue(any('SuitDie' in e.get('name', '') and '$slot' in e.get('name', '') for e in air.findall('.//raise_lua_event')))
         teleport = root.find('.//teleport_player')
         self.assertEqual((teleport.get('control'), teleport.get('instant'), teleport.get('force')), ('true', 'true', 'true'))
+        # What comes back is the slot's own company's, also when the ship noted was sold under its player (stop 163)
+        note = [c for c in root.find('cues') if c.get('name') == 'Note'][0]
+        self.assertEqual({o.get('exact') for o in root.iter('owner')}, {'$n.$owner'})
+        kept = [s.get('exact') for s in note.iter('set_value') if s.get('name') == "State.$slots.{'$s' + $a.$slotname}"]
+        self.assertEqual(kept, ['table[$macro=$ship.macro, $sector=$ship.sector, $owner=$own]'])
+        self.assertIn('lookup.faction.{$i}.id == $a.$company', [d.get('value') for d in note.iter('do_if')])
         probe = (DEV / 'native_gate_probe.lua').read_text(encoding='utf-8')
         for name in ("'X4LAN_PilotRespawn','Note'", "'X4LAN_PilotRespawn','Respawn'", "'X4LAN_PilotRespawn','Suit'", "'X4LAN_PilotRespawn.Ship'", "'X4LAN_PilotRespawn.Suit'",
                      "'X4LAN_PilotRespawn.SuitDie'", 'gate.pilot_suit_wares(slot)'):

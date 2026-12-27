@@ -2,6 +2,7 @@
 and its clock, the policy (down, up, hysteresis, behind, holds), and whole sessions of simulated clients over protocols 4
 and 5 that follow the permits' rate entries the way core/tick_rate.h does, with every step checked by the relay. No game."""
 from pathlib import Path
+import os
 import struct
 import subprocess
 import sys
@@ -409,6 +410,31 @@ class SessionTests(unittest.TestCase):
     def test_protocol_4_relay_and_clients_switch_together_down_then_up(self):
         b = relay.Barrier(TOKEN, ticks=4000, hold_tick=99, hold_seconds=0, relative_real=True, clients=3, lookahead=2, tick_hz=30)
         self.check_session(b, 3, 4, 2)
+
+    def test_a_tests_list_of_rates_takes_the_place_of_the_policy(self):
+        """X4LS_RATE_TEST: every rate of the list in turn, on every client at the same step, though the loads ask for none."""
+        b = relay.Barrier(TOKEN, ticks=4000, hold_tick=99, hold_seconds=0, relative_real=True, clients=2, lookahead=2, tick_hz=30)
+        with mock.patch.dict(os.environ, {'X4LS_RATE_TEST': '40,60,45:300'}):
+            b.enable_tick_dynamic(20, 120)
+        cs = session(b, 2, lambda tick: 20.0, 2000, 4, 2)
+        self.assertFalse(b.failed)
+        entries = [(start, hz) for _, start, hz in b.rate.entries if start < 2000]
+        self.assertEqual([hz for _, hz in entries][:6], [40, 60, 45, 40, 60, 45])
+        for start, _ in entries[1:6]:
+            self.assertLess(start % 300, 60)      # a turn's first step and the lead
+        for c in cs.values():
+            self.assertEqual(c.switched, entries)
+
+    def test_a_tests_list_of_rates_is_read_whole_or_refused(self):
+        read = lambda text: tick_rate.rate_test(20, 120, {'X4LS_RATE_TEST': text})
+        self.assertIsNone(read(''))
+        self.assertIsNone(tick_rate.rate_test(20, 120, {}))
+        self.assertEqual(read('40,60:300'), ((40, 60), 300))
+        self.assertEqual(read('45'), ((45,), 2*tick_rate.LEAD))
+        self.assertEqual([tick_rate.rate_test_at(((40, 60), 300), t) for t in (0, 299, 300, 600)], [40, 40, 60, 40])
+        for bad in ('40,x:300', '40:', '40,60:30', '10:300', '130:300', ',:300'):
+            with self.assertRaises(ValueError, msg=bad):
+                read(bad)
 
     def test_the_control_lines_for_the_frame_reserve_and_the_gentle_rule(self):
         """'rate frames F' and 'rate gentle 1|0' change the policy at run time (phases in one session), each with a

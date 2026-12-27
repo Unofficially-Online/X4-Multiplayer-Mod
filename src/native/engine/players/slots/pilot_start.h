@@ -1,8 +1,13 @@
-/* Pilot start: a continued session puts players 2..N back where they were saved: in their suit or on foot.
+/* Pilot start: a continued session puts players 2..N back where they were saved: in their suit, on foot, or at
+ * the helm in travel mode.
  * suit: the slot's hull is the saved suit, so it is marked out in its suit, with the ship it left as home.
  * foot: two ticks into the window the slot stands up and is put into the saved room at the saved place, as
  * the board does; at a saved post aboard another ship of its faction it sits there in the same step.
- * Turn on: always, from the save (gate.pilot_slot_start_foot / _suit before the first seat). The saved room is
+ * travel: two ticks into the window the slot goes into travel mode as by its own key, where its ship can.
+ * Player 1's mode X4 reads from the save, without a drive: that starts in the same step (pilot_travel ptrv_first).
+ * A slot whose player is not there rests.
+ * Turn on: always, from the save (gate.pilot_slot_start_foot / _suit before the first seat, travel beside the
+ * throttle: gate.pilot_slot_start_throttle). The saved room is
  * gone, is aboard a ship that is no player's, or the place lies outside it: the slot is in its own ship's
  * pilot seat, and an NPC pilot leaves the chair (event nostart, behind the reason).
  * The same seat for a player who is stuck on foot: pstart_seat_ask.
@@ -38,6 +43,9 @@ static void *uitrade_owner(void *object);
 static int uitrade_ship_given(unsigned slot, const unsigned char *ship);
 static int fpres_named(const unsigned char *faction, const char *id);
 static int fpres_pool_faction(const unsigned char *faction);
+/* presentation/ui/replay/ui_replay, players/slots/pilot_travel: included later */
+static void uirep_adapter_start(pslot_slot *s, int activity);
+static int ptrv_activity(unsigned k);
 
 /* ---- Helpers ---- */
 
@@ -177,6 +185,29 @@ static void pstart_posrot(const float place[5], float out[16]) {
     out[14] = c;
 }
 
+/* ---- In travel mode ---- */
+
+/* The way of the slot's own key: X4's test whether the ship can, then X4's setter. */
+static int pstart_travel(unsigned k) {
+    pslot_slot *const x = &pslots[k];
+    memset(&pstart[k], 0, sizeof(pstart[k]));
+    if (x->walking || !x->controller || !x->player || !uirep_armed) {
+        pdeath_event("notravel", k);
+        return 1;
+    }
+    if (!pslot_enter(k)) {
+        pdeath_why = "start_scope";
+        return 0;
+    }
+    uirep_adapter_start(x, PSTART_ACTIVITY);
+    if (!pslot_leave(k)) {
+        pdeath_why = pslot_leave_named("start_leave");
+        return 0;
+    }
+    pdeath_event(ptrv_activity(k) == PSTART_ACTIVITY ? "travel" : "notravel", k);
+    return 1;
+}
+
 /* ---- The pass ---- */
 
 /* From the death module's pass, outside every scope: 1 done or not yet, 0 failed (pdeath_why names it). */
@@ -210,11 +241,14 @@ static int pstart_pass(unsigned k, uint64_t tick) {
         pdeath_event("suited", k);
         return 1;
     }
-    if (p.kind != PSTART_FOOT) {
+    if (p.kind != PSTART_FOOT && p.kind != PSTART_TRAVEL) {
         return pstart_drop(k);
     }
     if (tick < pilot_start + PSTART_LAG) {
         return 1;
+    }
+    if (p.kind == PSTART_TRAVEL) {
+        return pstart_travel(k);
     }
     unsigned char *room = NULL, *const old = x->room, life = 1, in = 0;
     uint64_t at = 0;

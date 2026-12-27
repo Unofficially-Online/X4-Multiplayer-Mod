@@ -67,7 +67,7 @@ FIRST = ('summary.json', 'perf-timings.jsonl', 'launcher.log', 'desync-status.js
 # The gate's desync rings (log-1, 12 Dec): written beside a running X4's log only at a desync (diagnostics/damage_ring.h), each
 # under DESYNC_FILE_MAX; a desync report and the game's report take them with the log.
 RING_FILES = ('x4lan-damage-ring.txt', 'x4lan-event-ring.txt', 'x4lan-view-ring.txt', 'x4lan-script-ring.txt',
-              'x4lan-timer-ring.txt',
+              'x4lan-script-old-ring.txt', 'x4lan-timer-ring.txt',
               'x4lan-draws-event-ring.txt', 'x4lan-draws-script-ring.txt')   # as they stood when the scripts' draws first differed
 
 
@@ -601,6 +601,14 @@ WINDOW_BLOCK = 64 * 1024
 WINDOW_MAX = 6 * MIB              # the rows around the desync step (an X4 log of a session grows by up to ~10 MB a minute)
 WINDOW_HEAD = 256 * 1024          # ... and the log's start (the boot, the session's config and defaults)
 WINDOW_MARK = '\n[... X4 Online report: {what} ...]\n'
+RECORD_ROW = re.compile(rb'\bDESYNC_RECORD first=(\d{1,9}) ')   # the first line of the probe's record of a parting
+RECORD_NEAR = 64                  # ... of this parting: its step, or at most a round of the far sectors away
+RECORD_BACK = 512 * MIB           # how far back from the log's end the record is looked for
+RECORD_READ = 32 * MIB            # what is read from the record on
+# The rings the probe writes out behind its record (13 MB of UI_LAZY_ROW in a game of three hours), least useful
+# first: a window too small for all of them goes without the first ones. The whole log has them.
+RECORD_DUMPS = ('UI_LAZY_ROW', 'BODY_POSE_ROW', 'NAV_OCTREE_LOOKUP', 'ANIM_SERVED_ROW', 'ANIM_LOAD_ROW',
+                'ANIM_CLOCK_HOLD_ROW', 'WARP_RNG_ROW', 'PATH_TRANSFORMS_ROW', 'BODY_CLOCK_ROW')
 
 
 def block_tick(handle, offset, block=WINDOW_BLOCK):
@@ -625,9 +633,61 @@ def offset_of_tick(handle, size, tick, block=WINDOW_BLOCK, low=0):
     return low
 
 
+def offset_of_record(handle, size, tick, low=0, block=4 * MIB):
+    """The offset of the line in which X4 wrote down the parting at step `tick` (RECORD_ROW), or None. A search by
+    steps cannot find it: old rows (RECORD_DUMPS) stand behind it, and offset_of_tick walks past them to the log's
+    end (26 Dec 2026: two players' reports of one parting, both without the rows that name its ship). A record stands
+    behind its step: nothing in front of one of an earlier step can be this one's, so the search ends there."""
+    high, low = size, max(low, size - RECORD_BACK)
+    while high > low:
+        start = max(low, high - block)
+        begin = max(low, start - 256)   # a line on the edge of two blocks is whole in one of them
+        handle.seek(begin)
+        data = handle.read(high - begin)
+        for found in reversed(list(RECORD_ROW.finditer(data)) if b'DESYNC_RECORD' in data else ()):
+            line = data.rfind(b'\n', 0, found.start()) + 1
+            if not line and begin > low:
+                continue   # its line starts in front of `begin`: whole in the next block
+            if abs(int(found[1]) - tick) <= RECORD_NEAR:
+                return begin + line
+            if int(found[1]) < tick:
+                return None
+        high = start
+    return None
+
+
+def record_rows(handle, size, start, budget):
+    """(data, end, left out): the log's whole lines from byte `start` on, at most `budget` bytes of them, without as
+    many of RECORD_DUMPS as it takes; end: the byte behind the last line; left out: {ring: its rows left out}."""
+    handle.seek(start)
+    data = handle.read(min(size - start, RECORD_READ))
+    lines = data[:data.rfind(b'\n') + 1].splitlines(keepends=True)
+    total, out = sum(map(len, lines)), {}
+    marks = [(name, f' {name} '.encode('ascii')) for name in RECORD_DUMPS]
+    kinds = [next((name for name, mark in marks if mark in line[:120]), None) for line in lines]
+    for name in RECORD_DUMPS:
+        if total <= budget:
+            break
+        rows = [len(line) for line, kind in zip(lines, kinds) if kind == name]
+        if rows:
+            out[name] = len(rows)
+            total -= sum(rows)
+    kept, size_kept, end = [], 0, start
+    for line, kind in zip(lines, kinds):
+        if kind not in out:
+            if size_kept + len(line) > budget:
+                break
+            kept.append(line)
+            size_kept += len(line)
+        end += len(line)
+    return b''.join(kept), end, out
+
+
 def log_window(path, tick, budget=WINDOW_MAX, head=WINDOW_HEAD, block=WINDOW_BLOCK, session=0):
     """(text, info): the start of an X4 log's session and the rows around step `tick` (40 % of `budget` before it),
     whole lines only. info: {size, start, end, first, last} (offsets and the steps of the window's first and last rows).
+    A parting X4 wrote down at `tick` (offset_of_record) is the window: a sixteenth before its first line, then its
+    rows and the steps behind it, without the dumped rings that have no room (info's left_out: {ring: rows}).
     `session`: the byte where this game's session starts in the log: an X4 kept open through resyncs in place writes
     every round into one log, each round counting from tick 0 (12 Dec: a host's desync record carried the round
     before's rows); the head and the search start there and the earlier sessions are left out (one mark line)."""
@@ -644,13 +704,19 @@ def log_window(path, tick, budget=WINDOW_MAX, head=WINDOW_HEAD, block=WINDOW_BLO
             return earlier + data.decode('utf-8', 'replace'), {'size': size, 'start': session, 'end': size, 'whole': True,
                                                                'first': int(ticks[0]) if ticks else None,
                                                                'last': int(ticks[-1]) if ticks else None}
-        at = offset_of_tick(handle, size, tick, block, low=session)
         top_end = session + head
-        start = max(top_end, at - int(budget * 0.4))
-        end = min(size, start + budget)
-        start = max(top_end, end - budget)
-        handle.seek(start)
-        data = handle.read(end - start)
+        record = offset_of_record(handle, size, tick, low=session)
+        left_out = {}
+        if record is not None:
+            start = max(top_end, record - budget // 16)
+            data, end, left_out = record_rows(handle, size, start, budget)
+        else:
+            at = offset_of_tick(handle, size, tick, block, low=session)
+            start = max(top_end, at - int(budget * 0.4))
+            end = min(size, start + budget)
+            start = max(top_end, end - budget)
+            handle.seek(start)
+            data = handle.read(end - start)
         handle.seek(session)
         top = handle.read(head)
     if start > top_end:   # whole lines: from the first line start after `start`
@@ -662,11 +728,15 @@ def log_window(path, tick, budget=WINDOW_MAX, head=WINDOW_HEAD, block=WINDOW_BLO
     data = data[:cut + 1] if cut >= 0 else data
     top = top[:top.rfind(b'\n') + 1] or top
     ticks = TICK_FIELD.findall(data)
-    info = {'size': size, 'start': start, 'end': start + len(data), 'first': int(ticks[0]) if ticks else None,
-            'last': int(ticks[-1]) if ticks else None}
+    info = {'size': size, 'start': start, 'end': end if record is not None else start + len(data),
+            'first': int(ticks[0]) if ticks else None, 'last': int(ticks[-1]) if ticks else None}
+    without = ''
+    if left_out:
+        info['left_out'] = left_out
+        without = ' without ' + ', '.join(f'{rows} {name}' for name, rows in left_out.items())
     text = (earlier + top.decode('utf-8', 'replace')
             + WINDOW_MARK.format(what=f'{start - session - len(top)} bytes left out; the rows around step {tick} follow '
-                                      f'(steps {info["first"]}..{info["last"]})')
+                                      f'(steps {info["first"]}..{info["last"]}){without}')
             + data.decode('utf-8', 'replace')
             + (WINDOW_MARK.format(what=f'{size - info["end"]} bytes after this left out') if info['end'] < size else ''))
     return text, info

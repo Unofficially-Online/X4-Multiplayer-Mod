@@ -231,13 +231,13 @@
 #define RC_SETTINGS_SHADOW 0x40ull
 #endif
 #ifndef RC_THUNKS
-#define RC_THUNKS 0xd00ull
+#define RC_THUNKS 0x1120ull
 #endif
 #ifndef RC_JUMP_STUBS
-#define RC_JUMP_STUBS 0x1400ull
+#define RC_JUMP_STUBS 0x1780ull
 #endif
 #ifndef RC_PINS
-#define RC_PINS 189ull
+#define RC_PINS 222ull
 #endif
 #ifndef RC_MANAGER
 #define RC_MANAGER 0x100ull
@@ -255,7 +255,7 @@
 #define RC_CAMERAS2 12288ull
 #endif
 #ifndef RC_CALLS
-#define RC_CALLS 104u
+#define RC_CALLS 137u
 #endif
 #ifndef RC_JUMPS
 #define RC_JUMPS 12u
@@ -421,6 +421,15 @@
 #endif
 #ifndef RC_REPAIR_BOX_CALL
 #define RC_REPAIR_BOX_CALL 103u
+#endif
+#ifndef RC_PLACE_CALL
+#define RC_PLACE_CALL 104u
+#endif
+#ifndef RC_PLACE_CALLS
+#define RC_PLACE_CALLS 33u
+#endif
+#ifndef RC_PLACE_KINDS
+#define RC_PLACE_KINDS 8ull
 #endif
 #ifndef RC_MT_WP_TREE_ALLOC
 #define RC_MT_WP_TREE_ALLOC X4_RVA_MASS_TRAFFIC_WAYPOINT_TREE_ALLOC
@@ -715,11 +724,11 @@ unsigned (*x4rc_state_rc_k_cameras(void))[VIEW_MAX];
 #define rc_k_cameras (*x4rc_state_rc_k_cameras())
 rc_site_t (*x4rc_state_rc_sites(void))[26];
 #define rc_sites (*x4rc_state_rc_sites())
-rc_call_t (*x4rc_state_rc_calls(void))[104];
+rc_call_t (*x4rc_state_rc_calls(void))[137];
 #define rc_calls (*x4rc_state_rc_calls())
 rc_jump_t (*x4rc_state_rc_jumps(void))[12];
 #define rc_jumps (*x4rc_state_rc_jumps())
-rc_pin_t (*x4rc_state_rc_pins(void))[189];
+rc_pin_t (*x4rc_state_rc_pins(void))[222];
 #define rc_pins (*x4rc_state_rc_pins())
 const char *(*x4rc_state_rc_group_names(void))[26];
 #define rc_group_names (*x4rc_state_rc_group_names())
@@ -731,6 +740,8 @@ int *x4rc_state_rc_mode(void);
 #define rc_mode (*x4rc_state_rc_mode())
 int *x4rc_state_rc_installed(void);
 #define rc_installed (*x4rc_state_rc_installed())
+int *x4rc_state_rc_place_on(void);
+#define rc_place_on (*x4rc_state_rc_place_on())
 int *x4rc_state_rc_lt_prepared(void);
 #define rc_lt_prepared (*x4rc_state_rc_lt_prepared())
 int *x4rc_state_rc_lt_patched(void);
@@ -1017,6 +1028,18 @@ volatile int64_t *x4rc_state_rc_repair_x4(void);
 #define rc_repair_x4 (*x4rc_state_rc_repair_x4())
 volatile int64_t *x4rc_state_rc_repair_ours(void);
 #define rc_repair_ours (*x4rc_state_rc_repair_ours())
+volatile int64_t (*x4rc_state_rc_place_asked(void))[RC_PLACE_KINDS];
+#define rc_place_asked (*x4rc_state_rc_place_asked())
+volatile int64_t (*x4rc_state_rc_place_apart(void))[RC_PLACE_KINDS];
+#define rc_place_apart (*x4rc_state_rc_place_apart())
+volatile int64_t *x4rc_state_rc_place_x4(void);
+#define rc_place_x4 (*x4rc_state_rc_place_x4())
+volatile int64_t *x4rc_state_rc_place_ours(void);
+#define rc_place_ours (*x4rc_state_rc_place_ours())
+volatile int64_t *x4rc_state_rc_place_none(void);
+#define rc_place_none (*x4rc_state_rc_place_none())
+volatile int64_t *x4rc_state_rc_place_helper(void);
+#define rc_place_helper (*x4rc_state_rc_place_helper())
 unsigned (*(*x4rc_state_rc_vpl_count(void)))(void);
 #define rc_vpl_count (*x4rc_state_rc_vpl_count())
 uint64_t (*(*x4rc_state_rc_vpl_target(void)))(unsigned);
@@ -1174,6 +1197,10 @@ void x4rc_rc_lt_prepare(void);
 static inline void rc_lt_prepare(void) {
     x4rc_rc_lt_prepare();
 }
+void x4rc_rc_place_prepare(void);
+static inline void rc_place_prepare(void) {
+    x4rc_rc_place_prepare();
+}
 void x4rc_rc_lt_begin(void);
 static inline void rc_lt_begin(void) {
     x4rc_rc_lt_begin();
@@ -1308,6 +1335,72 @@ rc_mt_emplace_result_t *x4rc_rc_mt_wp_emplace2(void *tree, rc_mt_emplace_result_
 #define rc_mt_wp_emplace2 x4rc_rc_mt_wp_emplace2
 void *x4rc_rc_repair_box(void *part, float *out, void *ship, uint8_t flag);
 #define rc_repair_box x4rc_rc_repair_box
+void *x4rc_rc_place0(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place0 x4rc_rc_place0
+void *x4rc_rc_place1(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place1 x4rc_rc_place1
+void *x4rc_rc_place2(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place2 x4rc_rc_place2
+void *x4rc_rc_place3(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place3 x4rc_rc_place3
+void *x4rc_rc_place4(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place4 x4rc_rc_place4
+void *x4rc_rc_place5(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place5 x4rc_rc_place5
+void *x4rc_rc_place6(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place6 x4rc_rc_place6
+void *x4rc_rc_place7(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place7 x4rc_rc_place7
+void *x4rc_rc_place8(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place8 x4rc_rc_place8
+void *x4rc_rc_place9(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place9 x4rc_rc_place9
+void *x4rc_rc_place10(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place10 x4rc_rc_place10
+void *x4rc_rc_place11(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place11 x4rc_rc_place11
+void *x4rc_rc_place12(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place12 x4rc_rc_place12
+void *x4rc_rc_place13(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place13 x4rc_rc_place13
+void *x4rc_rc_place14(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place14 x4rc_rc_place14
+void *x4rc_rc_place15(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place15 x4rc_rc_place15
+void *x4rc_rc_place16(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place16 x4rc_rc_place16
+void *x4rc_rc_place17(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place17 x4rc_rc_place17
+void *x4rc_rc_place18(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place18 x4rc_rc_place18
+void *x4rc_rc_place19(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place19 x4rc_rc_place19
+void *x4rc_rc_place20(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place20 x4rc_rc_place20
+void *x4rc_rc_place21(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place21 x4rc_rc_place21
+void *x4rc_rc_place22(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place22 x4rc_rc_place22
+void *x4rc_rc_place23(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place23 x4rc_rc_place23
+void *x4rc_rc_place24(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place24 x4rc_rc_place24
+void *x4rc_rc_place25(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place25 x4rc_rc_place25
+void *x4rc_rc_place26(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place26 x4rc_rc_place26
+void *x4rc_rc_place27(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place27 x4rc_rc_place27
+void *x4rc_rc_place28(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place28 x4rc_rc_place28
+void *x4rc_rc_place29(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place29 x4rc_rc_place29
+void *x4rc_rc_place30(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place30 x4rc_rc_place30
+void *x4rc_rc_place31(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place31 x4rc_rc_place31
+void *x4rc_rc_place32(void *thing, float *out, void *space, uint8_t flag);
+#define rc_place32 x4rc_rc_place32
 void x4rc_rc_activate_pass(void *traffic);
 #define rc_activate_pass x4rc_rc_activate_pass
 void x4rc_rc_activate_update_a(void *traffic);

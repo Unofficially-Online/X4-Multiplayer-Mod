@@ -236,6 +236,38 @@ for everyone who asks `pfoot_walking()`. The ship keeps X4's undocking controlle
 someone gives it another: X4's undock routine (5423c0) gives a PlayerController only to the ship of X4's own player
 (5426a6).
 
+## 26 Dec: put out of the seat (the ship they sit in is sold)
+
+A test had the host sell the ship they sat in by X4's own menu, for the first time: both games stopped with 155
+stock_controller_changed in the step of the sale. X4's sale changes the ship's owner, and the owner change (0x44cb00)
+stands X4's own player up (0x716e20, the routine behind the get-up key too) and takes their PlayerController; any other
+pilot gets the new owner instead. So a seated pass that finds no PlayerController, X4's player off the pilot's position
+and still inside the pass's ship is a stand-up X4 made itself: walking from there, as after a GET_UP. All three are
+simulation state, the same on every client. In the seat without a controller, or outside that ship, stops as before.
+Status `put_outs=`. X4's own order for a sold ship (order.build.recycle) waits for a player aboard and then puts them
+off by a forced teleport.
+
+A slot 2..N's ship has a stand-in pilot, which X4 does not take for its player: that player stays at the controls of the
+sold ship until they get up. Not changed here.
+
+## 26 Dec: put into another room by a story (add_actor_to_room)
+
+Two seconds into its second chapter the Oberth story puts the player into the research ship's control room. A test mod
+brought that chapter on while player 1 flew: both games stopped with 155 stock_controller_changed in that step. In the
+ordinary course the player stands aboard by then; no player's report has this stop. X4's action (Execute `0xbe9550`)
+moves a player by a bare connect (`0x55b840` -> ConnectTo `0x3d6e50`). Nobody stands them up: the control position
+(`+0x6ab8`) is set to none by the stand-up `0x716e20` alone, whose four callers are the owner change, the teleport, the
+get-up key and the script word leave_control_position. X4's own scripts say that word first where the player may sit.
+So the player stands in the other ship's room and still counts as its pilot, while X4's controller lookup (`0x9fc550`,
+up from where the player is) finds none.
+
+A seated pass without a PlayerController, X4's player in a room, but in no part of the pass's ship, is that move: the
+state is docked (in a seat without a controller: the get-up key stays, as X4 leaves it) until X4's position changes,
+or walking when the script stood them up first. While the position is the stale one the other ship's seat is not
+adopted, docked or not (`pfoot_script_seat`). In the seat of the pass's own ship without a controller stops as before.
+Simulation state, the same on every client. Status `moved_outs=`. The ship left behind keeps its PlayerController,
+which X4 does not update while its player is elsewhere.
+
 ## 5 Dec: at a secondary post (PFOOT_POST)
 
 Slot 1 sits at a secondary control post of its ship (gunner, engineering, navigation, comms, defence and the other
@@ -286,3 +318,13 @@ everybody (`stock_slot_not_occupied`): the start asked for a post of slot 1's ow
 post of any player's ship since 5 Dec (see there). The start now asks the same question (`pfoot_at_post`), a post of a ship that no
 player flies starts walking, and nobody starts at a pilot's seat this way. A late joiner takes slot 1's state from the same
 three functions, so it is no longer refused there either. The launcher's half (whose ship it is) is a commit of its own.
+
+## A save where a script put the player (26 Dec)
+
+A story moves its player into another ship's room without a stand-up, so X4's position still says pilot; X4 writes that word
+into the player's line of the save (0x6fe650) and reads it back (0x6fba43). Read from X4's code, not yet played: a save or a
+Resync made there would have named player 1 as seated, the launcher would have made the ship around them theirs (issue 47),
+and the gate refused the start for everybody (`stock_slot_not_occupied`). Now the save's row says they are on foot
+(`pfoot_stands`, what `gate.pilot_foot_walking(1)` answers), and the start takes the state the move left: `docked`, no
+controller, that ship's seat nobody's to adopt, until the player gets up (`stage=moved`, counted in `moved_outs=`). The same for
+a late joiner. Not covered: the ship around them is the players' own already.

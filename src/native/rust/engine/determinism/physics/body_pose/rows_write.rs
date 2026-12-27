@@ -45,6 +45,26 @@ pub fn row_write(
     sim: Option<&Matrix>,
     native: &Matrix,
 ) {
+    row_fill(gate::tick(), site, kind, a, b, time, sim, native);
+}
+
+/// One row without poses, of step `tick`: site, kind, the two components (dodge.rs).
+pub fn row_put(tick: u64, site: u32, kind: u32, a: Address, b: Address) {
+    row_fill(tick, site, kind, a, b, 0.0, None, &[0.0; MATRIX]);
+}
+
+/// The next row of the ring, when this tick still has room.
+#[allow(clippy::too_many_arguments)]
+fn row_fill(
+    tick: u64,
+    site: u32,
+    kind: u32,
+    a: Address,
+    b: Address,
+    time: f64,
+    sim: Option<&Matrix>,
+    native: &Matrix,
+) {
     let Some(ring) = STATE.ring.get() else {
         return;
     };
@@ -55,7 +75,7 @@ pub fn row_write(
     let index = STATE.counts.rows.fetch_add(1, Ordering::SeqCst);
     let row = &ring.rows()[(index as u64 % RING as u64) as usize];
     row.ready.swap(0, Ordering::SeqCst);
-    row.tick.set(gate::tick());
+    row.tick.set(tick);
     row.kind.set(kind);
     row.site.set(site);
     row.a.set(c_api::ref_read(a));

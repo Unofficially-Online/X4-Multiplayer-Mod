@@ -1212,7 +1212,8 @@ def setup():
 
 # (module, function): every function install() replaces; tests check they exist with these parameters
 REPLACED = {
-    ('game', 'steam_root'): (), ('game', 'lanes_root'): ('install',), ('game', 'create_view'): ('game', 'view', 'junction', 'leave_out'),
+    ('game', 'steam_root'): (), ('game', 'lanes_root'): ('install',), ('game', 'create_view'): ('game', 'view', 'junction', 'leave_out', 'log',
+                                'turned_off'),
     ('game', 'x4_executables'): (), ('game', 'locate'): ('steam', 'local'), ('game', 'verify_exe'): ('game',),
     ('steamlib', 'steam_root'): (), ('steamlib', 'steam_running'): ('tasklist',),
     ('steam', 'steam_pids'): (), ('steam', 'status'): (), ('steam', 'client_environment'): (),
@@ -1261,11 +1262,11 @@ def install():
     original_verify = game.verify_exe
     original_own_roots = ownsettings.roots
 
-    def create_view(game_folder, view, junction=symlink_folder, leave_out=(), log=print):
+    def create_view(game_folder, view, junction=symlink_folder, leave_out=(), log=print, turned_off=()):
         real_link = os.link
         os.link = _hard_or_soft(real_link)   # a view's files: hard links, symbolic ones across disks
         try:
-            return original_view(game_folder, view, junction=junction, leave_out=leave_out, log=log)
+            return original_view(game_folder, view, junction=junction, leave_out=leave_out, log=log, turned_off=turned_off)
         finally:
             os.link = real_link
 

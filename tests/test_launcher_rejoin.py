@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -27,6 +28,17 @@ def desync_save(run_dir, tick=4321, players=2, names=None):
                'game': {'id': 'g1', 'name': 'Friday', 'slot': 1}, 'collected': '2026-12-07 23:00:00'}
     (folder / f'desync-t{tick}.json').write_text(json.dumps(sidecar), encoding='utf-8')
     return folder
+
+
+CLOCK = mock.patch.object(rejoin, 'RESYNC_T0', [None])
+
+
+def setUpModule():
+    CLOCK.start()
+
+
+def tearDownModule():
+    CLOCK.stop()   # the resyncs begun here end here: left running, the reports of the next file's tests waited for them
 
 
 class Clock:
@@ -1327,6 +1339,7 @@ class RejoinThroughTheRealMaster(MasterCase):
             config = netplay.FlowConfig(kit=None, release=RELEASE, rejoin={'role': 'join', 'game_id': old['game_id'], 'slot': 2})
             log = staticmethod(lambda text: None)
         job = netjoin.JoinJob.__new__(netjoin.JoinJob)
+        job.cancelled = threading.Event()
         job.flow = Flow()
         shown, made = [], []
         job.show = lambda *lines, **fields: shown.append(lines)

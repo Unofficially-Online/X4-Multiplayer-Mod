@@ -150,9 +150,10 @@ def lobby_config(files, show=False, server=False, netplay=False, single=False, p
 
 
 def test_page_picks(environ=None):
-    """['KEY=CHOICE', ..] of X4LS_TEST_PAGE_PICKS (a test only): keys card, rule, budget, relations, loading."""
+    """['KEY=CHOICE', ..] of X4LS_TEST_PAGE_PICKS (a test only): keys card, rule, budget, relations, loading;
+    dlcs=open and dlc=<DLC id> press the DLC packs' buttons."""
     text = (os.environ if environ is None else environ).get('X4LS_TEST_PAGE_PICKS', '')
-    return [p.strip() for p in text.split(';') if re.fullmatch(r'(card|rule|budget|relations|loading)=[^;|\'\\]{1,64}', p.strip())]
+    return [p.strip() for p in text.split(';') if re.fullmatch(r'(card|rule|budget|relations|loading|dlcs?)=[^;|\'\\]{1,64}', p.strip())]
 
 
 def session_config(overlay, files, slot, port, token, clients, profile_id, arm_at, relay_host, adaptive=None, window=None,

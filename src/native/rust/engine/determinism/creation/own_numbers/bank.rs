@@ -8,7 +8,7 @@ use x4::{Address, Cell};
 
 use crate::determinism::creation::id_maps::x4_needs::{
     BANK_ARRAY, BANK_SLOTS, FREE, GENERATION, GROUP_BYTES, GROUP_FLAGS, GROUP_GENERATIONS, HEAD, INSERTS,
-    LIVE, SLOT_BITS, TAIL,
+    LIVE, MAP_GENERATION, SLOT_BITS, TAIL,
 };
 
 /// The bank that holds this PC's own numbers: the last one, which X4 would take after 229,376 numbers in use at once.
@@ -28,6 +28,8 @@ pub(super) const LAST: usize = (TAIL - INSERTS) / 4;
 pub(super) const USED: usize = (LIVE - INSERTS) / 4;
 /// The count of free numbers.
 pub(super) const UNUSED: usize = (FREE - INSERTS) / 4;
+/// The highest generation given.
+pub(super) const GENERATIONS: usize = (MAP_GENERATION - INSERTS) / 4;
 
 /// Where a number stands, as X4's insert reads it.
 #[repr(C)]
@@ -76,7 +78,7 @@ impl Bank {
         }
         empty(bank);
         bank_word(map).store_plain::<usize>(bank);
-        let [first, last, unused, used] = line_up(map, OWN_FIRST..=OWN_LAST);
+        let [first, last, unused, used] = line_up(map, OWN_FIRST..=OWN_LAST, None);
         self.words.set([0, 0, used, unused, 0, 0, first, last]);
         true
     }
@@ -140,20 +142,24 @@ fn bank_word(map: Address) -> Address {
 }
 
 /// Nobody has a number of the bank at `bank`; how they are linked is not said yet.
-fn empty(bank: usize) {
+pub(super) fn empty(bank: usize) {
     for at in (0..BANK_SLOTS.div_ceil(3) as usize).map(|i| Address::new(bank + i * GROUP_BYTES)) {
         at.offset(GROUP_GENERATIONS).store_plain::<[u32; 2]>([GENERATION * 0x1_0001, GENERATION]);
     }
 }
 
-/// Link those of the numbers `all` that nobody has, in rising order. The first, the last, how many, and how many somebody
-/// has.
-fn line_up(map: Address, all: RangeInclusive<u32>) -> [u32; 4] {
+/// Link those of the numbers `all` that nobody has, in rising order; with `count` each has that count of reuse when it is
+/// given next. The first, the last, how many, and how many somebody has.
+pub(super) fn line_up(map: Address, all: RangeInclusive<u32>, count: Option<u16>) -> [u32; 4] {
     let [mut first, mut last, mut unused, mut used] = [0; 4];
     for number in all {
         if in_use(map, number) {
             used += 1;
             continue;
+        }
+        if let Some(count) = count {
+            let (group, which) = group(map, number);
+            group.offset(GROUP_GENERATIONS + which * 2).store_plain::<u16>(count);
         }
         entry(map, number).store_plain::<[u32; 2]>([last, 0]);
         match last {
@@ -167,30 +173,30 @@ fn line_up(map: Address, all: RangeInclusive<u32>) -> [u32; 4] {
 }
 
 /// The memory of the bank `number` (not 0) is in; 0: none.
-fn bank_of(map: Address, number: u32) -> usize {
+pub(super) fn bank_of(map: Address, number: u32) -> usize {
     map.offset(BANK_ARRAY + ((number - 1) / BANK_SLOTS) as usize * 8).load_plain::<usize>()
 }
 
 /// The group of three `number` is in, in a bank that is there, and which of the three it is.
-fn group(map: Address, number: u32) -> (Address, usize) {
+pub(super) fn group(map: Address, number: u32) -> (Address, usize) {
     let i = ((number - 1) % BANK_SLOTS) as usize;
     (Address::new(bank_of(map, number) + i / 3 * GROUP_BYTES), i % 3)
 }
 
 /// Where the free numbers before and after the free `number` stand.
-fn entry(map: Address, number: u32) -> Address {
+pub(super) fn entry(map: Address, number: u32) -> Address {
     let (group, which) = group(map, number);
     group.offset(which * 8)
 }
 
 /// An object has `number`.
-fn in_use(map: Address, number: u32) -> bool {
+pub(super) fn in_use(map: Address, number: u32) -> bool {
     let (group, which) = group(map, number);
     group.offset(GROUP_FLAGS).load_plain::<u32>() >> (0x10 + which * 4) & 1 != 0
 }
 
 /// How often `number` was given before it is given next.
-fn generation(map: Address, number: u32) -> u32 {
+pub(super) fn generation(map: Address, number: u32) -> u32 {
     let (group, which) = group(map, number);
     u32::from(group.offset(GROUP_GENERATIONS + which * 2).load_plain::<u16>())
 }

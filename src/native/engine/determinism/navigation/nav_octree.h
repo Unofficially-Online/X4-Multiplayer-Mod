@@ -52,7 +52,7 @@
  * Stop reason 137 (NOCT_STOP_REASON): a site, a pinned block or the slot 1 entry changed, a join timed
  * out, or a table filled up; stage= names it.
  * Status: noct_status, NAV_OCTREE each tick and NAV_OCTREE_STOP at the stop: builds, joins, records, hidden
- * octrees, agreement, lookups, snapshots, join_native=, view_ask=, models= and trees= (models.h), apart=1 once the players were in different
+ * octrees, agreement, lookups, snapshots, join_native=, view_ask=, models= and trees= (models.h), shapes= and now= (shapes.h), apart=1 once the players were in different
  * sectors, and replay_inline= on replay. Rows
  * NAV_OCTREE_ROW per shown octree (noct_row_text) and NAV_OCTREE_LOOKUP (noct_look_text); receipt
  * OCT_1|tick|shown|agreed|assigned|keys, OCT_1|apart from the first split on. The keys hash includes each
@@ -65,6 +65,7 @@
  *   determinism/navigation/nav_octree/lookups.h    lookup and invalidation rows
  *   determinism/navigation/nav_octree/models.h     one object's parts for all objects of a model
  *   determinism/navigation/nav_octree/snapshot.h   the input snapshot
+ *   determinism/navigation/nav_octree/shapes.h     the shapes of the stations, and what changed about them
  *   determinism/navigation/nav_octree/hooks.h      X4's build, request, invalidation and lookup
  *   determinism/navigation/nav_octree/agreed.h     agreement through the input wire
  *   determinism/navigation/nav_octree/hot_join.h   the hot join
@@ -77,6 +78,7 @@
 #include "determinism/navigation/nav_octree/lookups.h"
 #include "determinism/navigation/nav_octree/models.h"
 #include "determinism/navigation/nav_octree/snapshot.h"
+#include "determinism/navigation/nav_octree/shapes.h"
 #include "determinism/navigation/nav_octree/hooks.h"
 #include "determinism/navigation/nav_octree/agreed.h"
 #include "determinism/navigation/nav_octree/hot_join.h"

@@ -47,6 +47,7 @@
 #include "session/join/join_world/capture/containers_1.h"
 #endif
 #include "session/join/join_world/capture/deferred_events.h"
+#include "session/join/join_world/capture/plans.h"
 #ifndef X4MP_RUST_JOIN_WORLD
 #include "session/join/join_world/capture/containers_2.h"
 #include "session/join/join_world/capture/dock_doors.h"

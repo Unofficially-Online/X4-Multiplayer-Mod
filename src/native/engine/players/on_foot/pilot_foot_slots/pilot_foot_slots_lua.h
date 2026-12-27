@@ -1,5 +1,5 @@
 /* Foot slots, Lua surface (players/on_foot/pilot_foot_slots.h): gate.pilot_foot_slots() and its parts
- * gate.pilot_chair(), gate.pilot_foot_seed() and gate.pilot_foot_settle(), armed by the probe before the
+ * gate.pilot_chair(), gate.pilot_foot_seed(), gate.pilot_foot_settle() and gate.pilot_foot_owner(), armed by the probe before the
  * first tick; and two test readings of a walking player, gate.pilot_foot_floor(slot) and
  * gate.pilot_foot_walking(slot). Turn on: native_gate_pilot_foot_slots, _pilot_chair, _pfslot_seed and
  * _pfslot_settle (on by default). History: docs/native/history/pilot_foot_slots.md */
@@ -59,6 +59,18 @@ static int lua_pilot_foot_settle(lua_State *L) {
     p_lua_pushlstring(L, pstk_arm_why, strlen(pstk_arm_why));
     return 2;
 }
+/* gate.pilot_foot_owner(): the player of a ship that changes hands stands up, as player 1 (pilot_foot_slots/owner.h, C
+ * only). After gate.pilot_foot_slots, before the first tick. 1, or 0 and the reason. */
+static int lua_pilot_foot_owner(lua_State *L) {
+    pstk_arm_refuse("thread");
+    int ok = accept_ui() && pfslot_owner_arm();
+    p_lua_pushnumber(L, ok);
+    if (ok) {
+        return 1;
+    }
+    p_lua_pushlstring(L, pstk_arm_why, strlen(pstk_arm_why));
+    return 2;
+}
 /* gate.pilot_foot_floor(slot): the connection name of the part that slot's walking player stands on, or nil.
  * Read only, for the test ops: X4's transporter menu is opened for a transporter's component and this
  * name. */
@@ -109,7 +121,7 @@ static int lua_pilot_foot_walking(lua_State *L) {
     if (accept_ui() && isfinite(slot) && floor(slot) == slot && slot >= 1 && slot <= PILOT_SLOTS) {
         const unsigned k = (unsigned)slot;
         if (k == 1) {
-            walking = pfoot_armed && pfoot_state == PFOOT_WALKING;
+            walking = pfoot_stands();
         } else {
             walking = pfslot_armed && pslots[k].seated && pfslots[k].walking;
         }

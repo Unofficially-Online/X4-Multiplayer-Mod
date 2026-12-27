@@ -110,7 +110,8 @@ pub(super) struct Before {
 /// The place and the speed of `agent` in the bank the word at `selector` names.
 fn bank(agent: Address, selector: u32) -> [Four; 2] {
     let which = image::address(selector).load_plain::<u32>() as usize & 1;
-    let state = agent.offset(pathing_agent::proposed::STATE_SLOTS + which * pathing_state::BANK_SIZE as usize);
+    let state =
+        agent.offset(pathing_agent::proposed::STATE_SLOTS + which * pathing_state::BANK_SIZE as usize);
     [state.load_plain(), state.offset(pathing_state::proposed::LINEAR_VELOCITY).load_plain()]
 }
 

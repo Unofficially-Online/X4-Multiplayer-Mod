@@ -1,4 +1,5 @@
 """Tests for client-side lifecycle & MSI performance profiling (perflog, MSI actions, reports, fleet analyzer)."""
+import importlib.util
 import io
 import json
 import os
@@ -189,7 +190,7 @@ class MsiPerfTests(unittest.TestCase):
             self.assertEqual(updated['stages_ms']['helper_start'], 820.0)
             self.assertGreaterEqual(updated['stages_ms']['total'], 25000.0)
 
-    @unittest.skipUnless(sys.platform == 'win32', 'MSI database tests require Windows msilib')
+    @unittest.skipUnless(importlib.util.find_spec('msilib'), 'MSI database tests require msilib (Windows, up to Python 3.12)')
     def test_msi_perf_sequence_order(self):
         import msilib
         import make_playtest_msi as msi

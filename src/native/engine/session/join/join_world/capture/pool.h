@@ -83,7 +83,7 @@ static const jcw_task jcw_tasks[] = {
         {"noct", {join_capture_noct}},
         {"turt", {join_capture_turt}},
         {"smov", {join_capture_smov}},
-        {"bayf", {join_capture_bayf}},
+        {"bayf", {join_capture_bayf, join_capture_plans}},
 };
 #define JCW_TASKS (sizeof(jcw_tasks) / sizeof(jcw_tasks[0]))
 /* in Rust: session/join/join_world/state.rs */

@@ -99,6 +99,25 @@ static void rc_status_shape_refresh(status_row *row) {
     status_append_hex64(row, (uint64_t)rc_repair_x4);
     status_append_text(row, ",ours:");
     status_append_hex64(row, (uint64_t)rc_repair_ours);
+    /* Places scripts asked about: free, reserved, line of sight, surface, flight orders, dock and park, the rest, a drop's
+     * neighbours: asked / X4's elsewhere for each; the sums over X4's answers and over ours; X4's own answer given for want
+     * of a shared parent, and to another thread than the steps'. */
+    status_key(row, "script_place");
+    for (unsigned i = 0; i < RC_PLACE_KINDS; i++) {
+        status_append_text(row, i ? "," : "");
+        status_append_u64(row, rc_place_asked[i]);
+        status_append_text(row, "/");
+        status_append_u64(row, rc_place_apart[i]);
+    }
+    status_append_text(row, ",x4:");
+    status_append_hex64(row, (uint64_t)rc_place_x4);
+    status_append_text(row, ",ours:");
+    status_append_hex64(row, (uint64_t)rc_place_ours);
+    status_append_text(row, ",none:");
+    status_append_u64(row, rc_place_none);
+    status_append_text(row, ",helper:");
+    status_append_u64(row, rc_place_helper);
+    status_append_text(row, rc_place_on ? ",on" : ",off");
     status_key(row, "probe");
     status_append_text(row, "walk:");
 }

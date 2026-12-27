@@ -50,7 +50,7 @@ typedef LONG(NTAPI *swatch_system_fn)(ULONG, PVOID, ULONG, PULONG);
 #define SWATCH_EXTRA 3u
 #define SWATCH_KERNEL_PCT 10u
 #define SWATCH_CPU_LIST 8u
-#define SWATCH_LOADERS 2u
+#define SWATCH_LOADERS 3u
 #define SWATCH_STAND_MS 1000u /* a stretch this long gets its STEP_HANG_STAND row */
 #define SWATCH_STAND_STACKS 48u /* the sleeping threads whose stacks a stand compares, at most */
 #define SWATCH_SYS_FIRST (4u << 20)

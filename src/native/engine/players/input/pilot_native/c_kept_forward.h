@@ -52,6 +52,12 @@ static int pfslot_armed;
 static const char *pfslot_why;
 static int pfslot_pass(uint64_t tick);
 static void pfslot_frame(void);
+#ifndef X4MP_RUST_PILOT_FOOT_SLOTS /* C only: pilot_foot_slots/owner.h */
+static int pfslot_owner_pass(void);
+#ifndef X4MP_RUST_PILOT_TELEPORT /* C only: pilot_teleport/story.h */
+static int ptele_story_pass(void);
+#endif
+#endif
 static void pfslot_restore(void); /* players/on_foot/pilot_foot_slots.h */
 #ifndef X4MP_RUST_PILOT_TELEPORT
 static int ptele_armed;

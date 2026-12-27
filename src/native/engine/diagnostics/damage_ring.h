@@ -163,6 +163,31 @@ static void dring_write_shots(dring_out *o, unsigned *rows) {
 }
 #endif
 
+#ifndef X4MP_RUST_REGION_CAMERA
+/* The last places scripts asked about (determinism/attention/region_camera/traffic_policy.h), the newest first and behind
+ * every other row: the file's bound takes the oldest of these alone. Step, which of the 33 calls, whose script and its
+ * name, the thing and the space, the place given, our answer, and X4's when it was another one. */
+static void dring_write_places(dring_out *o, unsigned *rows) {
+    char line[384], key[3][24], other[40];
+    const uint64_t seen = (uint64_t)rc_places_seen;
+    for (uint64_t i = 0; i < seen && i < RC_PLACES_KEPT; i++) {
+        const rc_place_kept *k = &rc_places_kept[(seen - 1 - i) % RC_PLACES_KEPT];
+        uint32_t w[9];
+        memcpy(w, k->asked, 12);
+        memcpy(w + 3, k->ours, 12);
+        memcpy(w + 6, k->x4, 12);
+        snprintf(other, sizeof(other), "%08x,%08x,%08x", w[6], w[7], w[8]);
+        const unsigned cut = o->cut;
+        dring_put(o, line,
+                  snprintf(line, sizeof(line), "P %llu %u %016llx %s %s %s %08x,%08x,%08x %08x,%08x,%08x %s\n",
+                           (unsigned long long)k->step, k->index, (unsigned long long)k->owner, k->script,
+                           dring_key(key[0], k->thing), dring_key(key[1], k->space), w[0], w[1], w[2], w[3], w[4],
+                           w[5], memcmp(k->x4, k->ours, 12) ? other : "="));
+        *rows += o->cut == cut;
+    }
+}
+#endif
+
 static void dring_write_entries(dring_out *o, LONG64 claimed, unsigned *rows, unsigned *torn) {
     char line[1024];
     for (LONG64 s = claimed > (LONG64)DRING_ENTRIES ? claimed - (LONG64)DRING_ENTRIES + 1 : 1; s <= claimed;
@@ -237,6 +262,9 @@ static int dring_write(HANDLE file, uint64_t tick, unsigned *rows, unsigned *tor
 #endif
     dring_write_entries(o, claimed, rows, torn);
     dring_write_areas(o, areas, rows, torn);
+#ifndef X4MP_RUST_REGION_CAMERA
+    dring_write_places(o, rows);
+#endif
     n = snprintf(line, sizeof(line), "END rows=%u torn=%u cut=%u\n", *rows, *torn, o->cut);
     o->total = 0;
     dring_put(o, line, n);

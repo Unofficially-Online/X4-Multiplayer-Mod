@@ -1979,6 +1979,68 @@ static void test_join_golden(void) {
         join_tables_free(&fr);
         free(fb.data);
     }
+    { /* PLANS: whole; then the same entry twice, no number, an entry beyond the last, a task of a station's own */
+        static const join_plan_rec kept[2] = {{0x31, 0, 0, 0, 2, {1.5f, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}},
+                                              {0x31, 0, 0, 1, 2, {-2.5f, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1}}};
+        join_plan_rec plan[2];
+        join_tables f = t;
+        f.plans = plan;
+        f.nplans = 2;
+        for (unsigned bad = 0; bad < 5u; bad++) {
+            join_tables fr;
+            const char *fw;
+            join_buf fb = {0};
+            memcpy(plan, kept, sizeof(plan));
+            if (bad == 1u) {
+                plan[1].entry = 0;
+            } else if (bad == 2u) {
+                plan[1].place[5] = NAN;
+            } else if (bad == 3u) {
+                plan[1].entry = 2;
+            } else if (bad == 4u) {
+                plan[1].task = 1;
+            }
+            assert(join_package_build(&f, &fb) && fb.size == b.size + strlen(JOIN_TEXT_PLANS) + 2u + 4u * sizeof(join_plan_rec));
+            const int read = join_package_parse(fb.data, fb.size, &fr, &fw);
+            assert(read == !bad && !strcmp(fw, bad ? "plans_shape" : "ok"));
+            assert(bad || (fr.nplans == 2 && !memcmp(fr.plans, kept, sizeof(kept))));
+            /* the line is out of the text again: the probe's Lua gets what its own providers wrote */
+            assert(fr.nlua == t.nlua && fr.lua_len == t.lua_len && !memcmp(fr.lua, t.lua ? t.lua : "", t.lua_len));
+            join_tables_free(&fr);
+            free(fb.data);
+        }
+    }
+    { /* a record in the text part: taken out from between two providers' lines; cut short, no hex, empty, twice: refused */
+        static const struct {
+            const char *text, *left;
+            uint32_t lines, count;
+        } said[] = {{"a=1\nrec=0a0b0c0d10203040\nb=2\n", "a=1\nb=2\n", 3, 2},
+                    {"a=1\nrecs=0a0b0c0d\n", "a=1\nrecs=0a0b0c0d\n", 2, 0},
+                    {"rec=0a0b0c0d10\n", NULL, 1, 0},
+                    {"rec=0A0b0c0d\n", NULL, 1, 0},
+                    {"rec=\n", NULL, 1, 0},
+                    {"rec=0a0b0c0d\nrec=0a0b0c0d\n", NULL, 2, 0}};
+        static const unsigned char want[8] = {0x0a, 0x0b, 0x0c, 0x0d, 0x10, 0x20, 0x30, 0x40};
+        for (unsigned i = 0; i < sizeof(said) / sizeof(said[0]); i++) {
+            join_tables one;
+            void *got = NULL;
+            uint32_t n = 0;
+            memset(&one, 0, sizeof(one));
+            one.lua_len = strlen(said[i].text);
+            one.nlua = said[i].lines;
+            one.lua = malloc(one.lua_len);
+            assert(one.lua);
+            memcpy(one.lua, said[i].text, one.lua_len);
+            assert(join_text_take(&one, "rec", 4, &got, &n) == (said[i].left != NULL));
+            if (said[i].left) {
+                assert(n == said[i].count && !memcmp(got ? got : want, want, 4u * n) &&
+                       one.nlua == said[i].lines - (n != 0) && one.lua_len == strlen(said[i].left) &&
+                       !memcmp(one.lua, said[i].left, one.lua_len));
+            }
+            free(got);
+            join_tables_free(&one);
+        }
+    }
     join_tables r;
     const char *why;
     assert(join_package_parse(b.data, b.size, &r, &why) && !strcmp(why, "ok"));
@@ -3759,6 +3821,23 @@ static unsigned char
 static uintptr_t tj_solver_cell; /* the one address the synthetic process maps (join_mapped) */
 static int tj_solver_mapped(uint64_t q) {
     return q == tj_solver_cell;
+}
+/* List `k` of the 26 in a solver block: each PC's own, all its words marked in a record. */
+enum { TJ_SOLVER_LISTS = 26, TJ_SOLVER_LIST_WORDS = 3 * TJ_SOLVER_LISTS };
+static unsigned tj_solver_list(unsigned k) {
+    static const uint32_t motion[3] = {0x6a00u, 0xb800u, 0x12cd0u}, one[4] = {0x3e0u, 0x42e8u, 0x105e0u, 0x17ad0u};
+    if (k >= 18u) {
+        return one[(k - 18u) / 2u] + 0xa48u + k % 2u * 0x1b0u; /* a motion of one axis */
+    }
+    return motion[k / 6u] + 0x17c8u + k % 3u * 0x4f0u + (k / 3u % 2u) * 0x1b0u;
+}
+static int tj_solver_listed(unsigned at) {
+    for (unsigned k = 0; k < TJ_SOLVER_LISTS; k++) {
+        if (at - tj_solver_list(k) < 24u) {
+            return 1;
+        }
+    }
+    return 0;
 }
 static uintptr_t
         tj_solver_low_cell; /* the one private address below 4 GiB of the synthetic Wine process (join_mapped_low) */
@@ -7758,6 +7837,8 @@ static void test_join_world(void) {
         for (unsigned side = 0; side < 2; side++)                           \
             for (unsigned i = 0; i < JOIN_SOLVER_BYTES; i++)                \
                 so[side][i] = (unsigned char)(i * 13u + (side ? 71u : 3u)); \
+        for (unsigned k = 0; k < 2u * TJ_SOLVER_LISTS; k++)                 \
+            memset(so[k % 2u] + tj_solver_list(k / 2u), 0, 24);             \
         *(uintptr_t *)(so[0] + 0x16a0) = (uintptr_t)so[0] + 0x3e8;          \
         *(uintptr_t *)(so[0] + 0x6a00) = (uintptr_t)X4P(0x2c1f0f8);         \
         *(uintptr_t *)(so[1] + 0x16a0) = (uintptr_t)so[1] + 0x3e8;          \
@@ -7855,28 +7936,30 @@ static void test_join_world(void) {
                     join_tables h;
                     TJ_SOLVER_WORLDS();
                     memcpy(so[0] + 0x81c8, &vec, 8);
-                    memcpy(so[0] + 0x81d0, &pair, 8);
+                    memcpy(so[0] + 0x81e8, &pair, 8);
                     TJ_FLIGHT_CAPTURE(h);
                     uint64_t q, own[2];
                     memcpy(&q, h.solver[0].data + 0x81c8, 8);
                     assert(q == JOIN_SOLVER_HEAP && join_cap.solver_mapped == 1);
-                    memcpy(&q, h.solver[0].data + 0x81d0, 8);
+                    memcpy(&q, h.solver[0].data + 0x81e8, 8);
                     assert(q == pair);
                     {
                         char status[8192];
                         assert(join_status(status, sizeof(status)) && strstr(status, " solver_mapped=1"));
                     }
-                    memcpy(own, so[1] + 0x81c8, 16);
+                    memcpy(&own[0], so[1] + 0x81c8, 8);
+                    memcpy(&own[1], so[1] + 0x81e8, 8);
                     join_t1_reset();
                     tw_tables_reset(1);
                     tw_admit(&tw_joiner, &h, JOIN_STRICT);
-                    assert(join_admit_world() && join_rx.solver_heap == 1);
+                    assert(join_admit_world() && join_rx.solver_heap == TJ_SOLVER_LIST_WORDS);
                     memcpy(&q, so[1] + 0x81c8, 8);
                     assert(q == own[0]);
-                    memcpy(&q, so[1] + 0x81d0, 8);
+                    memcpy(&q, so[1] + 0x81e8, 8);
                     assert(q == pair);
                     /* version 11 (the session's raw address again): both kept, the old test */
-                    memcpy(so[1] + 0x81c8, own, 16);
+                    memcpy(so[1] + 0x81c8, &own[0], 8);
+                    memcpy(so[1] + 0x81e8, &own[1], 8);
                     *(unsigned char **)(tw_joiner.agent + JOIN_AGENT_SOLVER) = NULL;
                     h.version = 11;
                     memcpy(h.solver[0].data + 0x81c8, &vec, 8);
@@ -7886,7 +7969,7 @@ static void test_join_world(void) {
                     assert(join_admit_world() && join_rx.solver_heap == 2);
                     memcpy(&q, so[1] + 0x81c8, 8);
                     assert(q == own[0]);
-                    memcpy(&q, so[1] + 0x81d0, 8);
+                    memcpy(&q, so[1] + 0x81e8, 8);
                     assert(q == own[1]);
                     join_mapped = mapped;
                     join_tables_free(&h);
@@ -7924,13 +8007,43 @@ static void test_join_world(void) {
                         join_t1_reset();
                         tw_tables_reset(1);
                         tw_admit(&tw_joiner, &h, JOIN_STRICT);
-                        assert(join_admit_world() && join_rx.solver_heap == (row[n].number ? 0u : 1u));
+                        assert(join_admit_world() &&
+                               join_rx.solver_heap ==
+                                       TJ_SOLVER_LIST_WORDS + !(row[n].number || tj_solver_listed(row[n].at)));
                         memcpy(&q, so[1] + row[n].at, 8);
                         assert(q == (row[n].number ? row[n].word : own));
                         join_tables_free(&h);
                         join_t1_reset();
                     }
                     join_mapped = mapped;
+                }
+                /* A list is each PC's own: where the session has none, or what is no address of its own, the joiner keeps
+                 * the one it has. It was overwritten, and no two sums of such a ship were the same. */
+                {
+                    join_tables h;
+                    unsigned char own[24];
+                    TJ_SOLVER_WORLDS();
+                    memset(so[0] + 0x14e78, 0x5a, 8);
+                    memset(so[1] + 0x14e78, 0x77, 24);
+                    memset(so[1] + 0xd178, 0x66, 24);
+                    memset(so[0] + 0x81d8, 0x5a, 8); /* a capacity that looks like no address, the joiner has no list */
+                    memcpy(own, so[1] + 0x14e78, 24);
+                    TJ_FLIGHT_CAPTURE(h);
+                    for (unsigned k = 0; k < TJ_SOLVER_LISTS; k++) {
+                        for (unsigned w = 0; w < 24u; w += 8u) {
+                            uint64_t q;
+                            memcpy(&q, h.solver[0].data + tj_solver_list(k) + w, 8);
+                            assert(q == JOIN_SOLVER_HEAP);
+                        }
+                    }
+                    assert(!join_cap.solver_mapped);
+                    join_t1_reset();
+                    tw_tables_reset(1);
+                    tw_admit(&tw_joiner, &h, JOIN_STRICT);
+                    assert(join_admit_world() && join_rx.solver_heap == TJ_SOLVER_LIST_WORDS &&
+                           !memcmp(own, so[1] + 0x14e78, 24) && so[1][0xd178] == 0x66 && !so[1][0x81d8]);
+                    join_tables_free(&h);
+                    join_t1_reset();
                 }
                 /* A Wine saver (vpsproton vp-j1): its heap lies below 4 GiB too. A low vector begin of its
                  * private memory rides as JOIN_SOLVER_HEAP and the joiner keeps its own; a float pair over a
@@ -7948,23 +8061,24 @@ static void test_join_world(void) {
                     join_tables h;
                     TJ_SOLVER_WORLDS();
                     memcpy(so[0] + 0x81c8, &low, 8);
-                    memcpy(so[0] + 0x81d0, &one, 8);
+                    memcpy(so[0] + 0x81e8, &one, 8);
                     TJ_FLIGHT_CAPTURE(h);
                     uint64_t q, own[2];
                     memcpy(&q, h.solver[0].data + 0x81c8, 8);
                     assert(q == JOIN_SOLVER_HEAP && join_cap.solver_mapped == 1);
-                    memcpy(&q, h.solver[0].data + 0x81d0, 8);
+                    memcpy(&q, h.solver[0].data + 0x81e8, 8);
                     assert(q == one);
                     memcpy(&q, h.solver[0].data + 0x16a0, 8);
                     assert(q == 0x3e8);
-                    memcpy(own, so[1] + 0x81c8, 16);
+                    memcpy(&own[0], so[1] + 0x81c8, 8);
+                    memcpy(&own[1], so[1] + 0x81e8, 8);
                     join_t1_reset();
                     tw_tables_reset(1);
                     tw_admit(&tw_joiner, &h, JOIN_STRICT);
-                    assert(join_admit_world() && join_rx.solver_heap == 1);
+                    assert(join_admit_world() && join_rx.solver_heap == TJ_SOLVER_LIST_WORDS);
                     memcpy(&q, so[1] + 0x81c8, 8);
                     assert(q == own[0]);
-                    memcpy(&q, so[1] + 0x81d0, 8);
+                    memcpy(&q, so[1] + 0x81e8, 8);
                     assert(q == one);
                     join_tables_free(&h);
                     join_t1_reset();
@@ -7981,18 +8095,18 @@ static void test_join_world(void) {
                                 0x0000000001010100ull; /* packed flag bytes and a 64 KiB-aligned constant: values, even where mapped */
                         tj_solver_low_cell = (uintptr_t)flags;
                         TJ_SOLVER_WORLDS();
-                        memcpy(so[0] + 0x81c8, &flags, 8);
+                        memcpy(so[0] + 0x81e8, &flags, 8);
                         TJ_FLIGHT_CAPTURE(h);
-                        memcpy(&q, h.solver[0].data + 0x81c8, 8);
+                        memcpy(&q, h.solver[0].data + 0x81e8, 8);
                         assert(q == flags && !join_cap.solver_mapped);
                         join_tables_free(&h);
                         join_t1_reset();
                         tj_solver_low_cell = 0x10000;
                         TJ_SOLVER_WORLDS();
                         q = 0x10000;
-                        memcpy(so[0] + 0x81c8, &q, 8);
+                        memcpy(so[0] + 0x81e8, &q, 8);
                         TJ_FLIGHT_CAPTURE(h);
-                        memcpy(&q, h.solver[0].data + 0x81c8, 8);
+                        memcpy(&q, h.solver[0].data + 0x81e8, 8);
                         assert(q == 0x10000 && !join_cap.solver_mapped);
                         join_tables_free(&h);
                         join_t1_reset();
@@ -8000,9 +8114,9 @@ static void test_join_world(void) {
                     join_low_heap = 0;
                     tj_solver_low_cell = (uintptr_t)low;
                     TJ_SOLVER_WORLDS();
-                    memcpy(so[0] + 0x81c8, &low, 8);
+                    memcpy(so[0] + 0x81e8, &low, 8);
                     TJ_FLIGHT_CAPTURE(h);
-                    memcpy(&q, h.solver[0].data + 0x81c8, 8);
+                    memcpy(&q, h.solver[0].data + 0x81e8, 8);
                     assert(q == low && !join_cap.solver_mapped);
                     join_tables_free(&h);
                     join_t1_reset();
@@ -9801,6 +9915,9 @@ static void test_join_pcsv(void) {
             c[i] = (unsigned char)(i * 13u + (side ? 71u : 3u));
         }
         memcpy(c, &vt, 8);
+        for (unsigned k = 0; k < TJ_SOLVER_LISTS; k++) {
+            memset(sv + tj_solver_list(k), 0, 24);
+        }
         *(uintptr_t *)(sv + 0x40) = (uintptr_t)sv + 0x100; /* into the block itself */
         *(uintptr_t *)(sv + 0x48) = (uintptr_t)X4P(0x2c1f0f8); /* a vtable */
     }
@@ -17493,6 +17610,151 @@ static void test_join_noticed(void) {
     join_world_map = map;
 }
 
+/* PLANS: side 0 the session, 1 the joiner. Station 0x61 with a sequence of two entries; storage 0x62 with a waiting task of one
+ * entry, and two running ones: the first has none, the second one entry. 0x63 is no container. */
+static _Alignas(16) unsigned char tplans_obj[2][3][0xa80], tplans_entry[2][4][0x210], tplans_task[2][3][0x390],
+        tplans_bank[2][0x40], tplans_reg[2][0x100];
+static uintptr_t tplans_lists[2][6], tplans_own[2][3], tplans_seq[2][3][2];
+static uint64_t tplans_ids[2][3];
+static unsigned tplans_side;
+static void *tplans_find(void *map, uint64_t runtime, unsigned mode) {
+    (void)map;
+    (void)mode;
+    return runtime >= 0x601u && runtime <= 0x603u ? tplans_obj[tplans_side][runtime - 0x601u] : NULL;
+}
+static float *tplans_place(unsigned side, unsigned entry) {
+    return (float *)(void *)(tplans_entry[side][entry] + JOIN_PLANS_PLACE);
+}
+static void tplans_look(unsigned side) {
+    tplans_side = side;
+    join_defr_registry_test = tplans_reg[side];
+}
+static void tplans_make(void) {
+    memset(tplans_obj, 0, sizeof(tplans_obj));
+    memset(tplans_task, 0, sizeof(tplans_task));
+    memset(tplans_bank, 0, sizeof(tplans_bank));
+    memset(tplans_reg, 0, sizeof(tplans_reg));
+    for (unsigned side = 0; side < 2u; side++) {
+        static const uint32_t vts[3] = {0x2b764d8u, 0x2aaca18u, 0x2b43330u};
+        void *p;
+        for (unsigned i = 0; i < 3u; i++) {
+            uint64_t runtime = 0x601u + i;
+            p = X4P(vts[i]);
+            memcpy(tplans_obj[side][i], &p, 8);
+            memcpy(tplans_obj[side][i] + 8, &runtime, 8);
+        }
+        for (unsigned e = 0; e < 4u; e++) {
+            for (unsigned k = 0; k < 16u; k++) {
+                tplans_place(side, e)[k] = k % 4u == 3u ? 77.0f + (float)side : (float)(e * 100u + k);
+            }
+            tplans_seq[side][e < 2u ? 0 : e - 1u][e == 1u] = (uintptr_t)tplans_entry[side][e];
+        }
+        tplans_own[side][0] = (uintptr_t)tplans_seq[side][0]; /* the station's own: entries 0 and 1 */
+        tplans_own[side][1] = tplans_own[side][2] = (uintptr_t)(tplans_seq[side][0] + 2);
+        p = tplans_own[side];
+        memcpy(tplans_obj[side][0] + JOIN_PLANS_OWN, &p, 8);
+        for (unsigned t = 0; t < 3u; t++) { /* tasks in the slots 0 to 2; other IDs at the joiner (a task's generation) */
+            const uint64_t id = (t + 1u) | (uint64_t)(side + 1u) << 18;
+            const uintptr_t range[3] = {t == 1u ? 0 : (uintptr_t)tplans_seq[side][t ? 2 : 1],
+                                        t == 1u ? 0 : (uintptr_t)(tplans_seq[side][t ? 2 : 1] + 1), 0};
+            uint32_t flags = 0;
+            p = X4P(JOIN_PLANS_TASK_VT);
+            memcpy(tplans_task[side][t], &p, 8);
+            memcpy(tplans_task[side][t] + 8, &id, 8);
+            memcpy(tplans_task[side][t] + JOIN_PLANS_SEQUENCE, range, 24);
+            tplans_ids[side][t] = id;
+            p = tplans_task[side][t];
+            memcpy(tplans_bank[side] + t * 8u, &p, 8);
+            memcpy(&flags, tplans_bank[side] + 0x1c, 4);
+            flags |= 1u << (16u + t * 4u);
+            memcpy(tplans_bank[side] + 0x1c, &flags, 4);
+        }
+        p = tplans_bank[side];
+        memcpy(tplans_reg[side] + 0x58, &p, 8);
+        tplans_lists[side][0] = (uintptr_t)tplans_ids[side];
+        tplans_lists[side][1] = tplans_lists[side][2] = tplans_lists[side][3] = (uintptr_t)(tplans_ids[side] + 1);
+        tplans_lists[side][4] = tplans_lists[side][5] = (uintptr_t)(tplans_ids[side] + 3);
+        p = tplans_lists[side];
+        memcpy(tplans_obj[side][1] + JOIN_PLANS_TASKS, &p, 8);
+    }
+}
+static void test_join_plans(void) {
+    static join_id_rec ids[3];
+    join_find_fn find = join_world_find;
+    void *map = join_world_map;
+    unsigned char *registry = join_defr_registry_test;
+    join_tables t, mine;
+    tplans_make();
+    for (unsigned i = 0; i < 3u; i++) {
+        ids[i].runtime = 0x601u + i;
+        ids[i].portable = 0x61u + i;
+    }
+    memset(&t, 0, sizeof(t));
+    memset(&mine, 0, sizeof(mine));
+    t.ids = mine.ids = ids;
+    t.nids = mine.nids = 3;
+    join_world_find = tplans_find;
+    join_world_map = tplans_obj;
+    tplans_look(0);
+    join_capture_plans(&t);
+    static const uint32_t want[4][5] = {{0x61, 0, 0, 0, 2}, {0x61, 0, 0, 1, 2}, {0x62, 1, 0, 0, 1}, {0x62, 2, 1, 0, 1}};
+    assert(t.nplans == 4 && join_plans_stations == 2 && join_plans_tasks == 2 && !join_plans_unread);
+    for (unsigned i = 0; i < 4u; i++) {
+        const join_plan_rec *r = &t.plans[i];
+        assert(r->portable == want[i][0] && r->list == want[i][1] && r->task == want[i][2] && r->entry == want[i][3] &&
+               r->entries == want[i][4]);
+        assert(r->place[0] == (float)(i * 100u) && r->place[3] == (float)(i * 100u + 4u) &&
+               r->place[11] == (float)(i * 100u + 14u));
+    }
+    /* the joiner's load worked the turns out anew: the last bits; one entry stands elsewhere */
+    tplans_look(1);
+    for (unsigned e = 0; e < 4u; e++) {
+        tplans_place(1, e)[4] = nextafterf(tplans_place(1, e)[4], 1e9f);
+        tplans_place(1, e)[14] = nextafterf(tplans_place(1, e)[14], -1e9f);
+    }
+    tplans_place(1, 1)[9] += 0.5f;
+    for (unsigned pass = 0; pass < 2u; pass++) { /* again: nothing left to write */
+        join_admit_plans(&t, &mine);
+        assert(join_plans_written == (pass ? 0u : 3u) && join_plans_equal == (pass ? 3u : 0u) && join_plans_unlike == 1 &&
+               !join_plans_missing);
+        for (unsigned e = 0; e < 4u; e++) {
+            for (unsigned k = 0; k < 16u; k++) {
+                const int same = tplans_place(1, e)[k] == tplans_place(0, e)[k];
+                assert(same == (k % 4u != 3u && (e != 1u || (k != 4u && k != 9u && k != 14u)))); /* the fourth stays X4's own */
+            }
+        }
+    }
+    /* a running task the joiner has not, and one more entry in its own sequence: left as they are, and said */
+    tplans_lists[1][4] = (uintptr_t)(tplans_ids[1] + 2);
+    tplans_own[1][1] = (uintptr_t)(tplans_seq[1][0] + 1);
+    tplans_place(1, 0)[4] = nextafterf(tplans_place(1, 0)[4], 1e9f);
+    join_admit_plans(&t, &mine);
+    assert(!join_plans_written && join_plans_equal == 1 && join_plans_unlike == 1 && join_plans_missing == 2);
+    assert(tplans_place(1, 0)[4] != tplans_place(0, 0)[4]);
+    /* the session: a place that is no number, and a list that does not read, are not sent and are counted */
+    tplans_make();
+    tplans_look(0);
+    tplans_place(0, 1)[6] = NAN;
+    tplans_lists[0][4] -= 4u;
+    free(t.plans);
+    t.plans = NULL;
+    t.nplans = 0;
+    join_capture_plans(&t);
+    assert(t.nplans == 2 && join_plans_unread == 2 && t.plans[0].entry == 0 && t.plans[1].list == 1);
+    free(t.plans);
+    t.plans = NULL;
+    t.nplans = 0;
+    join_plans_on = 0;
+    join_capture_plans(&t);
+    assert(!t.nplans);
+    join_plans_on = 1;
+    join_defr_registry_test = registry;
+    join_world_find = find;
+    join_world_map = map;
+    printf("join plans: the stations' planned modules stand where the session has them, to the last bit; what is not the same "
+           "sequence is left and said PASS\n");
+}
+
 static _Alignas(16) unsigned char tviewm_obj[3][0x200], tviewm_block[3][2][0x70];
 static void *tviewm_find(void *map, uint64_t runtime, unsigned mode) {
     (void)map;
@@ -18878,10 +19140,45 @@ static void test_join_crowd(void) {
     join_walker_cache_test = cache;
     join_crowd = calls;
 }
+/* The numbers of orders (x4/id_maps/load.h) without X4 behind them: a join's calls leave its list alone. */
+static void test_join_numbers_no_x4(void) {
+    unsigned char *const prior = image;
+    char was[8] = {0}, row[480] = {0};
+    const DWORD was_set = GetEnvironmentVariableA("X4MP_JOIN_NUMBERS", was, sizeof(was));
+    image = NULL;
+    SetEnvironmentVariableA("X4MP_JOIN_NUMBERS", "1");
+    x4own_join_arm(0);
+    x4own_join_even(700); /* a PC that plays */
+    assert(!x4own_join_word(700));
+#ifdef X4_RUST_BRIDGE
+    assert(x4own_join_text(row, sizeof(row)) > 0);
+    assert(strstr(row, " state=0 ") && strstr(row, " used=0 free=0 next=0 "));
+#else
+    assert(!x4own_join_text(row, sizeof(row)));
+#endif
+    x4own_join_arm(2u << 16 | 5u); /* the one that joins: the host's list has two banks */
+    x4own_join_begin();
+    x4own_join_end(700);
+    assert(!x4own_join_word(700));
+#ifdef X4_RUST_BRIDGE
+    assert(x4own_join_text(row, sizeof(row)) > 0 && strstr(row, " state=4 "));
+#endif
+    x4own_join_arm(0);
+    x4vis_join_even(700); /* who sees what (players/factions/faction_present.h): no radar of X4's to ask */
+#ifdef X4_RUST_BRIDGE
+    assert(x4vis_join_text(row, sizeof(row)) > 0 && strstr(row, " state=0 radars=0 sources="));
+#else
+    assert(!x4vis_join_text(row, sizeof(row)));
+#endif
+    SetEnvironmentVariableA("X4MP_JOIN_NUMBERS", was_set ? was : NULL);
+    image = prior;
+    printf("join numbers: without X4's list nothing is touched, and the row says so PASS\n");
+}
 static void test_join(void) {
     join_crowd = &tcrowd_calls; /* the boundaries below: no call into X4 */
     join_cues_update = tcues_update; /* nor into its scripts */
     test_join_crowd();
+    test_join_numbers_no_x4();
     test_join_precise();
     test_join_towed();
     test_join_golden();
@@ -18940,6 +19237,7 @@ static void test_join(void) {
     test_join_undk();
     test_join_avdc();
     test_join_viewm();
+    test_join_plans();
     test_join_motion_back();
     test_join_evasion();
     test_join_gun_choice();

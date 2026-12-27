@@ -120,6 +120,34 @@ class MotionPartTests(unittest.TestCase):
         self.lua.execute('for tick=41,43 do state.issued=tick;update() end')
         self.assertEqual(list(self.lua.globals().asked.values())[1:], ['41,41,36,38,36,39', '42,42,36,38,36,39', '43,43,36,38,36,39'])
 
+    def test_a_far_ships_other_looks_go_out_whole(self):
+        # The part holds a far ship in one step of 64: the look before the first differing step and the two behind it.
+        self.run_ticks(110, 'X4LAN_CONFIG.native_gate_motion_digest=true;X4LAN_CONFIG.native_gate_desync_record=true\n')
+        self.lua.execute('X4LAN_SYNCVIEW={out_first=100};X4LAN_STATUS_ROWS("desync")')
+        self.assertEqual(list(self.lua.globals().asked.values()), ['36,36,36,36,36,36', '98,110,99,101,99,102'])
+        self.lua.execute('for tick=111,240 do state.issued=tick;update() end')
+        asked = list(self.lua.globals().asked.values())[2:]
+        self.assertEqual([a for a in asked if not a.endswith(',99,101,99,102')], ['164,164,164,164,164,164', '228,228,228,228,228,228'])
+        steps = [int(a.split(',')[0]) for a in asked]
+        self.assertEqual(steps, list(range(111, 229)))      # each step once; the last look (100 + 128) ends the record
+
+    def test_a_late_word_of_the_desync_still_shows_the_look_behind_it(self):
+        self.run_ticks(180, 'X4LAN_CONFIG.native_gate_motion_digest=true;X4LAN_CONFIG.native_gate_desync_record=true\n')
+        self.lua.execute('X4LAN_SYNCVIEW={out_first=100};X4LAN_STATUS_ROWS("desync")')
+        self.assertEqual(list(self.lua.globals().asked.values()),
+                         ['36,36,36,36,36,36', '98,163,99,101,99,102', '164,164,164,164,164,164', '165,180,99,101,99,102'])
+
+    def test_a_word_too_late_for_the_look_before_says_so(self):
+        for at, first, gone in ((400, 200, True), (400, 230, False), (40, 37, False)):   # 200 - 64 < 400 - 250; 37 - 64: no such step
+            self.setUp()
+            self.run_ticks(at, 'X4LAN_CONFIG.native_gate_motion_digest=true;X4LAN_CONFIG.native_gate_desync_record=true\n')
+            self.lua.execute('X4LAN_SYNCVIEW={out_first=%d};X4LAN_STATUS_ROWS("desync")' % first)
+            lines = [line for call in self.lua.globals().logs.values() for line in call.split('\n')]
+            rows = [line for line in lines if 'DESYNC_LOOK_GONE' in line]
+            self.assertEqual(len(rows), int(gone), (at, first, rows))
+            if gone:
+                self.assertTrue(rows[0].endswith('DESYNC_LOOK_GONE first=200 look=136 ring_from=150'), rows)
+
     def test_the_probe_still_loads_in_luajit(self):
         why = LuaRuntime().eval('function(s) local f, e = loadstring(s, "=native_gate_probe.lua") return e end')(SOURCE)
         self.assertIsNone(why)

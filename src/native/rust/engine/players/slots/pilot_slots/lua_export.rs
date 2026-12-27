@@ -187,8 +187,8 @@ pub fn pilot_slot_throttle(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.pilot_slot_start_throttle(slot, open): a continued session's slot 2..N had its throttle open so far
-/// (pslot_start_throttle); before its first seat; 1 kept.
+/// gate.pilot_slot_start_throttle(slot, open, travel): a continued session's slot 2..N had its throttle open so far
+/// (pslot_start_throttle), and with travel 1 it flew in travel mode (pilot_start); before its first seat; 1 kept.
 pub fn pilot_slot_start_throttle(lua: &mut Lua) -> i32 {
     let slot = slot_of(lua.number(1));
     let open = lua.number(2);
@@ -200,6 +200,9 @@ pub fn pilot_slot_start_throttle(lua: &mut Lua) -> i32 {
     {
         ok = true;
         c_api::start_throttle_set(k, open as f32);
+        if lua.number(3) == 1.0 {
+            c_api::start_travel_set(k);
+        }
     }
     lua.push_flag(ok);
     1

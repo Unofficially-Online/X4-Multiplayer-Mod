@@ -31,7 +31,8 @@ static volatile LONG64 pslot_start_throttles;
 enum {
     PSTART_NONE,
     PSTART_FOOT,
-    PSTART_SUIT
+    PSTART_SUIT,
+    PSTART_TRAVEL /* at its helm in travel mode: nothing but the kind */
 };
 typedef struct {
     uint32_t kind;

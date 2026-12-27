@@ -18,7 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tests'))
-from lockstep.launcher import netplay, report  # noqa: E402
+from lockstep.launcher import netplay, rejoin, report  # noqa: E402
 from test_report import make_local, write  # noqa: E402
 from test_report_desync import write_census, x4_log  # noqa: E402
 
@@ -151,6 +151,7 @@ class FlowCase(unittest.TestCase):
         mock.patch.object(netplay, 'installed_launcher', lambda root=None: True).start()
         mock.patch.dict('os.environ').start()
         os.environ.pop(netplay.AUTO_REPORTS_VARIABLE, None)
+        mock.patch.object(rejoin, 'RESYNC_T0', [None]).start()   # no resync left running by an earlier test: reports wait while one runs
         self.addCleanup(mock.patch.stopall)
 
     def tearDown(self):
@@ -777,7 +778,9 @@ class DesyncReports(FlowCase):
         self.assertIsNone((self.master.more[1]['extra'] or {}).get('steam_user'))
         self.assertNotIn('player', self.master.more[1]['report'])
         self.assertNotIn('steam_user', self.master.more[1]['report'])
-        # Opt back in with distinct custom display name + Steam username: both are sent and logged
+        # Opt back in with distinct custom display name + Steam username: both are sent and logged. (The report before is through
+        # for the flow a moment after the master has it: until then another press of Send report does nothing.)
+        self.assertTrue(wait_for(lambda: self.fields(flow)['report'].get('state') == 'sent'))
         backend.player_name = lambda: ('CustomNick', 'page')
         backend.steam_username = lambda: 'SteamPilot'
         flow.log_identity(slot=2, role='host')

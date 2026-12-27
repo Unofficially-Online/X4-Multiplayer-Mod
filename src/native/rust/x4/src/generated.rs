@@ -5848,6 +5848,96 @@ pub mod script_action {
             pub const GET_SAFE_POS_EVALUATE: Function =
                 Function::new(0xc72380, 0xde0, c"e5a9077b31bf996cbea45c65aa59f755062fb4062ea7deb301f4dfae0cbf1419", c"script_action.get_safe_pos_evaluate");
         }
+        pub mod pin {
+            use crate::facts::{Function, Global, Site, SiteKind, Slot};
+            /// unverified: 0x1d bytes around the call 0xc7304d: the free place a script was given, into its zone, for the reservation (group policy)
+            pub const FREE_PLACE_RESERVED_BLOCK: Function =
+                Function::new(0xc73040, 0x1d, c"5f3a0ae0519de71ac5f10e64aea25c6f9b48dec07b8f692dd49b8edbc0d5bf3e", c"script_action.free_place_reserved_block");
+            /// unverified: 0x12 bytes around the call 0xbe2a82: a place a script reserves, into its zone (group policy)
+            pub const RESERVED_PLACE_BLOCK: Function =
+                Function::new(0xbe2a75, 0x12, c"3d65001deb95b1d93434f57542f3b41a4eff72e1d668160c1c9616faad36f5f7", c"script_action.reserved_place_block");
+            /// unverified: 0x15 bytes around the call 0xbcb813: where a line of sight begins, in its space (group policy)
+            pub const SIGHT_FROM_BLOCK: Function =
+                Function::new(0xbcb803, 0x15, c"ddb871d33a8a80cbfd1fab3af98336c9add6d3de1ca47cb792c318de0b0070cf", c"script_action.sight_from_block");
+            /// unverified: 0x12 bytes around the call 0xbcbb18: where a line of sight ends, in its space (group policy)
+            pub const SIGHT_TO_BLOCK: Function =
+                Function::new(0xbcbb0b, 0x12, c"3cbcdde77c617612609b374977199d4d1e74cc733a6f58938b924d5c15d9ed14", c"script_action.sight_to_block");
+            /// unverified: 0x13 bytes around the call 0xbdea8b: the thing whose surface a script seeks, in the space asked about (group policy)
+            pub const SURFACE_OF_BLOCK: Function =
+                Function::new(0xbdea7d, 0x13, c"ae60e7f4c85b5ebd015d7a1da28f142a1df2ae4b22c3ec72eff63faa7e6efed2", c"script_action.surface_of_block");
+            /// unverified: 0x15 bytes around the call 0xbe01bf: the thing a surface point is sought towards (first use) (group policy)
+            pub const SURFACE_TOWARDS_A_BLOCK: Function =
+                Function::new(0xbe01af, 0x15, c"bbf3f21ddfafe61d73b9e1052224129a82b3fb6b8d1cb217484743959150683c", c"script_action.surface_towards_a_block");
+            /// unverified: 0x15 bytes around the call 0xbe0560: the thing a surface point is sought towards (second use) (group policy)
+            pub const SURFACE_TOWARDS_B_BLOCK: Function =
+                Function::new(0xbe0550, 0x15, c"302914eb76deba77dfaa337d16962319756d0576db3370a33308dfab87307f0f", c"script_action.surface_towards_b_block");
+            /// unverified: 0x15 bytes around the call 0x109c68d: move_to: its goal, from the space given into the sector (group policy)
+            pub const MOVE_TO_PLACE_INTO_SECTOR_BLOCK: Function =
+                Function::new(0x109c67d, 0x15, c"998d1e3abfb4342d3b39829fd8331d505cdcb6164e033f891c0597a453943173", c"script_action.move_to_place_into_sector_block");
+            /// unverified: 0x1c bytes around the call 0x109c71b: move_to: its goal, from the sector into the zone there (group policy)
+            pub const MOVE_TO_PLACE_INTO_ZONE_BLOCK: Function =
+                Function::new(0x109c704, 0x1c, c"c47c49cd2445a78cba47602a8cf90fb9f0a9832e55bee6d009a3776e826c6f87", c"script_action.move_to_place_into_zone_block");
+            /// unverified: 0x1c bytes around the call 0x109c927: move_to: the thing it flies to, in its zone (group policy)
+            pub const MOVE_TO_GOAL_IN_ZONE_BLOCK: Function =
+                Function::new(0x109c910, 0x1c, c"48f50fcf5d806e076ec7ad4ca4c2ffd79ad30d6ef734c4d36749095b1efdaafb", c"script_action.move_to_goal_in_zone_block");
+            /// unverified: 0x1c bytes around the call 0x109c96d: move_to: the ship itself, in the zone of its goal (group policy)
+            pub const MOVE_TO_SHIP_IN_ZONE_BLOCK: Function =
+                Function::new(0x109c956, 0x1c, c"9502680adf76f0e884368c5d199251a0882c411ef84ee2112fd248bebc305cf0", c"script_action.move_to_ship_in_zone_block");
+            /// unverified: 0x1c bytes around the call 0x109cb41: move_to: the ship as seen from the thing it flies to (group policy)
+            pub const MOVE_TO_SHIP_FROM_GOAL_BLOCK: Function =
+                Function::new(0x109cb2a, 0x1c, c"012225668ae33999f0853f47bcfea5369443af41bfb2d91b01b3859991377c79", c"script_action.move_to_ship_from_goal_block");
+            /// unverified: 0x1c bytes around the call 0x109d846: move_to: a thing on its way, in the zone (group policy)
+            pub const MOVE_TO_THING_ON_WAY_BLOCK: Function =
+                Function::new(0x109d82f, 0x1c, c"5275d9240f9c8173bf24f4a92cb79a5a1cf927323864ee8730ac2ed519d8747c", c"script_action.move_to_thing_on_way_block");
+            /// unverified: 0x15 bytes around the call 0x109da65: move_to: a point ahead of the ship, in the zone (first use) (group policy)
+            pub const MOVE_TO_AHEAD_A_BLOCK: Function =
+                Function::new(0x109da55, 0x15, c"e9d4b203fb55e3fb0d4d0a9b0320efb69cf7bc7800b8340e75f4c8611b370c43", c"script_action.move_to_ahead_a_block");
+            /// unverified: 0x15 bytes around the call 0x109e002: move_to: a point ahead of the ship, in the zone (second use) (group policy)
+            pub const MOVE_TO_AHEAD_B_BLOCK: Function =
+                Function::new(0x109dff2, 0x15, c"8f5f6345afb3f9dbf0884a5acc7ca7f4b736a5b37da980e0b535d295022bd292", c"script_action.move_to_ahead_b_block");
+            /// unverified: 0x18 bytes around the call 0x109f9e2: move_docking: the dock in the ship's space (group policy)
+            pub const MOVE_DOCKING_PLACE_BLOCK: Function =
+                Function::new(0x109f9cf, 0x18, c"4699409db638f99062e6fb4e6fbbaf6e1cb7ddd662cd5aec3e477ef30c808eda", c"script_action.move_docking_place_block");
+            /// unverified: 0x1d bytes around the call 0x10a2efa: move_approach_path: the first of its two things, in the zone (group policy)
+            pub const MOVE_APPROACH_A_BLOCK: Function =
+                Function::new(0x10a2ee2, 0x1d, c"eccd5fa3effb207bcd9e83fab0e28fa962d8b2e3765d5745de8b0b819f5a9dbc", c"script_action.move_approach_a_block");
+            /// unverified: 0x12 bytes around the call 0x10a2f0c: move_approach_path: the second of its two things, in the zone (group policy)
+            pub const MOVE_APPROACH_B_BLOCK: Function =
+                Function::new(0x10a2eff, 0x12, c"1feed8e46bd7bf484e391a979599fe9f06b0639322f140393a57996fc0089fdc", c"script_action.move_approach_b_block");
+            /// unverified: 0x17 bytes around the call 0xbb2764: get_docking_approach_pos: the ship in the space of the dock's owner (group policy)
+            pub const DOCKING_APPROACH_BLOCK: Function =
+                Function::new(0xbb2752, 0x17, c"cc561ab461bbfbf3ddeeb587ae982a2aecb231d77e61a56980d6410f241f4944", c"script_action.docking_approach_block");
+            /// unverified: 0x12 bytes around the call 0xbb3d47: get_trade_parking_pos: the partner in its zone (group policy)
+            pub const PARKING_A_BLOCK: Function =
+                Function::new(0xbb3d3a, 0x12, c"2874558d5cf2de90bfde84d35fc6bf7e00817ad07b56285dcc6d5b26a1bb0a41", c"script_action.parking_a_block");
+            /// unverified: 0x12 bytes around the call 0xbb3d59: get_trade_parking_pos: the ship as seen from the partner (group policy)
+            pub const PARKING_B_BLOCK: Function =
+                Function::new(0xbb3d4c, 0x12, c"70026692ed56dd2fc3b6ff1a4b55c5997362a85d98561309d889729b08d5bf4e", c"script_action.parking_b_block");
+            /// unverified: 0x14 bytes around the call 0xbb3e43: get_trade_parking_pos: the ship as seen from the partner (its other form) (group policy)
+            pub const PARKING_C_BLOCK: Function =
+                Function::new(0xbb3e34, 0x14, c"d4e3e62d27bb270550df0ac4760edf2cae9c6366bf93dfaf15d4631993f1ea1e", c"script_action.parking_c_block");
+            /// unverified: 0x17 bytes around the call 0xbb3e85: get_trade_parking_pos: the partner as seen from the ship (group policy)
+            pub const PARKING_D_BLOCK: Function =
+                Function::new(0xbb3e73, 0x17, c"cea5af22bc06b0ce2efffdf2dbc28562d2031710976f73b12ffb4890fffcbb63", c"script_action.parking_d_block");
+            /// unverified: 0xf bytes around the call 0xb9184e: attach_object: the thing as seen from its new holder (group policy)
+            pub const ATTACH_PLACE_BLOCK: Function =
+                Function::new(0xb91844, 0xf, c"1fe5c6900e542676e48b5039e1134adba26d92e6ca68716193b6a0d62ae1d900", c"script_action.attach_place_block");
+            /// unverified: 0x12 bytes around the call 0xb91dbf: detach_object: the thing in the space it goes to (group policy)
+            pub const DETACH_PLACE_BLOCK: Function =
+                Function::new(0xb91db2, 0x12, c"3286ca8e21b65570136b57d46f45d08c1d97cfec8110e6db9707eae493065f1e", c"script_action.detach_place_block");
+            /// unverified: 0x1d bytes around the call 0xb8dabd: is_in_quadrant: one thing as seen from another (group policy)
+            pub const QUADRANT_BLOCK: Function =
+                Function::new(0xb8daa5, 0x1d, c"5276ec8624f874ff0959a3c9960a6c16e5b5f593a2a80387f5f04a4e1eea4f45", c"script_action.quadrant_block");
+            /// unverified: 0x11 bytes around the call 0x8373b4: check_is_area_obstructed: a thing in the zone (group policy)
+            pub const AREA_OBSTRUCTED_BLOCK: Function =
+                Function::new(0x8373b0, 0x11, c"08726c8c2d668a7c55c71ab80fb60aa46556cbe84ca721845df4eebe5e454857", c"script_action.area_obstructed_block");
+            /// unverified: 0x12 bytes around the call 0x837dd2: check_is_build_location_free: a thing in the zone (group policy)
+            pub const BUILD_PLACE_FREE_BLOCK: Function =
+                Function::new(0x837dc5, 0x12, c"36ae9b1a5fd8d6bea19c5bd48dda7870540a4d2906df3d8274f294b6c9c6dfe3", c"script_action.build_place_free_block");
+            /// unverified: 0x18 bytes around the call 0xbc5f4c: find_pos_in_mass_traffic: the traffic's own frame in the space asked about (group policy)
+            pub const TRAFFIC_PLACE_BLOCK: Function =
+                Function::new(0xbc5f39, 0x18, c"6d57f51ccca9434d88adc50e4eae8b9235ba13dd0281ba247e7dac2d0e41e2b5", c"script_action.traffic_place_block");
+        }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
             /// unverified: return address of the Zone::GetSafePos call
@@ -5866,6 +5956,267 @@ pub mod script_action {
                 Some(&crate::generated::script_action::proposed::function::GET_SAFE_POS_EVALUATE),
                 0x0,
                 SiteKind::Other,
+                0x00,
+            );
+            /// unverified: call 106: e8 call of 0x3dde10: the free place a script was given, into its zone, for the reservation, group policy
+            pub const FREE_PLACE_RESERVED_SITE: Site = Site::new(
+                0xc7304d,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 107: e8 call of 0x3dde10: a place a script reserves, into its zone, group policy
+            pub const RESERVED_PLACE_SITE: Site = Site::new(
+                0xbe2a82,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 108: e8 call of 0x3dde10: where a line of sight begins, in its space, group policy
+            pub const SIGHT_FROM_SITE: Site = Site::new(
+                0xbcb813,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 109: e8 call of 0x3dde10: where a line of sight ends, in its space, group policy
+            pub const SIGHT_TO_SITE: Site = Site::new(
+                0xbcbb18,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 110: e8 call of 0x3dde10: the thing whose surface a script seeks, in the space asked about, group policy
+            pub const SURFACE_OF_SITE: Site = Site::new(
+                0xbdea8b,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 111: e8 call of 0x3dde10: the thing a surface point is sought towards (first use), group policy
+            pub const SURFACE_TOWARDS_A_SITE: Site = Site::new(
+                0xbe01bf,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 112: e8 call of 0x3dde10: the thing a surface point is sought towards (second use), group policy
+            pub const SURFACE_TOWARDS_B_SITE: Site = Site::new(
+                0xbe0560,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 113: e8 call of 0x3dde10: move_to: its goal, from the space given into the sector, group policy
+            pub const MOVE_TO_PLACE_INTO_SECTOR_SITE: Site = Site::new(
+                0x109c68d,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 114: e8 call of 0x3dde10: move_to: its goal, from the sector into the zone there, group policy
+            pub const MOVE_TO_PLACE_INTO_ZONE_SITE: Site = Site::new(
+                0x109c71b,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 115: e8 call of 0x3dde10: move_to: the thing it flies to, in its zone, group policy
+            pub const MOVE_TO_GOAL_IN_ZONE_SITE: Site = Site::new(
+                0x109c927,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 116: e8 call of 0x3dde10: move_to: the ship itself, in the zone of its goal, group policy
+            pub const MOVE_TO_SHIP_IN_ZONE_SITE: Site = Site::new(
+                0x109c96d,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 117: e8 call of 0x3dde10: move_to: the ship as seen from the thing it flies to, group policy
+            pub const MOVE_TO_SHIP_FROM_GOAL_SITE: Site = Site::new(
+                0x109cb41,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 118: e8 call of 0x3dde10: move_to: a thing on its way, in the zone, group policy
+            pub const MOVE_TO_THING_ON_WAY_SITE: Site = Site::new(
+                0x109d846,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 119: e8 call of 0x3dde10: move_to: a point ahead of the ship, in the zone (first use), group policy
+            pub const MOVE_TO_AHEAD_A_SITE: Site = Site::new(
+                0x109da65,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 120: e8 call of 0x3dde10: move_to: a point ahead of the ship, in the zone (second use), group policy
+            pub const MOVE_TO_AHEAD_B_SITE: Site = Site::new(
+                0x109e002,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 121: e8 call of 0x3dde10: move_docking: the dock in the ship's space, group policy
+            pub const MOVE_DOCKING_PLACE_SITE: Site = Site::new(
+                0x109f9e2,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 122: e8 call of 0x3dde10: move_approach_path: the first of its two things, in the zone, group policy
+            pub const MOVE_APPROACH_A_SITE: Site = Site::new(
+                0x10a2efa,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 123: e8 call of 0x3dde10: move_approach_path: the second of its two things, in the zone, group policy
+            pub const MOVE_APPROACH_B_SITE: Site = Site::new(
+                0x10a2f0c,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 124: e8 call of 0x3dde10: get_docking_approach_pos: the ship in the space of the dock's owner, group policy
+            pub const DOCKING_APPROACH_SITE: Site = Site::new(
+                0xbb2764,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 125: e8 call of 0x3dde10: get_trade_parking_pos: the partner in its zone, group policy
+            pub const PARKING_A_SITE: Site = Site::new(
+                0xbb3d47,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 126: e8 call of 0x3dde10: get_trade_parking_pos: the ship as seen from the partner, group policy
+            pub const PARKING_B_SITE: Site = Site::new(
+                0xbb3d59,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 127: e8 call of 0x3dde10: get_trade_parking_pos: the ship as seen from the partner (its other form), group policy
+            pub const PARKING_C_SITE: Site = Site::new(
+                0xbb3e43,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 128: e8 call of 0x3dde10: get_trade_parking_pos: the partner as seen from the ship, group policy
+            pub const PARKING_D_SITE: Site = Site::new(
+                0xbb3e85,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 129: e8 call of 0x3dde10: attach_object: the thing as seen from its new holder, group policy
+            pub const ATTACH_PLACE_SITE: Site = Site::new(
+                0xb9184e,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 130: e8 call of 0x3dde10: detach_object: the thing in the space it goes to, group policy
+            pub const DETACH_PLACE_SITE: Site = Site::new(
+                0xb91dbf,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 131: e8 call of 0x3dde10: is_in_quadrant: one thing as seen from another, group policy
+            pub const QUADRANT_SITE: Site = Site::new(
+                0xb8dabd,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 132: e8 call of 0x3dde10: check_is_area_obstructed: a thing in the zone, group policy
+            pub const AREA_OBSTRUCTED_SITE: Site = Site::new(
+                0x8373b4,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 133: e8 call of 0x3dde10: check_is_build_location_free: a thing in the zone, group policy
+            pub const BUILD_PLACE_FREE_SITE: Site = Site::new(
+                0x837dd2,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 134: e8 call of 0x3dde10: find_pos_in_mass_traffic: the traffic's own frame in the space asked about, group policy
+            pub const TRAFFIC_PLACE_SITE: Site = Site::new(
+                0xbc5f4c,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
                 0x00,
             );
         }
@@ -11350,6 +11701,12 @@ pub mod sector {
             /// unverified: the 0x15 code bytes around the invalidation call 0x784691
             pub const DESTRUCTOR_INVALIDATE_BLOCK: Function =
                 Function::new(0x784681, 0x15, c"d213929185816c35b694d54780fee56eae32f7b2a7c8a8dddcaa6dacd7ab5de4", c"sector.destructor_invalidate_block");
+            /// unverified: 0x12 bytes around the call 0x7870f3: a place tried in the search for a free one, from its sector into its zone (group policy)
+            pub const FREE_PLACE_INTO_ZONE_BLOCK: Function =
+                Function::new(0x7870e6, 0x12, c"6670126044850734b29c7557ade793650b22de7d51607a4730f2cc1a2a991c41", c"sector.free_place_into_zone_block");
+            /// unverified: 0x1d bytes around the call 0x78721c: the free place found, from its zone back into the sector (group policy)
+            pub const FREE_PLACE_OUT_OF_ZONE_BLOCK: Function =
+                Function::new(0x78720f, 0x1d, c"a3b7c4c8459e3e3fd96a2b73cd4ab1b88628935a6ad45ffb09b2acbc65cfc3e9", c"sector.free_place_out_of_zone_block");
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -11405,6 +11762,24 @@ pub mod sector {
                 Some(&crate::generated::sector::proposed::function::GET_SAFE_POS),
                 0x0,
                 SiteKind::Other,
+                0x00,
+            );
+            /// unverified: call 104: e8 call of 0x3dde10: a place tried in the search for a free one, from its sector into its zone, group policy
+            pub const FREE_PLACE_INTO_ZONE_SITE: Site = Site::new(
+                0x7870f3,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 105: e8 call of 0x3dde10: the free place found, from its zone back into the sector, group policy
+            pub const FREE_PLACE_OUT_OF_ZONE_SITE: Site = Site::new(
+                0x78721c,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
                 0x00,
             );
         }
@@ -12419,6 +12794,12 @@ pub mod zone {
             /// unverified: pin 0x140 bytes from 0x8be780 (group traffic)
             pub const UPDATE_TEMP_COMPONENTS_CAMERA_BLOCK: Function =
                 Function::new(0x8be780, 0x140, c"389b2e30f1efde9e317ef419c52d4c0afa6621694f654caabb61bce2a1a1a4f7", c"zone.update_temp_components_camera_block");
+            /// unverified: 0xd bytes around the call 0x835cc8: the search for a free place in a zone, the picture's form (a drop, a pod, a wreck): the one thing to keep clear of (group policy)
+            pub const DROP_PLACE_ONE_THING_BLOCK: Function =
+                Function::new(0x835cc0, 0xd, c"7aec5c90b4375c8a52dc6405fcb3ad4c328cb4d18a4b196b366ad5020580aa19", c"zone.drop_place_one_thing_block");
+            /// unverified: 0xd bytes around the call 0x836976: the search for a free place in a zone, the picture's form: each thing beside it (group policy)
+            pub const DROP_PLACE_EACH_THING_BLOCK: Function =
+                Function::new(0x83696e, 0xd, c"0ef41b38f0c7e7bc4f5fcd020bb9f5a1ab414d2fa516941565184a91c40e6132", c"zone.drop_place_each_thing_block");
         }
         pub mod site {
             use crate::facts::{Function, Global, Site, SiteKind, Slot};
@@ -12582,6 +12963,24 @@ pub mod zone {
                 None,
                 0x0,
                 SiteKind::Other,
+                0x00,
+            );
+            /// unverified: call 135: e8 call of 0x3dde10: the search for a free place in a zone, the picture's form (a drop, a pod, a wreck): the one thing to keep clear of, group policy
+            pub const DROP_PLACE_ONE_THING_SITE: Site = Site::new(
+                0x835cc8,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
+                0x00,
+            );
+            /// unverified: call 136: e8 call of 0x3dde10: the search for a free place in a zone, the picture's form: each thing beside it, group policy
+            pub const DROP_PLACE_EACH_THING_SITE: Site = Site::new(
+                0x836976,
+                &[],
+                None,
+                0x3dde10,
+                SiteKind::Call,
                 0x00,
             );
         }
@@ -19947,6 +20346,8 @@ pub mod build_task {
     use super::*;
     /// checked: the task's ID
     pub const ID: usize = 0x8;
+    /// audited: its construction sequence, a vector of pointers to entries
+    pub const SEQUENCE: usize = 0x48;
     /// checked: BuildTask field read for the validity test (uint32) (line 474)
     pub const VALID_COUNT: usize = 0x10;
     /// checked: BuildTask field read for the validity test
@@ -19959,6 +20360,11 @@ pub mod build_task {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
         /// checked: vtable slot 0 (deleting destructor) called with 1 when X4 kept no task
         pub const DELETE: Slot = Slot(0);
+    }
+    pub mod global {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// audited: U::BuildTask vtable
+        pub const VTABLE: Global = Global { rva: 0x2aa88b8 };
     }
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {

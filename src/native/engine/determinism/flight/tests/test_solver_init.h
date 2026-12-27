@@ -8,6 +8,7 @@
  * Native image (X4.exe mapped): every site holds its original calls and pinned window, also patched. X4's
  * constructor leaves 24,126 bytes unset over two fills; through the C halves the solvers are byte-equal. */
 #include "determinism/flight/tests/test_tow_state.h"
+#include "determinism/flight/tests/test_nav_set.h"
 static unsigned char *tsi_block;
 static uint64_t tsi_args[4];
 static unsigned tsi_calls;
@@ -58,6 +59,7 @@ static void tsi_jump(unsigned char *at, void *to) {
 } /* mov rax,to; jmp rax */
 static void test_solver_init(void) {
     test_tow_state();
+    test_nav_set();
     for (unsigned i = 1; i < SINIT_SITES; i++) {
         assert(sinit_sites[i - 1].call < sinit_sites[i].call);
     }
@@ -511,6 +513,7 @@ static void test_solver_init_native_image(const char *path) {
     DWORD old;
     assert(VirtualProtect(image, nt.OptionalHeader.SizeOfImage, PAGE_EXECUTE_READWRITE, &old));
     test_tow_state_native();
+    test_nav_set_native();
     /* The vector constructor iterator 0x174f6dc calls each element's constructor through the CFG dispatch pointer
      * 0x1bc2480 (the file holds its default, a jmp rax in the image, at the preferred base): relocated to this mapping. */
     {

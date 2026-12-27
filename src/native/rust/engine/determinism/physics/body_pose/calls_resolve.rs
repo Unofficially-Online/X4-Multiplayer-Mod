@@ -14,7 +14,7 @@ use super::types::{
 };
 
 /// The gate's boot phase of admitted steps.
-const BOOT_RUNNING: i32 = 3;
+pub(super) const BOOT_RUNNING: i32 = 3;
 
 /// One call of a site as X4 made it: GetWorldTransform (a, out, b, flag); `out` is 16 floats.
 #[derive(Clone, Copy)]

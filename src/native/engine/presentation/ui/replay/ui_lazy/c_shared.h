@@ -12,4 +12,7 @@ static const struct {
         {0x420aa0u, 5u, 0xa6u, "d9adda9b0ad0720f4a9c52d65d4241f0125234b695247f151a84af4ba288c3b6", "need"},
         {0x425260u, 5u, 0x31u, "b6dc6ff2203e3d0d927ab062bb52b72dd4015bbfea4f7cd8b943675883c6213d", "money"},
         {0x1080770u, 5u, 0x60u, "d324f38c3082d347c8923095b2c1baf258fdb23c6ce14b74779e7ff090f41318", "orders"},
+        {0x412490u, 6u, 0x10u, "606f12405420fbcb2f845fdf955573208f5fc13f431e15155291a7aaba93a4fb", "reserved"},
+        {0x4126d0u, 5u, 0x31u, "f16b0affa724b4ad4032eb4b78b2d1df08a7fea039b491440d52ffe173bc184e", "reservedall"},
+        {0x3ff3a0u, 5u, 0x3bu, "882a2f2d67627f0c8f79ff8aae5a6434405db78f006cf241773e18e457f678ff", "cargoafter"},
 };

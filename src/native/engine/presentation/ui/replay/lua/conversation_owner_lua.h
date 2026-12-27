@@ -61,9 +61,11 @@ static int lua_conversation_skipline(lua_State *L) {
 static int lua_conversation_owner_status(lua_State *L) {
     char out[1024];
     int n = cvo_status(out, sizeof(out));
-    if (n > 0) { /* keys this PC's conversation kept (sector loading on), player 1's that another's did not stop */
-        const int more = snprintf(out + n, sizeof(out) - (size_t)n, " keys_kept=%lld talks_passed=%lld",
-                                  (long long)cvo_keys_kept, (long long)cvo_talks_passed);
+    if (n > 0) { /* keys this PC's conversation kept (sector loading on), player 1's that another's did not stop, and
+                  * this PC's view keys that another's did not stop */
+        const int more = snprintf(out + n, sizeof(out) - (size_t)n,
+                                  " keys_kept=%lld talks_passed=%lld views_passed=%lld", (long long)cvo_keys_kept,
+                                  (long long)cvo_talks_passed, (long long)cvo_views_passed);
         n = more > 0 && (size_t)(n + more) < sizeof(out) ? n + more : n;
     }
     p_lua_pushlstring(L, out, (size_t)(n > 0 ? n : 0));

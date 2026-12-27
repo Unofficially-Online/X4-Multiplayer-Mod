@@ -16,6 +16,13 @@ static int ptele_status(char *out, size_t capacity) {
                       (long long)ptele_keys, (long long)ptele_keys_moved, (long long)ptele_keys_none,
                       (long long)ptele_keys_refused, (long long)ptele_keys_busy);
     }
+#ifdef PTELE_STORY
+    if (n > 0 && (size_t)n < capacity) {
+        n += snprintf(out + n, capacity - (size_t)n, " story=%d/%lld/%lld/%lld/%lld", ptele_story_installed,
+                      (long long)ptele_story_asked, (long long)ptele_story_moved, (long long)ptele_story_boarded,
+                      (long long)ptele_story_left);
+    }
+#endif
     for (unsigned k = 2; n > 0 && (size_t)n < capacity && k <= PILOT_SLOTS; k++) {
         if (!(pslot_mask >> (k - 1) & 1u)) {
             continue;

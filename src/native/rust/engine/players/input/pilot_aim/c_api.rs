@@ -53,6 +53,8 @@ pub type DistanceFn = extern "C" fn(*mut c_void, *mut c_void, *mut c_void, f64, 
 pub type RangeFn = extern "C" fn(*mut c_void, c_uint) -> f32;
 /// The target kind the lock's minimum distance applies to (component.lock_min_distance_applies).
 pub type LargeFn = extern "C" fn(*mut c_void) -> u8;
+/// A component's class test: (component, class).
+pub type ClassFn = extern "C" fn(*mut c_void, c_int) -> u8;
 
 /// X4's functions the range gate, the cone and the lock ask (C's paim_fns); set at arming, tests replace them.
 #[repr(C)]
@@ -148,6 +150,11 @@ pub fn call_range(entry: Address, gun: Address) -> f32 {
 /// The target's vtable entry (non-NULL) of the minimum distance's kind: large(target).
 pub fn call_large(entry: Address, target: Address) -> u8 {
     entry.as_c_fn::<LargeFn>().expect("the target's kind")(void(target))
+}
+
+/// The object's vtable entry (non-NULL) of its class test: is_class(object, class).
+pub fn call_is_class(entry: Address, object: Address, class: u32) -> bool {
+    entry.as_c_fn::<ClassFn>().expect("the object's class test")(void(object), class as c_int) != 0
 }
 
 /// pilot_fire's game time; None when not readable (pfire_now).

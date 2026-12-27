@@ -54,6 +54,7 @@ SIMPLE_REQUESTS = ('BROWSE', 'START', 'READY', 'CANCEL', 'COPY', 'LEAVE', 'JOIN'
 # MODS|<folder>,<folder>: the Host form's mods (mods.py): the ones ticked, kept for the next games; MODS| none.
 # MOD|<folder>|on or MOD|<folder>|off: one mod turned on or off (the page's form: short, so that a spelled request of a
 # Steam-started X4, at most 200 bytes, carries it whatever the number of mods on).
+# DLC|<DLC id>|on or DLC|<DLC id>|off: a DLC pack of the next new game hosted here (dlcs.py), kept as the mods are.
 # GETMODS: a joiner's "Get this game's mods" (workshop.py): Steam subscribes the player to the game's Workshop items,
 # then X4 fetches them itself at a start with its Workshop sync (the backend's workshop_sync, else the player's start).
 MOD_FOLDER = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.\- ]{0,79}')
@@ -148,6 +149,7 @@ JOIN_KINDS = ('JOIN', 'JOINCODE', 'JOINGAME', 'JOINLAN')
 CODE_SHAPE = re.compile(r'[A-Za-z0-9]{4}-?[A-Za-z0-9]{4}')
 # HOST's optional last field: the game's start, a gamestart id (hoststarts.py; without it the launcher's default start).
 START_ID = hoststarts.START_ID
+X4_PAGE_EVERY_S = 1.0     # how often it is asked whether X4's own Extensions page was used (Flow.watch_x4_page)
 HOST_STARTS_WAIT_S = 60   # a HOST waits this long at most for this PC's table of hostable starts (read in a thread)
 HOST_LABEL = r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
 HOST_NAME = re.compile(rf'(?=.{{1,253}}$){HOST_LABEL}(?:\.{HOST_LABEL})*\.?')
@@ -390,6 +392,12 @@ def parse_request(text):
         if not MOD_FOLDER.fullmatch(folder) or value not in ('on', 'off'):
             return None
         return Request('MOD', text=folder, on=value == 'on')
+    if kind == 'DLC':
+        from . import dlcs
+        name, _, value = fields.partition('|')
+        if not dlcs.DLC_ID.fullmatch(name) or value not in ('on', 'off'):
+            return None
+        return Request('DLC', text=name, on=value == 'on')
     if kind == 'HOST':
         return parse_host(fields)
     if kind == 'CONTINUE':
@@ -539,6 +547,8 @@ def request_text(request):
         return f'MODS|{request.text}'
     if request.kind == 'MOD':
         return f"MOD|{request.text}|{'on' if request.on else 'off'}"
+    if request.kind == 'DLC':
+        return f"DLC|{request.text}|{'on' if request.on else 'off'}"
     if request.kind == 'ALLOW':
         return f'ALLOW|{request.slot}'
     if request.kind == 'RESYNC':
@@ -758,6 +768,11 @@ def master_error_types(net):
     module = net.get('masterclient')
     error = getattr(module, 'MasterError', None) if module else None
     return (error, OSError) if isinstance(error, type) else (OSError,)
+
+
+def no_answer(error):
+    """Whether a master call ended without any answer: too late, no route, a connection that broke."""
+    return not int(getattr(error, 'status', 0) or 0) and (isinstance(error, OSError) or getattr(error, 'code', '') == 'unreachable')
 
 
 def error_why(error):
@@ -1156,6 +1171,29 @@ class Job:
         if self.current():
             self.flow.state.update(**fields)
 
+    ASKS_IN = 'joining'   # the page's phase meanwhile
+
+    def ask_patiently(self, client, question):
+        """question() of the master, asked again while nothing answers (MASTER_ASKS_S); any answer, a refusal too, stands. Only
+        for a question that changes nothing there, or that the master takes as the same one when it comes twice."""
+        usual = getattr(client, 'timeout', None)
+        try:
+            for n, wait in enumerate(MASTER_ASKS_S, 1):
+                self.check()
+                client.timeout = wait
+                try:
+                    return question()
+                except master_error_types(self.net) as error:
+                    if not no_answer(error) or n == len(MASTER_ASKS_S):
+                        raise
+                    self.flow.log(f'netplay: the master server did not answer ({error_why(error)}): asking again '
+                                  f'({n + 1} of {len(MASTER_ASKS_S)})')
+                self.show(self.ASKS_IN, 'The master server does not answer yet: asking again...',
+                          f'Try {n + 1} of {len(MASTER_ASKS_S)}. Cancel stops it.')
+                self.sleep(MASTER_ASK_GAP_S)
+        finally:
+            client.timeout = usual
+
     def progress(self, what, done):
         self.update(progress={'what': what, 'done': round(max(0.0, min(1.0, float(done))), 3)})
 
@@ -1315,6 +1353,10 @@ class BrowseJob(Job):
         return [entry for entry in found if isinstance(entry, dict)][:LAN_SHOWN_MAX]
 
 
+# A join gave up after one question the server did not answer in time (26 Dec: 13 of 26 questions of one player's line ran
+# out of time, and the server was there all along). Each of its questions is asked so often, with so long to answer.
+MASTER_ASKS_S = (8, 10, 14)
+MASTER_ASK_GAP_S = 2.0   # between two: a line that fails at once gets a moment too
 MASTER_SILENT = 'The master server does not answer: LAN games only.'   # Flow.master's note when it did not answer
 UNREACHABLE_LINES = ('The lobby server cannot be reached right now: public games cannot be shown (local network games can).',
                      "Check this PC's internet connection. If the X4 Online icon works, a firewall blocks X4 Online's "
@@ -1774,7 +1816,7 @@ class Flow:
         self.state = State()
         if drop_in_on():   # the page's drop-in choices (native_gate_lobby.lua drop_in_on); none while off (0.27.0)
             self.state.stick(drop_in=True)
-        from . import netkit, updatecheck
+        from . import mods, netkit, updatecheck
         version_text = netkit.version_label(getattr(config, 'kit', None), getattr(config, 'release', ''))
         if version_text:
             self.state.stick(mod_version=version_text)
@@ -1831,9 +1873,11 @@ class Flow:
         self._mods_gen = 0
         self._mods_pending = None
         self._mods_worker = None
+        self.x4_page_seen, self.x4_page_at = None, 0.0   # watch_x4_page
         # The starts a game hosted here may have (the Host form's Start), read from this PC's game data in a thread.
         # Guarded by source identity so an earlier no-mods read can never overwrite a later modded read.
         self.host_starts = hoststarts.Starts(self.read_host_starts, log)   # assigned before it runs: show_host_starts reads it
+        mods.no_game()   # the last round's mods: this round's job switches its own on, and then they stay
         threading.Thread(target=self.first_host_mods, name='netplay-host-mods', daemon=True).start()
         self.idle()
         self.show_player_name()
@@ -1963,25 +2007,148 @@ class Flow:
             self.log(f'netplay: the mods of this PC could not be listed: {error}')
             rows = []
         self.state.stick(host_mods=rows or None)
+        self.show_host_dlcs()   # a mod that is on may need a pack
+
+    # the DLC packs of a new game hosted here (dlcs.py): the Host form's rows (state host_dlcs) and the host's choice (DLC)
+    def host_dlcs(self):
+        """(install, {DLC id: version} installed, the mods chosen as [(label, folder)]), or None: this X4 is not known."""
+        from . import game, mods
+        install = self.x4_install()
+        if install is None:
+            return None
+        names = set(mods.chosen())
+        local = mods.installed(install) if names else {}
+        chosen = [(mods.label(entry), entry['path']) for name, entry in local.items() if mods.picked(name, entry, names)]
+        return install, game.installed_dlcs(install), chosen
+
+    def show_host_dlcs(self):
+        """The Host form's rows: every DLC pack of this PC's X4, on unless the host turned it off."""
+        from . import dlcs
+        rows = []
+        try:
+            here = self.host_dlcs()
+            if here is not None:
+                install, installed, chosen = here
+                rows = dlcs.page_rows(install, installed, dlcs.chosen(), chosen)
+        except (OSError, SystemExit, ValueError) as error:
+            self.log(f'netplay: the DLC packs of this PC could not be listed: {error}')
+        self.state.stick(host_dlcs=rows or None)
+
+    def read_x4_page(self):
+        """A DLC pack turned on or off on X4's own Extensions page in X4 Online is the host's choice, as on the Host form
+        (dlcs.look). The presses found: [(DLC id, on)]."""
+        from . import dlcs
+        read = getattr(self.backend, 'x4_page', None)
+        try:
+            profile_id = read() if callable(read) else None
+            if not isinstance(profile_id, int):
+                return []
+            path = dlcs.page_file(profile_id)
+            self.x4_page_seen = path, dlcs.signature(path)   # before the look: the next one finds a press made during it
+            return dlcs.look(profile_id, lambda text: self.log(f'netplay: {text}'))
+        except (OSError, SystemExit, ValueError) as error:
+            self.log(f"netplay: X4's Extensions page could not be read: {error}")
+            return []
+
+    def watch_x4_page(self):
+        """Called again and again while our page's X4 is open: once a second it is asked whether X4 wrote that file since;
+        then the Host form's rows and its list of starts follow the press (in a thread: nobody waits here)."""
+        now = time.monotonic()
+        if self.x4_page_seen is None or now < self.x4_page_at:   # None: the first look is still to come (first_host_mods)
+            return
+        from . import dlcs
+        self.x4_page_at = now + X4_PAGE_EVERY_S
+        path, seen = self.x4_page_seen
+        if dlcs.signature(path) != seen:
+            self.x4_page_seen = path, dlcs.signature(path)
+            threading.Thread(target=self.follow_x4_page, name='netplay-x4-page', daemon=True).start()
+
+    def follow_x4_page(self):
+        if self.read_x4_page():
+            self.show_host_dlcs()
+            self._read_host_starts_again()
+
+    def toggle_host_dlc(self, name, on):
+        """DLC|<id>|on|off: kept for the next new games hosted here; the Start list is read again without the packs that
+        are off (their own starts go with them)."""
+        from . import dlcs, game
+        self._ensure_mods_sync()
+        with self._mods_lock:
+            try:
+                left = dlcs.choose(dlcs.toggled(dlcs.chosen(), name, on))
+            except OSError as error:
+                self.log(f'netplay: the host\'s DLC packs could not be kept: {error}')
+                return
+            self.log(f'netplay: DLC packs off for the next new game: {game.dlc_names(left) or "none"}')
+            self.show_host_dlcs()
+            self._read_host_starts_again()
+
+    def activate_host_dlcs(self, beside=False):
+        """The packs the host turned off, left out of the game it makes now (dlcs.activate); one that another pack or a
+        chosen mod needs stays on. beside: for the page alone (its X4, its list of starts): a game that has its own list
+        keeps it (as activate_host_mods). Returns the ones left out now."""
+        from . import dlcs, game, mods
+
+        def switch(left):
+            if beside:
+                mods.while_no_game(lambda: dlcs.activate(left))
+            else:
+                before = dlcs.off()
+                if dlcs.activate(left) != before:   # a game asked for before the page's thread was through, or another's list
+                    self.refresh_host_starts()
+            return dlcs.off()
+        self.read_x4_page()
+        names = dlcs.chosen()
+        here = self.host_dlcs() if names else None
+        if here is None:
+            return switch(())
+        install, installed, chosen = here
+        can, refused = dlcs.allowed(names, install, installed, chosen)
+        for name, why in refused.items():
+            self.log(f'netplay: {game.dlc_names([name])} stays on: {why}')
+        left = switch(can)
+        if left and not beside:
+            self.log(f'netplay: this new game is made without {game.dlc_names(left)}')
+        return left
 
     def first_host_mods(self):
         """At the launcher's start: the Host form's rows, and the mods the host chose before made active (the Start list
         then has their game starts). Only starts one host_starts read (with chosen mods active, or vanilla when none
         are chosen) so a stale vanilla scan can never race and overwrite modded starts."""
-        from . import mods
+        from . import dlcs, mods
+        self.read_x4_page()
         self.show_host_mods()
         try:
             chosen = mods.chosen()
         except OSError:
             chosen = []
-        if chosen:
+        if chosen or dlcs.chosen():   # the Start list has the mods' starts, and not those of the packs that are off
             self.set_host_mods(chosen)
         else:
+            mods.while_no_game(lambda: dlcs.activate(()))   # the last round's game had its own
             initial = self.host_starts
             initial.start(lambda rows, src=initial: self.show_host_starts(rows, expected=src))
 
     def activate_saved_mods(self, saved):
-        """CONTINUE: the mods a saved game was made with, active for the game that goes on from it: the game's record (its
+        """CONTINUE: as _activate_saved_mods, and the save's own DLC list counts, not the Host form's (dlcs.for_save): the
+        table of starts is read again when that is another list."""
+        from . import dlcs, game, mods
+        used = game.save_dlcs(saved['save']) if saved.get('save') else None
+        read = getattr(self.backend, 'installed_dlcs', None)
+        try:
+            installed = read() if callable(read) else None
+        except (OSError, SystemExit, ValueError):
+            installed = None
+        mods.game_begins()
+        before = dlcs.off()
+        left = dlcs.for_save(used, installed)
+        record = self._activate_saved_mods(saved)
+        if left != before and not record:   # with mods it is read again anyway
+            self.refresh_host_starts()
+        return record
+
+    def _activate_saved_mods(self, saved):
+        """The mods a saved game was made with, active for the game that goes on from it: the game's record (its
         sidecar's recipe, savedgames.entry 'mods': the same files, by content hash), else what the save's <patches> header
         names (a save dependency). JobFailed naming a mod this PC does not have now (or has in another version). Returns
         the record."""
@@ -2079,7 +2246,11 @@ class Flow:
                 return
             self.log('netplay: the host\'s mods: ' + (', '.join(names) or 'none'))
             self.show_host_mods()
+            self._read_host_starts_again()
 
+    def _read_host_starts_again(self):
+        """The Start list read again with the mods and DLC packs chosen now, by the one worker (set_host_mods)."""
+        with self._mods_lock:
             pending = hoststarts.Starts(self.read_host_starts, self.log)
             previous = self.host_starts
             self.host_starts = pending   # a HOST from now on waits for the table read WITH these mods (not the old one)
@@ -2104,7 +2275,7 @@ class Flow:
                 gen, pending = item
                 self._mods_pending = None
             try:
-                self.activate_host_mods()
+                self.activate_host_mods(beside=True)
             except JobFailed as error:
                 self.log(f'netplay: {error}')
             with self._mods_lock:
@@ -2122,14 +2293,20 @@ class Flow:
             pending.start(publish)
             pending.done.wait()
 
-    def activate_host_mods(self):
+    def activate_host_mods(self, beside=False):
         """The mods the host chose, active for the game it hosts now (mods.activate: every view, profile and the session
-        tools run them). None chosen: none active, as without mods. Returns the record."""
+        tools run them). None chosen: none active, as without mods. beside: for the list of starts only, from the Host
+        form's thread: a game that has its own mods keeps them (mods.activate_ticked). Returns the active record."""
         from . import mods
+        switch_on = mods.activate_ticked if beside else mods.activate
         names = mods.chosen()
         install = self.x4_install()
         if not names or install is None:
-            return mods.activate([])
+            record = switch_on([])
+            if record is None:
+                return mods.active_record()
+            self.activate_host_dlcs(beside)
+            return record
         cache = mods.default_cache()
         try:
             entries, missing = mods.host_entries(install, names, cache)
@@ -2138,7 +2315,11 @@ class Flow:
         cache.save()
         if missing:
             self.log(f"netplay: chosen mods no longer installed (left out): {', '.join(missing)}")
-        record = mods.activate(entries)
+        record = switch_on(entries)
+        if record is None:
+            self.log('netplay: the ticked mods wait for the next game hosted here: this one has its own')
+            return mods.active_record()
+        self.activate_host_dlcs(beside)
         self.log('netplay: this game\'s mods: ' + (', '.join(f"{m['folder']} {m['version']} {m['sha256'][:12]}"
                                                             for m in record) or 'none'))
         return record
@@ -2350,7 +2531,7 @@ class Flow:
         except ValueError as error:
             raise JobFailed(f'A game cannot be hosted with the start {wanted}:', str(error)[:LINE_MAX_CHARS]) from None
         if row is None:
-            why = self.host_starts.refused.get(wanted) or "this PC's game has no such start (its DLC?)"
+            why = self.host_starts.refused.get(wanted) or "this PC's game has no such start (its DLC? Host, DLC packs)"
             raise JobFailed(f'A game cannot be hosted with the start {wanted}:', why[:LINE_MAX_CHARS])
         try:   # each slot's own start (the Host form's Player k rows)
             own_slots = hoststarts.slot_starts(rows, row, slots, others_named=own is not None)
@@ -2377,7 +2558,7 @@ class Flow:
         with self.lock:
             if request.kind in RETRY_KINDS:
                 self.retry_text = text.strip()
-            if request.kind in ('CARD', 'CARDRULES', 'LOADING'):   # a test's page picks: the held first request waits for them
+            if request.kind in ('CARD', 'CARDRULES', 'LOADING', 'DLC'):   # a test's page picks: the held first request waits for them
                 self.page_pick_at = time.monotonic()
             self.dispatch(request)
         return request
@@ -2405,11 +2586,17 @@ class Flow:
                 return
             self.set_loading(request.on)
             return
+        if request.kind in ('MODS', 'MOD', 'DLC') and (job is None or job.replaceable):
+            from . import mods
+            mods.no_game()   # no game is being made: they are switched on at once, for the list of starts
         if request.kind == 'MODS':   # the Host form's mods: kept for the next game hosted here
             self.set_host_mods([name for name in request.text.split(',') if name])
             return
         if request.kind == 'MOD':    # one of them turned on or off
             self.toggle_host_mod(request.text, request.on)
+            return
+        if request.kind == 'DLC':    # a DLC pack of the next new game turned on or off
+            self.toggle_host_dlc(request.text, request.on)
             return
         if request.kind == 'GETMODS':   # a joiner's "Get this game's mods": the player's own click, every time
             if job is not None and not job.replaceable:
@@ -4048,9 +4235,10 @@ class Flow:
             job.cancel()
 
     # the master
-    def master(self):
+    def master(self, ask=None):
         """(a client of the master server or None, a line for the page or ''). None: no master is configured, this
-        checkout has no master client, or the server does not answer; the flow then keeps to the LAN."""
+        checkout has no master client, or the server does not answer; the flow then keeps to the LAN. ask: how the first
+        question is asked (a join: Job.ask_patiently); None: once."""
         url = self.config.master_url
         module = self.net.get('masterclient')
         if not url:
@@ -4059,7 +4247,10 @@ class Flow:
             return None, 'This launcher has no master client: LAN games only.'
         client = module.MasterClient(url)
         try:
-            client.health()
+            if ask:
+                ask(client, client.health)
+            else:
+                client.health()
         except master_error_types(self.net) as error:
             self.log(f'netplay: the master server does not answer: {error_why(error)}')
             return None, MASTER_SILENT
@@ -4252,6 +4443,10 @@ class Backend:
 
     def x4_install(self):
         """This PC's X4 folder, or None when unknown (the host's mod list is then empty)."""
+        return None
+
+    def x4_page(self):
+        """The launcher profile whose X4's Extensions page is this player's (dlcs.look); None: presses there do not count."""
         return None
 
     # A backend that can start X4's own Workshop sync has workshop_sync(install, items, say): the page's X4 closes, the

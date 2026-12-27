@@ -11,8 +11,8 @@ use super::references_resolve::{Resolved, resolve_reference};
 use super::sends_push;
 use super::state::{STATE, bump};
 use super::types::{
-    ABORT, ACTIVE, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BRIEFING_START, BRIEFING_STOP, HAVE, NO, REF,
-    TEXTURE_BYTES, is_question,
+    ABORT, ACTIVE, ASK_HANDOVER, ASK_OFFER, ASK_PERSON, ASK_TALK, BRIEFING_START, BRIEFING_STOP, HAVE, NO,
+    REF, TEXTURE_BYTES, is_question,
 };
 use crate::players::factions::players_property;
 use crate::players::slots::{pilot_places, ship_fittings, ship_health, ship_hold, ship_lost};

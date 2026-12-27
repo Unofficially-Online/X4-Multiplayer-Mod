@@ -70,22 +70,60 @@ static int mpp_claim(unsigned k, uint64_t cue_id) {
     }
     return mpp_claim_id(k, cue_id);
 }
+static unsigned char *(*mpp_claim_cue)(uint64_t) = NULL; /* tests */
+static unsigned char *mpp_cue_of(uint64_t cue_id) {
+    return mpp_claim_cue ? mpp_claim_cue(cue_id) : (unsigned char *)uimis_cue(cue_id);
+}
+/* The cue this one lies under, NULL for a script's own first cues. */
+static unsigned char *mpp_parent_of(const unsigned char *cue) {
+    unsigned char *parent = NULL;
+    uintptr_t vt = 0;
+    if (!sample_read(cue + MPP_CUE_PARENT, &parent, 8) || !parent || !sample_read(parent, &vt, 8) ||
+        vt != (uintptr_t)(X4P(SCRIPT_RNG_CUE_VT))) {
+        return NULL;
+    }
+    return parent;
+}
+/* The first cue of the script above this one, itself when it is one. */
+static const unsigned char *mpp_story_root(const unsigned char *cue) {
+    for (unsigned i = 0; i < MPP_DEPTH; i++) {
+        const unsigned char *const parent = mpp_parent_of(cue);
+        if (!parent) {
+            return cue;
+        }
+        cue = parent;
+    }
+    return NULL;
+}
+/* A stock story nobody owns is slot k's from now on, whole, as if it had accepted its offer: the first cue above
+ * this step is claimed for good. The claims "once" of single steps below it go: the nearest owner would win. */
+static int mpp_claim_story(unsigned k, const unsigned char *step) {
+    const unsigned char *const root = mpp_story_root(step);
+    uint64_t id = 0;
+    if (!root || !sample_read(root + MPP_CUE_ID, &id, 8) || !id || !mpp_claim_id(k, id)) {
+        return 0;
+    }
+    unsigned kept = 0;
+    for (unsigned i = 0; i < mpp_count; i++) {
+        const unsigned char *const once =
+                mpp_owners[i].slot & MPP_SLOT_ONCE ? mpp_cue_of(mpp_owners[i].cue) : NULL;
+        if (!once || mpp_story_root(once) != root) {
+            mpp_owners[kept++] = mpp_owners[i];
+        }
+    }
+    mpp_count = kept;
+    mpp_once_recount();
+    return 1;
+}
 /* The claim of the cue `up` parents above this one: a continued game's claim of a generated mission's root,
  * which Lua cannot name. Claimed at the mission alone, the rest of its tree would run as player 1's. */
-static unsigned char *(*mpp_claim_cue)(uint64_t) = NULL; /* tests */
 static int mpp_claim_up(unsigned k, uint64_t cue_id, unsigned up) {
     if (!mpp_armed || k < 1 || k > PILOT_SLOTS || up >= MPP_DEPTH) {
         return 0;
     }
-    unsigned char *cue = mpp_claim_cue ? mpp_claim_cue(cue_id) : (unsigned char *)uimis_cue(cue_id);
+    unsigned char *cue = mpp_cue_of(cue_id);
     for (unsigned i = 0; cue && i < up; i++) {
-        unsigned char *parent = NULL;
-        uintptr_t vt = 0;
-        if (!sample_read(cue + MPP_CUE_PARENT, &parent, 8) || !parent || !sample_read(parent, &vt, 8) ||
-            vt != (uintptr_t)(X4P(SCRIPT_RNG_CUE_VT))) {
-            parent = NULL;
-        }
-        cue = parent;
+        cue = mpp_parent_of(cue);
     }
     uint64_t id = 0;
     if (!cue || !sample_read(cue + MPP_CUE_ID, &id, 8) || !id) {

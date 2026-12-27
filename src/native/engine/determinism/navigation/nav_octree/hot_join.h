@@ -71,6 +71,9 @@ static void noct_join_native(const noct_join_hide *h, uint32_t nh) {
             continue;
         }
         noct_show(r->octree, r->key);
+        if (r->octree) {
+            noct_shape_shown(r->key, r->content); /* one still to come is told when X4 puts it in (noct_shape_put) */
+        }
         if (!r->octree && noct_join_nwaits < NOCT_JOIN_WAITS) {
             noct_join_waits[noct_join_nwaits++] = r->key;
         }
@@ -232,6 +235,8 @@ static int noct_join_adopt(const uint64_t head[4], const noct_join_entry *e, uin
                 if (found_e[i]) {
                     noct_hide(found_e[i], NOCT_NEVER, key);
                     ++counts[2];
+                } else {
+                    noct_snap_note(e[i].id, e[i].flag & 1u); /* from a copy, as the session's: shapes.h knows it by that */
                 }
             }
         }
@@ -545,6 +550,9 @@ static int noct_join_models(uint64_t counts[NOCT_LEAVE_COUNTS]) {
     if (!read_local(X4P(NOCT_CACHE), &cache, 8)) {
         cache = NULL;
     }
+    if (cache && noct_installed && noct_lock_ready && !noct_old_way()) {
+        noct_shapes_leave(cache);
+    }
     return noct_join_models_with((noct_take_fn)(void *)(X4P(NOCT_TAKE_OUT)), cache, 0, counts);
 }
 /* The joiner, after the adoption. named: the keys the session has a record of. Every record of its own load that is not
@@ -601,6 +609,7 @@ static int noct_join_extras_out(noct_take_fn take, unsigned char *cache, uint64_
         if (e) {
             noct_snap_erase(e);
         }
+        noct_shape_drop(key);
         noct_show(NULL, key);
         LeaveCriticalSection(&noct_lock);
         take(cache,

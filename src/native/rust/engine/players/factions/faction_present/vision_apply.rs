@@ -4,8 +4,10 @@
 //! known to the companies that see it (SIMULATION-AFFECTING: the main thread's event pass); the live-view test
 //! answers by the local company's stamps only on the UI thread inside a presentation frame, outside any simulation
 //! scope (presentation only). Coop: no asset of a pool faction, no stamp of a company 2+, X4's answers.
+//! Neither table is in a save: a player who joins gets them by `vision_even`.
 use x4::c::Opaque;
 use x4::data::{class_id, component, faction};
+use x4::lockstep::mix;
 use x4::{Address, AtomicI64, AtomicU8, AtomicU32, AtomicU64, Cell, Ordering};
 
 use super::answers_resolve::{pool_faction, true_player};
@@ -32,8 +34,9 @@ pub static SOURCES: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPA
 pub static SEEN: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
 /// Live-view discoveries credited per company (k - 1; interlocked; the status row).
 pub static CREDITED: [AtomicI64; COMPANIES] = [const { AtomicI64::new(0) }; COMPANIES];
-/// Capacity of the pending first-seen `SetKnown` batch drained on the main thread each step.
-const PENDING_MAX: usize = 4096;
+/// Capacity of the pending first-seen `SetKnown` batch drained on the main thread each step: a join tells all that every
+/// company sees at once.
+const PENDING_MAX: usize = 1 << 14;
 /// Runtime IDs of objects first seen by some company's radar, awaiting main-thread `SetKnown`.
 static PENDING_IDS: [AtomicU64; PENDING_MAX] = [const { AtomicU64::new(0) }; PENDING_MAX];
 /// Company index (1..=COMPANIES) paired with each entry in `PENDING_IDS`.
@@ -133,6 +136,11 @@ pub fn source(object: Opaque) -> u8 {
     if !on() || object.is_null() {
         return x4;
     }
+    x4 | u8::from(note_source(object, runtime_id(object), x4) > 1)
+}
+
+/// The company `object` (its runtime ID `id`) is a radar source of from now on, noted; 0 none. `x4`: X4's source test.
+fn note_source(object: Opaque, id: u64, x4: u8) -> usize {
     let owner = c_api::owner_of(object);
     let mut company = company_of(owner);
     if company == 0 && x4 != 0 {
@@ -141,7 +149,6 @@ pub fn source(object: Opaque) -> u8 {
     if company > 1 {
         COMPANY_FACTION[company - 1].store(owner.value() as u64, Ordering::Release);
     }
-    let id = runtime_id(object);
     if id != 0
         && let Some(s) = place(&SOURCE_IDS, id, company != 0)
     {
@@ -150,7 +157,13 @@ pub fn source(object: Opaque) -> u8 {
             SOURCES[company - 1].fetch_add(1, Ordering::SeqCst);
         }
     }
-    x4 | u8::from(company > 1)
+    company
+}
+
+/// The object of runtime ID `id` has a radar, as X4 has it now: noted as at its owner update; true: a company's.
+pub(super) fn tell_source(id: u64) -> bool {
+    let object = Opaque::of_value(c_api::component_by_id(id).value());
+    !object.is_null() && note_source(object, id, c_api::source_call(object)) != 0
 }
 
 /// X4's owner test in Zone and Sector slot 129 (an object entered), X4's answer kept; a company 2..N asset makes its
@@ -196,7 +209,7 @@ fn company_faction(company: usize, player: Address) -> Address {
 
 /// Record `contacts` as seen at stamp `now` by `observer`'s company, queueing first-seen `(id, company)` pairs
 /// for deterministic main-thread `SetKnown` draining.
-fn stamp_at(observer: u64, contacts: Address, count: usize, now: u32) {
+pub(super) fn stamp_at(observer: u64, contacts: Address, count: usize, now: u32) {
     if !on() || observer == 0 || contacts.is_null() {
         return;
     }
@@ -539,6 +552,26 @@ pub fn counter(table: &[AtomicI64; COMPANIES], company: u32) -> i64 {
     if (1..=COMPANIES).contains(&k) { table[k - 1].load(Ordering::SeqCst) } else { 0 }
 }
 
+/// One number for both tables, in whatever order they were filled: which asset is whose source, and when each company
+/// last saw what (alike on every PC).
+pub(super) fn sum() -> u64 {
+    let sources = SOURCE_IDS.iter().zip(&SOURCE_COMPANY).filter_map(|(id, company)| {
+        let (id, company) = (id.load(Ordering::Acquire), company.load(Ordering::Acquire));
+        (id != 0 && company != 0).then(|| mix(id ^ (u64::from(company) << 56)))
+    });
+    let seen = SEEN_IDS.iter().zip(SEEN_TICKS.chunks_exact(COMPANIES)).filter_map(|(id, ticks)| {
+        let id = id.load(Ordering::Acquire);
+        let of = |sum: u64, tick: &AtomicU32| mix(sum ^ u64::from(tick.load(Ordering::Acquire)));
+        (id != 0).then(|| ticks.iter().fold(mix(!id), of))
+    });
+    sources.chain(seen).fold(0, u64::wrapping_add)
+}
+
+/// How many finds wait to be made known.
+pub(super) fn pending() -> u32 {
+    PENDING_LEN.load(Ordering::Acquire)
+}
+
 /// Clear only the pending first-seen `SetKnown` queue (session teardown without wiping status counters).
 pub fn clear_pending() {
     PENDING_LEN.store(0, Ordering::SeqCst);
@@ -550,7 +583,7 @@ pub fn clear_pending() {
     }
 }
 
-/// The tables emptied (a new session's arming; tests).
+/// The tables emptied (a new session's arming; a join, vision_even; tests).
 pub fn clear() {
     for t in SEEN_IDS.iter().chain(SOURCE_IDS.iter()).chain(COMPANY_FACTION.iter()) {
         t.store(0, Ordering::SeqCst);
@@ -579,7 +612,8 @@ mod tests {
 
     use super::{
         COMPANY_FACTION, CREDITED, PENDING_LEN, SOURCE_COMPANY, SOURCE_IDS, clear, clear_pending,
-        credit_covered_sim_with, drain_known_with, either_allowed, live, on, place, stamp_at, view_company,
+        credit_covered_sim_with, drain_known_with, either_allowed, live, on, pending, place, stamp_at, sum,
+        view_company,
     };
     use crate::players::factions::faction_present::state::STATE;
 
@@ -820,6 +854,60 @@ mod tests {
             COMP_MAP.set([(0, 0); 8]);
             STATE.set_known_test.set(was_set_known);
             STATE.component_test.set(was_comp);
+            STATE.vision_on.set(was_vision);
+            STATE.armed.set(was_armed);
+            STATE.discover_on.set(was_discover);
+        });
+    }
+
+    /// Behind a join's step the tables hold what the radars see and nothing else, whatever they held before: the PC that
+    /// has played for long and the one that has just loaded have the same, and both make the same known.
+    #[test]
+    fn a_join_tells_the_tables_from_the_radars_alone() {
+        TEST_LOCK.with_exclusive(|| {
+            let was_vision = STATE.vision_on.is_set();
+            let was_armed = STATE.armed.is_set();
+            let was_discover = STATE.discover_on.is_set();
+            STATE.armed.set(true);
+            STATE.discover_on.set(true);
+            STATE.vision_on.set(true);
+
+            let note = |id: u64, company: u8, sees: &[u64], now: u32| {
+                let s = place(&SOURCE_IDS, id, true).expect("source");
+                SOURCE_COMPANY[s].store(company, Ordering::SeqCst);
+                stamp_at(id, Address::new(sees.as_ptr() as usize), sees.len(), now);
+            };
+            let tell = |order: [usize; 2]| {
+                let radars: [(u64, u8, &[u64]); 2] = [(10, 1, &[200, 300]), (20, 2, &[100, 300])];
+                clear();
+                for (id, company, sees) in order.map(|i| radars[i]) {
+                    note(id, company, sees, 3196);
+                }
+                (sum(), pending())
+            };
+
+            // It has played: a radar that is gone, a thing out of sight, another last look at the rest.
+            clear();
+            note(10, 1, &[200, 400], 3180);
+            note(20, 2, &[100, 300], 3190);
+            note(30, 2, &[500], 900);
+            let played = (sum(), pending());
+            let there = tell([0, 1]);
+            // It has just loaded, and one radar alone has told of itself since.
+            clear();
+            note(20, 2, &[300], 3196);
+            let loaded = sum();
+            let joined = tell([1, 0]);
+
+            assert_eq!(there, joined);
+            assert_eq!(there.1, 4);
+            assert_ne!(played.0, loaded);
+            assert_ne!(played, there);
+            assert_ne!(loaded, there.0);
+            assert_ne!(sum(), 0);
+
+            clear();
+            assert_eq!((sum(), pending()), (0, 0));
             STATE.vision_on.set(was_vision);
             STATE.armed.set(was_armed);
             STATE.discover_on.set(was_discover);

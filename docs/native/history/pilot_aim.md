@@ -189,3 +189,36 @@ drift on `P_k`.
 The option was each player's own since 17 Dec, but the action 0x14b (`0x122c070`: it turns the mode word `0x2f4b9c4`)
 stayed refused: a player of 0.29.3 pressed it five times in one game, and nothing happened. It runs on the presser's PC
 now, as X4's key for auto roll does; nothing of it reaches the simulation but the aim decided there.
+
+## 26 Dec: a target that has left the world, not cured
+
+A player's report (0.28.16): one step parted, `PFIRE_1` alone, in the step in which the pilot's target, a drone, went into its bay.
+X4 answers 0 for the distance of two things without a common parent (`0x3e1930`), so our range gate says "in range" of a thing
+that is nowhere, and X4's solver takes its place from the picture's copy. A rule 'such a target is none' was written and taken
+out again: on 0.29.4 the guns held their lock on 27 targets destroyed under them, some ten steps each, and every aim was the
+same on both clients. It comes back when a game shows the fault.
+
+## 26 Dec: which place of an aim differed, and whether the picture's copy of a player is late
+
+One step of one test game parted by one cone test: out of the ship for four steps, 60 m/s, the target a part of a ship that
+stood still, the two cosines 0.63 degrees apart. One step of that flight is 3 m, 0.63 degrees at some 260 m: as if one client had
+asked a copy of the suit's place one step older than the other's. That is an inference. Two counters make it a measurement:
+
+- `cone_parts=SHIP/TARGET/SPOT` in the aim's row: three sums over all cone tests, of the ship's place, the target's, and the
+  point on the target that X4 picks by the gun's place. The first row with another number says which of the three differed.
+- `copy_chain*=` in the PATH_STAMP row (perf/bank_writer/chain.rs): behind each step's build of the copy every player's chain, body
+  to sector, is compared with X4's live answer, and again when the next step begins. An entry on one client alone names the step,
+  the link and the distance; if it stands between build and step, somebody wrote into the copy there.
+
+Nothing of the aim changed by it.
+
+## 26 Dec: a person is no target of guns
+
+The counters above spoke: in the parted step the ship's place and the target's were the same on both clients, the point on
+the target was not, and no copy was late. It happened four steps behind the way out of a ship, when the pilot had walked on its
+bridge before: the soft target is then still the person they looked at, until X4's own choice takes another a step later.
+`0x520fc0` picks one of a big thing's aim points and else takes the thing's middle (`+0x14b0`). For a person (`0x6bd660`,
+`0x714230`) that is the middle of the model this client has loaded and moves, and zero where it has not loaded it. So the cone
+test, X4's lock and the gimbal's turn could differ between clients. A person is now no target for a slot's guns.
+`persons=` in PILOT_AIM_STATUS counts the guns' questions this answered. That the target was a person is read from X4's
+code and fits the numbers (the spots centimetres apart, or a person's half height against zero); the counter proves it or not.

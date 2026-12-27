@@ -21,7 +21,7 @@ pub const DOCKED: u32 = 3;
 /// Slot one seated at another post.
 pub const AT_POST: u32 = 4;
 /// The last supported pending start.
-pub const START_SUIT: u32 = 2;
+pub const START_TRAVEL: u32 = 3;
 /// Post name bytes before the terminator.
 pub const POST_MAX: usize = 40;
 /// UI replay entries per slot.

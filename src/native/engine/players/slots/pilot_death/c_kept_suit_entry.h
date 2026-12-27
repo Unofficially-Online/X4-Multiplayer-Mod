@@ -6,8 +6,10 @@
 /* X4's entry (0x710390) moves its suited player into a ship: for a slot's player the seat would still point
  * at the suit's deleted controller. Both call sites are re-pointed here. With the board's way
  * (pilot_teleport.h) X4's entry runs in slot k's scope; else the call is noted and the pass seats the slot.
- * Another slot's ship is no way in.
- * Status: enter=installed/noted/elsewhere/aboard/x4/no_home/unscoped/others. */
+ * A slot whose left ship is not known (behind every load) or gone boards as every other: the board stands it
+ * in the room without a ship. Another slot's ship is no way in.
+ * Status: enter=installed/noted/elsewhere/aboard/x4/no_home/unscoped/others (no_home: of x4, those without a
+ * known ship). */
 #ifndef X4MP_RUST_PILOT_DEATH /* in Rust: c_api.rs constants, #[c_define] (the shell defines them) */
 #define PVEHK_ENTER 0x710390u
 #define PVEHK_ENTER_SIZE 0xf7u
@@ -128,10 +130,7 @@ static void pvehk_enter(void *player, void *suit, void *room, void *fourth, unsi
             return; /* never X4's move for a slot's player otherwise */
         }
         if (ptele_board_on()) {
-            if (!pvehk_home_ship(k)) {
-                InterlockedIncrement64(&pvehk_board_no_home);
-                return;
-            }
+            const int homeless = !pvehk_home_ship(k);
             if (pvehk_others_ship(k, pveh_ship_from(room ? (unsigned char *)room
                                                          : pvehk_entry_target((unsigned char *)suit)))) {
                 InterlockedIncrement64(&pvehk_board_others);
@@ -154,6 +153,9 @@ static void pvehk_enter(void *player, void *suit, void *room, void *fourth, unsi
             }
             if (fault) {
                 (void)pdeath_fail("enter_fault");
+            }
+            if (homeless) {
+                InterlockedIncrement64(&pvehk_board_no_home);
             }
             InterlockedIncrement64(&pvehk_enters_x4);
             return;

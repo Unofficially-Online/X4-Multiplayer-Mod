@@ -64,6 +64,13 @@ static void test_pstk_foreign(int id, unsigned char active) {
 static void test_pstk_local_handler(int id) {
     test_pstk_log('l', id, 0, NULL);
 }
+/* A view key's handler: what X4's conversation manager reads during the call. */
+static unsigned char test_pstk_talk[0x200];
+static int test_pstk_view_state;
+static void test_pstk_view_handler(int id) {
+    (void)id;
+    test_pstk_view_state = *(int *)(test_pstk_talk + UIMIS_CONV_STATE);
+}
 static unsigned char test_pstk_roll_seen;
 static void test_pstk_roll_handler(int id) { /* as X4's: the option's byte turned */
     assert(id == PSTK_KEY_AUTO_ROLL);
@@ -864,6 +871,48 @@ static void test_pilot_stock(void) {
             pstk_fly_start();
             pstk_own_options = own_was;
             *roll = roll_was;
+        }
+        /* The view keys while somebody talks: X4's handler sees another player's conversation as idle, for every player,
+         * and it goes on behind the call; the player's own, or nobody's, keeps the view. No other key is let through. */
+        {
+            static const int keys[] = {0xb4, 0xb5, 0xb6, 0x106, 0x13e, 0xa8};
+            unsigned char *const manager = test_pstk_talk;
+            int *const talk = (int *)(test_pstk_talk + UIMIS_CONV_STATE);
+            const int armed_was = cvo_armed;
+            const unsigned owner_was = cvo_owner, slot_was = pstk_capture_slot;
+            int (*const reader_was)(int *, int *) = cvo_state;
+            const LONG64 passed = cvo_views_passed, stood = cvo_talks_passed;
+            LONG64 expected = 0;
+            memcpy(region + UIMIS_CONVERSATION_MANAGER, &manager, 8);
+            for (unsigned i = 0; i < PSTK_COUNT(keys); i++) {
+                test_pnat_insert(map, keys[i], (void *)test_pstk_view_handler);
+            }
+            cvo_state = NULL;
+            for (unsigned slot = 1; slot <= PILOT_SLOTS; slot++) {
+                pstk_capture_slot = slot;
+                for (unsigned owner = 0; owner <= PILOT_SLOTS; owner++) {
+                    cvo_owner = owner;
+                    for (unsigned i = 0; i < 2 * PSTK_COUNT(keys); i++) {
+                        const int key = keys[i / 2], through = i % 2 && owner && owner != slot && key != 0xa8;
+                        cvo_armed = i % 2; /* not armed: X4 alone decides */
+                        *talk = 5;
+                        test_pstk_view_state = 0;
+                        pstk_local_run(PSTK_ACTION, map, key, 0);
+                        assert(test_pstk_view_state == (through ? CVO_IDLE : 5) && *talk == 5);
+                        expected += through;
+                    }
+                }
+            }
+            assert(cvo_views_passed == passed + expected && expected && cvo_talks_passed == stood);
+            *talk = CVO_IDLE; /* nobody talks: nothing is laid aside */
+            cvo_armed = 1;
+            pstk_local_run(PSTK_ACTION, map, 0xb5, 0);
+            assert(test_pstk_view_state == CVO_IDLE && cvo_views_passed == passed + expected);
+            pstk_capture_slot = slot_was;
+            cvo_armed = armed_was;
+            cvo_owner = owner_was;
+            cvo_state = reader_was;
+            memset(region + UIMIS_CONVERSATION_MANAGER, 0, 8);
         }
         pstk_local_key_count = saved_count;
     }

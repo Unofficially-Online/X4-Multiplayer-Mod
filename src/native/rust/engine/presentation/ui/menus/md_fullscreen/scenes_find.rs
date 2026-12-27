@@ -57,6 +57,28 @@ pub fn listed(manager: Address, list: usize, wanted: Address, id: i32) -> bool {
     false
 }
 
+/// The first running cutscene of the manager that `matches`; NULL: none, or the list cannot be read.
+pub fn first_listed(manager: Address, matches: impl Fn(Address) -> bool) -> Address {
+    let Some((sentinel, mut node)) = list_start(manager, cutscene_manager::CUTSCENES) else {
+        return Address::NULL;
+    };
+    for _ in 0..LIST_STEPS {
+        if node.is_null() || node == sentinel {
+            break;
+        }
+        match node.offset(std_list::proposed::NODE_VALUE).read::<Address>() {
+            Some(at) if !at.is_null() && matches(at) => return at,
+            Some(_) => {}
+            None => break,
+        }
+        let Some(next) = node.read::<Address>() else {
+            break;
+        };
+        node = next;
+    }
+    Address::NULL
+}
+
 /// The table's entry of this cutscene (its address and its ID now), None (C: mfs_find).
 pub fn find(wanted: Address) -> Option<&'static Scene> {
     if wanted.is_null() {
@@ -89,7 +111,11 @@ pub fn stream_owner() -> u32 {
             e.used.get() != 0
                 && e.owner.get() != 0
                 && listed(the_manager, cutscene_manager::CUTSCENES, e.cutscene.get(), e.id.get())
-                && e.cutscene.get().offset(cutscene::CINEMATIC).read::<u8>().is_some_and(|cinematic| cinematic != 0)
+                && e.cutscene
+                    .get()
+                    .offset(cutscene::CINEMATIC)
+                    .read::<u8>()
+                    .is_some_and(|cinematic| cinematic != 0)
         })
         .map_or(0, |e| e.owner.get())
 }

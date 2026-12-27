@@ -18,7 +18,7 @@ fn hash(id: &[u8]) -> u32 {
 }
 
 /// The key of the ware at `at`, None when it has no readable ID.
-pub(in crate::players) fn key_of(at: Address) -> Option<u32> {
+pub(crate) fn key_of(at: Address) -> Option<u32> {
     let text = at.offset(ware::ID);
     let length = text.offset(std_string::SIZE).read::<usize>()?;
     let room = text.offset(std_string::CAPACITY).read::<usize>()?;

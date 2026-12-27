@@ -1,4 +1,5 @@
-//! The two hooks at X4's head maker and head drop, and the per-tick sweep: heads only for this client's own player.
+//! The two hooks at X4's head maker and head drop, the sweep of every frame and the guard before a head's pose: heads
+//! only for this client's own player, and none that outlives its controller.
 use x4::c::Word;
 use x4::data::{
     camera, camera_movement_controller as link_class, cockpit_head_camera_movement_controller as head,
@@ -61,8 +62,34 @@ fn part(link: Address, controller: Address) -> bool {
     owner.compare_exchange_u64(was, 0) == was
 }
 
+/// The heads of `controller` on the chain that the walk camera took off for a scope: it puts them back as they are, so
+/// they lose their controller there. The next sweep takes them off.
+fn part_hidden(controller: Address) {
+    if c_api::walk_camera_open() == 0 || STATE.head_vtable.get() == 0 {
+        return;
+    }
+    let mut link = c_api::walk_camera_saved();
+    let mut n = 0;
+    while !link.is_null() && n < LINKS {
+        let (Some(vtable), Some(next)) =
+            (link.read::<usize>(), link.offset(link_class::proposed::NEXT).read::<Address>())
+        else {
+            break;
+        };
+        if vtable == STATE.head_vtable.get() && part(link, controller) {
+            STATE.dead.fetch_add(1, Ordering::SeqCst);
+        }
+        link = next;
+        n += 1;
+    }
+    if !link.is_null() {
+        STATE.cut.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
 /// The end of `controller`: every head of it goes off this camera, wherever it stands; another player's stays.
 fn drop_ended(camera_at: Address, controller: Address) {
+    part_hidden(controller);
     let mut found = heads_seen(camera_at, Some(controller));
     if found.mine.is_none() && found.first.is_some() {
         STATE.kept.fetch_add(1, Ordering::SeqCst);
@@ -102,8 +129,9 @@ pub fn drop() {
     STATE.plain.fetch_add(1, Ordering::SeqCst);
 }
 
-/// Every gate tick on the frame thread outside every scope: a head made for another slot's controller goes off
-/// this client's camera (hown_sweep). In a presentation scope the seat cameras hold the chain.
+/// Every frame on the frame thread outside every scope (camera_owner::frame): a head made for another slot's
+/// controller goes off this client's camera, and one whose controller is gone: X4 makes no new head beside it
+/// (hown_sweep). In a presentation scope the seat cameras hold the chain.
 pub fn sweep() {
     let universe_at = c_api::universe_now();
     let own_slot = own();
@@ -123,25 +151,34 @@ pub fn sweep() {
     let Some(mut link) = camera_at.offset(camera::MOVEMENT_CONTROLLER).read::<Address>() else {
         return;
     };
+    STATE.sweeps.fetch_add(1, Ordering::Relaxed);
     let mut i = 0;
     while !link.is_null() && i < LINKS {
         let Some(vtable) = link.read::<usize>() else {
-            return;
+            break;
         };
         let Some(next) = link.offset(link_class::proposed::NEXT).read::<Address>() else {
-            return;
+            break;
         };
         if vtable == STATE.head_vtable.get()
             && let Some(owner) = link.offset(head::PLAYER_CONTROLLER).read::<Address>()
         {
             let k = slot_of(owner);
-            if k != 0 && k != own_slot {
+            if !lives(owner) {
+                part(link, owner);
+                c_api::unlink(camera_at, link);
+                STATE.dead.fetch_add(1, Ordering::SeqCst);
+            } else if k != 0 && k != own_slot {
                 c_api::unlink(camera_at, link);
                 STATE.swept.fetch_add(1, Ordering::SeqCst);
             }
         }
         link = next;
         i += 1;
+    }
+    STATE.links.fetch_max(i64::from(i), Ordering::Relaxed);
+    if !link.is_null() {
+        STATE.cut.fetch_add(1, Ordering::SeqCst);
     }
 }
 

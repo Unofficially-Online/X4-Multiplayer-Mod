@@ -5,6 +5,8 @@
 #define DROWS_EVENT_ROWS 10000u      /* ~170 bytes a row */
 #define DROWS_VIEW_ROWS VIEW_ROW_RING
 #define DROWS_SCRIPT_ROWS 4096u     /* under 512 bytes per row without SCRIPT_RNG_OPT_TRACE */
+/* The script turns before those, in short rows in a file of their own: some 700 steps of a busy game. */
+#define DROWS_SCRIPT_OLD_ROWS (SCRIPT_RNG_RING - DROWS_SCRIPT_ROWS)
 typedef int (*drows_row_fn)(uint64_t, char *, size_t);
 static struct {
     uint64_t dumps, failures;
@@ -88,6 +90,44 @@ static int drows_write(const char *name, drows_row_fn row, LONG64 count, unsigne
              (unsigned long long)o->total);
     return o->ok;
 }
+/* One script turn in short: step, owner, entry instruction, turn in the step, words drawn, script. */
+static int drows_script_old_row(uint64_t index, char *out, size_t cap) {
+    const LONG64 cursor = InterlockedCompareExchange64(&script_rng_cursor, 0, 0);
+    if ((LONG64)index >= cursor) {
+        return 0;
+    }
+    if (cursor > (LONG64)SCRIPT_RNG_RING && index < (uint64_t)(cursor - (LONG64)SCRIPT_RNG_RING)) {
+        return snprintf(out, cap, "%llu evicted=1", (unsigned long long)index);
+    }
+    const script_rng_row_t *r = &script_rng_ring[index % SCRIPT_RNG_RING];
+    char name[sizeof(r->name)];
+    memcpy(name, r->name, sizeof(name));
+    name[sizeof(name) - 1] = 0;
+    for (size_t i = 0; name[i]; i++) {
+        if ((unsigned char)name[i] <= 32 || (unsigned char)name[i] > 126) {
+            name[i] = '_';
+        }
+    }
+    return snprintf(out, cap, "%llu %llx %llx %llu %lld %s", (unsigned long long)r->tick,
+                    (unsigned long long)r->owner, (unsigned long long)r->detail,
+                    (unsigned long long)r->ordinal, r->draws == UINT32_MAX ? -1LL : (long long)r->draws,
+                    name[0] ? name : "-");
+}
+/* How many rows before `end` fit into one file: the oldest are left out, never the newest. */
+static unsigned drows_script_old_fit(LONG64 end) {
+    char line[256];
+    size_t total = 512; /* the first and the last line */
+    unsigned rows = 0;
+    while (rows < DROWS_SCRIPT_OLD_ROWS && end - (LONG64)rows > 0) {
+        const int m = drows_script_old_row((uint64_t)(end - 1 - (LONG64)rows), line, sizeof(line));
+        if (m <= 0 || total + (size_t)m + 5 > DROWS_MAX_BYTES - 256u) {
+            break;
+        }
+        total += (size_t)m + 5;
+        ++rows;
+    }
+    return rows;
+}
 static int drows_script_arm(void) {
     if (!stats.active || stats.issued || GetCurrentThreadId() != ui_thread || !script_rng_armed ||
         !(script_rng_mask & SCRIPT_RNG_AI) || script_rng_rows) {
@@ -97,7 +137,7 @@ static int drows_script_arm(void) {
     return 1;
 }
 static int drows_timers(const char *path, char *out, size_t cap); /* desync_timers.h */
-/* gate.rows_dump(kind, path): kind 'event' | 'view' | 'script' | 'timer'. UI thread. */
+/* gate.rows_dump(kind, path): kind 'event' | 'view' | 'script' | 'script-old' | 'timer'. UI thread. */
 static int drows_dump(const char *kind, const char *path, char *out, size_t cap) {
     if (GetCurrentThreadId() != ui_thread) {
         snprintf(out, cap, "refused=thread");
@@ -127,6 +167,16 @@ static int drows_dump(const char *kind, const char *path, char *out, size_t cap)
         }
         return drows_write("SCRIPT", script_rng_row, InterlockedCompareExchange64(&script_rng_cursor, 0, 0),
                            DROWS_SCRIPT_ROWS, path, out, cap);
+    }
+    if (kind && !strcmp(kind, "script-old")) {
+        if (!script_rng_draw_ring) {
+            snprintf(out, cap, "refused=not_armed");
+            return 0;
+        }
+        const LONG64 count = InterlockedCompareExchange64(&script_rng_cursor, 0, 0);
+        const LONG64 end = count > (LONG64)DROWS_SCRIPT_ROWS ? count - (LONG64)DROWS_SCRIPT_ROWS : 0;
+        return drows_write("SCRIPT_OLD", drows_script_old_row, end, drows_script_old_fit(end), path, out,
+                           cap);
     }
     if (kind && !strcmp(kind, "timer")) {
         return drows_timers(path, out, cap);

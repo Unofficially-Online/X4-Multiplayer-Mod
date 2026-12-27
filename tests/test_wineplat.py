@@ -15,6 +15,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+PYTHON = getattr(sys, '_base_executable', sys.executable)   # in a virtual folder sys.executable only starts this one
 sys.path.insert(0, str(ROOT / 'src'))
 from lockstep.launcher import game, wineplat  # noqa: E402
 
@@ -106,7 +107,7 @@ class ProcessList(unittest.TestCase):
             time.sleep(0.5)
             rows = {pid: (name, path, command) for pid, name, path, command in wineplat.processes()}
             own = rows[os.getpid()]
-            self.assertEqual(os.path.normcase(own[1]), os.path.normcase(sys.executable))
+            self.assertEqual(os.path.normcase(own[1]), os.path.normcase(PYTHON))
             name, path, command = rows[child.pid]
             self.assertIn(marker, command)
             self.assertIn('"two words"', command)

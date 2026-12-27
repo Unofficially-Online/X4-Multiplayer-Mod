@@ -60,6 +60,8 @@ pub struct Counts {
     pub cone_misses: AtomicI64,
     /// The cone's inputs not readable (paim_cone_unread).
     pub cone_unread: AtomicI64,
+    /// The target was a person: no target of guns.
+    pub persons: AtomicI64,
     /// The target's class refused the assist (paim_class_refused).
     pub class_refused: AtomicI64,
     /// The lock refused (paim_lock_refused).
@@ -141,6 +143,9 @@ pub struct State {
     pub last_origin: Cell<[f32; 3]>,
     /// The last cone test's aim point (paim_last_at).
     pub last_at: Cell<[f32; 3]>,
+    /// What all cone tests worked with, summed apart: the ship's place, the target's, the point on the target. When a
+    /// test differs between clients, the first row says by which of them.
+    pub cone_parts: Cell<[u64; 3]>,
     /// Per slot: manual points given (paim_slot_points).
     pub slot_points: Cell<[u64; SLOTS]>,
     /// Per slot: cone hits (paim_slot_cones).
@@ -231,6 +236,7 @@ pub static STATE: State = State {
         cone_hits: ZERO,
         cone_misses: ZERO,
         cone_unread: ZERO,
+        persons: ZERO,
         class_refused: ZERO,
         lock_refused: ZERO,
         config_unread: ZERO,
@@ -249,6 +255,7 @@ pub static STATE: State = State {
     last_min_distance: Cell::new(0.0),
     last_origin: Cell::new([0.0; 3]),
     last_at: Cell::new([0.0; 3]),
+    cone_parts: Cell::new([0; 3]),
     slot_points: Cell::new([0; SLOTS]),
     slot_cones: Cell::new([0; SLOTS]),
     slot_locks: Cell::new([0; SLOTS]),

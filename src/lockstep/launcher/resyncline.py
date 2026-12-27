@@ -16,6 +16,7 @@ HOST_MAKING = 'The host is making the continued game'
 HOST_SENDING = 'The host is sending the game'
 YOU_SENDING = 'Sending the game to the other players'
 YOU_PACKING = 'Packing the game for the other players'
+ON_ITS_WAY = 'The save is still on its way to the server'
 LOADING = 'Your game is loading'
 DOWNLOADING = 'Downloading the game from the master server'
 

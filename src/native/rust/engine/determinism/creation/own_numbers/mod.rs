@@ -13,7 +13,9 @@
 //! - X4 keeps ONE list of exchange offers for ONE pair of ships, until another pair is asked for. The page asks it, and
 //!   so does the apply of a confirmed exchange, on every PC. So a page has a list of its own (`exchange`): the one of the
 //!   applies is made by applies only, the same on every PC. It is in no save: who joins a running session begins with an
-//!   empty one, where the others can still have the last pair's.
+//!   empty one, where the others can still have the last pair's, unless `evened` ends those.
+//!
+//! And when somebody joins a running session, the list of orders is made the same on every PC (`evened`, `filed`).
 //!
 //! What stays shared and is still taken or given back by a look is counted and named (`watch`): nobody should. The value
 //! `0` leaves X4's way and counts all the same. The same value on every PC; one that cannot put it in ends the session
@@ -21,7 +23,11 @@
 //! History: docs/native/history/own_numbers.md
 mod bank;
 mod doors;
+mod evened;
 mod exchange;
+mod filed;
+#[cfg(test)]
+mod filed_tests;
 #[cfg(test)]
 mod tests;
 mod watch;
@@ -80,11 +86,12 @@ pub(crate) fn refused() -> bool {
 
 /// At the gate's stop: X4's code as it was, and nothing of ours in its lists.
 pub(crate) fn restore() -> bool {
+    let ok = evened::restore();
     if ARMED.swap(0, Relaxed) != 1 {
-        return true;
+        return ok;
     }
     doors::leave();
-    doors::put_in(false)
+    doors::put_in(false) && ok
 }
 
 /// The row NUMBER_STORE (`gate.created_identities_status(1)`).

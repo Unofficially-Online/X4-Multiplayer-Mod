@@ -107,6 +107,10 @@ static int rc_arm(int group) {
         rc_mining_calls = rc_mining_near_count = rc_mining_foreign = rc_xs_near = rc_xs_far = rc_xs_targets =
                 rc_xs_players = rc_probe_crystal_far = 0;
         rc_repair_boxes = rc_repair_apart = rc_repair_x4 = rc_repair_ours = 0;
+        for (unsigned i = 0; i < RC_PLACE_KINDS; i++) {
+            rc_place_asked[i] = rc_place_apart[i] = 0;
+        }
+        rc_place_x4 = rc_place_ours = rc_place_none = rc_place_helper = 0;
         rc_stop = RC_STOP_REASON;
         memset((void *)rc_probe_counts, 0, sizeof(rc_probe_counts));
         memset(rc_jump_done, 0, sizeof(rc_jump_done));
@@ -159,6 +163,7 @@ static int rc_arm(int group) {
     if (group == RC_POLICY) {
         rc_policy = 1;
         rc_lt_prepare();
+        rc_place_prepare();
     }
     if (group == RC_FIELD_STORES) {
         rc_field_stores = 1;

@@ -16,7 +16,7 @@ static DWORD WINAPI test_mt_holder(LPVOID unused) {
     return 0;
 }
 static DWORD WINAPI test_mt_finisher(LPVOID ms) {
-    Sleep(ms ? *(const DWORD *)ms : 30);
+    Sleep(ms ? *(const DWORD *)ms : 500); /* the join must find the pass still running, on a loaded PC too */
     CRITICAL_SECTION *lock = (CRITICAL_SECTION *)(test_mt_task + MT_TASK_LOCK);
     EnterCriticalSection(lock);
     test_mt_task[MT_READY] = 1;

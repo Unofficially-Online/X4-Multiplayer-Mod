@@ -13,6 +13,14 @@ pub fn walking() -> bool {
     STATE.armed.is_set() && STATE.state.get() != FootState::SEATED
 }
 
+/// Player 1 as a save has them: on foot too where a script put them, though X4 still counts them as in the seat. A load
+/// that takes them for the pilot of the ship around them would give them that ship (pfoot_stands).
+pub fn stands() -> bool {
+    let state = STATE.state.get();
+    STATE.armed.is_set()
+        && (state == FootState::WALKING || (state == FootState::DOCKED && STATE.script_seat.is_set()))
+}
+
 /// Slot 1 seated somewhere it does not fly from: docked in its seat, or at a secondary post
 /// (pfoot_seated_off_controls).
 pub fn seated_off_controls() -> bool {
@@ -72,6 +80,30 @@ pub fn left_pilot_seat(player_object: Address) -> bool {
     let Some(position) = player_object.offset(player::CONTROL_POSITION).read::<i32>() else { return false };
     let Some(pilot) = at(player::global::CONTROL_POSITION_PILOT.rva).read::<i32>() else { return false };
     position != pilot
+}
+
+/// X4's player off the pilot's seat, but still inside `ship`: X4 stood it up without a GET_UP (pfoot_put_out).
+/// X4 does so with its own player when their ship changes hands: the sale of the ship they sit in. Simulation
+/// state, the same on every client.
+pub fn put_out(player_object: Address, ship: Address) -> bool {
+    !ship.is_null() && left_pilot_seat(player_object) && c_api::ship_around(player_object) == ship
+}
+
+/// X4's player in something else than `ship`, though nobody stood it up: an X4 script put it there (pfoot_moved_out;
+/// add_actor_to_room 0xbe9550, for a player a bare connect 0x55b840). Only the stand-up 0x716e20 clears the control
+/// position, so a player moved out of the pilot's seat still counts as in it. Simulation state, the same on every
+/// client.
+pub fn moved_out(player_object: Address, ship: Address) -> bool {
+    if ship.is_null() || player_object.is_null() || base().is_null() {
+        return false;
+    }
+    if player_object.offset(player::CONTROL_POSITION).read::<i32>().is_none()
+        || at(player::global::CONTROL_POSITION_PILOT.rva).read::<i32>().is_none()
+    {
+        return false;
+    }
+    read_pointer(player_object.offset(component::PARENT.offset)).is_some_and(|up| !up.is_null())
+        && c_api::ship_around(player_object) != ship
 }
 
 /// At a secondary post of `ship` (pfoot_post_aboard).

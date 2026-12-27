@@ -293,6 +293,7 @@ x4::c_api! {
         VPL_IMAGE_SPAN = VPL_IMAGE_SPAN;
         PRES_CHAIN_MAX = fault_filter::CHAIN_MAX;
         PRES_UI_ANCHOR = data::universe::proposed::UI_ANCHOR;
+        PRES_CAMERA_SCENE = data::universe::proposed::CAMERA_ANCHOR;
         PRES_CAMERA = data::universe::proposed::PLAYER_CAMERA;
         PRES_MODE = data::camera::MODE;
         PRES_UI_MANAGER = data::ui_manager::global::INSTANCE.rva;

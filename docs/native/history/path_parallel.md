@@ -130,3 +130,17 @@ thread between passes. It is a few updates in the steps in which ships leave doc
 ul_ships (the same number on every client), ul_passes, ul_most in one pass, ul_us their time and ul_full (must be
 0; above it the 8,192 places of a pass did not do and the threads' order decided again: red). 1 only counts. The rule is of the simulation: the host's value goes to every client, and a game with a
 native Linux X4 needs 0 on every PC until that gate has it too. The dock group's order check leaves these ships out.
+
+## 2026-12-26: the longest job has a row of its own
+
+MEASURED in test games: now and then one pass stands for 0.5 to 1.8 seconds on one PC. The sums said that its threads were
+inside their jobs all that time, not which job, and the step's watch says nothing below its own limit. `long_job.rs` adds
+to PATH_PARALLEL:
+
+- `long_job=` step : microseconds : groups of the longest job so far.
+- `long_part=` the longest stretch of that job, microseconds : groups : ships : key of the first ship of the full update
+  that ended it. `0:0` at the end: cheap updates behind the last full one.
+
+One stretch of a second with one ship is that ship's own work, or its thread did not run; the same ship again, or the same
+step on both PCs, tells the two apart. Counts only: the clock is read behind each group with a full update, and a job
+writes the row's words only when it is the longest so far.

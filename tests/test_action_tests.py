@@ -1732,6 +1732,12 @@ class ChainTests(unittest.TestCase):
         cue = (ROOT/'tools/dev/native_gate_ui_replay.xml').read_text(encoding='utf-8')
         self.assertIn('control="\'OwnLike\'"', cue)
         self.assertIn('<set_owner object="$ship" faction="$like.owner" overridenpc="true"/>', cue)
+        # as X4's boarding and its missions do it: the people aboard keep their company; the ship may be a slot's own
+        lua.execute('''calls={};rows=run({{20,'own_given','00000000000a16fe','000000000002e020'},{21,'own_given',1,'000000000002e020'}},25)''')
+        self.assertEqual(values(g.calls), ['X4LAN_UiReplay:OwnGiven:lua00000000000a16fe:lua000000000002e020',
+                                           'X4LAN_UiReplay:OwnGiven:ship1:lua000000000002e020'])
+        self.assertTrue(lua.eval('X4LAN_UI_REPLAY_CORE.CANONICAL.own_given'))
+        self.assertIn('<set_owner object="$ship" faction="$like.owner"/>', cue)
         # every scenario's factions plan is one the core takes, its fixtures the same in every client's plan
         lua.execute((ROOT/'tools/dev/native_gate_chat.lua').read_text(encoding='utf-8'))
         lua.execute((ROOT/'tools/dev/native_gate_ui_inventory_core.lua').read_text(encoding='utf-8'))

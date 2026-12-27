@@ -583,6 +583,9 @@ static int join_admit(void) {
         ++mt_quiet_holds;
     }
     x4v3r_joined(join_rx.t.gate.tick); /* as the session after T */
+    x4vis_join_even(join_rx.t.gate.tick);
+    x4own_join_end(join_rx.t.gate.tick);
+    join_even_rows(join_rx.t.gate.tick, 1);
     join_rx.based = 1;
     join_rx.skip_dt = 1;
     join_t1_arm(join_rx.t.gate.tick);

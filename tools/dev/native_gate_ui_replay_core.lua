@@ -2920,6 +2920,14 @@ function K.session(p)
   end
   -- a record that raises is a refused one (ok=false), and an opened scope is closed in every case
   local function guarded() local fine,ok,what=pcall(run_one,slot,op,hex,tick);if fine then return ok,what end;return false,'error' end
+  if op==K.OP_CONVERSATION and S.talk_said then
+   -- a click of the talk's own player: a save that waits for the talk goes on waiting (the probe's X4LAN_TALK.said). Asked of
+   -- the owner, which is the same on every client; whether the call was taken may not be (a person one client does not have).
+   local ok,what=guarded()
+   local owner=S.conversation_now()
+   if owner==slot or (owner==0 and slot==1) then S.talk_said(tick) end
+   return ok,what
+  end
   if not ORDER_OPS[op] or not gate.ui_trade_scope then return guarded() end
   local opened=gate.ui_trade_scope(slot)
   local ok,what=guarded()
@@ -3113,6 +3121,23 @@ function K.session(p)
   end)
   gate.ui_replay_bypass(0);S.replaying=false
   return ok and 'signalled' or 'error:'..tostring(why_not)
+ end
+ -- X4 saves no game while its one conversation is open, so a talk left open held every player's save. A save that must be
+ -- made ends it on every client at the same step (the probe's X4LAN_TALK.finish): its owner's own way out, X4's
+ -- CancelConversation as their Escape makes it, in their scope. One X4 does not let its player leave goes on. A talk
+ -- that nobody owns is player 1's. Returns the slot, whether X4 took it and whether it is this client's own player's;
+ -- nil: no conversation.
+ function S.talk_open() local _,idle=S.conversation_now();return not idle end
+ function S.end_talk()
+  local owner,idle=S.conversation_now()
+  if idle or not stock.CancelConversation then return nil end
+  local slot=owner and owner>0 and owner or 1
+  local scoped=slot~=1 and p.mpp and gate.mpp_scope and gate.mpp_scope(slot)==1
+  S.replaying=true;gate.ui_replay_bypass(1)
+  local ok,taken=pcall(stock.CancelConversation)
+  gate.ui_replay_bypass(0);S.replaying=false
+  if scoped and gate.mpp_unscope(slot)~=1 then gate.ui_replay_fail('mpp_leave') end
+  return slot,ok and taken==true,slot==p.own_slot
  end
  -- A start's blueprints and research for a slot with a faction of its own (factions mode; the gate's library per faction,
  -- players/factions/research_owner.h): every client, the same tick, inside slot k's scope, where the universe's player is slot k's
@@ -4600,6 +4625,7 @@ end
 K.ONE_CLIENT={contain_destroy=true,contain_named=true}   -- the probe's own call like a canonical op, in one client's plan alone (a deliberate difference)
 K.CANONICAL={ship_hold=true,hyp_bot=true,asteroid_find=true,sector_warp=true,cover_look=true,cover_blow=true,cover_trigger=true,panel_look=true,refit_why=true,dock_approach=true,dock_warp=true,station_blueprints=true,mis_fixture=true,mt_offer=true,gm_limit=true,slot_kill=true,slot_mark=true,slot_airlock=true,launch_stock=true,hold_stock=true,hull_set=true,marines_stock=true,abandon=true,dock_kit=true,wallet=true,probe_far=true,groups_look=true,escort_look=true,escort_front=true,inv_seed=true,inv_look=true,inv_join_state=true,inv_join_give=true,transporter_find=true,tide=true}
 K.CANONICAL.sb_kit=true   -- the station build test's fixture (K.SB_OPS)
+K.CANONICAL.own_given=true  -- a ship changes hands the way X4's boarding and its missions do it (MD OwnGiven)
 K.CANONICAL.own_slot=true   -- own companies: a test fleet ship becomes the company of a slot's ship (MD OwnLike)
 -- the mission sweep's and the mission bot's ops (tools/dev/mission_sweep.py, native_gate_mission_bot.lua)
 for _,name in ipairs({'gm_force','god','offers_gen'}) do K.CANONICAL[name]=true end
@@ -10753,6 +10779,14 @@ function K.script(plan,start,tools)
   elseif op=='own_slot' then call=function()
     local like=type(e[4])=='string' and tools.saved_lua(e[4]) or tools.slot_lua(e[4])
     tools.env.AddUITriggeredEvent('X4LAN_UiReplay','OwnLike',{ship=tools.saved_lua(e[3]),like=like})
+    return 'lua' end
+  -- Test only (MD OwnGiven, canonical): {tick,'own_given',SHIP,LIKE}: that ship goes over to LIKE's faction the way X4's
+  -- boarding, a ship handed over for a mission and a sale do it: the people aboard keep their own company, and X4 stands its
+  -- player up. (own_slot hands the people over too, X4's player with them: no player of a real game gets that.) SHIP and
+  -- LIKE each a saved ID or a slot's number (that slot's own ship).
+  elseif op=='own_given' then call=function()
+    local function lua_of(v) return type(v)=='string' and tools.saved_lua(v) or tools.slot_lua(v) end
+    tools.env.AddUITriggeredEvent('X4LAN_UiReplay','OwnGiven',{ship=lua_of(e[3]),like=lua_of(e[4])})
     return 'lua' end
   -- Test only (MD OwnLike, canonical): {tick,'own_named',NAME,SLOT}: the ship of that name (ownerless or the player's: a
   -- Timelines reward copy, X4LAN_TimelinesP<k>) becomes the company of slot SLOT's ship, as a claim makes it (bug-research-1).

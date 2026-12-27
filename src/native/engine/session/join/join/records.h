@@ -1144,6 +1144,19 @@ typedef struct {
     uint32_t flags;
 } join_adapt_rec;
 _Static_assert(sizeof(join_adapt_rec) == 72, "join ADAPT record layout (native_gate_join.py)");
+/* PLANS (records in the text part, package_write.h; native_gate_join_plans, default on): where every module of a construction
+ * sequence stands, built or planned, as it is in the session's memory (join_world/capture/plans.h). One record an
+ * entry: the station or build storage; list 0 its own sequence, 1 the build tasks that wait, 2 those that run; the
+ * task's place in that list (0 for list 0); the entry's place in the sequence and how many entries that has; its
+ * position and the three rows of its turn. By (station, list, task, entry), each once. Not in the portable digest. */
+#define JOIN_TEXT_PLANS "c_plans"
+#define JOIN_PLANS_ENTRIES_MAX 65536u
+typedef struct {
+    uint64_t portable;
+    uint32_t list, task, entry, entries;
+    float place[12];
+} join_plan_rec;
+_Static_assert(sizeof(join_plan_rec) == 72, "join PLANS record layout");
 
 /* PCSV: every PlayerController's own motion solver, in SOLVER's record. */
 /* OMGS: each steering ship's two omega-switched controllers, by (portable ID, which). */
@@ -1195,7 +1208,7 @@ typedef struct {
     char digest[64];
     unsigned char portable[16];
     uint64_t save_us, capture_us;
-    uint32_t ambiguous, flags;
+    uint32_t ambiguous, flags; /* flags: the numbers' list after T (x4own_join_word); 0: not carried */
     unsigned char fixture[12]; /* the session's view of each snapshot fixture actor at T; all 0: none bound */
     unsigned char flight[12]; /* each fixture actor's flight sample init generation at T; 0 before */
     uint64_t cid; /* X4's construction ID counter at T; 0: not carried */

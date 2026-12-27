@@ -6,7 +6,7 @@ use x4::c::*;
 use x4::{Address, CText};
 
 use super::state::STATE;
-use super::types::{LAG_TICKS, POST_NAME_MAX, PosRot, Start, StartKind};
+use super::types::{ACTIVITY_TRAVEL, LAG_TICKS, POST_NAME_MAX, PosRot, Start, StartKind};
 use super::{lua_export, posrot_compute, starts_resolve};
 
 /// Slots 1..N (pilot_inputs' PILOT_SLOTS; the Rust name differs, FAQ S30); players 2..N start where saved.
@@ -88,6 +88,9 @@ x4::c_api! {
         fn slot_set_walk_room(k: c_uint, room: Address) = "(void)(pslots[k].walk_room = room)";
         fn slot_enter(k: c_uint) -> c_int = "pslot_enter(k)";
         fn slot_leave(k: c_uint) -> c_int = "pslot_leave(k)";
+        fn activities_armed() -> c_int = "uirep_armed";
+        fn activity_start(k: c_uint, activity: c_int) = "uirep_adapter_start(&pslots[k], activity)";
+        fn activity(k: c_uint) -> c_int = "ptrv_activity(k)";
         fn post_index_c(name: *const c_char) -> c_int = "pslot_post_index(name)";
         fn image_base() -> Address = "pnat_base";
         fn time_now(out: &mut f64) -> c_int = "pnat_fn.time(out)";
@@ -111,6 +114,8 @@ x4::c_api! {
         PSTART_NONE = StartKind::NONE.value();
         PSTART_FOOT = StartKind::FOOT.value();
         PSTART_SUIT = StartKind::SUIT.value();
+        PSTART_TRAVEL = StartKind::TRAVEL.value();
+        PSTART_ACTIVITY = ACTIVITY_TRAVEL;
     }
     layouts {
         type pstart_slot = Start { kind: kind, id: id, place: place, post: post };

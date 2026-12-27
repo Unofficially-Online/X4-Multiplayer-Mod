@@ -6,10 +6,35 @@
 
 /* ---- X4's save call ---- */
 
+/* A player joins, and company vision's tables are filled from X4's radars alone on every PC, behind the save's
+ * step on those that play and before the first step on the one that joins (Rust: vision_even.rs). */
+#ifdef X4_RUST_BRIDGE
+extern void x4vis_join_even(uint64_t tick);
+extern int32_t x4vis_join_text(char *out, uint32_t room);
+#else
+static __attribute__((unused)) void x4vis_join_even(uint64_t tick) {
+    (void)tick;
+}
+static __attribute__((unused)) int32_t x4vis_join_text(char *out, uint32_t room) {
+    (void)out;
+    (void)room;
+    return 0;
+}
+#endif
 #if defined(X4_RUST_BRIDGE) && defined(_WIN32)
 extern void x4netm_look(void); /* rust determinism/attention/network_mend: a traffic network's address, one too low */
 extern void x4nones_told(uint64_t numbers, uint32_t call); /* rust determinism/attention/none_saved: whose */
 extern void x4lost_lift(void); /* rust players/slots/ship_lost: our floor under the players' hulls stays out of a save */
+/* rust session/save_question: a question on this PC's monitor alone has no say in a save */
+extern int x4saveq_hold(void);
+extern void x4saveq_back(int shown);
+#else
+static int x4saveq_hold(void) {
+    return 0;
+}
+static void x4saveq_back(int shown) {
+    (void)shown;
+}
 #endif
 
 typedef struct {
@@ -44,6 +69,14 @@ static unsigned char join_save_native(const char *file, const char *name) {
     return ((join_save_fn)(X4P(JOIN_SAVE)))(X4P(JOIN_SAVE_GAME), &f, &n, 0);
 }
 static unsigned char (*join_save_call)(const char *, const char *) = join_save_native;
+
+/* X4's 'may I save?' as every PC answers it: 1 yes, else X4's reason. */
+static unsigned join_save_possible(void) {
+    const int shown = x4saveq_hold();
+    const int possible = ((join_possible_fn)(X4P(JOIN_SAVE_POSSIBLE)))(X4P(JOIN_SAVE_GAME), 0);
+    x4saveq_back(shown);
+    return (unsigned)possible;
+}
 
 #ifndef X4MP_RUST_JOIN /* the part's C; Rust: src/native/rust/engine */
 /* This thread's block of X4's thread-local data, where the thread clock and the RNG word live. */
@@ -127,6 +160,7 @@ static unsigned join_save_ready(void) {
         return 0;
     }
     join_save_look();
+    x4saveq_hold(); /* for good: X4 asks once more when it writes, some frames later */
     return join_fmt_install() ? (unsigned)(JOIN_FMT_SITES + JOIN_FMTF_SITES) - join_fmt_open(1) : 0;
 }
 /* X4's save with the MoveWorker's clock, view and RNG word copied onto this thread; 1 saved. */
@@ -164,9 +198,11 @@ static int join_save_with_tls(const char *file, const char *name, uintptr_t work
     if (controls_enabled) {
         *controls_enabled = (unsigned char)(pfoot_state != PFOOT_WALKING);
     }
+    const int shown = x4saveq_hold(); /* X4's Save asks 'may I save?' again before it writes */
     __try {
         ok = join_save_call(file, name);
     } __finally {
+        x4saveq_back(shown);
         if (controls_enabled) {
             *controls_enabled = saved_controls_enabled;
         }

@@ -237,3 +237,28 @@ static int ptrv_arm(void) {
     ptrv_armed = 1;
     return 1;
 }
+/* Player 1 behind a Resync or in a continued save. X4 reads from the save that its own player is in travel mode,
+ * but starts no drive for it, and every drive in that save is at rest: the mode shows and the ship creeps. So its
+ * drive starts as X4's setter starts it (0x710ed0: the mode first, then the start), once, in the same step as
+ * players 2..N's (pilot_start.h), from the death module's pass, outside every scope. A drive that runs stays. */
+static void ptrv_first(uint64_t tick) {
+    unsigned char *player, *const ship = pnat_ship, runs = 0;
+    int activity = 0;
+    void *drive = NULL;
+    if (tick != pilot_start + PSTART_LAG || !ptrv_installed || !uirep_armed || !ship || pilot_slots[0].dead ||
+        !(player = pnat_player()) || !read_local(player + UIREP_PLAYER_ACTIVITY, &activity, 4) ||
+        activity != UIREP_ACTIVITY_TRAVEL) {
+        return;
+    }
+    uirep_fn.drive(ship, &drive);
+    if (drive && (!read_local((unsigned char *)drive + UIREP_DRIVE_ACTIVE, &runs, 1) || runs)) {
+        return;
+    }
+    const int can = drive && uirep_fn.can_travel(ship);
+    if (can && ptrv_target_test) {
+        ptrv_target_test(PTRV_KIND_START, ship, 0.0);
+    } else if (can) {
+        ((ptrv_fn)(void *)(X4P(PTRV_START)))(ship, 0.0);
+    }
+    pdeath_event(can ? "travel" : "notravel", 1);
+}

@@ -134,6 +134,12 @@ static void pfslot_status_foot_slots(status_row *row) {
     status_append_int(row, pfslot_seed_on);
     status_i64(row, "seat_clicks", pfslot_seat_clicks);
     status_i64(row, "walk_keys", pfslot_walk_keys);
+    status_key(row, "owner"); /* ships that changed hands under a slot's player / they stood up / had left the seat */
+    status_append_i64(row, pfslot_owner_asked);
+    status_append_text(row, "/");
+    status_append_i64(row, pfslot_owner_stood);
+    status_append_text(row, "/");
+    status_append_i64(row, pfslot_owner_left);
 }
 static int pfslot_status(char *out, size_t capacity) {
     status_row row = status_continue(out, capacity);

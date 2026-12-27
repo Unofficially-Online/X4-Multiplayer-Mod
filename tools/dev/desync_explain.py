@@ -13,7 +13,8 @@ the census records beside it (x4lan-census-<k>.txt). What it reads, all written 
   DESYNC_RENDER  the PC's frame rate and whether its window was in front when it heard of the split.
   MOTION_STEP / MOTION_HASHES / MOTION_SHIP   the motion part's rows (diagnostics/motion_digest.h, native_gate_motion_digest):
                  each ship's row hash per step near the players (every row for the steps around the split) and its raw
-                 motion words around the split.
+                 motion words around the split. A far ship is in one step of 64 only: every row, raw too, of the look
+                 before the split and of the two behind it.
 It prints, in order: the first step whose digest differs and the parts that differ there; for a 'motion' part the ship
 that parted first (its class, key, space and field) and whether one PC is that ship's state some steps ahead (a timing
 split: the other PC reaches the same state later); for a 'rid' part the allocations
@@ -47,17 +48,7 @@ SHIP_CLASSES = {0x2b7d738: 'ship XS', 0x2b7feb8: 'ship S', 0x2b82440: 'ship M', 
 NAV_CONTROLLER, DOCK_CONTROLLERS = 0x2c51158, (0x2c3fdc0, 0x2c3e568)
 MOTION_DOCKED = 64   # a ship in a docking bay of a near space: its space is the bay, aux its platform
 MOTION_NEAR, MOTION_FIELDS = 1, (('position', 0, 3), ('rotation', 3, 12), ('velocity', 12, 15), ('angular velocity', 15, 18))
-
-
-MOTION_STEP = re.compile(r'MOTION_STEP tick=(\d+) hash=([0-9a-f]+) near=(\d+) slice=(\d+) spaces=(\d+) rows=(\d+)(?: scope=(\w+))?')
-MOTION_HASHES = re.compile(r'MOTION_HASHES tick=(\d+) i=\d+((?: [0-9a-f]+:[0-9a-f]+:[0-9a-f]{16}:[0-9a-f]+)*)')
-MOTION_SHIP = re.compile(r'MOTION_SHIP tick=(\d+) key=([0-9a-f]{16}) space=([0-9a-f]{16}) type=([0-9a-f]+) ctl=([0-9a-f]+) '
-                         r'flags=([0-9a-f]+) count=(\d+) hash=([0-9a-f]{16}) w=([0-9a-f]{144})(?: aux=([0-9a-f]{16}))?')
-# diagnostics/motion_digest.h's ship classes (9.00 vtable RVAs) and the controller kinds whose words it reads
-SHIP_CLASSES = {0x2b7d738: 'ship XS', 0x2b7feb8: 'ship S', 0x2b82440: 'ship M', 0x2b9bff8: 'ship L', 0x2b99a88: 'ship XL'}
-NAV_CONTROLLER, DOCK_CONTROLLERS = 0x2c51158, (0x2c3fdc0, 0x2c3e568)
-MOTION_DOCKED = 64   # a ship in a docking bay of a near space: its space is the bay, aux its platform
-MOTION_NEAR, MOTION_FIELDS = 1, (('position', 0, 3), ('rotation', 3, 12), ('velocity', 12, 15), ('angular velocity', 15, 18))
+MOTION_LOOKS = (-64, 64, 128)   # a far ship's other looks (native_gate_probe.lua ticklog.MOTION_LOOKS)
 
 
 def log_of(folder):
@@ -224,6 +215,37 @@ def motion_ship(a, b, t, key):
     return [text], (cls, key, space, ahead, early if ahead else None, field)
 
 
+def motion_looks(a, b, t, key):
+    """The lines of a far ship's looks: 64 steps before `t`, where it stood alike, at `t`, and 64 and 128 behind it. How far
+    PC 2's ship is from PC 1's along its flight (below 0: behind it), in seconds of it, too, and across it: the same way flown
+    earlier or later lies along it, another way across. (How long a step is, is not the same in every game.)"""
+    out = []
+    for look in sorted((0, *MOTION_LOOKS)):
+        one, two = a['motion_raw'].get((t + look, key)), b['motion_raw'].get((t + look, key))
+        if not one and not two:
+            continue
+        head = f'    {look:+d} steps: '
+        if not one or not two:
+            out.append(head + f'in the raw rows of PC {1 if one else 2} only')
+            continue
+        place, other = motion_floats(one['words'][0:3]), motion_floats(two['words'][0:3])
+        flown = motion_floats(one['words'][12:15])
+        speed = sum(v * v for v in flown) ** 0.5
+        apart = sum((p - q) ** 2 for p, q in zip(place, other)) ** 0.5
+        if one['hash'] == two['hash']:
+            text = 'alike'
+        elif speed > 0:
+            along = sum((q - p) * v for p, q, v in zip(place, other, flown)) / speed
+            across = max(apart * apart - along * along, 0.0) ** 0.5
+            text = f'{apart:.6g} m apart: PC 2 {along:+.4g} m along its flight ({along / speed:+.3g} s), {across:.4g} m across'
+        else:
+            text = f'{apart:.6g} m apart'
+        where = f'space {one["space"]:x}' if one['space'] == two['space'] else f'space {one["space"]:x} on PC 1, {two["space"]:x} on PC 2'
+        control = f'{one["ctl"]:x}' if one['ctl'] == two['ctl'] else f'{one["ctl"]:x} on PC 1, {two["ctl"]:x} on PC 2'
+        out.append(head + text + '; PC 1 at (' + ', '.join('%.6g' % v for v in place) + f'), {speed:.6g} m/s, {where}, controller {control}')
+    return out
+
+
 def motion_story(a, b, tick, around):
     """The motion part's lines and its cause (or None)."""
     first = motion_first(a, b, tick - around)
@@ -235,14 +257,21 @@ def motion_story(a, b, tick, around):
     for key in ships[:6]:
         lines, info = motion_ship(a, b, t, key)
         out += lines
+        if not isinstance(key, tuple):
+            out += motion_looks(a, b, t, key)
         named = named or info
     if not named:
         return out, None
     cls, key, space, ahead, early, field = named
+    row = a['motion'][t]['rows'].get(key) or b['motion'][t]['rows'].get(key)
     if ahead:
         cause = (f'{cls} {key:016x} (space {space:x}) is {ahead} step(s) ahead on PC {early} from step {t}: the same motion, '
                  'started earlier on one PC (its orders, undock or pilot ran sooner): a timing split; look at per-PC state at '
                  'that step (frame pacing, focus) and at what starts that ship')
+    elif not row[2] & MOTION_NEAR:
+        cause = (f'{cls} {key:016x} (space {space:x}), far from the players, parted in {field or "its motion"} at step {t} or up to '
+                 '63 steps before it: such a ship is looked at in one step of 64 only, so these rows cannot say whether one PC is '
+                 'only some steps ahead; its looks are above')
     else:
         cause = (f'{cls} {key:016x} (space {space:x}) parted in {field or "its motion"} at step {t} and is not the other PC\'s '
                  'state some steps later: its motion itself differs (an input to its flight)')

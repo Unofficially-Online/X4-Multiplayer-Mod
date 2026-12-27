@@ -3,6 +3,7 @@
 use x4::Address;
 use x4::data::npc;
 
+use super::dodge;
 use super::sites_arm::{hierarchy_transform, rel_to};
 use super::state::STATE;
 use super::types::{
@@ -60,7 +61,9 @@ pub fn overlaps(source: Address, bytes: usize) -> bool {
             return true;
         }
     }
-    super::c_api::dock_overlaps(a, b)
+    let mut dodged = false;
+    dodge::originals(a, b, |_, _| dodged = true);
+    dodged || super::c_api::dock_overlaps(a, b)
 }
 
 /// X4's original bytes of every site and, when ours, of the view word test written into `copy`, the `bytes`
@@ -72,6 +75,13 @@ pub fn original_write(source: Address, bytes: usize, copy: &mut [u8]) {
     let a = source.value();
     let end = a.wrapping_add(bytes);
     super::c_api::dock_original(a, copy);
+    dodge::originals(a, end, |s, rel| {
+        for (k, byte) in rel.iter().enumerate() {
+            if s + k >= a && s + k < end {
+                copy[s + k - a] = *byte;
+            }
+        }
+    });
     for i in 0..SITES {
         let rel = rel_to(i, hierarchy_transform()).to_le_bytes();
         let s = rel_at(i);

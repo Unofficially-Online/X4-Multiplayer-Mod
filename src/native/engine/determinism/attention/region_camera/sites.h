@@ -178,7 +178,40 @@ static const rc_call_t rc_calls[RC_CALLS] = {
         {0x7e5404u, 0x3e1d00u, RC_XS, {0, 0, 0} RC_PAD_ZERO}, /* and the ship he steers from elsewhere */
         {0x82f207u, 0x83ef20u, RC_TRAFFIC_PASS, {0, 0, 0} RC_PAD_ZERO}, /* a zone's traffic: is a player near */
         {0x8c0b0bu, 0x83ef20u, RC_TRAFFIC_PASS, {0, 0, 0} RC_PAD_ZERO}, /* the same in the traffic task */
-        {0x8987a0u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}}; /* a repair begins: the part's box -> its ship */
+        {0x8987a0u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* a repair begins: the part's box -> its ship */
+        {0x7870f3u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* free place: tried, sector -> zone */
+        {0x78721cu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* free place: found, zone -> sector */
+        {0xc7304du, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* free place: reserved, sector -> zone */
+        {0xbe2a82u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* reserve_space: sector -> zone */
+        {0xbcb813u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* check_line_of_sight: from */
+        {0xbcbb18u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* check_line_of_sight: to */
+        {0xbdea8bu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* find_object_surface: of */
+        {0xbe01bfu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* find_object_surface: towards */
+        {0xbe0560u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* find_object_surface: towards, second use */
+        {0x109c68du, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_to: goal, space -> sector */
+        {0x109c71bu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_to: goal, sector -> zone */
+        {0x109c927u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_to: the thing -> zone */
+        {0x109c96du, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_to: the ship -> zone */
+        {0x109cb41u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_to: the ship -> the thing */
+        {0x109d846u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_to: on the way -> zone */
+        {0x109da65u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_to: ahead of the ship */
+        {0x109e002u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_to: ahead of the ship, second use */
+        {0x109f9e2u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_docking: the dock */
+        {0x10a2efau, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_approach_path: the first thing */
+        {0x10a2f0cu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* move_approach_path: the second thing */
+        {0xbb2764u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* get_docking_approach_pos: the ship */
+        {0xbb3d47u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* get_trade_parking_pos: partner -> zone */
+        {0xbb3d59u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* get_trade_parking_pos: ship -> partner */
+        {0xbb3e43u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* get_trade_parking_pos: other form */
+        {0xbb3e85u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* get_trade_parking_pos: partner -> ship */
+        {0xb9184eu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* attach_object */
+        {0xb91dbfu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* detach_object */
+        {0xb8dabdu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* is_in_quadrant */
+        {0x8373b4u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* check_is_area_obstructed */
+        {0x837dd2u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* check_is_build_location_free */
+        {0xbc5f4cu, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* find_pos_in_mass_traffic */
+        {0x835cc8u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}, /* free place for a drop: the one thing -> zone */
+        {0x836976u, 0x3dde10u, RC_POLICY, {0, 0, 0} RC_PAD_ZERO}}; /* free place for a drop: each thing -> zone */
 /* Jumps (7-byte instructions replaced by jmp rel32 + 66 90 into a thunk that resumes at a later address). */
 static const rc_jump_t rc_jumps[RC_JUMPS] = {
         {0x78854au,
@@ -642,7 +675,74 @@ static const rc_pin_t rc_pins[RC_PINS] = {
          "c7616a7ee0af8958b68989535573d1c65caaa6e4c5036c189fa9e556776734f4"},
         /* The repair drones' behaviour: the call, and what is done with its answer. */
         {0x89878bu, 0x45u, RC_POLICY RC_PADS_ZERO,
-         "3097e5390840e340390a0d1b12ee334b93b5391eb3bd83e55dbb1a55f8ba692e"}};
+         "3097e5390840e340390a0d1b12ee334b93b5391eb3bd83e55dbb1a55f8ba692e"},
+        /* The places scripts ask about: each call with the loading of its arguments (calls 104..136). */
+        {0x7870e6u, 0x12u, RC_POLICY RC_PADS_ZERO,
+         "6670126044850734b29c7557ade793650b22de7d51607a4730f2cc1a2a991c41"},
+        {0x78720fu, 0x1du, RC_POLICY RC_PADS_ZERO,
+         "a3b7c4c8459e3e3fd96a2b73cd4ab1b88628935a6ad45ffb09b2acbc65cfc3e9"},
+        {0xc73040u, 0x1du, RC_POLICY RC_PADS_ZERO,
+         "5f3a0ae0519de71ac5f10e64aea25c6f9b48dec07b8f692dd49b8edbc0d5bf3e"},
+        {0xbe2a75u, 0x12u, RC_POLICY RC_PADS_ZERO,
+         "3d65001deb95b1d93434f57542f3b41a4eff72e1d668160c1c9616faad36f5f7"},
+        {0xbcb803u, 0x15u, RC_POLICY RC_PADS_ZERO,
+         "ddb871d33a8a80cbfd1fab3af98336c9add6d3de1ca47cb792c318de0b0070cf"},
+        {0xbcbb0bu, 0x12u, RC_POLICY RC_PADS_ZERO,
+         "3cbcdde77c617612609b374977199d4d1e74cc733a6f58938b924d5c15d9ed14"},
+        {0xbdea7du, 0x13u, RC_POLICY RC_PADS_ZERO,
+         "ae60e7f4c85b5ebd015d7a1da28f142a1df2ae4b22c3ec72eff63faa7e6efed2"},
+        {0xbe01afu, 0x15u, RC_POLICY RC_PADS_ZERO,
+         "bbf3f21ddfafe61d73b9e1052224129a82b3fb6b8d1cb217484743959150683c"},
+        {0xbe0550u, 0x15u, RC_POLICY RC_PADS_ZERO,
+         "302914eb76deba77dfaa337d16962319756d0576db3370a33308dfab87307f0f"},
+        {0x109c67du, 0x15u, RC_POLICY RC_PADS_ZERO,
+         "998d1e3abfb4342d3b39829fd8331d505cdcb6164e033f891c0597a453943173"},
+        {0x109c704u, 0x1cu, RC_POLICY RC_PADS_ZERO,
+         "c47c49cd2445a78cba47602a8cf90fb9f0a9832e55bee6d009a3776e826c6f87"},
+        {0x109c910u, 0x1cu, RC_POLICY RC_PADS_ZERO,
+         "48f50fcf5d806e076ec7ad4ca4c2ffd79ad30d6ef734c4d36749095b1efdaafb"},
+        {0x109c956u, 0x1cu, RC_POLICY RC_PADS_ZERO,
+         "9502680adf76f0e884368c5d199251a0882c411ef84ee2112fd248bebc305cf0"},
+        {0x109cb2au, 0x1cu, RC_POLICY RC_PADS_ZERO,
+         "012225668ae33999f0853f47bcfea5369443af41bfb2d91b01b3859991377c79"},
+        {0x109d82fu, 0x1cu, RC_POLICY RC_PADS_ZERO,
+         "5275d9240f9c8173bf24f4a92cb79a5a1cf927323864ee8730ac2ed519d8747c"},
+        {0x109da55u, 0x15u, RC_POLICY RC_PADS_ZERO,
+         "e9d4b203fb55e3fb0d4d0a9b0320efb69cf7bc7800b8340e75f4c8611b370c43"},
+        {0x109dff2u, 0x15u, RC_POLICY RC_PADS_ZERO,
+         "8f5f6345afb3f9dbf0884a5acc7ca7f4b736a5b37da980e0b535d295022bd292"},
+        {0x109f9cfu, 0x18u, RC_POLICY RC_PADS_ZERO,
+         "4699409db638f99062e6fb4e6fbbaf6e1cb7ddd662cd5aec3e477ef30c808eda"},
+        {0x10a2ee2u, 0x1du, RC_POLICY RC_PADS_ZERO,
+         "eccd5fa3effb207bcd9e83fab0e28fa962d8b2e3765d5745de8b0b819f5a9dbc"},
+        {0x10a2effu, 0x12u, RC_POLICY RC_PADS_ZERO,
+         "1feed8e46bd7bf484e391a979599fe9f06b0639322f140393a57996fc0089fdc"},
+        {0xbb2752u, 0x17u, RC_POLICY RC_PADS_ZERO,
+         "cc561ab461bbfbf3ddeeb587ae982a2aecb231d77e61a56980d6410f241f4944"},
+        {0xbb3d3au, 0x12u, RC_POLICY RC_PADS_ZERO,
+         "2874558d5cf2de90bfde84d35fc6bf7e00817ad07b56285dcc6d5b26a1bb0a41"},
+        {0xbb3d4cu, 0x12u, RC_POLICY RC_PADS_ZERO,
+         "70026692ed56dd2fc3b6ff1a4b55c5997362a85d98561309d889729b08d5bf4e"},
+        {0xbb3e34u, 0x14u, RC_POLICY RC_PADS_ZERO,
+         "d4e3e62d27bb270550df0ac4760edf2cae9c6366bf93dfaf15d4631993f1ea1e"},
+        {0xbb3e73u, 0x17u, RC_POLICY RC_PADS_ZERO,
+         "cea5af22bc06b0ce2efffdf2dbc28562d2031710976f73b12ffb4890fffcbb63"},
+        {0xb91844u, 0xfu, RC_POLICY RC_PADS_ZERO,
+         "1fe5c6900e542676e48b5039e1134adba26d92e6ca68716193b6a0d62ae1d900"},
+        {0xb91db2u, 0x12u, RC_POLICY RC_PADS_ZERO,
+         "3286ca8e21b65570136b57d46f45d08c1d97cfec8110e6db9707eae493065f1e"},
+        {0xb8daa5u, 0x1du, RC_POLICY RC_PADS_ZERO,
+         "5276ec8624f874ff0959a3c9960a6c16e5b5f593a2a80387f5f04a4e1eea4f45"},
+        {0x8373b0u, 0x11u, RC_POLICY RC_PADS_ZERO,
+         "08726c8c2d668a7c55c71ab80fb60aa46556cbe84ca721845df4eebe5e454857"},
+        {0x837dc5u, 0x12u, RC_POLICY RC_PADS_ZERO,
+         "36ae9b1a5fd8d6bea19c5bd48dda7870540a4d2906df3d8274f294b6c9c6dfe3"},
+        {0xbc5f39u, 0x18u, RC_POLICY RC_PADS_ZERO,
+         "6d57f51ccca9434d88adc50e4eae8b9235ba13dd0281ba247e7dac2d0e41e2b5"},
+        {0x835cc0u, 0xdu, RC_POLICY RC_PADS_ZERO,
+         "7aec5c90b4375c8a52dc6405fcb3ad4c328cb4d18a4b196b366ad5020580aa19"},
+        {0x83696eu, 0xdu, RC_POLICY RC_PADS_ZERO,
+         "0ef41b38f0c7e7bc4f5fcd020bb9f5a1ab414d2fa516941565184a91c40e6132"}};
 static const char *const rc_group_names[RC_GROUPS] = {
         "region",        "fields",       "traffic",       "effects",       "effect_rows", "highway",
         "scenes",        "context",      "policy",        "shape_refresh", "mining",      "xs_detail",

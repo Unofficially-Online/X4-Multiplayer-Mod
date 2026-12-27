@@ -38,6 +38,7 @@ pub fn arm() -> bool {
     STATE.a1_open.set(0);
     STATE.a1_left.set(0);
     STATE.a1_put.set(0);
+    zero(&[&c.pays, &c.pay_in, &c.pay_out]);
     zero(&[&c.a1_moved, &c.a1_outside, &c.a1_swaps, &c.a1_frames]);
     zero(&[&c.active_repaired, &c.active_refused, &c.active_courses]);
     STATE.changes.reset();
@@ -70,6 +71,7 @@ pub fn arm() -> bool {
     zero(&[&c.notice_forwarded, &c.notice_claims, &c.notice_frames]);
     STATE.notice_scripts.fill(0);
     STATE.notice_not.fill(0);
+    zero(&[&c.ai_scrapped]);
     zero(&[&c.ai_aboard, &c.ai_refused, &c.ai_conflicts, &c.ai_inside, &c.ai_entered, &c.ai_frames]);
     zero(&[&c.ai_show1_frames, &c.ai_show_frames]);
     STATE.ai_show_depth.fill(0);

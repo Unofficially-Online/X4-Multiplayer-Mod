@@ -190,6 +190,7 @@ static int noct_status(char *out, size_t cap) {
         status_keep_whole(&row, mark, 0);
     }
     noct_models_status(&row);
+    noct_shapes_status(&row);
     if (noct_apart && status_fits(&row)) { /* the players apart: the probe asks for it at a hot join */
         const status_mark mark = status_mark_here(&row);
         status_int(&row, "apart", 1);

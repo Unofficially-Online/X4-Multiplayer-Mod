@@ -20,6 +20,7 @@ use super::fast_cheap::{
 use super::keyed_turns::by_key;
 use super::keys_stage::{keys_work, tail_work};
 use super::lists_walk::help_walk_lists;
+use super::long_job::Watch;
 use super::state::STATE;
 use super::tables_make::{fail_at, tls_here, us};
 use super::types::{
@@ -480,8 +481,9 @@ pub fn work(t: Address) -> u32 {
     let coalesce = perf_hooks::m2_own_path_mode() == 2;
     let ctx = WorkCtx::capture(tls, update);
     let saved = ThreadContext::save(tls);
-    let (ran, hinted, stats) = guard::finally(
+    let (ran, hinted, stats, watch) = guard::finally(
         || {
+            let mut watch = Watch::begin(q0);
             let mut local_ran = 0u32;
             let mut local_hinted = 0i64;
             let mut local_stats = WorkerStats::default();
@@ -510,6 +512,7 @@ pub fn work(t: Address) -> u32 {
                         let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
                         tier = advance_tier(tier, group);
                         local_hinted += run_tasks(&ctx, &mut ctx_cache, group, &mut local_stats);
+                        watch.ran(group);
                     }
                     local_ran += (end - start) as u32;
                     chunk = next_chunk_size(tier, total - end);
@@ -527,11 +530,12 @@ pub fn work(t: Address) -> u32 {
                     let g = schedule.offset(i as usize * size_of::<u32>()).load_plain::<u32>();
                     let group = groups.offset(g as usize * size_of::<Group>()).load_plain::<Group>();
                     local_hinted += run_tasks(&ctx, &mut ctx_cache, group, &mut local_stats);
+                    watch.ran(group);
                     local_ran += 1;
                     done_at.increment_i32();
                 }
             }
-            (local_ran, local_hinted, local_stats)
+            (local_ran, local_hinted, local_stats, Some(watch))
         },
         || {
             if ctx.lean {
@@ -559,6 +563,10 @@ pub fn work(t: Address) -> u32 {
     let q1 = os::performance_counter();
     if ran != 0 {
         STATE.counters.job_us_acc.fetch_add(us(q0, q1) as i64, Ordering::SeqCst);
+        // none only before the groups ran
+        if let Some(watch) = watch {
+            watch.end(q1);
+        }
     }
     ran
 }

@@ -25,6 +25,7 @@ mod poses_latch;
 mod region_ancestors_resolve;
 mod region_position_get;
 mod repair_box_resolve;
+mod script_place_resolve;
 mod shape;
 mod site_tables;
 mod sites;

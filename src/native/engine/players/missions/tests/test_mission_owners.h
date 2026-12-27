@@ -58,6 +58,28 @@ static void *volatile *test_mpp_cell(void) {
 static void *test_mpp_faction_of(unsigned k) {
     return k <= PILOT_SLOTS ? test_mpp_factions[k] : NULL;
 }
+/* X4's pay action from `payer` to `receiver` (a tag and what it holds each), every other byte 0xa5. */
+static void test_mpp_pay_action(unsigned char *action, uint32_t payer_tag, const void *payer, uint32_t receiver_tag,
+                                const void *receiver) {
+    memset(action, 0xa5, MPP_PAY_ACTION_BYTES);
+    memcpy(action + MPP_PAY_PAYER, &payer_tag, 4);
+    memcpy(action + MPP_PAY_PAYER + 8, &payer, 8);
+    memcpy(action + MPP_PAY_RECEIVER, &receiver_tag, 4);
+    memcpy(action + MPP_PAY_RECEIVER + 8, &receiver, 8);
+}
+/* A script's payment: 1 when the open scope renames a constant payer or receiver, and then what the copy says. */
+static int test_mpp_pay(uint32_t payer_tag, const void *payer, uint32_t receiver_tag, const void *receiver,
+                        const void *payer_then, const void *receiver_then) {
+    _Alignas(16) unsigned char action[MPP_PAY_ACTION_BYTES], named[MPP_PAY_ACTION_BYTES],
+            expected[MPP_PAY_ACTION_BYTES];
+    test_mpp_pay_action(action, payer_tag, payer, receiver_tag, receiver);
+    test_mpp_pay_action(expected, payer_tag, payer_then, receiver_tag, receiver_then);
+    const int changed = mpp_pay_named(action, named);
+    assert(!changed || !memcmp(named, expected, sizeof(named)));
+    test_mpp_pay_action(expected, payer_tag, payer, receiver_tag, receiver);
+    assert(!memcmp(action, expected, sizeof(action))); /* X4's own action is never written */
+    return changed;
+}
 static void test_mission_faction(void) {
     static int player_faction, pool2, pool3, other;
     void *(*const of)(unsigned) = mpp_faction_of;
@@ -80,6 +102,19 @@ static void test_mission_faction(void) {
     assert(mpp_faction_literal((uintptr_t)&player_faction) == (uintptr_t)&pool2);
     assert(mpp_faction_literal((uintptr_t)&other) == (uintptr_t)&other);
     assert(mpp_faction_literal((uintptr_t)&pool3) == (uintptr_t)&pool3);
+    {
+        const uint32_t company = MPP_FACTION_VALUE_TAG, expression = 0x5b;
+        const void *one = &player_faction, *two = &pool2, *third = &other;
+        assert(test_mpp_pay(company, third, company, one, third, two)); /* the constant receiver is the slot's */
+        assert(test_mpp_pay(company, one, company, third, two, third)); /* ...and the constant payer */
+        assert(!test_mpp_pay(company, third, company, &pool3, NULL, NULL)); /* another company's constant */
+        assert(!test_mpp_pay(company, third, expression, one, NULL, NULL)); /* read from a variable: stays */
+        mpp_pays = mpp_pay_in = mpp_pay_out = 0;
+        mpp_pay_note(500, 1700);
+        mpp_pay_note(1700, 1400);
+        assert(mpp_pays == 2 && mpp_pay_in == 1200 && mpp_pay_out == 300);
+        mpp_pays = mpp_pay_in = mpp_pay_out = 0;
+    }
     ui_thread = GetCurrentThreadId() + 1;
     assert(mpp_faction_literal((uintptr_t)&player_faction) == (uintptr_t)&player_faction);
     ui_thread = GetCurrentThreadId();
@@ -90,6 +125,8 @@ static void test_mission_faction(void) {
     mpp_faction_leave(2);
     assert(test_mpp_cell_value == &player_faction && !mpp_faction_open && !mpp_faction_changed);
     assert(mpp_faction_literal((uintptr_t)&player_faction) == (uintptr_t)&player_faction);
+    assert(!test_mpp_pay(MPP_FACTION_VALUE_TAG, &other, MPP_FACTION_VALUE_TAG, &player_faction, NULL,
+                         NULL)); /* no scope: X4's own action */
     ui_thread = thread_was;
     mpp_faction_leave(2);
     assert(test_mpp_cell_value == &player_faction); /* nothing open */
@@ -106,6 +143,20 @@ static void test_mission_faction(void) {
     mpp_faction_of = of;
     mpp_faction_cell = cell;
     mpp_faction_swaps = mpp_faction_same = mpp_faction_changed = 0;
+}
+/* X4's class question of a component (its vtable +0x11e8): only a ship of these is one. */
+static unsigned char tmo_ship_is(void *object, int kind) {
+    (void)object;
+    return kind == PVEH_SHIP_CLASS;
+}
+static unsigned char tmo_ship_not(void *object, int kind) {
+    (void)object;
+    (void)kind;
+    return 0;
+}
+static unsigned char (*tmo_story)[0x200]; /* a story's cues, 0x6670001 the first */
+static unsigned char *tmo_story_cue(uint64_t id) {
+    return id >= 0x6670001u && id <= 0x6670004u ? tmo_story[id - 0x6670001u] : NULL;
 }
 static unsigned char *tmo_claim_tree;
 static unsigned char *tmo_claim_cue(uint64_t id) {
@@ -327,6 +378,71 @@ static void test_mission_owners(void) {
             pslots[3].seated = 0;
             assert(!mpp_ai_slot_of((uintptr_t)ctx[1]));
             pslots[3].seated = 1;
+            /* A sold ship at the yard: the order that has it taken apart runs for the slot on foot in it, whoever's ship it
+             * was; for the next one when that one is out; for nobody 2..N when all are, nor for one at a seat of their own
+             * ship. Any other script of a ship a slot walks in stays nobody's. */
+            {
+                static void *is_ship[0x11e8 / 8 + 1], *is_none[0x11e8 / 8 + 1];
+                static unsigned char scripts[2][0x100], elsewhere[0x100];
+                static const char *const names[2] = {"order.build.recycle", "order.move.recon.near"};
+                unsigned char *const room2 = pslots[2].room, *const room3 = pslots[3].room,
+                                     *const walk2 = pslots[2].walk_room, *const walk3 = pslots[3].walk_room;
+                is_ship[0x11e8 / 8] = (void *)tmo_ship_is;
+                is_none[0x11e8 / 8] = (void *)tmo_ship_not;
+                for (unsigned i = 0; i < 3; i++) {
+                    v = (uintptr_t)is_ship;
+                    memcpy(ships[i], &v, 8);
+                    v = (uintptr_t)is_none;
+                    memcpy(rooms[i], &v, 8);
+                    memcpy(crew[i], &v, 8);
+                }
+                memcpy(elsewhere, &v, 8);
+                for (unsigned i = 0; i < 2; i++) {
+                    const uint64_t size = strlen(names[i]), capacity = 31;
+                    v = (uintptr_t)names[i];
+                    memcpy(scripts[i] + X4_OFF_AI_SCRIPT_NAME, &v, 8);
+                    memcpy(scripts[i] + X4_OFF_AI_SCRIPT_NAME + X4_OFF_STD_STRING_SIZE, &size, 8);
+                    memcpy(scripts[i] + X4_OFF_AI_SCRIPT_NAME + X4_OFF_STD_STRING_CAPACITY, &capacity, 8);
+                }
+                v = (uintptr_t)ships[2];
+                memcpy(rooms[2] + MPP_AI_PARENT, &v, 8);
+                v = (uintptr_t)scripts[0];
+                memcpy(ctx[2] + X4_OFF_AI_SCRIPT_CONTEXT_SCRIPT, &v, 8);
+                mpp_ai_scrapped = 0;
+                pslots[2].room = rooms[0];
+                pslots[2].walk_room = NULL;
+                pslots[3].room = rooms[1];
+                pslots[3].walk_room = rooms[2];
+                assert(!mpp_ai_slot_of((uintptr_t)ctx[2])); /* both at their seats */
+                pslots[2].walking = 1;
+                assert(!mpp_ai_slot_of((uintptr_t)ctx[2])); /* on foot in another ship */
+                pslots[3].walking = 1;
+                assert(mpp_ai_slot_of((uintptr_t)ctx[2]) == 3 && mpp_ai_scrapped == 1);
+                pslots[2].walk_room = rooms[2];
+                assert(mpp_ai_slot_of((uintptr_t)ctx[2]) == 2 && mpp_ai_scrapped == 2); /* both: one after the other */
+                pslots[2].walk_room = elsewhere;
+                assert(mpp_ai_slot_of((uintptr_t)ctx[2]) == 3);
+                pslots[3].seated = 0;
+                assert(!mpp_ai_slot_of((uintptr_t)ctx[2]));
+                pslots[3].seated = 1;
+                v = (uintptr_t)scripts[1];
+                memcpy(ctx[2] + X4_OFF_AI_SCRIPT_CONTEXT_SCRIPT, &v, 8);
+                assert(!mpp_ai_slot_of((uintptr_t)ctx[2]) && mpp_ai_scrapped == 3); /* another script of that ship */
+                v = 0;
+                memcpy(ctx[2] + X4_OFF_AI_SCRIPT_CONTEXT_SCRIPT, &v, 8);
+                for (unsigned i = 0; i < 3; i++) {
+                    memcpy(ships[i], &v, 8);
+                    memcpy(rooms[i], &v, 8);
+                    memcpy(crew[i], &v, 8);
+                }
+                pslots[2].room = room2;
+                pslots[2].walk_room = walk2;
+                pslots[2].walking = 0;
+                pslots[3].room = room3;
+                pslots[3].walk_room = walk3;
+                pslots[3].walking = 0;
+                mpp_ai_scrapped = 0;
+            }
             {
                 const unsigned depth = mpp_depth;
                 mpp_ai_frames = mpp_ai_entered = mpp_ai_inside = mpp_ai_conflicts = mpp_ai_refused = 0;
@@ -1740,6 +1856,62 @@ static void test_mission_owners(void) {
             assert(!(c & MPP_FRAME_SHOWN));
             mpp_frame_leave(c);
             assert(!mpp_owner_of(fid) && !mpp_shown_count);
+            /* our step in a stock story nobody owns (MPP_STORY_STEP), fired by slot 2's relay: the whole story is slot 2's
+             * for good, its other chapters too; a claim "once" of a single step below it goes, one outside it stays */
+            {
+                static unsigned char story[4][0x200]; /* the first cue, our step, a chapter, a cue of another script */
+                const uint64_t ids[4] = {0x6670001, 0x6670002, 0x6670003, 0x6670004};
+                const char *const step = MPP_STORY_STEP;
+                const LONG64 stories = mpp_story_claimed, trees = mpp_tree_claims, frames_was = mpp_first_tree_frames;
+                uint64_t n = strlen(step), room = 15;
+                assert(n <= room);
+                for (unsigned i = 0; i < 4; i++) {
+                    uintptr_t def = (uintptr_t)story[i], scr = (uintptr_t)other,
+                              up = i == 1 || i == 2 ? (uintptr_t)story[0] : 0;
+                    memcpy(story[i], &cue_vt, 8);
+                    memcpy(story[i] + CUE_PATH_DEF, &def, 8);
+                    memcpy(story[i] + CUE_PATH_SCRIPT, &scr, 8);
+                    memcpy(story[i] + MPP_CUE_ID, &ids[i], 8);
+                    memcpy(story[i] + MPP_CUE_PARENT, &up, 8);
+                    memcpy(story[i] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_WAITING}, 4);
+                }
+                memcpy(story[1] + CUE_PATH_NAME, step, n);
+                memcpy(story[1] + CUE_PATH_NAME + 0x10, &n, 8);
+                memcpy(story[1] + CUE_PATH_NAME + 0x18, &room, 8);
+                tmo_story = story;
+                mpp_claim_cue = tmo_story_cue;
+                mpp_count = mpp_once_count = 0;
+                assert(mpp_claim_id(3 | MPP_SLOT_ONCE, ids[2]) && mpp_claim_id(4 | MPP_SLOT_ONCE, ids[3]) &&
+                       mpp_once_count == 2 && mpp_slot_of(story[2]) == 3 && !mpp_slot_of(story[0]));
+                c = mpp_frame_enter(cue);
+                assert(mpp_tree_slot == 2);
+                {
+                    const unsigned inner = mpp_frame_enter(story[1]);
+                    assert(inner & MPP_FRAME_WATCH);
+                    memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_COMPLETE}, 4);
+                    mpp_frame_leave(inner);
+                }
+                mpp_frame_leave(c);
+                assert(mpp_owner_of(ids[0]) == 2 && !mpp_owner_of(ids[1]) && !mpp_owner_of(ids[2]) &&
+                       mpp_owner_of(ids[3]) == 4 && mpp_count == 2 && mpp_once_count == 1);
+                assert(mpp_slot_of(story[0]) == 2 && mpp_slot_of(story[1]) == 2 && mpp_slot_of(story[2]) == 2 &&
+                       mpp_slot_of(story[3]) == 4);
+                assert(mpp_story_claimed == stories + 1 && mpp_tree_claims == trees && !mpp_shown_count);
+                /* the step waits again: the story stays slot 2's */
+                memcpy(story[1] + MPP_CUE_STATE, &(uint32_t){MPP_STATE_WAITING}, 4);
+                mpp_once_check(story[1]);
+                assert(mpp_slot_of(story[1]) == 2 && mpp_count == 2);
+                /* a step that did not fire gives nothing */
+                mpp_count = mpp_once_count = 0;
+                c = mpp_frame_enter(cue);
+                mpp_frame_leave(mpp_frame_enter(story[1]));
+                mpp_frame_leave(c);
+                assert(!mpp_count && mpp_story_claimed == stories + 1);
+                mpp_story_claimed = stories;
+                mpp_first_tree_frames = frames_was;
+                mpp_claim_cue = NULL;
+                tmo_story = NULL;
+            }
             /* inside a slot's scope, or inside a tree already open: no tree of its own */
             pstk_scope_slot = 3;
             c = mpp_frame_enter(cue);
@@ -2411,6 +2583,13 @@ static void test_mission_owners_native_image(const char *path) {
         assert(!memcmp(const_site - 3, const_arg, 3) && const_site[0] == 0xe8);
         memcpy(&rel, const_site + 1, 4);
         assert(X4REL(MPP_FACTION_CONST_SITE + 5u, rel) == MPP_FACTION_CONST_TARGET);
+    }
+    /* The pay action's Execute: its payer at +0x28, its receiver at +0x38, each a company by its tag. */
+    {
+        static const unsigned char payer[4] = {0x4c, 0x8d, 0x69, 0x28}, receiver[4] = {0x4d, 0x8d, 0x7e, 0x38};
+        static const unsigned char tag[4] = {0x83, 0x7d, 0xd0, 0x49};
+        assert(!memcmp(X4P(0xc0250cu), payer, 4) && !memcmp(X4P(0xc0258cu), receiver, 4) &&
+               !memcmp(X4P(0xc02607u), tag, 4));
     }
     VirtualFree(image, 0, MEM_RELEASE);
     image = prior;

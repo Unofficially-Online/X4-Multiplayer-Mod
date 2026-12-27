@@ -37,7 +37,7 @@ pub fn status(row: &mut Row) {
 }
 
 /// One per-company list: "name=c1,c2,..,c8".
-fn companies(row: &mut Row, name: &'static str, table: &[x4::AtomicI64; COMPANIES]) {
+pub(super) fn companies(row: &mut Row, name: &'static str, table: &[x4::AtomicI64; COMPANIES]) {
     row.i64(name, table[0].load(Ordering::SeqCst));
     for counter in &table[1..] {
         row.append_text(",");

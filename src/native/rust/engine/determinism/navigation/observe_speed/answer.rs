@@ -3,7 +3,7 @@ use core::sync::atomic::{AtomicU64, Ordering::Relaxed};
 
 use x4::data::component;
 use x4::lockstep::mix;
-use x4::{Address, Row, gate, image, math};
+use x4::{Address, Row, float, gate, image, math};
 
 use super::{ON, SPEED_OF};
 use crate::determinism::creation::world_identity;
@@ -70,12 +70,14 @@ fn unlike(published: &Speed, ours: &Speed) -> Option<usize> {
 /// The length of a speed in whole cm/s (a row's number).
 fn length(speed: &Speed) -> u64 {
     let square = speed[..3].iter().map(|&part| f64::from(part) * f64::from(part)).sum::<f64>();
-    (math::sqrt(square) * 100.0) as u64
+    float::to_u64_c(math::sqrt(square) * 100.0)
 }
 
 /// What one answer adds to the sum in step `tick`.
 fn told(tick: u64, craft: u64, target: u64, speed: &Speed) -> u64 {
-    speed[..3].iter().fold(mix(tick) ^ mix(craft) ^ target, |word, part| mix(word ^ u64::from(part.to_bits())))
+    speed[..3]
+        .iter()
+        .fold(mix(tick) ^ mix(craft) ^ target, |word, part| mix(word ^ u64::from(part.to_bits())))
 }
 
 /// In the place of X4's question in the step of the move "observe".
@@ -136,7 +138,8 @@ pub(super) fn fields(row: &mut Row<'_>) {
     }
     row.hex64("os_sum", SUM.load(Relaxed)).key("os_last");
     let mut none = true;
-    for [tick, craft, target, x4s, ours] in LAST.each_ref().map(|one| one.each_ref().map(|w| w.load(Relaxed))) {
+    for [tick, craft, target, x4s, ours] in LAST.each_ref().map(|one| one.each_ref().map(|w| w.load(Relaxed)))
+    {
         if tick == 0 {
             continue;
         }

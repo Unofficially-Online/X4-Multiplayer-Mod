@@ -5,10 +5,9 @@ use core::sync::atomic::Ordering::SeqCst;
 
 use x4::Address;
 use x4::data::{cutscene_manager, notification_manager};
-use x4::image;
 
 use super::c_api;
-use super::pictures_find::{find_listed, listed, live, manager, valid};
+use super::pictures_find::{find_listed, listed, live, manager, notes, valid};
 use super::state::STATE;
 
 /// The manager's current notification cutscene is simulation input (X4's speech reads it): when it ended while an
@@ -49,9 +48,7 @@ pub fn frame() -> i32 {
     }
     c_api::install();
     let now = c_api::now();
-    let notes = image::address_in(STATE.base.get(), notification_manager::global::INSTANCE.rva)
-        .read::<Address>()
-        .filter(|notes| !notes.is_null());
+    let notes = notes();
     for picture in &STATE.pictures {
         let Some(e) = valid(picture) else {
             continue;

@@ -204,9 +204,8 @@ fn run(
     name(holders, n);
     let mut there = 0;
     let lock = cache.offset(nav_octree_cache::MAPS_LOCK);
-    let read = x4::sync::X4Lock::at(lock).plain(|| {
-        trees(cache, 0, list, &mut there).is_some() && trees(cache, 1, list, &mut there).is_some()
-    });
+    let read = x4::sync::X4Lock::at(lock)
+        .plain(|| trees(cache, 0, list, &mut there).is_some() && trees(cache, 1, list, &mut there).is_some());
     counts.set(0, there as u64);
     counts.set(HELD, n as u64);
     if !read {

@@ -911,13 +911,13 @@ def lower_this_thread():
 
 
 class PackJob:
-    """pack() (or pack_delta() with automatic fallback to pack() when `base` is given) on a thread of its own at
-    below-normal priority, started as soon as the session save is known; wait() takes the result."""
+    """pack() on a thread of its own at below-normal priority, started as soon as the session save is known; wait() takes
+    the result. Always the whole save: a resync's try to send only what changed since the round's first save read 400 MB of
+    XML line by line in Python, 22 to 55 s in which everybody waited, and its result was hardly ever small enough."""
 
-    def __init__(self, source, dest, preset=None, base=None):
+    def __init__(self, source, dest, preset=None):
         self.source, self.dest = Path(source), Path(dest)
         self.preset = XZ_PRESET if preset is None else int(preset)
-        self.base = Path(base) if base is not None else None
         self.done = 0.0
         self.header = None
         self.error = None
@@ -932,28 +932,7 @@ class PackJob:
         lower_this_thread()
         began = time.monotonic()
         try:
-            used_delta = False
-            if self.base is not None and self.base.is_file():
-                try:
-                    same_file = self.base.resolve() == self.source.resolve()
-                except OSError:
-                    same_file = False
-                if not same_file:
-                    try:
-                        hdr = pack_delta(self.source, self.base, self.dest, progress=self.moved,
-                                         check=self.still_wanted, preset=self.preset)
-                        src_size = self.source.stat().st_size
-                        delta_size = self.dest.stat().st_size
-                        max_ratio = DELTA_MAX_PACK_RATIO if src_size >= (1 << 20) else DELTA_SMALL_PACK_RATIO
-                        if src_size == 0 or delta_size < src_size * max_ratio:
-                            self.header = hdr
-                            used_delta = True
-                        else:
-                            self.dest.unlink(missing_ok=True)
-                    except (DeltaTooLarge, DeltaBaseError):
-                        self.dest.unlink(missing_ok=True)
-            if not used_delta:
-                self.header = pack(self.source, self.dest, progress=self.moved, check=self.still_wanted, preset=self.preset)
+            self.header = pack(self.source, self.dest, progress=self.moved, check=self.still_wanted, preset=self.preset)
         except (PackError, Cancelled) as error:
             self.error = error
         except Exception as error:   # a thread's failure is the host's to report, never lost

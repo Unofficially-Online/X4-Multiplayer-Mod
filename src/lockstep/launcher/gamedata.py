@@ -90,11 +90,14 @@ def layers(game):
     """[(extension directory name, folder)] in the order X4 reads them: the stock extensions present (alphabetical),
     then the extra extensions (a game's mods, X4LS_EXTRA_EXTENSIONS) in X4's load order (x4_order). The base game
     (the installation's own NN.cat) comes before all of them and is not listed."""
-    from .game import NOT_IN_VIEWS, extra_links   # extra: third-party content after the DLCs (X4LS_EXTRA_EXTENSIONS, a game's mods)
+    from . import dlcs
+    from .game import NOT_IN_VIEWS, extra_links, turned_off   # extra: third-party content after the DLCs (X4LS_EXTRA_EXTENSIONS, a game's mods)
     game = Path(game)
     # A DLC no client runs (NOT_IN_VIEWS: Ventures, X4LS_DLC_OFF) is no part of the game data either: the installation and
     # a view (which leaves it out) then give the same catalogs, so the cache is not rebuilt each time the other one asks.
-    stock = [e for e in STOCK_EXTENSIONS if e not in NOT_IN_VIEWS]
+    # So is a pack the host turned off for the new game being made (dlcs.off): its starts are not offered.
+    out = {*NOT_IN_VIEWS, *dlcs.off(), *turned_off(game)}   # turned_off: in a view, there by name only
+    stock = [e for e in STOCK_EXTENSIONS if e not in out]
     return [(ext, folder) for ext, folder in [(e, game / 'extensions' / e) for e in stock] + x4_order(extra_links(game))
             if Path(folder).is_dir()]
 

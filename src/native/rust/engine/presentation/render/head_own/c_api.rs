@@ -158,8 +158,10 @@ x4::c_api! {
         hown_foreign: Volatile<i64> = STATE.foreign;
         hown_swept: Volatile<i64> = STATE.swept;
         hown_dice: Volatile<i64> = STATE.dice;
+        hown_sweeps: Volatile<i64> = STATE.sweeps;
         hown_links: Volatile<i64> = STATE.links;
         hown_cut: Volatile<i64> = STATE.cut;
+        hown_dead: Volatile<i64> = STATE.dead;
         hown_posed: Volatile<i64> = STATE.posed;
         hown_gone: Volatile<i64> = STATE.gone;
         hown_word_test: Option<extern "C" fn() -> *mut u64> = STATE.word_test;
@@ -254,11 +256,14 @@ x4::c_api! {
         fn slot_count() -> c_uint = "pilot_slot_count";
         fn canonical_ship() -> Address = "pilot_slots[0].object";
         fn slot_of_controller(controller: Address) -> c_uint = "pslot_of(controller)";
+        fn at_helm(k: c_uint, ship: Address) -> c_int = "pslot_at_helm(k, ship)";
+        fn canonical_player() -> Address = "pslot_p1";
         fn stock_vtable(vtable: usize) -> usize = "pslot_canonical_vtable(vtable)";
         fn ending_controller() -> Address = "pslot_ending";
         fn ending_thread() -> u32 = "pslot_ending_thread";
         fn present_open() -> c_long = "InterlockedCompareExchange(&pres_open, 0, 0)";
         fn walk_camera_open() -> c_int = "pwcam_open";
+        fn walk_camera_saved() -> Address = "pwcam_saved";
         fn srow_done(name: CText, out: *mut c_char, capacity: usize, n: c_int) -> c_int =
             "srow_done(name, out, capacity, n)";
         fn accept_ui() -> c_int = "accept_ui()";

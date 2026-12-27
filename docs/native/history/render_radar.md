@@ -88,6 +88,21 @@ X4's other branch, Y(psi(S_R)); a level ship fits both and takes the one last to
 c = t_ship - O.t F, M_ship' = O.r F_D, and every entry becomes D_c X with D_c = M_ship' M_ship^-1: X4's camera for the
 drawn pose, turned by the lead only, never by the ship's whole rotation.
 
+## 26 Dec: a map that hangs turned in its cockpit (a respawn out of a suit)
+
+One test game of about 380 (both players' logs) had no fit at all from the first picture in the ship a player got by /respawn out of a
+suit: residual 0.922 in 1,754 pictures, X4's own camera left alone, so the radar turned in the simulation's steps. The
+number is exactly what comes out, at any tilt of the camera, when the map hangs in the new cockpit with the suit's last
+turn, seen from the new ship (H = R_suit R_S^T): M_ship = M_map H with M_map = O.r F, X4's camera in the map. Camera and
+map are turned together, so by this reading X4's own picture is right (nobody has compared pictures yet), but the camera
+in the ship is no model of the ship.
+
+So where the entry in the ship fits nothing, entry 1 (the camera in the map, X4's camera itself) is tested the same way
+and turned the same way; every entry follows it. With an unturned map both say the same and the ship's entry is taken,
+as before. `map_turned` counts the pictures that fit by the map's entry (a part of `hung`),
+whether or not the ship turned in them. A ship in a docking bay stays
+a miss: X4's reference is the station or the sector there, the refill's pose of the ship is the one in the bay.
+
 ## Pins
 
 At the gate's first tick (a mismatch stops the gate, 230 why=pins): render_display's pins, the transform 0xda1f50,

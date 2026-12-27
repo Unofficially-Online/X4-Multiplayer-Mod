@@ -1,6 +1,7 @@
 """Every Python file of this repository runs on the oldest Python we promise (tools/oldest_python.py)."""
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,8 @@ NOT_NEWER = ('def file_digest(path):\n    return path\nfile_digest(a)\nmods.file
 
 
 def tracked():
+    if not shutil.which('git'):
+        return None                     # a PC without git: every file there is
     out = subprocess.run(['git', '-C', str(ROOT), 'ls-files', '-z', '*.py', '*.pyw'], capture_output=True, text=True)
     names = [name for name in out.stdout.split('\0') if name and (ROOT / name).is_file()]
     return names or None                # no checkout (a packed kit): every file there is

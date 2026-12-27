@@ -86,7 +86,7 @@ static void ul_record(unsigned target, const void *container, const uint32_t *ch
 /* The container's state that decides the call's work, for the rows: the time it was last brought to, the next
  * trade update, the wares a waiting build's note holds, the wares in the table of its needs (all bits: none) with the
  * table's byte "up to date" above them, the money its production needs as it is kept, a ship's orders with the
- * current one's place above them, or the cached unit total and its pending flag. */
+ * current one's place above them, a container's reservations, or the cached unit total and its pending flag. */
 static uint64_t ul_state_of(unsigned target, const void *container) {
     const unsigned char *c = container;
     uint64_t v = 0;
@@ -123,6 +123,10 @@ static uint64_t ul_state_of(unsigned target, const void *container) {
         read_local(c + X4_OFF_CONTROLLABLE_ORDERS, orders, 16);
         read_local(c + X4_OFF_CONTROLLABLE_CURRENT_ORDER_INDEX, &current, 8);
         v = (uint32_t)((orders[1] - orders[0]) >> 3) | current << 32;
+    } else if (target >= UL_RESERVED) {
+        uint64_t list[2] = {0, 0};
+        read_local(c + UL_RESERVED_LIST, list, sizeof(list));
+        v = (list[1] - list[0]) / UL_RESERVED_ENTRY;
     } else {
         read_local(c + 0x680, &total, 4);
         read_local(c + 0x684, &pending, 1);

@@ -410,3 +410,72 @@ no active mission then. X4 alone would take that player's own older one.
 
 Status: the fourth and fifth number of the MPP row's `coursemsg=`: numbers put back, frames whose missions could not be
 read. Tests: mission_course.h, order_apply.rs (synthetic memory).
+
+## 26 Dec: a sold ship is taken apart with a player inside
+
+X4's order for a sold ship (order.build.recycle) flies it to the yard and, before it is taken apart, looks every 10 s
+whether 'the player' is aboard; after two minutes it puts them off by a forced teleport. It asks for X4's own player
+alone. A slot 2..N on foot in that ship was not seen: the ship was taken apart with them inside (READ, no game yet).
+
+Now that one order runs in the scope of the first slot 2..N on foot in the ship its pilot flies (`mpp_ai_scrap_of`),
+whoever sold it. When that one is out, the next; with none left it asks for X4's own player as before. Every other script
+of a ship a slot only walks in stays outside the slots' scopes, as it was: the order is known by its name, so no other
+script can change.
+
+The forced teleport then goes to the slot's player (TeleportPlayerAction 0xbeb400 takes the universe's player), whose
+handler puts a walking slot into the room X4 chose (pilot_teleport.h). A teleport into a seat is held there: the order
+then waits on with the player aboard, and no ship is taken apart.
+
+That a slot stands up in the ship it sold is not this part's: X4's owner change does it for its own player alone, and for
+slots 2..N the on-foot module has to (pilot_foot_slots). One who stays at the helm is not on foot: the order asks nothing
+for them, as before.
+
+Status: ` ai_scrap=` behind ai=: frames of that order given to a slot.
+
+## 26 Dec: a story nobody accepts belongs to who brings it on
+
+A report on 0.29.4: player 2 played the Terran cadet's story to its end (its own copy), was sent to a research ship, flew
+there twice, and nothing happened. The mission is the headquarters story of the Terran extension: one script per game,
+handed over by every player's copy of the story before it. No offer is accepted in it, so nothing claimed it, and its
+steps ask once a second whether THE PLAYER is there: player 1. Its later chapters are brothers of the first one, begun by
+plain signals: a claim of one step ("once", as a place tree makes it) would have ended at the next chapter.
+
+So a story can be one player's as a whole: a patch of ours adds a step X4LAN_StoryTake to the story's first cue
+(tools/dev/native_gate_hq_story_players.xml) and signals it through player k's approach relay. When that step fires in
+slot k's tree, the script's first cue above it is claimed for slot k for good, the way an accepted offer claims its cue,
+and claims "once" of single steps below it go: the nearest owner would win over the story's. Everything after that is
+the known path (frames, lists, company, saves, a continue, a late guest). The claim is made by a cue's frame, so at the
+same step on every client. Counted in story=<asked>/<claimed>: a story taken so is claimed without an ask.
+
+Who gets it: a player whose own copy of the story before it has handed over. When player 1 was not given it, that player
+has it at once, else player 1 passing within 3 km of the ship would still take it (the stock step asks player 1, given or
+not). When player 1 was given it too, who comes to the ship first. The check asks as `player`: in a story that is slot k's
+it runs as slot k and so asks no more, without a mark of its own in the save.
+
+The other stories nobody accepts (the Paranid, Split, covert operations, Timelines and welfare ones) can take the same step,
+each with its own rule for when.
+
+## 26 Dec: 'the player's company' in a payment
+
+Inside a slot's frames the constant company of X4's own player is the slot's, at the two places that copy a constant
+(`mpp_faction_literal`). X4's pay action copies its payer and receiver itself, so there the word stayed player 1's: with a
+company each, player 2 shot a criminal's ship, the thanks ran in their name and moved their company's standing, and the
+credits went to player 1's company (MEASURED on 0.29.4 in two games, both PCs alike). A mod's file that pays 'the player'
+meets the same.
+
+The cure stands at the action, not at a script: its Execute (one entry of one table) is ours. Inside a slot 2..N faction
+scope X4's own runs on a copy of the action whose constant payer or receiver is the slot's company; X4's action is never
+written. A company a script reads from anywhere else (a variable, an object's owner, an expression) is no constant and
+stays. Outside a slot's scope, in player 1's own and in one shared company nothing opens, so X4's own action runs.
+
+No new pin: the entry must hold X4's Execute and three pieces of its code must say where payer and receiver lie, else the
+entry stays X4's.
+
+Not for a session whose sectors are shared between the PCs before far payments go through that part's code.
+
+Of the stock scripts' lines that pay with this word one hands its goods over in another step, begun by a plain signal and
+so in nobody's name: the ship the Timelines epilogue sells. native_gate_raceship_payer.xml lets that step run in the
+payer's frame, else player 2 would pay and player 1 get the ship.
+
+Status: ` pay_word=` at the row's end: the entry is ours, payments in a slot's name, the cents its company got and gave.
+Tests: pay_apply.rs, test_mission_owners.h (constants, a variable, another company, no scope).

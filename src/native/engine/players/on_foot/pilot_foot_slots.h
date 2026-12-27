@@ -15,12 +15,13 @@
  * walker's bank and pose. */
 
 /* Entry points (callers in players/input/ and players/slots/ unless named).
- *   pfslot_arm(), pchair_arm(), pfslot_seed_arm(), pfslot_settle_arm()
+ *   pfslot_arm(), pchair_arm(), pfslot_seed_arm(), pfslot_settle_arm(), pfslot_owner_arm()
  *                            pilot_foot_slots_lua.h: the probe at arming, UI thread, before the first tick
  *   pfslot_pass(tick)        pilot_native.h, stock mode: hook, reseats, undocked takes, walker checks
  *   pfslot_frame()           pilot_native.h, after this tick's replay: the receipt
  *   pfslot_frame_text(...)   pilot_stock.h: the receipt's text
  *   pfslot_get_up(k, now, value)   pilot_stock.h: slot k's replayed GET_UP, in scope k
+ *   pfslot_owner_take(k), pfslot_rise(k, now)       pilot_stock.h, before slot k's record: its ship changed hands
  *   pfslot_sit_down(k)       pilot_helm.h, pilot_slots.h, presentation/ui/menus/ui_compslot.h
  *   pfslot_stand(k, ...)     pilot_start.h, pilot_teleport.h: a stand-up without X4's placement
  *   pfslot_lose(k)           pilot_death.h: a walker's ship is gone
@@ -36,6 +37,7 @@
  *   native_gate_pilot_chair        on by default: the chair's animation at a sit-down and a stand-up
  *   native_gate_pfslot_seed        on by default: a stand-up starts from the slot's own seat
  *   native_gate_pfslot_settle      on by default, a stopgap: a seated controller's pose reset to rest
+ *   native_gate_pfslot_owner       on by default: the player of a ship that changes hands stands up, as player 1
  *   Stop reasons: PFOOT_STOP_REASON (players/on_foot/pilot_foot.h); PCHAIR_STOP_REASON for the chair.
  *   Status: pfslot_status, a fragment of the stock status row (with pchair_status); tools parse its keys. */
 
@@ -49,6 +51,7 @@
  *   players/on_foot/pilot_foot_slots/posts.h         secondary posts
  *   players/on_foot/pilot_foot_slots/sit.h           sitting down
  *   players/on_foot/pilot_foot_slots/stand.h         standing up, its seed and settle poses, a lost ship
+ *   players/on_foot/pilot_foot_slots/owner.h         a ship that changes hands under its seated player (C only)
  *   players/on_foot/pilot_foot_slots/update.h        the walking update and questions other modules ask
  *   players/on_foot/pilot_foot_slots/pass.h          the pass and the receipt
  *   players/on_foot/pilot_foot_slots/arming.h        pins and arming
@@ -92,6 +95,7 @@ static int rc_read_original(unsigned rva, unsigned char *copy,
 #include "players/on_foot/pilot_foot_slots/posts.h"
 #include "players/on_foot/pilot_foot_slots/sit.h"
 #include "players/on_foot/pilot_foot_slots/stand.h"
+#include "players/on_foot/pilot_foot_slots/owner.h" /* C only */
 #include "players/on_foot/pilot_foot_slots/update.h"
 #include "players/on_foot/pilot_foot_slots/pass.h"
 #include "players/on_foot/pilot_foot_slots/arming.h"

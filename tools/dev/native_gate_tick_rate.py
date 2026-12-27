@@ -102,6 +102,7 @@ RATE_120HZ_SWITCH = 'X4MP_RATE_120HZ'
 RATE_START_HZ_ENV = 'X4LS_RATE_START_HZ'
 RATE_WARMUP_EPOCHS_ENV = 'X4LS_RATE_WARMUP_EPOCHS'
 RATE_DOWN_SETTLE_ENV = 'X4LS_RATE_DOWN_SETTLE'
+RATE_TEST_ENV = 'X4LS_RATE_TEST'          # tests only (rate_test)
 DEFAULT_START_HZ_60HZ = 60
 LADDER_60HZ = (20, 25, 30, 35, 40, 45, 50, 55, 60)
 LADDER_120HZ = (20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80, 90, 100, 110, 120)
@@ -177,6 +178,29 @@ def rate_down_settle(environ=None):
     if val < 1:
         raise ValueError(f'{RATE_DOWN_SETTLE_ENV} must be >= 1, not {val}')
     return val
+
+
+def rate_test(lo, hi, environ=None):
+    """Tests only, X4LS_RATE_TEST='40,60,45:300': the rates taken in turn, each for 300 steps, whatever the loads say;
+    ((40, 60, 45), 300), or None when it is not set. A players' game changes its rate up to once a few seconds, a test
+    machine almost never does. The list's rates lie within lo..hi (the rates the clients armed)."""
+    text = (os.environ if environ is None else environ).get(RATE_TEST_ENV, '').strip()
+    if not text:
+        return None
+    listed, colon, steps = text.partition(':')
+    try:
+        turn, steps = tuple(int(v) for v in listed.split(',')), int(steps) if colon else 2*LEAD
+    except ValueError:
+        raise ValueError(f'{RATE_TEST_ENV} must be H,H,...:STEPS, not {text!r}') from None
+    if not all(lo <= hz <= hi for hz in turn) or steps < 2*LEAD:
+        raise ValueError(f'{RATE_TEST_ENV}: rates within {lo}..{hi}, each for {2*LEAD} steps at least, not {text!r}')
+    return turn, steps
+
+
+def rate_test_at(test, released):
+    """The rate a test's list has for the step `released`."""
+    turn, steps = test
+    return turn[released//steps % len(turn)]
 
 
 def rolling_median(samples):

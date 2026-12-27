@@ -104,6 +104,18 @@ around that one call with sector loading off too, when the talk is another playe
 state and the owner are the same on every PC there. Player 1's own talk, and one nobody owns, still keep player 1.
 `talks_passed=` counts the keys that went through, the same number on both PCs.
 
+## Nobody could change the view while another player talked (26 Dec)
+
+Found by reading the 93 places of X4 that ask the conversation manager, then MEASURED (view-0294g-talk): F1, F2 and F4 do
+nothing on a PC as long as the other player talks (camera_mode= stays 0 from step 3,240 to 3,700 at player 1, from 5,540
+to 6,000 at player 2) and work before and behind the talk. X4's handler (`0x122c070`: keys 0xb4, 0xb5, 0xb6, 0x106, 0x13e)
+calls `0x9f9fe0`, `0x9fa3f0`, `0x9faad0` and `0x9fb120` without their 'force' word, and all four then return unless the
+manager is idle. The keys act on this PC's own picture and are not recorded, so the PC decides for its own player:
+`cvo_talk_aside_view` lays another player's talk aside around that one call (`pstk_local_run`, for real and scripted keys).
+The player's own talk keeps the view, as in X4, and so does a remark nobody owns. 'Force' was not taken: it would also
+pass a mission's ban of the outside view (player +0x6d92). `views_passed=` in the row CONVERSATION_OWNER counts the keys
+let through, on each PC its own.
+
 ## A talk asked the camera of each PC (24 Dec, 0.30.0 line)
 
 Players' reports of 21 and 22 December, six games, sector loading off: a talk on foot, and two steps later the partner
@@ -120,3 +132,43 @@ turns on the talker's PC only. The turn is simulation, so the PCs were apart fro
    PCs, one game). Now the talker's place for every player; a talk nobody owns takes player 1's.
 
 C test: test_conversation_talk_kind. No game yet.
+
+## A conversation left open held every save (26 Dec)
+
+X4 saves no game while its one conversation is open (its check answers 6; 7 while one is about to begin). With one
+player that is their own talk. Here one player who had clicked on a crew member and gone to the kitchen held the save of
+everybody: a resync waited as long as the talk stood, a late join failed at once when two players or more were in the
+game, and the autosave gave up after five tries. Seen in the long game on the build before 0.29.4.
+
+The save ends it now: on every client at the same step, X4's own CancelConversation, the owner's Escape, in the owner's
+scope (the replay core's `end_talk`, the probe's `X4LAN_TALK`). A resync, the save of a session that ends and a late join
+end it at once; a save a player asks for only if it has stood for a while (below) since that save's
+step (an autosave did the same, until the section after this one), counted in steps of the length they have there (a fixed 900 were 45 s at 20 steps a second and 11 s at 80), so that a talk somebody is having is not cut for them. The step is planned from the save's own step, never
+from how the save went: the first form counted refusals, and a client whose disk still writes the save before is told
+engine_save_pending instead, alone (read by another lane, before any game). The plan rides with a joiner. The player
+whose talk it was gets one chat line. A conversation X4 does not let
+its player leave stays open (X4 answers no), and the save says whose it waits for, as before. A late join with several
+players is told `busy` instead of `not_possible` for the two reasons: the relay then asks for a later step, by which the
+last words are spoken.
+
+The while was half a minute, counted from the save's step alone. Now it is 90 seconds, counted anew at every click of the talk's own
+player, three minutes behind the save at the most. Only clicks count: they run at the same step on every client. The
+manager's own state (3 a voice, 5 the choices) was alike in every status row of four games, but a row comes only every 300
+steps, so nobody has shown that a voice ends at the same step everywhere, and a talk ended at two different steps parts the
+worlds.
+
+## An autosave leaves a talk alone (26 Dec)
+
+The half minute cut a talk a player was having (test game md-0295r-ship-2b, both PCs alike): the autosave was due at 2,570, the
+partner spoke until behind 2,720, the choices stood open for some seconds, and at 3,140 the talk was ended. An autosave that
+falls into a talk, a call or a scene (X4's codes 6, 7, 9, 10) is now left out, once, and the next one comes at its time. Every
+client decides it from the same reports at the same step (`refusal_heard`, as a second try is decided): no clock of one PC and
+no state of a voice in it. Row PERIODIC_SAVE left_out tick= for=talk|scene count= slot= why=, one a save; no error row, nothing
+on the screen.
+
+A talk that stood open at one autosave and still stands at the next, with no click of its own player in between, has nobody in
+front of it: the second autosave ends it (CONVERSATION_ENDED save=periodic-t...), and is tried again while the last words are
+spoken. At ten minutes between two autosaves an abandoned talk holds them for ten to twenty minutes.
+
+Rows: CONVERSATION_ENDED tick= slot= save= taken=. Tests: test_native_gate_ui_replay EndTalkTests,
+test_native_gate_milestones_probe, test_native_gate_join_lua. No game yet.

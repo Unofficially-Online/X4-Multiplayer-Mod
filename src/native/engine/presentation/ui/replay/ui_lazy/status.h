@@ -57,6 +57,17 @@ static void ul_display_status(status_row *row) {
     status_append_i64(row, ul_other[UL_ORDERS]);
     status_append_text(row, "/");
     status_append_u64(row, ul_display_target[UL_ORDERS]);
+    status_key(row, "reserved");
+    status_append_u64(row, ul_lua[UL_RESERVED] + ul_lua[UL_RESERVED_ALL] + ul_lua[UL_CARGO_AFTER]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_sim[UL_RESERVED] + ul_sim[UL_RESERVED_ALL] + ul_sim[UL_CARGO_AFTER]);
+    status_append_text(row, "/");
+    status_append_i64(row, ul_other[UL_RESERVED] + ul_other[UL_RESERVED_ALL] + ul_other[UL_CARGO_AFTER]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_display_target[UL_RESERVED] + ul_display_target[UL_RESERVED_ALL] +
+                                   ul_display_target[UL_CARGO_AFTER]);
+    status_u64(row, "reservedlooks", ul_reserves.looks);
+    status_u64(row, "reservedleft", ul_reserves.left);
 }
 /* The ui_lazy_status row; the length, 0 when it does not fit. */
 static int ul_status(char *out, size_t cap) {

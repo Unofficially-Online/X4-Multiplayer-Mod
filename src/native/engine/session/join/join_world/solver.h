@@ -214,7 +214,9 @@ static int join_low_heapish(uint64_t q) {
 }
 /* The solver block's only addresses of other memory: the lists {begin, end, capacity} of its switched controllers, two
  * an axis. X4 builds the same motion of three axes at +0x6a00, +0xb800 and +0x12cd0, and four of one axis at +0x3e0,
- * +0x42e8, +0x105e0 and +0x17ad0: 26 lists. */
+ * +0x42e8, +0x105e0 and +0x17ad0: 26 lists. X4 keeps the roots of a curve there, and empties the list before each search:
+ * no state, and each PC's own, there or not (the Rust twin says what was measured). So all their words are marked,
+ * whatever they are. */
 static int join_solver_list_word(unsigned at) {
     static const struct {
         uint32_t list, axes;
@@ -238,7 +240,8 @@ static int join_solver_number(uint64_t q) {
 }
 /* A solver block's bytes into r: its pointers into itself or the image made relative and listed, every
  * address of this process's memory marked JOIN_SOLVER_HEAP (version 12; below 4 GiB too under Wine);
- * JOIN_SOLVER_OVERFLOW and the bytes raw when the list does not fit. 0: unreadable. */
+ * JOIN_SOLVER_OVERFLOW and the bytes raw when the list does not fit. solver_mapped counts the addresses, not the empty
+ * words of the axis lists, which are marked, too. 0: unreadable. */
 static int join_solver_fill(join_solver_rec *r, const unsigned char *solver) {
     if (!join_read(solver, r->data, JOIN_SOLVER_BYTES)) {
         return 0;
@@ -262,13 +265,16 @@ static int join_solver_fill(join_solver_rec *r, const unsigned char *solver) {
             }
             uint64_t q;
             memcpy(&q, r->data + at, 8);
-            if (JOIN_HEAPISH(q) && join_solver_number(q) && !join_solver_list_word(at)) {
+            const int listed = join_solver_list_word(at);
+            if (JOIN_HEAPISH(q) && join_solver_number(q) && !listed) {
                 continue;
             }
-            if ((JOIN_HEAPISH(q) && join_mapped(q)) || (low && join_low_heapish(q) && join_mapped_low(q))) {
+            const int own =
+                    (JOIN_HEAPISH(q) && join_mapped(q)) || (low && join_low_heapish(q) && join_mapped_low(q));
+            if (own || listed) {
                 q = JOIN_SOLVER_HEAP;
                 memcpy(r->data + at, &q, 8);
-                ++join_cap.solver_mapped;
+                join_cap.solver_mapped += own != 0;
             }
         }
     }

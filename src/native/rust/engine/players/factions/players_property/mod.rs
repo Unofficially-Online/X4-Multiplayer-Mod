@@ -31,8 +31,8 @@ mod inventory;
 mod items;
 mod messages;
 mod steps_run;
-mod tree;
-pub(in crate::players) mod wares;
+pub(in crate::players) mod tree;
+pub(crate) mod wares;
 mod world;
 
 pub(crate) use doors::restore;

@@ -117,6 +117,12 @@ left host's or a long session's save, and from the order of a joiner's save to i
 slot= pressed= (1 on the streamer's client, - on the others). An autosave and a player's own save wait, as for a call.
 A client that joined during the stream does not know the streamer and writes no row; the streamer's own always does.
 
+A Resync's save does not wait for the other scenes for ever either (26 Dec, `scenes_end`, `gate.md_media_frame(2)` and
+`(3)`): from the fifteenth refused try on (some six seconds) every started scene a player could end is ended by X4's own
+stop key, run here for that scene alone, from the sixtieth on every other one too. Nearly every story script that starts
+such a scene waits for X4's event of its end somewhere or stops it itself (counted by file over X4's scripts, not read
+scene by scene), and the stop gives that event. A scene nobody can end gets the longer time: its story may count on it.
+
 ## Not covered
 
 A joiner during a scene presents it (the join package carries no owner).

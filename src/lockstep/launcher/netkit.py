@@ -440,8 +440,8 @@ def template_key(base_start, mods_key=''):
 def template_folder(kit, base_start, mods_key=None):
     """Path to the reusable base-start template folder in kit.sessions/."""
     if mods_key is None:
-        from . import mods
-        mods_key = mods.key()
+        from . import dlcs, mods
+        mods_key = '-'.join(part for part in (mods.key(), dlcs.key() and f'd{dlcs.key()}') if part)
     return kit.sessions / template_key(base_start, mods_key)
 
 
@@ -653,8 +653,9 @@ def host_session_key(kit, players, mode, base_start, open_slots=()):
     sets = server_sets_args() if server_slot() else []
     if sets:     # its own settings (X4LS_SERVER_SETS): another session too
         served += '-se' + hashlib.sha256(' '.join(sets).encode()).hexdigest()[:8]
-    from . import mods
+    from . import dlcs, mods
     modded = f'-mods{mods.key()}' if mods.key() else ''   # a game with mods (mods.py): its world is another, kept apart
+    modded += f'-d{dlcs.key()}' if dlcs.key() else ''     # one made without some DLC packs (dlcs.py) too
     others = players_start_of(base_start)                 # a galaxy start's other players: their start, kept apart too
     modded += f'-o{others[len(OWN_PREFIX):] if others.startswith(OWN_PREFIX) else others}' if others else ''
     cards = {k: v for k, v in player_cards().items() if k <= players}
@@ -1210,7 +1211,7 @@ def ahead_on():
     return os.environ.get(AHEAD_SWITCH, '1').strip() != '0'
 
 
-def start_pack_ahead(files, pack_dir, preset=None, base=None, log=print):
+def start_pack_ahead(files, pack_dir, preset=None, log=print):
     """Start packing `files.snapshot` with savepack.PackJob right after prepare_ahead finishes so packing overlaps
     X4's leave to the start menu. Returns the PackJob or None when packing is not wanted."""
     from . import nethost, savepack
@@ -1234,10 +1235,7 @@ def start_pack_ahead(files, pack_dir, preset=None, base=None, log=print):
         folder.mkdir(parents=True, exist_ok=True)
         dest = folder / f'ahead-{str(getattr(files, "sha256", "") or "save")[:16]}.pack'
         eff_preset = savepack.XZ_PRESET if preset is None else preset
-        job_kw = {'preset': eff_preset}
-        if base is not None:
-            job_kw['base'] = base
-        job = savepack.PackJob(snap, dest, **job_kw)
+        job = savepack.PackJob(snap, dest, preset=eff_preset)
         AHEAD_PACKS[key] = job
     log(f'resync: packing the continued save ahead for upload ({size / (1 << 20):.1f} MiB, beside the leave)')
     return job
@@ -1296,7 +1294,7 @@ class preparing:
 
 
 def prepare_ahead(kit, milestone, players, log=print, game=None, start=threading.Thread,
-                  open_slots=(), pack_dir=None, base_save=None):
+                  open_slots=(), pack_dir=None):
     """The session a resync's CONTINUE will ask for (milestone_session with the saved players and any open slots),
     made now in a thread; when `pack_dir` is provided (master games), also kicks off savepack.PackJob immediately
     so both prepare and pack overlap X4's leave to the start menu. Returns the thread; a failure is only logged
@@ -1311,7 +1309,7 @@ def prepare_ahead(kit, milestone, players, log=print, game=None, start=threading
             from . import rejoin
             rejoin.resync_step(log, 'prepared')
             if pack_dir is not None and files is not None:
-                start_pack_ahead(files, pack_dir, base=None if opened else base_save, log=log)
+                start_pack_ahead(files, pack_dir, log=log)
         except (KitError, OSError, ValueError, SystemExit) as error:
             log(f'resync: the continued game was not prepared ahead ({error}): the continue makes it')
     worker = start(target=run, name='netkit-prepare-ahead', daemon=True)
@@ -1532,11 +1530,11 @@ def miss_text(kit):
 
 
 def dlc_differs(snapshot, install):
-    """True when a kept session's save was made with other official DLCs than this PC's X4 runs (game.leave_out_for):
-    it is made again rather than played with a DLC left out or refused."""
-    from . import game
+    """True when a kept session's save was made with other official DLCs than a new game made here now has (this PC's
+    without the ones the host turned off, dlcs.py): it is made again rather than played with a DLC left out or refused."""
+    from . import dlcs, game
     try:
-        return bool(game.leave_out_for(snapshot, install, lambda text: None))
+        return set(game.leave_out_for(snapshot, install, lambda text: None)) != set(dlcs.left_out(game.installed_dlcs(install)))
     except SystemExit:   # the save uses a DLC this PC does not run
         return True
 

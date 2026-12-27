@@ -25,7 +25,8 @@
  *   ptele_handler(...)           X4: U::Player's vtable slot 76, the TeleportEvent's dispatch
  *   ptele_board_on, ptele_board  pilot_death.h's way home, pilot_start.h: a suit boards, the next tick
  *   ptele_undock_key(k)          pilot_death.h pvehk_home_key: slot k's replayed UNDOCK on foot
- *   ptele_moved(k)               pilot_slots.h (pslot_moved_note): a scope's exit parent check failed */
+ *   ptele_moved(k)               pilot_slots.h (pslot_moved_note): a scope's exit parent check failed
+ *   ptele_story_pass()           pilot_native.h's live steps, behind pfslot_owner_pass: a story's moves */
 
 /* Switches (session defaults: tools/dev/native_gate_defaults.lua).
  *   native_gate_pilot_teleport   true (default); needs native_gate_pilot_foot_slots and
@@ -39,6 +40,7 @@
  *   pilot_teleport/rows.h      the PILOT_TELEPORT rows of the probe
  *   pilot_teleport/apply.h     a walking slot's move: X4's room handler with X4's place
  *   pilot_teleport/board.h     a suited slot boards the ship it left (the death module's pass)
+ *   pilot_teleport/story.h     a story's word that moves the player or stands them up (C only)
  *   pilot_teleport/undock.h    the undock key on foot
  *   pilot_teleport/handler.h   U::Player's slot 76 as ours, and its install
  *   pilot_teleport/failsafe.h  X4 took a slot player: the tick check and the restore
@@ -62,6 +64,9 @@ static int ptele_take_arrival(void) {
 #endif
 static pfbody_room_fn ptele_room_handler; /* 55d2a0 (the image's at the arming, a test's) */
 static void (*ptele_set_camera)(void *camera); /* 97df60 */
+/* A story's move (story.h): X4's bare connect in place of its teleport handler, for the one call that is under way. */
+static uint64_t (*ptele_connect)(void *actor, void *room, void *place);
+static int ptele_connect_only;
 static unsigned char (*ptele_room_ok_test)(void *room); /* tests: in place of the room's vfunc 0x1398 */
 /* ptele_failed is in pilot_inputs.h (the stop reason) */
 static int ptele_armed, ptele_installed, ptele_pins_checked;
@@ -130,6 +135,10 @@ static int ptele_fail(const char *why) {
 #include "players/slots/pilot_teleport/rows.h"
 #include "players/slots/pilot_teleport/apply.h"
 #include "players/slots/pilot_teleport/board.h"
+#ifndef X4MP_RUST_PILOT_FOOT_SLOTS /* the stand-up is pilot_foot_slots/owner.h's, C only */
+#define PTELE_STORY
+#include "players/slots/pilot_teleport/story.h"
+#endif
 #include "players/slots/pilot_teleport/undock.h"
 #include "players/slots/pilot_teleport/handler.h"
 #include "players/slots/pilot_teleport/failsafe.h"

@@ -2,7 +2,7 @@
 //! pictures share a monitor, whether this client shows an owner's, an entry still valid, its running cutscene.
 use core::sync::atomic::Ordering::SeqCst;
 
-use x4::data::{cutscene, cutscene_descriptor, cutscene_manager, std_list, std_string};
+use x4::data::{cutscene, cutscene_descriptor, cutscene_manager, notification_manager, std_list, std_string};
 use x4::{Address, gate, image};
 
 use super::c_api;
@@ -17,6 +17,13 @@ pub fn live() -> bool {
 /// X4's cutscene manager in the module's image; None when the read fails (C's read of X4B(mdv_base, MDV_MANAGER)).
 pub fn manager() -> Option<Address> {
     image::address_in(STATE.base.get(), cutscene_manager::global::INSTANCE.rva).read::<Address>()
+}
+
+/// X4's notification manager in the module's image; None when there is none.
+pub fn notes() -> Option<Address> {
+    image::address_in(STATE.base.get(), notification_manager::global::INSTANCE.rva)
+        .read::<Address>()
+        .filter(|notes| !notes.is_null())
 }
 
 /// The manager's listed cutscene that is `wanted`, or has the ID `id` when `wanted` is NULL; NULL: not listed (C:

@@ -385,17 +385,17 @@ class PressSaveTests(unittest.TestCase):
         w.client_line(1, ASKED_1)
         w.request(True)
         w.poll()
-        w.client_line(1, ROW + 'ERROR PLAYER_SAVE_FAILED name=desync-t549 tick=549 state=failed why=is_saving_possible_7 '
+        w.client_line(1, ROW + 'ERROR PLAYER_SAVE_FAILED name=desync-t549 tick=549 state=failed why=is_saving_possible_8 '
                               'retry=579 tries=1 at=549')
         w.poll()
         text = self.shown[-1]['text']
         self.assertEqual(self.shown[-1]['phase'], 'saving')
         self.assertIn('X4 cannot save the game right now', text)
-        self.assertIn('its reason 7', text)
+        self.assertIn('its reason 8', text)
         self.assertIn('Get back into a ship', text)
-        self.assertIn("rejoin: X4 refused the resync's save (is_saving_possible_7)", '\n'.join(self.lines))
+        self.assertIn("rejoin: X4 refused the resync's save (is_saving_possible_8)", '\n'.join(self.lines))
         self.clock.now += rejoin.SAVE_WORD_S + 5
-        w.client_line(1, ROW + 'WARN PLAYER_SAVE_RETRY name=desync-t549 tick=549 state=failed why=is_saving_possible_7 '
+        w.client_line(1, ROW + 'WARN PLAYER_SAVE_RETRY name=desync-t549 tick=549 state=failed why=is_saving_possible_8 '
                               'retry=609 tries=2 at=579')
         w.poll()
         self.assertEqual((w.phase, self.words), ('saving', ['1']))         # X4 keeps trying: the press stands
@@ -403,13 +403,13 @@ class PressSaveTests(unittest.TestCase):
         w.poll()
         offer = self.shown[-1]
         self.assertEqual(offer['offer']['tick'], 189)                       # the split's save, never the press's own
-        self.assertIn('its reason 7', offer['text'])
+        self.assertIn('its reason 8', offer['text'])
         self.assertNotIn('a call or cutscene keeps playing', offer['text'])
-        w.client_line(1, ROW + 'ERROR PLAYER_SAVE_GAVE_UP name=desync-t549 tick=549 state=failed why=is_saving_possible_7 '
+        w.client_line(1, ROW + 'ERROR PLAYER_SAVE_GAVE_UP name=desync-t549 tick=549 state=failed why=is_saving_possible_8 '
                               'retry=0 tries=40 at=1749')
         w.poll()
         self.assertEqual((w.phase, self.words), ('failed', ['1', '0']))
-        self.assertIn('X4 refused to save the game: X4 says saving is not possible here, its reason 7',
+        self.assertIn('X4 refused to save the game: X4 says saving is not possible here, its reason 8',
                       self.shown[-1]['text'])
 
     def test_a_long_call_at_a_low_speed_is_waited_out(self):
@@ -446,7 +446,35 @@ class PressSaveTests(unittest.TestCase):
 
     def test_a_call_names_the_call(self):
         self.assertEqual(rejoin.save_refusal('is_saving_possible_9')[0], 'a call or cutscene is playing')
-        self.assertEqual(rejoin.save_refusal('is_saving_possible_10')[0], 'a conversation is open')
+        self.assertEqual(rejoin.save_refusal('is_saving_possible_10')[0], 'a question is on the monitor')
+
+    def test_a_conversation_names_who_is_in_it(self):
+        """26 Dec, a test game: player 2 stood in a talk nobody answered, X4 refused the resync's save 79 times and the host,
+        whose ship flew normally, was told to get back into a ship in normal flight."""
+        refused = ROW + 'WARN PLAYER_SAVE_RETRY name=desync-t549 tick=549 state=failed why=is_saving_possible_6 retry=569 tries=2 at=549'
+        for talk, said in ((' talk=2', 'Player 2 is in a conversation'), (' talk=own', 'you are in a conversation'),
+                           ('', 'a player is in a conversation')):
+            with self.subTest(talk=talk):
+                self.words[:] = []
+                w = self.watch()
+                for line in (PRESS_1, ASKED_1, refused + talk):
+                    w.client_line(1, line)
+                w.request(True)
+                w.poll()
+                text = self.shown[-1]['text']
+                self.assertIn(said, text)
+                self.assertIn('goes on by itself once it saves', text)
+                self.assertNotIn('normal flight', text)
+        self.words[:], self.lines[:] = [], []
+        w = self.watch()
+        w.player_names = {2: 'Some Name'}
+        for line in (PRESS_1, ASKED_1, refused + ' talk=2'):
+            w.client_line(1, line)
+        w.request(True)
+        w.poll()
+        self.assertIn('Some Name is in a conversation', self.shown[-1]['text'])
+        self.assertNotIn('Some Name', '\n'.join(self.lines))                # the log goes along with a report
+        self.assertIn('player 2 is in a conversation', '\n'.join(self.lines))
 
     def test_a_request_without_its_row_keeps_the_old_waits(self):
         """A request without the probe's row (a test rig's line): the save after the request's mark is the press's,

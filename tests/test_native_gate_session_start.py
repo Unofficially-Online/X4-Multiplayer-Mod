@@ -1407,10 +1407,10 @@ class KitMdTests(unittest.TestCase):
                        'refused_research_readback', 'refused_known_invalid', 'refused_known_readback', 'refused_ware_invalid'):
             self.assertIn(f"'{result}'", text)
         self.assertEqual([r.get('ref') for r in root.iter('run_actions')], ['md.LIB_Generic.UncoverMap_SectorsAndGates'])
-        # Factions: money moves through the player's wallet into slot k's account and back out; nothing else pays. Each
-        # transfer reads back what moved (its result).
+        # Factions: money moves through the player's wallet into slot k's account and back out, and each of the two reads
+        # back what moved (its result). The third is a station's surplus, which goes to its own company; nothing else pays.
         self.assertEqual([(t.get('from'), t.get('to'), t.get('result')) for t in root.iter('transfer_money')],
-                         [('faction.player', '$f', '$moved'), ('$f', 'faction.player', '$moved')])
+                         [('faction.player', '$f', '$moved'), ('$f', 'faction.player', '$moved'), ('$s', '$f', None)])
         self.assertEqual([r.get('money') for r in root.iter('reward_player')], ['$want', '$delta', '-$moved'])
 
     def test_md_wallet_uses_only_an_own_account_bounded_and_in_money_units(self):
@@ -1447,9 +1447,9 @@ class KitMdTests(unittest.TestCase):
         self.assertEqual([a.get('wares') for a in root.iter('add_blueprints')], ['$w'])
         self.assertEqual([a.get('ware') for a in root.iter('add_research')], ['$w'])
         # still one APPLIED line per step; the others are CompanyStationOfficers' row (a station given its missing officers),
-        # StartCopyStations' row (a copied station given its paid plot) and CompanyBuildManagers' row (a storage given its
-        # missing manager)
-        self.assertEqual(text.count('<debug_text '), 4)
+        # StartCopyStations' row (a copied station given its paid plot), CompanyBuildManagers' row (a storage given its
+        # missing manager) and CompanyStationSurplus' two (that it stands, and a payment)
+        self.assertEqual(text.count('<debug_text '), 6)
         self.assertEqual(text.count('[X4LAN] PLAYER_IDENTITY_APPLIED'), 1)
         self.assertNotIn('add_inventory', text)            # P_k is not reachable from MD: inventory is never applied here
 

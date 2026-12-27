@@ -167,6 +167,9 @@ function K.client(o)
      portable=C.apart and K.OWN_WORLD or portable}
    else
     C.outbox={op='failed',slot=a.k,tick=a.tick,reason=K.REASONS[tonumber(why or 0) or 0] or 'save_failed'}
+    -- An open conversation (X4's 6 and 7) is the world's: no saver could save. Each asked step ends it (o.save_at), its last
+    -- words may take a second or two, so the relay is told what it asks again for with several savers too.
+    if C.outbox.reason=='not_possible' and not a.alone and text:match('is_saving_possible_[67]$') then C.outbox.reason='busy' end
     if C.outbox.reason=='not_possible' and o.cannot_save then o.cannot_save(a.k,a.alone) end
    end
    o.log('JOIN_RESULT '..text)

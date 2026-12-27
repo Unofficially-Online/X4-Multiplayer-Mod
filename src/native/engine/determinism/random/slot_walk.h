@@ -156,7 +156,11 @@ static int slotw_status(char *out, size_t cap) {
                      (unsigned long long)slotw.drawset, (long long)slotw.named, (long long)slotw.moved,
                      (long long)slotw.unnamed, (unsigned long long)slotw.numbers, (long long)slotw.row_seq,
                      slotw.restored, slotw.stage, (long long)slotw.failures);
-    return n > 0 && (size_t)n < cap ? n : 0;
+    if (n <= 0 || (size_t)n >= cap) {
+        return 0;
+    }
+    const int names = slotw_names_status(out + n, cap - (size_t)n);
+    return names ? n + names : 0;
 }
 /* One row per call; seq absolute; 0 past the end; an evicted row says so. */
 static int slotw_row_text(uint64_t seq, char *out, size_t cap) {

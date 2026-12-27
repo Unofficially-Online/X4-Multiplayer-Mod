@@ -11,6 +11,7 @@ import gzip
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 import re
@@ -358,10 +359,13 @@ def clear_view_path(view, log=print, running=None):
     return True
 
 
-def create_view(game, view, junction=_junction, leave_out=(), log=print):
+def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_off=()):
     """Build a view of `game` at `view` (new directory on the same drive). leave_out: official DLCs this view does not
-    link either (a session whose save was made without them: leave_out_for). A leftover view at `view` goes first
-    (clear_view_path)."""
+    link either (a session whose save was made without them: leave_out_for). turned_off: the ones of them X4's own
+    Extensions page shall list all the same (dlcs.shown_off): a folder of the pack's name (X4 takes no other for an
+    official pack) with its content.xml and the signature, no catalogue: nothing of the pack can come into a game. The
+    profile says they are off, and nothing that reads the view's packs counts them (turned_off). A leftover view at
+    `view` goes first (clear_view_path)."""
     game, view = Path(game).resolve(), Path(view)
     clear_view_path(view, log)
     if os.path.lexists(view):
@@ -379,9 +383,21 @@ def create_view(game, view, junction=_junction, leave_out=(), log=print):
             os.link(entry, view / entry.name)
     extensions = view / 'extensions'
     extensions.mkdir()
+    listed = []
     for dlc in sorted((game / 'extensions').glob('ego_dlc_*')) if (game / 'extensions').is_dir() else []:
-        if dlc.is_dir() and dlc.name not in NOT_IN_VIEWS and dlc.name not in leave_out:
+        if not dlc.is_dir() or dlc.name in NOT_IN_VIEWS:
+            continue
+        if dlc.name not in leave_out:
             junction(dlc, extensions / dlc.name)
+        elif dlc.name in turned_off and (dlc / 'content.xml').is_file():
+            listed.append(dlc.name)
+            (extensions / dlc.name).mkdir()
+            for name in ('content.xml', 'content.xml.sig'):
+                if (dlc / name).is_file():
+                    shutil.copyfile(dlc / name, extensions / dlc.name / name)
+    if listed:
+        from . import dlcs
+        (view / dlcs.OFF_LIST).write_text('\n'.join(listed) + '\n', encoding='utf-8')
     for name, source in extra_links(game):
         if not (source / 'content.xml').is_file():
             raise SystemExit(f'{EXTRA_ENV} / the game\'s mods: {source} has no content.xml')
@@ -431,9 +447,20 @@ def extension_id(folder):
     return (_attributes(tag.group(0)).get('id') if tag else None) or Path(folder).name
 
 
+def turned_off(folder):
+    """The packs a view has by name only (create_view's turned_off); () for every other folder."""
+    from . import dlcs
+    try:
+        return dlcs.clean((Path(folder) / dlcs.OFF_LIST).read_text(encoding='utf-8').split())
+    except OSError:
+        return ()
+
+
 def dlc_ids(view):
     """The extension ids a client's profile enables: the official DLCs of its view, then the extra ones (EXTRA_ENV)."""
-    ids = sorted(p.name for p in (Path(view) / 'extensions').glob('ego_dlc_*') if p.name not in NOT_IN_VIEWS)
+    off = turned_off(view)
+    ids = sorted(p.name for p in (Path(view) / 'extensions').glob('ego_dlc_*')
+                 if p.name not in NOT_IN_VIEWS and p.name not in off)
     for folder in extra_folders():   # its content.xml id, and its folder name when that differs (SWI: 'SW Interworlds',
         if (Path(view) / 'extensions' / folder / 'content.xml').is_file():   # starwarsmod_m1): an id X4 does not know is ignored
             ids += list(dict.fromkeys([extension_id(Path(view) / 'extensions' / folder), folder]))
@@ -475,9 +502,10 @@ def installed_dlcs(game):
     when it has none). A folder without a content.xml (a DLC Steam took out) is no extension to X4 and not counted.
     {} without an extensions folder."""
     extensions = Path(game) / 'extensions'
+    off = turned_off(game)
     found = {}
     for folder in sorted(extensions.glob(DLC_PREFIX + '*')) if extensions.is_dir() else []:
-        if folder.name in NOT_IN_VIEWS:   # never run by a client (create_view), so no difference to the host's
+        if folder.name in NOT_IN_VIEWS or folder.name in off:   # never run by a client (create_view), or by this one
             continue
         try:
             with open(folder / 'content.xml', 'rb') as content:

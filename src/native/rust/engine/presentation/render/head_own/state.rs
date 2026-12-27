@@ -61,12 +61,16 @@ pub struct State {
     pub plain: AtomicI64,
     /// Status reads that found another slot's head on the camera (interlocked).
     pub foreign: AtomicI64,
-    /// Heads of other slots swept off by the per-tick sweep (interlocked).
+    /// Heads of other slots swept off by the sweep of every frame (interlocked).
     pub swept: AtomicI64,
-    /// The longest chain looked at: at a head's drop or for the status row (interlocked).
+    /// Sweeps that looked at the camera: 0 in a game is a sweep that does not run (interlocked).
+    pub sweeps: AtomicI64,
+    /// The longest chain looked at: by a sweep, at a head's drop or for the status row (interlocked).
     pub links: AtomicI64,
     /// Walks that ended before the chain did: 0, or a head may have stayed unseen (interlocked).
     pub cut: AtomicI64,
+    /// Heads without a living controller taken off or, behind the walk camera, parted from it (interlocked).
+    pub dead: AtomicI64,
     /// Poses X4 asked of a head (interlocked).
     pub posed: AtomicI64,
     /// Of them, heads whose controller was gone: X4 would have read through it (interlocked).
@@ -119,8 +123,10 @@ pub static STATE: State = State {
     plain: AtomicI64::new(0),
     foreign: AtomicI64::new(0),
     swept: AtomicI64::new(0),
+    sweeps: AtomicI64::new(0),
     links: AtomicI64::new(0),
     cut: AtomicI64::new(0),
+    dead: AtomicI64::new(0),
     posed: AtomicI64::new(0),
     gone: AtomicI64::new(0),
     dice: AtomicI64::new(0),

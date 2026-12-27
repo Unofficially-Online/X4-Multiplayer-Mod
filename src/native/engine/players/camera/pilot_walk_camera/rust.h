@@ -34,6 +34,8 @@ unsigned char *(*x4pwcam_state_pwcam_vtables(void))[3];
 #define pwcam_vtables (*x4pwcam_state_pwcam_vtables())
 int *x4pwcam_state_pwcam_open(void);
 #define pwcam_open (*x4pwcam_state_pwcam_open())
+unsigned char **x4pwcam_state_pwcam_saved(void);
+#define pwcam_saved (*x4pwcam_state_pwcam_saved())
 volatile int64_t *x4pwcam_state_pwcam_scopes(void);
 #define pwcam_scopes (*x4pwcam_state_pwcam_scopes())
 volatile int64_t *x4pwcam_state_pwcam_other(void);

@@ -5,6 +5,7 @@ use std::{boxed::Box, vec, vec::Vec};
 use x4::Address;
 
 use super::bank::{self, Bank, OWN_BANK, OWN_FIRST, OWN_LAST, Place};
+use super::evened::{self, Even};
 use super::{exchange, watch};
 
 /// Bytes from a list's start to its banks' words, and from there to the words the module exchanges.
@@ -114,6 +115,17 @@ impl List {
             self.remove(handle);
         }
         to_own
+    }
+
+    /// The simulation has taken the first `count` numbers; `back` are given back, in that order.
+    fn used(self, count: u32, back: &[u64]) -> Self {
+        (0..count).for_each(|_| {
+            self.take();
+        });
+        back.iter().for_each(|&number| {
+            self.remove(number);
+        });
+        self
     }
 
     /// The free shared numbers, from the first to the last; the way back is the same.
@@ -228,4 +240,61 @@ fn a_page_and_an_apply_have_a_list_each() {
     assert_eq!(exchange::offers().collect::<Vec<u64>>(), page_offers[..1]);
     exchange::forget();
     assert_eq!(exchange::offers().count(), 0);
+}
+
+/// Two PCs have the same numbers in use and gave them back in another order, and one has loaded the save: right behind the
+/// save's step the free ones are put in order, and then the lists are the same.
+#[test]
+fn whoever_joins_gets_the_same_list() {
+    let pcs = [[2, 5, 3], [3, 2, 5]].map(|back| List::new(0x8000).used(6, &back));
+    let sum = |list: &List| evened::sum(list.at());
+    let none = || -> usize { unreachable!("no bank is wanted") };
+    assert_ne!(sum(&pcs[0]), sum(&pcs[1]));
+    let evens = pcs.each_ref().map(|list| evened::even_out(list.at(), None, none).expect("in order"));
+    assert_eq!(evens, [Even { banks: 1, count: 1 }; 2]);
+    assert_eq!(sum(&pcs[0]), sum(&pcs[1]));
+    assert_eq!(pcs[0].free()[..5], [2, 3, 5, 7, 8].map(|number| 1 << 18 | number));
+    assert_eq!(pcs[0].words()[2..6], [3, 0x8000 - 3, 0, 1]);
+
+    let joined = List::new(0x8000).used(6, &[5, 3, 2]);
+    assert_ne!(sum(&joined), sum(&pcs[0]), "its free numbers were given less often");
+    let came = Even::of(evens[0].word());
+    assert_eq!(evened::even_out(joined.at(), came, none), came);
+    assert_eq!(sum(&joined), sum(&pcs[0]));
+    assert_eq!(joined.take(), pcs[0].take());
+    // X4 says of a number that it is a trade's: a PC that does not is another.
+    let says = Address::new(joined.link(1).value() + 0x1c);
+    says.store_plain::<u32>(says.load_plain::<u32>() | 2 << 0x10);
+    assert_ne!(sum(&joined), sum(&pcs[0]));
+}
+
+/// The save's list has a bank more than the loaded one: it is made, unless there is no memory. One less: it goes when nobody
+/// has a number of it. What cannot be changes nothing.
+#[test]
+fn the_saves_banks_are_there() {
+    let list = List::new(0x8000).used(6, &[5, 3, 2]);
+    let even = |banks, count, memory: usize| {
+        let even = Even { banks, count };
+        evened::even_out(list.at(), Some(even), || memory).inspect(|made| assert_eq!(*made, even)).is_some()
+    };
+    let before = (list.words(), list.free());
+    let bank = list.banks[1].as_ptr() as usize;
+    assert!(!even(2, 5, 0) && !even(0, 7, bank) && !even(7, 7, bank) && !even(1, 0x1_0000, bank));
+    assert_eq!((list.words(), list.free()), before);
+    assert!(even(2, 5, bank));
+    assert_eq!(list.words()[2..6], [3, 0x1_0000 - 3, 0, 5]);
+    list.set_used(0x8001, true);
+    assert!(!even(1, 6, 0), "somebody has a number of the second bank");
+    list.set_used(0x8001, false);
+    assert!(even(1, 6, 0));
+    assert_eq!(list.free().len(), 0x8000 - 3);
+}
+
+/// The word of the package: 0 is a host without it.
+#[test]
+fn the_word_goes_there_and_back() {
+    for even in [Even { banks: 1, count: 1 }, Even { banks: 6, count: 0xffff }] {
+        assert_eq!(Even::of(even.word()), Some(even));
+    }
+    assert_eq!(Even::of(0), None);
 }

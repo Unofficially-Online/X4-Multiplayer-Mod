@@ -85,24 +85,70 @@ pub fn claim(k: u32, cue_id: u64) -> bool {
     claim_id(k, cue_id)
 }
 
+/// The cue with this runtime ID, null when it is gone (mpp_cue_of).
+fn cue_of(cue_id: u64) -> Address {
+    match STATE.claim_cue.get() {
+        Some(test_cue) => test_cue(cue_id),
+        None => c_api::mission_cue(cue_id),
+    }
+}
+
+/// The cue this one lies under, null for a script's own first cues (mpp_parent_of).
+fn parent_of(cue_at: Address) -> Address {
+    match sample_u64(cue_at.offset(cue::PARENT)) {
+        Some(parent) if parent != 0 && owners_find::is_cue_at(Address::new(parent as usize)) => {
+            Address::new(parent as usize)
+        }
+        _ => Address::NULL,
+    }
+}
+
+/// The first cue of the script above this one, itself when it is one (mpp_story_root).
+fn root_of(cue_at: Address) -> Address {
+    let mut at = cue_at;
+    for _ in 0..DEPTH {
+        let parent = parent_of(at);
+        if parent.is_null() {
+            return at;
+        }
+        at = parent;
+    }
+    Address::NULL
+}
+
+/// A stock story nobody owns is slot k's from now on, whole, as if it had accepted its offer: the first cue above
+/// this step is claimed for good. The claims "once" of single steps below it go: the nearest owner would win
+/// (mpp_claim_story).
+pub fn claim_story(k: u32, step: Address) -> bool {
+    let root = root_of(step);
+    let id = if root.is_null() { 0 } else { sample_u64(root.offset(cue::ID)).unwrap_or(0) };
+    if id == 0 || !claim_id(k, id) {
+        return false;
+    }
+    let mut kept = 0usize;
+    for i in 0..STATE.count.get() as usize {
+        let claim = STATE.owners.at(i);
+        let once = if claim.slot & SLOT_ONCE != 0 { cue_of(claim.cue) } else { Address::NULL };
+        if once.is_null() || root_of(once) != root {
+            STATE.owners.set_at(kept, claim);
+            kept += 1;
+        }
+    }
+    STATE.count.set(kept as u32);
+    recount_once();
+    true
+}
+
 /// The claim of the cue `up` parents above this one (a continued game's claim of a generated mission's root,
 /// which Lua cannot name) (mpp_claim_up).
 pub fn claim_up(k: u32, cue_id: u64, up: u32) -> bool {
     if c_api::armed() == 0 || !(1..=SLOTS_U32).contains(&k) || up >= DEPTH {
         return false;
     }
-    let mut at = match STATE.claim_cue.get() {
-        Some(test_cue) => test_cue(cue_id),
-        None => c_api::mission_cue(cue_id),
-    };
+    let mut at = cue_of(cue_id);
     let mut i = 0;
     while !at.is_null() && i < up {
-        at = match sample_u64(at.offset(cue::PARENT)) {
-            Some(parent) if parent != 0 && owners_find::is_cue_at(Address::new(parent as usize)) => {
-                Address::new(parent as usize)
-            }
-            _ => Address::NULL,
-        };
+        at = parent_of(at);
         i += 1;
     }
     let id = if at.is_null() { None } else { sample_u64(at.offset(cue::ID)) };

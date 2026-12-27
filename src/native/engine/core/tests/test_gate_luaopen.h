@@ -181,6 +181,16 @@ static void test_gate_dll_main(void) {
     }
     {
         char value[8];
+        assert(GetEnvironmentVariableA("X4MP_JOIN_NUMBERS", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_JOIN_NUMBERS", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_JOIN_VISION", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_JOIN_VISION", NULL);
+    }
+    {
+        char value[8];
         assert(GetEnvironmentVariableA("X4MP_SECTOR_SPEEDS", value, sizeof(value)) && !strcmp(value, "2"));
         SetEnvironmentVariableA("X4MP_SECTOR_SPEEDS", NULL);
     }
@@ -191,6 +201,16 @@ static void test_gate_dll_main(void) {
     }
     {
         char value[8];
+        assert(GetEnvironmentVariableA("X4MP_COPY_COUNTS", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_COPY_COUNTS", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_LEFT_LEADER", value, sizeof(value)) && !strcmp(value, "2"));
+        SetEnvironmentVariableA("X4MP_LEFT_LEADER", NULL);
+    }
+    {
+        char value[8];
         assert(GetEnvironmentVariableA("X4MP_UNDOCK_LAST", value, sizeof(value)) && !strcmp(value, "2"));
         SetEnvironmentVariableA("X4MP_UNDOCK_LAST", NULL);
     }
@@ -198,6 +218,11 @@ static void test_gate_dll_main(void) {
         char value[8];
         assert(GetEnvironmentVariableA("X4MP_PICTURE_STILL", value, sizeof(value)) && !strcmp(value, "2"));
         SetEnvironmentVariableA("X4MP_PICTURE_STILL", NULL);
+    }
+    {
+        char value[8];
+        assert(GetEnvironmentVariableA("X4MP_OFFER_ORDER", value, sizeof(value)) && !strcmp(value, "1"));
+        SetEnvironmentVariableA("X4MP_OFFER_ORDER", NULL);
     }
     assert(DllMain(instance, DLL_THREAD_ATTACH, NULL) == TRUE);
     assert(DllMain(instance, DLL_THREAD_DETACH, NULL) == TRUE);

@@ -531,6 +531,7 @@ x4::c_api! {
         fn set_foot_why(why: CText) = "(void)(pfoot_why = why)";
         fn foot_armed() -> c_int = "pfoot_armed";
         fn foot_walking() -> c_int = "pfoot_state == PFOOT_WALKING";
+        fn foot_stands() -> c_int = "pfoot_stands()";
         fn foot_ship_docks(ship: Address) -> c_int = "pfoot_ship_docks(ship)";
         fn foot_ship_undocks(ship: Address) -> c_int = "pfoot_ship_undocks(ship)";
         fn chair_failed() -> c_int = "pchair_failed";

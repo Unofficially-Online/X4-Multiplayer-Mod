@@ -265,6 +265,9 @@ x4::c_api! {
         pfoot_ship_docks_test: Option<extern "C" fn(*const u8) -> c_int> = STATE.ship_docks_test;
         pfoot_docked_starts: Volatile<i64> = STATE.docked_starts;
         pfoot_walking_starts: Volatile<i64> = STATE.walking_starts;
+        pfoot_put_outs: Volatile<i64> = STATE.put_outs;
+        pfoot_moved_outs: Volatile<i64> = STATE.moved_outs;
+        pfoot_script_seat: c_int = STATE.script_seat;
         pfoot_fp_refresh: Option<extern "C" fn(c_char)> = STATE.fp_refresh;
         pfoot_k1_held: c_int = STATE.k1_held;
         pfoot_lua_menus: c_int = STATE.lua_menus;
@@ -309,6 +312,7 @@ x4::c_api! {
         fn pfoot_replay_state(handler: *mut void, id: c_int, active: u8) = clock_apply::replay_state(Address::new(handler as usize), id, active);
         fn pfoot_walking() -> c_int = flag(posts_resolve::walking());
         fn pfoot_seated_off_controls() -> c_int = flag(posts_resolve::seated_off_controls());
+        fn pfoot_stands() -> c_int = flag(posts_resolve::stands());
         fn pfoot_post_start(tick: u64, controller: *const u8, ship: *const u8) -> c_int = flag(starts_latch::post_start(tick, Address::new(controller as usize), Address::new(ship as usize)));
         fn pfoot_ship_docks(ship: *const u8) -> c_int = ship_docks_c(ship);
         fn pfoot_ship_undocks(ship: *const u8) -> c_int = flag(posts_resolve::ship_undocks(Address::new(ship as usize)));

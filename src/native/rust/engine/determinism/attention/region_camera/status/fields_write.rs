@@ -89,6 +89,16 @@ pub fn shape(row: &mut Row<'_>) {
     next(row, STATE.repair_apart.load(Relaxed) as u64);
     row.append_text(",x4:").append_hex64(STATE.repair_x4.load(Relaxed) as u64);
     row.append_text(",ours:").append_hex64(STATE.repair_ours.load(Relaxed) as u64);
+    row.key("script_place");
+    for (i, (asked, apart)) in STATE.place_asked.iter().zip(&STATE.place_apart).enumerate() {
+        row.append_text(if i != 0 { "," } else { "" }).append_u64(asked.load(Relaxed) as u64);
+        next(row, apart.load(Relaxed) as u64);
+    }
+    row.append_text(",x4:").append_hex64(STATE.place_x4.load(Relaxed) as u64);
+    row.append_text(",ours:").append_hex64(STATE.place_ours.load(Relaxed) as u64);
+    row.append_text(",none:").append_u64(STATE.place_none.load(Relaxed) as u64);
+    row.append_text(",helper:").append_u64(STATE.place_helper.load(Relaxed) as u64);
+    row.append_text(if PARTS.place_on.get() != 0 { ",on" } else { ",off" });
 }
 
 /// The two booster probes contribute one combined count per thread class.

@@ -1,5 +1,9 @@
 /* Pilot stock, part: this client's input dispatch in stock mode, from the local run on (kept C). */
 
+/* X4's view keys: cockpit, outside and back, target, free camera, the pad's change of view (0x122c070). */
+static int pstk_view_key(unsigned kind, int id) {
+    return kind == PSTK_ACTION && (id == 0xb4 || id == 0xb5 || id == 0xb6 || id == 0x106 || id == 0x13e);
+}
 /* A presentation id through every handler X4 holds for it, as this client's own (in a presenting
  * client's scope). */
 static void pstk_local_run(unsigned kind, unsigned char *map, int id, uint32_t value) {
@@ -8,9 +12,14 @@ static void pstk_local_run(unsigned kind, unsigned char *map, int id, uint32_t v
     if (fly) {
         pstk_fly_show(); /* X4's handler turns this PC's own choice and says what it is now */
     }
+    LONG volatile *talk = NULL; /* another player's conversation does not keep this player's view */
+    const LONG state = pstk_view_key(kind, id)
+                               ? cvo_talk_aside_view(pstk_capturing ? pstk_capture_slot : 1u, &talk)
+                               : 0;
     InterlockedIncrement(&uirep_dispatch_depth);
     pstk_walk(map + 0x40 * kind, kind, id, value);
     InterlockedDecrement(&uirep_dispatch_depth);
+    cvo_talk_back(talk, state);
     if (fly) {
         pstk_fly_shown(); /* at once: the ships are flown behind this in the same step */
     }

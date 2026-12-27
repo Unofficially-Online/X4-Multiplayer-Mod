@@ -136,7 +136,10 @@ const LISTS_AT: [(usize, usize); 7] =
     [(0x81c8, 3), (0xcfc8, 3), (0x14498, 3), (0xe28, 1), (0x4d30, 1), (0x11028, 1), (0x18518, 1)];
 
 /// The solver block's only addresses of other memory: the lists {begin, end, capacity} of its controllers (`LISTS_AT`), two an
-/// axis (C's join_solver_list_word).
+/// axis (C's join_solver_list_word). X4 keeps the roots of a curve there and empties the list before each search (READING,
+/// 0xaf0e0): no state, and each PC's own. So all three words are marked, whatever they are. Marked only where they looked like
+/// an address of ours, a capacity at the end of a page, or a round one, went to the joiner as it was: with no list there the
+/// joiner's X4 then wrote a root to the address 0.
 fn list_word(at: usize) -> bool {
     let mut axes =
         LISTS_AT.into_iter().flat_map(|(first, axes)| (0..axes).map(move |axis| first + axis * 0x4f0));
@@ -179,13 +182,13 @@ pub fn solver_fill(r: &mut SolverRecord, solver: Address) -> bool {
             continue;
         }
         let q = qword(&r.data, at) as u64;
-        if heapish(q) && number(q) && !list_word(at) {
-            at += 8;
-            continue;
-        }
-        if (heapish(q) && c_api::mapped(q)) || (low && low_heapish(q) && c_api::mapped_low(q)) {
+        let is_own = (heapish(q) && c_api::mapped(q)) || (low && low_heapish(q) && c_api::mapped_low(q));
+        let is_listed = list_word(at);
+        if is_listed || is_own && !(heapish(q) && number(q)) {
             r.data[at..at + 8].copy_from_slice(&SOLVER_HEAP.to_le_bytes());
-            c_api::count_solver_mapped();
+            if is_own {
+                c_api::count_solver_mapped();
+            }
         }
         at += 8;
     }

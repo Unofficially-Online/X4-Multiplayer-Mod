@@ -7,7 +7,7 @@ const LEVELS: usize = 48;
 
 /// The first answer `ask` gives for a node of the map whose anchor is at `anchor`, in the order of the keys. Every read is
 /// guarded: a map that changes under us ends early.
-pub(super) fn find<T>(anchor: Address, mut ask: impl FnMut(Address) -> Option<T>) -> Option<T> {
+pub(in crate::players) fn find<T>(anchor: Address, mut ask: impl FnMut(Address) -> Option<T>) -> Option<T> {
     let link = |at: Address, side: usize| at.offset(side).read::<Address>().unwrap_or(Address::NULL);
     let mut above = [Address::NULL; LEVELS];
     let mut depth = 0;

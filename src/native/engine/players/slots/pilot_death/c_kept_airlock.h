@@ -2,9 +2,9 @@
 
 /* ---- Slots 2..N through the airlock ---- */
 
-/* At the apply of slot k's airlock action the slot is marked leaving. MD builds a suit at the ship, and
- * PDEATH_SUIT_LAG ticks later every client ends the walk and seats P_k in the suit. The ship it left is its
- * home. The way back is X4's own: its dock key or dock request in the suit reaches X4's handlers in its
+/* At the apply of slot k's airlock action the slot is marked leaving. MD builds a suit at the ship it stands in
+ * (pvehk_leaves), and PDEATH_SUIT_LAG ticks later every client ends the walk and seats P_k in the suit. Its own
+ * ship is its home, also when it left another one. The way back is X4's own: its dock key or dock request in the suit reaches X4's handlers in its
  * scope. The pass notices what X4 did (the suit docked, or P_k taken in) and seats the slot in its home, or
  * aboard a ship of its own faction. Needs native_gate_pilot_death_suit.
  * Status: airlock=outs/homes/dock keys/weapons/faults, taken=, d<k>=.../out1 or /out2. */
@@ -24,6 +24,12 @@ static int uics_under(const unsigned char *component,
 #ifndef X4MP_RUST_PILOT_DEATH /* only this module's C calls it before its owner */
 static void pfbody_place_seat(unsigned k); /* players/on_foot/pilot_foot_body.h: P_k's place for MD */
 #endif
+/* The ship slot k, on foot, leaves into a suit: the one it stands in, which need not be its own (another ship of
+ * its company, X4's own player walks out beside that one); its own where no ship is around it. Both builds. */
+static unsigned char *pvehk_leaves(unsigned k) {
+    unsigned char *const here = pfslot_ship_of(pslot_at(&pslots[k]));
+    return here ? here : pslots[k].ship;
+}
 #ifndef X4MP_RUST_PILOT_DEATH /* this part's C; Rust: src/native/rust/engine (state.rs) */
 static uint64_t pvehk_outs, pvehk_homes, pvehk_far;
 #endif
@@ -249,7 +255,7 @@ static int pvehk_pass(unsigned k, uint64_t tick) {
             return 1;
         }
         const uint64_t home = x->runtime;
-        unsigned char *const left_ship = x->ship;
+        unsigned char *const left_ship = pvehk_leaves(k);
         uint64_t left_object = 0, left_room = 0;
         pvehk_where(k, &left_object, &left_room);
         pfslot_lose(k); /* the walk ends where it is */

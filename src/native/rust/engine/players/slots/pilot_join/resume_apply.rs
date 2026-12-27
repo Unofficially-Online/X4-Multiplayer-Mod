@@ -198,7 +198,8 @@ fn native_resume(tick: u64, controller: Address) -> i32 {
     let foot = c_api::m5_foot_state();
     if c_api::native_armed() != 0 && matches!(foot, FOOT_AT_POST | FOOT_WALKING | FOOT_DOCKED) {
         // ...and slot 1 on foot at T (PFOOT_WALKING): X4's player loaded walking, as take+1 starts there; or in the
-        // pilot's seat of a docked ship (PFOOT_DOCKED): no PlayerController until it undocks
+        // pilot's seat of a docked ship (PFOOT_DOCKED): no PlayerController until it undocks; or where a script put
+        // them, X4's position still the pilot's (pfoot_walking_start takes that one, as DOCKED)
         let stock_slot = c_api::stock_slot();
         let ship = if stock_slot != 0 && stock_slot <= c_api::pilot_slot_count() {
             c_api::pilot_slot_object(stock_slot - 1)
@@ -207,7 +208,13 @@ fn native_resume(tick: u64, controller: Address) -> i32 {
         };
         let (started, why) = match foot {
             FOOT_WALKING => (c_api::walking_start(tick, controller, ship), c"walking_start"),
-            FOOT_DOCKED => (c_api::docked_start(tick, controller, ship), c"docked_start"),
+            FOOT_DOCKED => {
+                let docked = c_api::docked_start(tick, controller, ship);
+                (
+                    if docked != 0 { docked } else { c_api::walking_start(tick, controller, ship) },
+                    c"docked_start",
+                )
+            }
             _ => (c_api::post_start(tick, controller, ship), c"post_start"),
         };
         if started == 0 {

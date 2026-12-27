@@ -89,8 +89,8 @@ pub fn heads_now() -> (HeadsText, bool) {
 }
 
 /// "installed=.. on=.. mode=on|observe|off asked=.. made=.. skipped=.. dropped=.. kept=.. plain=.. swept=..
-/// dice=.. head=.. foreign=.. own=.. why=..", the camera's sites, then the walks' length and end and the pose's
-/// guard (hown_status; its caller answers status_end).
+/// dice=.. head=.. foreign=.. own=.. why=..", the camera's sites, then the sweep, the walks' length and end
+/// and the pose's guard (hown_status; its caller answers status_end).
 pub fn status(row: &mut Row, heads: &HeadsText) {
     let mode = STATE.mode.get();
     row.int("installed", STATE.installed.raw());
@@ -146,8 +146,10 @@ pub fn status(row: &mut Row, heads: &HeadsText) {
     } else {
         row.text("blur_now", "-");
     }
+    row.i64("sweeps", STATE.sweeps.load(Ordering::Relaxed));
     row.i64("links", STATE.links.load(Ordering::Relaxed));
     row.i64("cut", STATE.cut.load(Ordering::Relaxed));
+    row.i64("dead", STATE.dead.load(Ordering::Relaxed));
     row.i64("pose", STATE.posed.load(Ordering::Relaxed))
         .append_text("/")
         .append_i64(STATE.gone.load(Ordering::Relaxed));

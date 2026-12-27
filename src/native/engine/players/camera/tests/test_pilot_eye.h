@@ -513,6 +513,23 @@ static void test_pilot_eye(void) {
         }
         InterlockedExchange(&pres_open, 0);
         peye_leave();
+        /* Slot 1 is in another room since the update (it got up, left in its suit, has a new ship): the seat is slot
+         * k's all the same. Slot k's own other room: the seat is not in it, nothing. */
+        peye_enter(test_peye_p1, view, 1, &s, test_peye_station);
+        InterlockedExchange(&pres_open, 1);
+        assert(peye_live && peye_published);
+        {
+            float out[16];
+            test_peye_call6(out, 1);
+            assert(test_peye_close(out, test_peye_seat2, 3, 1e-6f));
+        }
+        InterlockedExchange(&pres_open, 0);
+        peye_leave();
+        s.room = test_peye_station;
+        peye_enter(test_peye_p1, view, 1, &s, test_peye_room1);
+        assert(!peye_live && !peye_published);
+        peye_leave();
+        s.room = test_peye_room2;
         s.seated = 0;
         assert(!peye_update(&s) && !strcmp(peye_stage, "skip:parent"));
         s.seated = 1;

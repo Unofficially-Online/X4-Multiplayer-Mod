@@ -11,12 +11,11 @@ static int psave_checks_native(char *why, size_t capacity) {
         snprintf(why, capacity, "engine_save_pending");
         return 0;
     }
-    /* X4's answer is a code (1 = yes); 8 = an animation camera on X4's player (a sit-down or stand-up still
-     * playing), 5 no player, 6/7 another save or load running, 9 a cutscene, 10 a conversation: kept in the row
-     * as is_saving_possible_<code>. */
+    /* X4's answer is a code (1 = yes), kept in the row as is_saving_possible_<code>: 5 no player, 6 somebody is in
+     * X4's one conversation, 7 one is about to begin, 8 an animation camera on X4's player (a sit-down or stand-up
+     * still playing), 9 a cutscene, 10 a question on this PC's monitor (never with the Rust part: save_question). */
     {
-        const unsigned possible =
-                (unsigned)((join_possible_fn)(X4P(JOIN_SAVE_POSSIBLE)))(X4P(JOIN_SAVE_GAME), 0);
+        const unsigned possible = join_save_possible();
         if (possible != 1u) {
             snprintf(why, capacity, "is_saving_possible_%u", possible);
             return 0;

@@ -1523,6 +1523,356 @@ static void test_nav_octree_model(void) {
     noct_lookup_original = test_ns_lookup;
     printf("nav octree one object's parts for a model tests PASS\n");
 }
+/* A station: X4 asks for its octree again when a module comes. The rows say whether the parts are still those of the copy,
+ * and what stands in a shown octree's place. */
+static uint8_t test_nh_own(void *object) {
+    (void)object;
+    return 1;
+}
+static void *test_nh_table[NOCT_ASKS_OWN / 8 + 1];
+static test_ns_object test_nh_station;
+static void **test_nh_lookup(void **out, uint64_t id) {
+    *out = NULL;
+    if (id == 0x711 && test_nh_station.alive == 2) {
+        InterlockedIncrement(&test_nh_station.refs);
+        *out = &test_nh_station;
+    }
+    return out;
+}
+static void test_nh_join(uint64_t tick) {
+    stats.issued = tick;
+    noct_snap_capture(tick);
+    noct_shapes_look(NULL, tick);
+}
+static uint64_t test_nh_now(char *text, size_t cap) {
+    status_row row = status_begin(text, cap);
+    noct_shapes_status(&row);
+    assert(status_end(&row) > 0);
+    const char *now = strstr(text, "now=");
+    assert(now);
+    return strtoull(now + 4, NULL, 16);
+}
+static struct {
+    uint64_t issued;
+    noct_lookup_fn lookup;
+    world_identity_entry *identities;
+    LONG64 count;
+    LONG sealed;
+} test_nh_saved;
+/* One station of three parts, with a name; nothing asked for. */
+static void test_nh_begin(int mode) {
+    test_nh_saved.issued = stats.issued;
+    test_nh_saved.lookup = noct_lookup_original;
+    test_nh_saved.identities = world_identities;
+    test_nh_saved.count = world_identity_count;
+    test_nh_saved.sealed = world_identity_sealed;
+    world_identities = VirtualAlloc(NULL, sizeof(*world_identities) * WORLD_IDENTITY_CAPACITY,
+                                    MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    assert(world_identities);
+    world_identity_count = 0;
+    world_identity_sealed = 0;
+    assert(world_identity_record(0x711, 0x900));
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    noct_mode = mode;
+    noct_snapshot = noct_installed = 1;
+    noct_lookup_original = test_nh_lookup;
+    test_ns_init(&test_nh_station, 0x711, 40, 3);
+    test_nh_table[NOCT_ASKS_OWN / 8] = (void *)test_nh_own;
+    test_nh_station.holder_vtable = test_nh_table;
+}
+static void test_nh_end(void) {
+    EnterCriticalSection(&noct_lock);
+    noct_reset_counters();
+    LeaveCriticalSection(&noct_lock);
+    noct_lookup_original = test_nh_saved.lookup;
+    VirtualFree(world_identities, 0, MEM_RELEASE);
+    world_identities = test_nh_saved.identities;
+    world_identity_count = test_nh_saved.count;
+    world_identity_sealed = test_nh_saved.sealed;
+    test_nd_busy_count = 0;
+    stats.issued = test_nh_saved.issued;
+}
+typedef struct {
+    unsigned char before[NOCT_GEOMETRY_NAME];
+    const char *name;
+    uint64_t rest, length, room;
+} test_nh_geometry;
+/* Which parts there are does not depend on their order, nor on where they are; two long names that begin alike are two. */
+static void test_nh_marks(void) {
+    static const char dish[] = "assets/structures/a_module_with_a_name_that_is_longer_than_the_sixty_four/part_dish";
+    static const char mast[] = "assets/structures/a_module_with_a_name_that_is_longer_than_the_sixty_four/part_mast";
+    const test_nh_geometry one = {.name = dish, .length = sizeof(dish) - 1, .room = 95},
+                           two = {.name = mast, .length = sizeof(mast) - 1, .room = 95};
+    const void *const first = &one, *const second = &two;
+    unsigned char parts[2 * NOCT_SNAP_ENTRY] = {0}, turned[2 * NOCT_SNAP_ENTRY] = {0};
+    memcpy(parts, &first, 8);
+    memcpy(parts + NOCT_SNAP_ENTRY, &second, 8);
+    memcpy(turned, &second, 8);
+    memcpy(turned + NOCT_SNAP_ENTRY, &first, 8);
+    noct_parts own = {.parts = parts, .count = 2};
+    const noct_mark mark = noct_parts_mark(&own);
+    own.parts = turned;
+    assert(noct_parts_mark(&own).names == mark.names && noct_parts_mark(&own).places != mark.places);
+    memcpy(turned + NOCT_SNAP_ENTRY, &second, 8);
+    assert(noct_parts_mark(&own).names != mark.names);
+    /* The fourth float of a vector says nothing, the others do, of the place alone. */
+    own.parts = parts;
+    parts[NOCT_PART_PLACE + 12] = 9;
+    own.box[12] = 9;
+    assert(noct_parts_mark(&own).places == mark.places);
+    parts[NOCT_PART_PLACE + 16] = 9;
+    assert(noct_parts_mark(&own).places != mark.places && noct_parts_mark(&own).names == mark.names);
+}
+/* The counters alone: in 'deadline' no octree is agreed on, and X4 puts the new one in by itself. */
+static void test_nav_octree_shapes(void) {
+    char text[400];
+    test_nh_begin(NOCT_DEADLINE);
+    const uint64_t key = 0x711 * 2;
+    noct_request_with(test_ns_request, NULL, 0x711, 0);
+    assert(!noct_shape_count && !noct_shape_again);
+    test_nh_join(10);
+    noct_shape *s = noct_shape_find(key);
+    assert(s && !s->shown && !s->asked && s->mark.names && s->mark.places && noct_shape_count == 1);
+    noct_record *r = noct_find(key);
+    r->state = NOCT_R_BUILT;
+    r->content = 0x51;
+    EnterCriticalSection(&noct_lock);
+    noct_publish(r, 11, 10, 0);
+    LeaveCriticalSection(&noct_lock);
+    assert(s->shown && s->content == 0x51);
+    const uint64_t first = test_nh_now(text, sizeof(text));
+    assert(strstr(text, "shapes=1:1:0:0:0:0:0:0 "));
+    /* A lookup that finds none asks as well: nothing has changed. */
+    noct_in_lookup = 1;
+    noct_request_with(test_ns_request, NULL, 0x711, 0);
+    noct_in_lookup = 0;
+    assert(!noct_shape_again && !noct_shape_asks);
+    /* Asked again and nothing is new; then with one part more, asked twice in a step. */
+    noct_request_with(test_ns_request, NULL, 0x711, 0);
+    assert(noct_shape_again == 1 && s->asked);
+    test_nh_join(12);
+    assert(noct_shape_same == 1 && !noct_shape_changed && !s->asked && !noct_shape_asks);
+    test_nh_station.parts = 4;
+    noct_request_with(test_ns_request, NULL, 0x711, 0);
+    noct_request_with(test_ns_request, NULL, 0x711, 0);
+    test_nh_join(13);
+    assert(noct_shape_again == 3 && noct_shape_same == 1 && noct_shape_changed == 1 && !noct_shape_asks);
+    assert(noct_shape_look_us >= noct_shape_look_max);
+    /* X4's thread puts its octree in: the same content, then another one. */
+    stats.issued = 20;
+    noct_shape_put(key, 0x51);
+    assert(noct_shape_swaps == 1 && !noct_shape_unlike && test_nh_now(text, sizeof(text)) == first);
+    noct_shape_put(key, 0x52);
+    assert(noct_shape_swaps == 2 && noct_shape_unlike == 1 && test_nh_now(text, sizeof(text)) != first);
+    assert(strstr(text, "shapes=1:1:3:1:1:2:1:20 ") && strstr(text, " look_us="));
+    test_nh_marks();
+    /* A PC that joins late: what its own load has finished shows at the admission, without the agreement. */
+    s->shown = 0;
+    s->content = 0;
+    r = noct_find(key);
+    assert(r && r->state == NOCT_R_VISIBLE);
+    r->state = NOCT_R_BUILT;
+    r->octree = text; /* any address: it is only compared */
+    r->content = 0x52;
+    r->index = 0;
+    ++noct_live;
+    EnterCriticalSection(&noct_lock);
+    noct_join_native(NULL, 0);
+    LeaveCriticalSection(&noct_lock);
+    assert(r->state == NOCT_R_VISIBLE && s->shown && s->content == 0x52 && !noct_join_hold);
+    /* It leaves the physics while it is asked for. */
+    noct_request_with(test_ns_request, NULL, 0x711, 0);
+    test_nd_busy_count = 0;
+    noct_invalidate_with(test_nd_invalidate, 4, &test_nh_station);
+    assert(!noct_shape_count && !noct_shape_asks && !noct_find(key));
+    test_nh_end();
+}
+/* A station that gets another part while the PCs agree on their octrees. X4's map holds one octree for it; the first cell
+ * of each says how many parts the copy had it was worked out from. */
+static test_nd_octree test_nh_trees[8];
+static test_nd_octree *test_nh_there;
+static unsigned test_nh_made, test_nh_requests;
+static uint64_t test_nh_during; /* during the next build a part comes, X4 asks, and the join of this tick runs */
+static int test_nh_overtaken;   /* during the next build a part comes and a PC joins late */
+static void **test_nh_get(void *cache, void **out, void *object, uint32_t flag, uint32_t ask) {
+    (void)cache;
+    (void)flag;
+    (void)ask;
+    assert(object == &test_nh_station);
+    if (test_nh_there) {
+        InterlockedIncrement(&test_nh_there->refs);
+    }
+    *out = test_nh_there;
+    return out;
+}
+static void test_nh_request(void *cache, uint64_t id, uint32_t flag) {
+    (void)cache;
+    assert(id == 0x711 && !flag);
+    ++test_nh_requests;
+}
+static void *test_nh_make(void *builder) {
+    return builder;
+}
+static void test_nh_ask(void) {
+    noct_request_with(test_nh_request, NULL, 0x711, 0);
+}
+static uint8_t test_nh_build(void *cache, uint64_t id, uint32_t flag) {
+    (void)cache;
+    assert(test_nh_made < 8);
+    test_nd_octree *o = &test_nh_trees[test_nh_made++];
+    memset(o, 0, sizeof(*o));
+    o->cells[0] = (unsigned char)noct_snap_find(id * 2 + flag)->count;
+    o->cell = 8.0f;
+    o->begin = o->cells;
+    o->end = o->cap = o->cells + sizeof(o->cells);
+    if (test_nh_during) {
+        const uint64_t tick = test_nh_during;
+        test_nh_during = 0;
+        ++test_nh_station.parts;
+        test_nh_ask();
+        test_nh_join(tick);
+    }
+    if (test_nh_overtaken) {
+        test_nh_overtaken = 0;
+        ++test_nh_station.parts;
+        noct_shapes_leave(NULL);
+    }
+    assert(noct_octree_with(test_nh_make, o) == o);
+    test_nh_there = o; /* X4 keeps one that somebody holds and frees it later */
+    return 1;
+}
+static void test_nh_builder(void) {
+    EnterCriticalSection(&noct_lock);
+    noct_ctx.pop_serial = noct_serial;
+    LeaveCriticalSection(&noct_lock);
+    assert(noct_build_with(test_nh_build, NULL, 0x711, 0) == 1);
+}
+/* How many parts the octree has that the station's lookups find; 0: none is found. */
+static unsigned test_nh_finds(void) {
+    void *out = (void *)1;
+    assert(noct_get_with(test_nh_get, test_nh_request, 0, NULL, &out, &test_nh_station, 0, 0) == &out);
+    if (!out) {
+        return 0;
+    }
+    InterlockedDecrement(&((test_nd_octree *)out)->refs);
+    return ((test_nd_octree *)out)->cells[0];
+}
+static void test_nh_step(uint64_t tick) {
+    test_nh_join(tick);
+    assert(noct_agreed_join(NULL, tick));
+}
+/* Every PC has said that it has the last one. */
+static void test_nh_agree(uint64_t tick) {
+    noct_entry(noct_next_index - 1)->agreed = 1;
+    test_nh_step(tick);
+}
+static unsigned test_nh_refs(void) {
+    unsigned refs = 0;
+    for (unsigned i = 0; i < test_nh_made; i++) {
+        refs += (unsigned)test_nh_trees[i].refs;
+    }
+    return refs;
+}
+static void test_nav_octree_renewal(void) {
+    const uint64_t key = 0x711 * 2;
+    test_nh_begin(NOCT_AGREED);
+    noct_enumerated = 1;
+    noct_join_get_test = test_nh_get;
+    noct_join_request_test = test_nh_request;
+    test_nh_there = NULL;
+    test_nh_made = test_nh_requests = 0;
+    /* The first one, as ever: none is found until all have it. */
+    test_nh_ask();
+    test_nh_step(10);
+    assert(test_nh_requests == 1 && noct_next_index == 1);
+    test_nh_builder();
+    assert(test_nh_there && !test_nh_finds());
+    test_nh_agree(11);
+    const noct_shape *s = noct_shape_find(key);
+    assert(test_nh_finds() == 3 && s && s->shown);
+    /* Asked again with the same parts: X4 is not asked, no number is given. */
+    test_nh_ask();
+    test_nh_step(12);
+    assert(test_nh_requests == 1 && noct_next_index == 1 && noct_shape_same == 1 && !noct_shape_renewed);
+    /* A part has turned, perhaps on this PC alone: only the row tells of it, now and when a PC joins late. */
+    ++test_nh_station.live;
+    test_nh_ask();
+    test_nh_step(12);
+    noct_shapes_leave(NULL);
+    assert(test_nh_requests == 1 && noct_next_index == 1 && noct_shape_moved == 2 && !noct_shape_renewed);
+    assert(test_nh_finds() == 3 && !noct_shape_changed && !noct_shape_left);
+    noct_shape_same = 1;
+    /* A part more: X4 is asked once, at the join, and the old one is found until all have the new one. */
+    test_nh_station.parts = 4;
+    test_nh_ask();
+    assert(test_nh_requests == 1);
+    test_nh_step(13);
+    assert(test_nh_requests == 2 && noct_next_index == 2 && noct_shape_renewed == 1 && noct_shape_held == 1);
+    assert(noct_find(key)->state == NOCT_R_REQUESTED && test_nh_finds() == 3);
+    test_nh_ask(); /* and something comes meanwhile: it is looked at when the new one shows */
+    test_nh_step(14);
+    assert(test_nh_requests == 2 && noct_shape_renewed == 1 && noct_shape_asks == 1);
+    test_nh_builder();
+    assert(test_nh_there == &test_nh_trees[1] && test_nh_finds() == 3 && test_nh_trees[0].refs == 1 &&
+           !test_nh_trees[1].refs);
+    test_nh_agree(15);
+    assert(test_nh_finds() == 4 && !test_nh_refs() && !noct_shape_held && noct_shape_in_force == 1);
+    test_nh_step(16);
+    assert(noct_shape_same == 2 && !noct_shape_asks && !noct_shape_swaps && !noct_shape_without);
+    /* A part comes while the new one is worked out: that one shows first, then the next is asked for. */
+    test_nh_station.parts = 5;
+    test_nh_ask();
+    test_nh_step(17);
+    test_nh_during = 18;
+    test_nh_builder();
+    assert(noct_find(key)->state == NOCT_R_BUILT && noct_shape_renewed == 2 && noct_shape_asks == 1);
+    test_nh_agree(19);
+    assert(test_nh_finds() == 5);
+    test_nh_step(20);
+    assert(noct_shape_renewed == 3 && noct_next_index == 4 && test_nh_finds() == 5);
+    test_nh_builder();
+    test_nh_agree(21);
+    assert(test_nh_finds() == 6 && !test_nh_refs());
+    /* A PC joins late: X4 has not asked, but the joiner will see seven parts. From here on none is found. */
+    test_nh_station.parts = 7;
+    noct_shapes_leave(NULL);
+    assert(noct_shape_renewed == 4 && noct_shape_left == 1 && noct_next_index == 5 && !test_nh_finds());
+    test_nh_builder();
+    assert(!test_nh_finds());
+    test_nh_agree(23);
+    assert(test_nh_finds() == 7 && !test_nh_refs() && !noct_shape_held);
+    /* One that is as in its copy keeps its octree. */
+    noct_shapes_leave(NULL);
+    assert(noct_shape_renewed == 4 && noct_shape_left == 1 && test_nh_finds() == 7);
+    /* A late join while X4 works on a new one, and another part has come: that build is of the parts before. Nobody finds
+     * it, and it is not taken for the one that is waited for. */
+    test_nh_station.parts = 8;
+    test_nh_ask();
+    test_nh_step(24);
+    test_nh_overtaken = 1;
+    test_nh_builder();
+    assert(noct_shape_renewed == 6 && noct_shape_left == 2 && noct_next_index == 7 && noct_stale == 1);
+    assert(noct_find(key)->state == NOCT_R_REQUESTED && !test_nh_finds());
+    test_nh_builder();
+    assert(noct_find(key)->state == NOCT_R_BUILT && !test_nh_finds());
+    test_nh_agree(25);
+    assert(test_nh_finds() == 9 && !test_nh_refs());
+    /* The station leaves the physics while its new one is worked out: the old one is let go. */
+    test_nh_station.parts = 10;
+    test_nh_ask();
+    test_nh_step(26);
+    assert(noct_shape_held == 1 && test_nh_refs() == 1);
+    test_nd_busy_count = 0;
+    noct_invalidate_with(test_nd_invalidate, 4, &test_nh_station);
+    test_nh_there = NULL;
+    assert(!noct_shape_held && !test_nh_refs() && !noct_shape_count && !noct_find(key) && !test_nh_finds());
+    assert(!noct_shape_without && !noct_failures);
+    noct_join_get_test = NULL;
+    noct_join_request_test = NULL;
+    test_nh_end();
+}
 static void test_nav_octree_snapshot(void) {
     uint64_t saved_issued = stats.issued;
     uint32_t saved_active = stats.active;
@@ -1701,6 +2051,8 @@ static void test_nav_octree_snapshot(void) {
     test_ns_free(&mainb);
     free(room);
     test_nav_octree_model();
+    test_nav_octree_shapes();
+    test_nav_octree_renewal();
     EnterCriticalSection(&noct_lock);
     noct_reset_counters();
     LeaveCriticalSection(&noct_lock);

@@ -91,3 +91,19 @@ while the ship still holds its undock controller, so the simulation enters the s
 one. Now the hook looks for the refresh `0xea1e80` on the stack. Only its question counts (`undock=` of BODY_POSE, equal on
 every PC) and enters the list; everybody else gets the same answer and is named once in the log (crash note `DOCK_ASKED`,
 X4's functions above the question).
+
+## Counted: neighbours left out of a ship's list by the drawing copy (25 Dec)
+
+A ship steers round the neighbours in its own list. X4 fills that list from the radar's contacts with `0x10ac970`, and both
+copies (`0x10ac970`, `0x10acb00`) drop a contact whose published view word lacks bit 0x10000, 'connected'. The word follows
+the live byte (+0xd1) only when a PC publishes the object: a PC that draws more slowly, or one that joined late (half of its
+words are clear), can leave a neighbour out that another PC keeps. Then the ship flies round it on one PC alone. Read in the
+code, not yet seen in a game.
+
+body_pose/dodge.rs counts it at X4's three calls (the refresh `0xeaf8c7`, the radar's publish `0x10b15a9` and `0x10b165a`):
+the copy runs as it was, then each contact is held against the live byte. BODY_POSE says dodge=1 when it counts (else
+dodge_off= names why), dodge_lists= by call lists/contacts/gone/left out/kept, dodge_sums= over the pairs taken, dodge_order=
+over the lists in their order (equal sums with an unlike order: the same neighbours, another order), dodge_rows= rows and
+notes without room. BODY_POSE_ROW kind=left_out|kept names the ship (a) and the neighbour (b). 'left out' or 'kept' above 0
+is the fault. In a session whose sectors have owners each PC fills the lists of its own ships only, so the sums are each
+PC's own there.

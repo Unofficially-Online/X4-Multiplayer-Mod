@@ -43,8 +43,33 @@ fn player_slot(from: u32, entity: u64) -> u32 {
         .unwrap_or(0)
 }
 
+/// X4's order that has a ship taken apart (a sold one, at the yard) waits while 'the player' is aboard and puts them off
+/// after two minutes. It asks for one player, X4's own. So the order runs for the first slot 2..N on foot in that ship, one
+/// after the other until none is left: without it the ship is taken apart with them inside. Any other script of a ship a
+/// slot only walks in stays as it was. 0 none (mpp_ai_scrap_of).
+fn scrap_of(context: Address, entity: u64) -> u32 {
+    let walks = |k: u32| {
+        !c_api::slot_player(k).is_null() && c_api::slot_seated(k) != 0 && c_api::slot_walking(k) != 0
+    };
+    let Some(first) = (2..=SLOTS_U32).find(|&k| walks(k)) else {
+        return 0;
+    };
+    if c_api::scrap_order(context) == 0 {
+        return 0;
+    }
+    let ship = c_api::ship_from(Address::new(entity as usize));
+    if ship.is_null() {
+        return 0;
+    }
+    let found = (first..=SLOTS_U32).find(|&k| walks(k) && c_api::ship_from(c_api::slot_place(k)) == ship);
+    if found.is_some() {
+        count(&STATE.counts.ai_scrapped);
+    }
+    found.unwrap_or(0)
+}
+
 /// The slot (2..N) whose player is this AI script context's entity or that entity's parent, or whose seated ship
-/// the entity is aboard; 0 none (mpp_ai_slot_of).
+/// the entity is aboard, or who walks in the ship this order has taken apart; 0 none (mpp_ai_slot_of).
 pub fn slot_of(context: Address) -> u32 {
     let Some(first) = (2..=SLOTS_U32).find(|&k| !c_api::slot_player(k).is_null()) else {
         return 0; // no slot 2..N has a player: nothing is read
@@ -85,7 +110,7 @@ pub fn slot_of(context: Address) -> u32 {
         }
         depth += 1;
     }
-    0
+    scrap_of(context, entity)
 }
 
 /// What a player's own AI scripts show is that player's: slot k's frames on the stack (mpp_ai_show_enter).

@@ -76,3 +76,39 @@ and `orders` is unlike in the next row.
 The map draws inside the picture's phase: its two drawing functions (0xdb8580, and 0xdc3a00 called from it) were met on
 the way from GameRender::Move (map_specs.md), and 0xde21b0, which copies an inspected trader's trades, is called from
 those alone.
+
+## A player who joins a running session has the others' numbers (26 Dec, X4MP_JOIN_NUMBERS)
+
+Read in seven games with a late join on 0.29.3 and 0.29.4: in all seven the next number of an order (`next=` of the
+IDMAPS rows) was another one on the joiner's PC from its first row to the last. X4 numbers what it loads anew, in the
+order of the file; the PCs that play keep the numbers and the order of the free ones they have come to. A plain Resync
+puts it right, for there all PCs load the same save (36 of 37 rounds alike, the other one had the page 'Exchange wares'
+open). Where a script takes the first of two offers that are alike, such players part.
+
+The line with sector owners has the cure for its own need: an owner tells orders by number. Taken over from there without
+owners: `filed` (the five calls of X4 that note or make what is loaded give it the number from the file) and the evening
+of the free numbers (`evened`). New here:
+
+- The offers of the applies' last exchange end at the save's step on every PC. They are in no save and hold numbers of
+  the shared list, so the joiner's list could never be the same.
+- Two words go with the save, banks and count of reuse, in the GATE record's `flags`, which nobody used: an older host
+  sends 0, and the join is as before.
+- A number of the saving PC's own bank in the file is refused (`strange`): what a page or the picture makes is in no save.
+
+The row JOIN_NUMBERS stands behind the save's step on every PC, the joiner's as well: `banks`, `count`, `used`, `free`,
+`next` and `sum` are to be alike. On the joiner `placed` is what has its number from the file; `twice`, `strange`, `left`
+and `gone` are to be 0. When they are not the join goes on, and only the numbers are apart, as they were before.
+
+X4's second list of this kind, the accounts, is not put in order, and after a late join its next number stays another one
+on the joining PC (measured: 400dd beside 400ca, 0x13 apart for the rest of the game). Nothing goes by that number (read, 26
+December): X4 keeps it in two places alone, the container (+0x700) and the faction's data (+0x2e0); all calls of the one
+function that turns it into the account (`0x3178a0`) take it from there, to look at money or to move it, but for one that
+reads a save (`0x490f10`: a map sorted by the file's numbers, the same on every PC); the five comparisons ask only whether
+two are the same; and no script word gives an account, only its money. The row shows the list as `accounts`, so a
+difference there is no fault. ACCT of the join says which account a container trades on.
+
+Where X4 has no list (the C tests go through a join without X4 behind them) every call leaves it alone, and the row's
+numbers are 0: the first build of this took the lock of what stood at the list's address without the image's base, and
+the test program ended there. X4MP_LOOK_NUMBERS=0 changes nothing here: the list is X4's own, with or without our doors.
+
+It does not mend players who came apart by a join on an older build in the same round.

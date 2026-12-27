@@ -22,6 +22,21 @@
     </do_else>
    </actions>
   </cue>
+  <!-- The same hand-over as X4's boarding and its missions do it: the people aboard keep their company (core op own_given). -->
+  <cue name="OwnGiven" instantiate="true">
+   <conditions><event_ui_triggered screen="'X4LAN_UiReplay'" control="'OwnGiven'"/></conditions>
+   <actions>
+    <set_value name="$ship" exact="event.param3.$ship"/>
+    <set_value name="$like" exact="event.param3.$like"/>
+    <do_if value="@$ship.isoperational and $ship.isclass.ship and @$like.isoperational">
+     <set_owner object="$ship" faction="$like.owner"/>
+     <debug_text text="'[X4LAN] UI_REPLAY_OWN_GIVEN ship=%s owner=%s time=%s'.[$ship.idcode, $ship.owner.id, player.age]"/>
+    </do_if>
+    <do_else>
+     <debug_text text="'[X4LAN] UI_REPLAY_OWN_GIVEN_REFUSED time=%s'.[player.age]"/>
+    </do_else>
+   </actions>
+  </cue>
   <cue name="Own" instantiate="true">
    <conditions><event_ui_triggered screen="'X4LAN_UiReplay'" control="'Own'"/></conditions>
    <actions>

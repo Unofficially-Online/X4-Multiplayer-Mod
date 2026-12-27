@@ -74,3 +74,22 @@ one STEP_HANG_STAND row now names every thread the step may wait for (the pathin
 awake or asleep, and every thread that is ready without a processor: name:id:state/wait reason:priority:processors:+cpu ms:+switches,
 all from one look taken before any stack. A STEP_HANG_WAITED row then gives the name and the stack of each sleeping one whose stack no
 other has: helpers without work all sleep in the same place.
+
+A pass that stood 0.2 to 0.9 s, on one PC of a machine with several games, was in no such row. A test game may ask for
+shorter stands with X4LS_STAND_MS=250 to 999 (from= in the row says from how many ms on it was written); a player's game
+keeps 1,000.
+
+In most of those stands the main thread sat in X4's main loop (where=2) and waited there for the step's own thread, X4's MoveWorker,
+which no row named. The row of a test game that asks for shorter stands ends with that thread's stack, step=; a player's row has none.
+
+## The thread that reads the files (26 Dec 2026)
+
+A step stood for 5 s because X4's asset loader stood, and the loader's own stack showed only that it slept: X4's one file
+thread ("Async File Loader") reads for it, and that thread was in no list, as it used no processor either. It is among the
+loaders now, so every sample has its stack: in the read or the open of a file (the disk or the system stands), or waiting for
+work (nobody asked it). On Proton the line's `io_read_kb=`, `io_write_kb=` and `io_ops=` are always +0, whatever is read
+(MEASURED, 1,657 lines): there they say nothing about the disk.
+
+How to read the loader in a stand: `queues=0/2/0/1` are files that wait for it, not files it is reading. Its stack says what it
+does: ending at `0x14dc8fc` it is idle and waits for work; ending at `0x14bbe75` it has taken one file and sleeps until the file
+thread has read it. A step's own request waits in the last queue meanwhile, so the file that stands is another one.

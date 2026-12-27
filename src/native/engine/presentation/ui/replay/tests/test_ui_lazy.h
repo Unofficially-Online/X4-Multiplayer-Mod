@@ -475,6 +475,155 @@ static void test_ul_orders(void) {
     ul_mode = UL_BLOCK;
     memset(ul_callers, 0, sizeof(ul_callers));
 }
+/* A container's reservations (+0x980), here: each is over when its last byte says so. X4's look adds up what holds,
+ * takes off those that are over and, for the cargo, asks for the amounts inside. */
+static struct {
+    unsigned calls, taken;
+    uint64_t args[6];
+} test_ul_looked;
+static uint8_t test_ul_reserved_over(void *unused, const void *entry) {
+    (void)unused;
+    return ((const unsigned char *)entry)[UL_RESERVED_ENTRY - 1];
+}
+static uint64_t test_ul_reserved_native(void *container, void *a2, void *a3, uint64_t a4, uint64_t a5, uint64_t a6,
+                                        uint64_t a7) {
+    unsigned char **const list = (unsigned char **)((unsigned char *)container + UL_RESERVED_LIST);
+    uint64_t sum = 0;
+    ++test_ul_looked.calls;
+    test_ul_looked.args[0] = (uint64_t)(uintptr_t)a2;
+    test_ul_looked.args[1] = (uint64_t)(uintptr_t)a3;
+    test_ul_looked.args[2] = a4;
+    test_ul_looked.args[3] = a5;
+    test_ul_looked.args[4] = a6;
+    test_ul_looked.args[5] = a7;
+    for (unsigned char *entry = list[0]; entry != list[1];) {
+        if (!test_ul_reserved_over(NULL, entry)) {
+            sum += *(uint32_t *)(entry + 0x20);
+            entry += UL_RESERVED_ENTRY;
+            continue;
+        }
+        ++test_ul_looked.taken;
+        memmove(entry, entry + UL_RESERVED_ENTRY, (size_t)(list[1] - entry) - UL_RESERVED_ENTRY);
+        list[1] -= UL_RESERVED_ENTRY;
+    }
+    return sum;
+}
+static uint64_t test_ul_cargo_after_native(void *container, uint64_t orders) {
+    const unsigned calls = test_ul_looked.calls;
+    const uint64_t asked = ul_lua[UL_RESERVED];
+    const uint64_t sum = ul_reserved(container, NULL, NULL, 0, 0, 0, 0);
+    /* the list at the container has none that is over: X4's own look, nobody is asked */
+    assert(test_ul_looked.calls == calls + 1 && ul_lua[UL_RESERVED] == asked);
+    return orders + test_ul_reserved_native(container, NULL, NULL, 0, 0, 0, 0) + sum;
+}
+/* The four reservations and the list of them are as they were. */
+static int test_ul_reserved_whole(unsigned char *const *list, const unsigned char *entries,
+                                  const unsigned char *before) {
+    return list[0] == entries && list[1] == entries + 4 * UL_RESERVED_ENTRY && list[2] == list[1] &&
+           !memcmp(entries, before, 4 * UL_RESERVED_ENTRY) && !test_ul_looked.taken;
+}
+/* Reservations that are over: a menu's or the map's look counts the others and leaves the list as it is, and so does a
+ * replayed question; the simulation's look takes them off, and so does a replayed update. */
+static void test_ul_reserved(void) {
+    static unsigned char box[0x1000], entries[4 * UL_RESERVED_ENTRY], before[sizeof(entries)];
+    char out[1536], text[4096];
+    const uint64_t blocked0 = ul_blocked, replayed0 = ul_replayed, unmapped0 = ul_unmapped;
+    const uint64_t display0 = ul_display_blocked;
+    unsigned char **const list = (unsigned char **)(box + UL_RESERVED_LIST);
+    memset(box, 0, sizeof(box));
+    memset(entries, 0, sizeof(entries));
+    memset(&test_ul_looked, 0, sizeof(test_ul_looked));
+    *(uint64_t *)(box + 8) = 0x93;
+    for (unsigned i = 0; i < 4; i++) {
+        *(uint32_t *)(entries + i * UL_RESERVED_ENTRY + 0x20) = 10u << i;
+    }
+    list[0] = entries;
+    list[1] = list[2] = entries + sizeof(entries);
+    unsigned char *saved_page = ul_page;
+    ul_page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    assert(ul_page);
+    void *const natives[3] = {(void *)test_ul_reserved_native, (void *)test_ul_reserved_native,
+                              (void *)test_ul_cargo_after_native};
+    for (unsigned i = 0; i < 3; i++) {
+        unsigned char *t = ul_trampoline(UL_RESERVED + i);
+        t[0] = 0xff;
+        t[1] = 0x25;
+        memset(t + 2, 0, 4);
+        memcpy(t + 6, &natives[i], 8);
+    }
+    memset(ul_callers, 0, sizeof(ul_callers));
+    ul_mode = UL_KEY;
+    ul_reserved_clear();
+    ul_reserves.over = test_ul_reserved_over;
+    const LONG64 rows = ul_rows;
+    /* None is over: X4's own look, the arguments as they came, nobody is asked who they are. */
+    test_ul_lua = 1;
+    assert(ul_reserved(box, entries, before, 4, 5, 6, 7) == 150 && test_ul_looked.calls == 1);
+    assert(test_ul_looked.args[0] == (uint64_t)(uintptr_t)entries &&
+           test_ul_looked.args[1] == (uint64_t)(uintptr_t)before && test_ul_looked.args[2] == 4 &&
+           test_ul_looked.args[3] == 5 && test_ul_looked.args[4] == 6 && test_ul_looked.args[5] == 7);
+    assert(!ul_lua[UL_RESERVED] && ul_rows == rows && !ul_reserves.looks);
+    /* A menu: the first and the third are over. */
+    entries[UL_RESERVED_ENTRY - 1] = entries[3 * UL_RESERVED_ENTRY - 1] = 1;
+    memcpy(before, entries, sizeof(entries));
+    assert(ul_reserved(box, NULL, NULL, 4, 5, 6, 7) == 100 && test_ul_reserved_whole(list, entries, before));
+    assert(ul_reserves.looks == 1 && ul_reserves.left == 2 && test_ul_looked.args[2] == 4 &&
+           test_ul_looked.args[5] == 7);
+    assert(ul_lua[UL_RESERVED] == 1 && ul_blocked == blocked0 + 1);
+    assert(ul_row((uint64_t)rows, out, sizeof(out)) > 0 && strstr(out, " target=reserved class=none ") &&
+           strstr(out, " lua=1 blocked=1 a1=2 a2=0 state=0000000000000004 "));
+    assert(ul_reserved_all(box, NULL, NULL, 4, 5, 6, 7) == 100 && test_ul_reserved_whole(list, entries, before));
+    assert(ul_lua[UL_RESERVED_ALL] == 1);
+    assert(ul_cargo_after(box, 1000) == 1200 && test_ul_reserved_whole(list, entries, before));
+    assert(ul_lua[UL_CARGO_AFTER] == 1);
+    /* The map's drawing. */
+    test_ul_lua = 0;
+    test_ul_stack.deep = 1;
+    assert(ul_reserved(box, NULL, NULL, 0, 0, 0, 0) == 100 && test_ul_reserved_whole(list, entries, before));
+    assert(ul_display_target[UL_RESERVED] == 1);
+    test_ul_stack.deep = 0;
+    /* A replayed question; then one inside a replayed update. */
+    test_ul_lua = 1;
+    const LONG replaying = InterlockedExchange(&uirep_replaying, 1);
+    assert(ul_reserved(box, NULL, NULL, 0, 0, 0, 0) == 100 && test_ul_reserved_whole(list, entries, before));
+    assert(ul_replayed == replayed0);
+    ++ul_replayed_depth;
+    assert(ul_reserved_all(box, NULL, NULL, 0, 0, 0, 0) == 100 && test_ul_looked.taken == 2 &&
+           list[1] == entries + 2 * UL_RESERVED_ENTRY && ul_replayed == replayed0 + 1);
+    --ul_replayed_depth;
+    InterlockedExchange(&uirep_replaying, replaying);
+    /* All of them are over, for a menu and then for the simulation. */
+    entries[UL_RESERVED_ENTRY - 1] = entries[2 * UL_RESERVED_ENTRY - 1] = 1;
+    test_ul_looked.taken = 0;
+    assert(ul_reserved(box, NULL, NULL, 0, 0, 0, 0) == 0 && !test_ul_looked.taken &&
+           list[1] == entries + 2 * UL_RESERVED_ENTRY);
+    test_ul_lua = 0;
+    assert(ul_reserved(box, NULL, NULL, 0, 0, 0, 0) == 0 && test_ul_looked.taken == 2 && list[1] == entries &&
+           ul_sim[UL_RESERVED] == 1);
+    assert(ul_callers_text(text, sizeof(text)) > 0 && !strcmp(text, "sites=1 full=0 r:1000/1001=1"));
+    /* Loading: X4's own work. */
+    list[1] = entries + UL_RESERVED_ENTRY;
+    boot_phase = 2;
+    test_ul_lua = 1;
+    assert(ul_reserved(box, NULL, NULL, 0, 0, 0, 0) == 0 && test_ul_looked.taken == 3 && list[1] == entries);
+    boot_phase = 3;
+    assert(ul_status(out, sizeof(out)) > 0 &&
+           strstr(out, " reserved=5/1/0/1 reservedlooks=6 reservedleft=12"));
+    VirtualFree(ul_page, 0, MEM_RELEASE);
+    ul_page = saved_page;
+    ul_reserves.over = NULL;
+    ul_reserved_clear();
+    ul_blocked = blocked0;
+    ul_replayed = replayed0;
+    ul_unmapped = unmapped0;
+    ul_display_blocked = display0;
+    for (unsigned i = UL_RESERVED; i <= UL_CARGO_AFTER; i++) {
+        ul_lua[i] = ul_sim[i] = ul_display_target[i] = 0;
+    }
+    ul_rows = rows;
+    ul_mode = UL_BLOCK;
+    memset(ul_callers, 0, sizeof(ul_callers));
+}
 /* The menus' own copies: a container the simulation made no tables for yet, or whose tables are not up to date. */
 static struct {
     unsigned char *box[2];
@@ -786,6 +935,7 @@ static void test_ui_lazy(void) {
     test_ul_need_copies();
     test_ul_money();
     test_ul_orders();
+    test_ul_reserved();
     /* The map's refresh of a shown ship (0xdcaa00): nothing in a session's admitted frames, whoever is on the stack
      * (the map's update is native code); outside them, and in 'observe', X4's routine runs. */
     {
@@ -1149,6 +1299,29 @@ static void test_ui_lazy_native_image(const char *path) {
     assert(ul_state(UL_NEED) < 0);
     X4P(0x420aa0 + 0x80)[0] ^= 1;
     assert(ul_state(UL_NEED) == 0);
+    /* The reservations: push r13; push r14; push r15, and twice mov [rsp+n],rbx. Each asks 0x4133e0 for a reservation of
+     * the list at +0x980 (rdx) and reads al. The removal 0x413060 renews all offers by force (mov dl,1) when one was
+     * over. */
+    assert(!memcmp(X4P(0x412490), "\x41\x55\x41\x56\x41\x57", 6));
+    assert(!memcmp(X4P(0x4126d0), "\x48\x89\x5c\x24\x08", 5) && !memcmp(X4P(0x3ff3a0), "\x48\x89\x5c\x24\x18", 5));
+    assert(!memcmp(X4P(0x4124c0), "\x48\x8b\x99\x80\x09\x00\x00", 7) &&
+           !memcmp(X4P(0x41270f), "\x48\x8b\x99\x80\x09\x00\x00", 7));
+    {
+        static const uint32_t asks[3] = {0x4124f7u, 0x412736u, 0x3ffb16u};
+        for (unsigned i = 0; i < 3; i++) {
+            const unsigned char *back = X4P(asks[i] + 5u);
+            assert(back[-5] == 0xe8 && X4REL(asks[i] + 5u, *(int32_t *)(back - 4)) == UL_RESERVED_OVER &&
+                   back[0] == 0x84 && back[1] == 0xc0);
+        }
+    }
+    assert(!memcmp(X4P(0x4132cb), "\xb2\x01", 2) && X4P(0x4132d0)[0] == 0xe8 &&
+           X4REL(0x4132d5u, *(int32_t *)(X4P(0x4132d1))) == 0x4079e0u);
+    for (unsigned i = UL_RESERVED; i <= UL_CARGO_AFTER; i++) {
+        X4P(ul_targets[i].rva + 8)[0] ^= 1;
+        assert(ul_state(i) < 0);
+        X4P(ul_targets[i].rva + 8)[0] ^= 1;
+        assert(ul_state(i) == 0);
+    }
     /* The map's storage query: the draw routine calls 0x3f9760 at 0xdd081a (return address 0xdd081f, the display
      * site), and 0x3f9760 brings the container's cargo up to now (call 0x41a910 at 0x3f9799, force 0: xor r8d,r8d). */
     assert(X4P(0xdd081a)[0] == 0xe8 && X4REL(0xdd081fu, *(int32_t *)(X4P(0xdd081b))) == 0x3f9760u);

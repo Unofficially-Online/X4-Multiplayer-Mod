@@ -23,7 +23,8 @@ fn block_fill(bank: u32, pose: &Pose) {
     }
 }
 
-/// Whether this scope presents this tick's pose: on, the copy built, a bank, the same ship and room.
+/// Whether this scope presents this tick's pose: on, the copy built, a bank, the same ship and room. Slot 1's room is
+/// asked only for D, which is made of both seats: slot k's own seat is the same wherever slot 1 went in this tick.
 pub(super) fn scope_matches_parts(bank: u32, ship: Address, at: Address, room1: Address) -> bool {
     let key = STATE.key.get();
     if !STATE.on.is_set() || !STATE.vt_ready.is_set() || bank > 1 || key[2] != ship {
@@ -40,7 +41,7 @@ pub(super) fn scope_matches_parts(bank: u32, ship: Address, at: Address, room1: 
         }
         return true;
     }
-    key[1] == room1 && key[3] == at
+    (STATE.seat_mode.is_set() || key[1] == room1) && key[3] == at
 }
 
 /// Enter `pilot_eye` for a single published `bank` using pre-captured `(ship, at, room1)` addresses.

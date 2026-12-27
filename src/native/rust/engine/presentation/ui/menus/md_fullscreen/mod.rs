@@ -13,9 +13,12 @@ mod owners_latch;
 mod pins_verify;
 mod presentation_filter;
 mod scenes_count;
+mod scenes_end;
 mod scenes_find;
 mod session_arm;
 mod session_restore;
 mod state;
 mod status_write;
 mod types;
+
+pub(crate) use scenes_end::end as end_scenes;

@@ -2332,6 +2332,93 @@ static const x4_function x4_fn_script_action_get_safe_pos_evaluate = {0xc72380u,
 #define X4_SCRIPT_ACTION_RAISE_LUA_EVENT_ACTION_NUMBER_RETURN 0xc208cdu
 /* unverified: Execute+0x14a: the sink call that raises Boundary */
 #define X4_SCRIPT_ACTION_RAISE_LUA_EVENT_ACTION_BOUNDARY_RETURN 0xc2095au
+/* unverified: 0x1d bytes around the call 0xc7304d: the free place a script was given, into its zone, for the reservation (group policy) */
+#define X4_RVA_SCRIPT_ACTION_FREE_PLACE_RESERVED_BLOCK 0xc73040u
+static const x4_function x4_pin_script_action_free_place_reserved_block = {0xc73040u, 0x1du, "5f3a0ae0519de71ac5f10e64aea25c6f9b48dec07b8f692dd49b8edbc0d5bf3e", "script_action.free_place_reserved_block"};
+/* unverified: 0x12 bytes around the call 0xbe2a82: a place a script reserves, into its zone (group policy) */
+#define X4_RVA_SCRIPT_ACTION_RESERVED_PLACE_BLOCK 0xbe2a75u
+static const x4_function x4_pin_script_action_reserved_place_block = {0xbe2a75u, 0x12u, "3d65001deb95b1d93434f57542f3b41a4eff72e1d668160c1c9616faad36f5f7", "script_action.reserved_place_block"};
+/* unverified: 0x15 bytes around the call 0xbcb813: where a line of sight begins, in its space (group policy) */
+#define X4_RVA_SCRIPT_ACTION_SIGHT_FROM_BLOCK 0xbcb803u
+static const x4_function x4_pin_script_action_sight_from_block = {0xbcb803u, 0x15u, "ddb871d33a8a80cbfd1fab3af98336c9add6d3de1ca47cb792c318de0b0070cf", "script_action.sight_from_block"};
+/* unverified: 0x12 bytes around the call 0xbcbb18: where a line of sight ends, in its space (group policy) */
+#define X4_RVA_SCRIPT_ACTION_SIGHT_TO_BLOCK 0xbcbb0bu
+static const x4_function x4_pin_script_action_sight_to_block = {0xbcbb0bu, 0x12u, "3cbcdde77c617612609b374977199d4d1e74cc733a6f58938b924d5c15d9ed14", "script_action.sight_to_block"};
+/* unverified: 0x13 bytes around the call 0xbdea8b: the thing whose surface a script seeks, in the space asked about (group policy) */
+#define X4_RVA_SCRIPT_ACTION_SURFACE_OF_BLOCK 0xbdea7du
+static const x4_function x4_pin_script_action_surface_of_block = {0xbdea7du, 0x13u, "ae60e7f4c85b5ebd015d7a1da28f142a1df2ae4b22c3ec72eff63faa7e6efed2", "script_action.surface_of_block"};
+/* unverified: 0x15 bytes around the call 0xbe01bf: the thing a surface point is sought towards (first use) (group policy) */
+#define X4_RVA_SCRIPT_ACTION_SURFACE_TOWARDS_A_BLOCK 0xbe01afu
+static const x4_function x4_pin_script_action_surface_towards_a_block = {0xbe01afu, 0x15u, "bbf3f21ddfafe61d73b9e1052224129a82b3fb6b8d1cb217484743959150683c", "script_action.surface_towards_a_block"};
+/* unverified: 0x15 bytes around the call 0xbe0560: the thing a surface point is sought towards (second use) (group policy) */
+#define X4_RVA_SCRIPT_ACTION_SURFACE_TOWARDS_B_BLOCK 0xbe0550u
+static const x4_function x4_pin_script_action_surface_towards_b_block = {0xbe0550u, 0x15u, "302914eb76deba77dfaa337d16962319756d0576db3370a33308dfab87307f0f", "script_action.surface_towards_b_block"};
+/* unverified: 0x15 bytes around the call 0x109c68d: move_to: its goal, from the space given into the sector (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_PLACE_INTO_SECTOR_BLOCK 0x109c67du
+static const x4_function x4_pin_script_action_move_to_place_into_sector_block = {0x109c67du, 0x15u, "998d1e3abfb4342d3b39829fd8331d505cdcb6164e033f891c0597a453943173", "script_action.move_to_place_into_sector_block"};
+/* unverified: 0x1c bytes around the call 0x109c71b: move_to: its goal, from the sector into the zone there (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_PLACE_INTO_ZONE_BLOCK 0x109c704u
+static const x4_function x4_pin_script_action_move_to_place_into_zone_block = {0x109c704u, 0x1cu, "c47c49cd2445a78cba47602a8cf90fb9f0a9832e55bee6d009a3776e826c6f87", "script_action.move_to_place_into_zone_block"};
+/* unverified: 0x1c bytes around the call 0x109c927: move_to: the thing it flies to, in its zone (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_GOAL_IN_ZONE_BLOCK 0x109c910u
+static const x4_function x4_pin_script_action_move_to_goal_in_zone_block = {0x109c910u, 0x1cu, "48f50fcf5d806e076ec7ad4ca4c2ffd79ad30d6ef734c4d36749095b1efdaafb", "script_action.move_to_goal_in_zone_block"};
+/* unverified: 0x1c bytes around the call 0x109c96d: move_to: the ship itself, in the zone of its goal (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_SHIP_IN_ZONE_BLOCK 0x109c956u
+static const x4_function x4_pin_script_action_move_to_ship_in_zone_block = {0x109c956u, 0x1cu, "9502680adf76f0e884368c5d199251a0882c411ef84ee2112fd248bebc305cf0", "script_action.move_to_ship_in_zone_block"};
+/* unverified: 0x1c bytes around the call 0x109cb41: move_to: the ship as seen from the thing it flies to (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_SHIP_FROM_GOAL_BLOCK 0x109cb2au
+static const x4_function x4_pin_script_action_move_to_ship_from_goal_block = {0x109cb2au, 0x1cu, "012225668ae33999f0853f47bcfea5369443af41bfb2d91b01b3859991377c79", "script_action.move_to_ship_from_goal_block"};
+/* unverified: 0x1c bytes around the call 0x109d846: move_to: a thing on its way, in the zone (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_THING_ON_WAY_BLOCK 0x109d82fu
+static const x4_function x4_pin_script_action_move_to_thing_on_way_block = {0x109d82fu, 0x1cu, "5275d9240f9c8173bf24f4a92cb79a5a1cf927323864ee8730ac2ed519d8747c", "script_action.move_to_thing_on_way_block"};
+/* unverified: 0x15 bytes around the call 0x109da65: move_to: a point ahead of the ship, in the zone (first use) (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_AHEAD_A_BLOCK 0x109da55u
+static const x4_function x4_pin_script_action_move_to_ahead_a_block = {0x109da55u, 0x15u, "e9d4b203fb55e3fb0d4d0a9b0320efb69cf7bc7800b8340e75f4c8611b370c43", "script_action.move_to_ahead_a_block"};
+/* unverified: 0x15 bytes around the call 0x109e002: move_to: a point ahead of the ship, in the zone (second use) (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_AHEAD_B_BLOCK 0x109dff2u
+static const x4_function x4_pin_script_action_move_to_ahead_b_block = {0x109dff2u, 0x15u, "8f5f6345afb3f9dbf0884a5acc7ca7f4b736a5b37da980e0b535d295022bd292", "script_action.move_to_ahead_b_block"};
+/* unverified: 0x18 bytes around the call 0x109f9e2: move_docking: the dock in the ship's space (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_DOCKING_PLACE_BLOCK 0x109f9cfu
+static const x4_function x4_pin_script_action_move_docking_place_block = {0x109f9cfu, 0x18u, "4699409db638f99062e6fb4e6fbbaf6e1cb7ddd662cd5aec3e477ef30c808eda", "script_action.move_docking_place_block"};
+/* unverified: 0x1d bytes around the call 0x10a2efa: move_approach_path: the first of its two things, in the zone (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_APPROACH_A_BLOCK 0x10a2ee2u
+static const x4_function x4_pin_script_action_move_approach_a_block = {0x10a2ee2u, 0x1du, "eccd5fa3effb207bcd9e83fab0e28fa962d8b2e3765d5745de8b0b819f5a9dbc", "script_action.move_approach_a_block"};
+/* unverified: 0x12 bytes around the call 0x10a2f0c: move_approach_path: the second of its two things, in the zone (group policy) */
+#define X4_RVA_SCRIPT_ACTION_MOVE_APPROACH_B_BLOCK 0x10a2effu
+static const x4_function x4_pin_script_action_move_approach_b_block = {0x10a2effu, 0x12u, "1feed8e46bd7bf484e391a979599fe9f06b0639322f140393a57996fc0089fdc", "script_action.move_approach_b_block"};
+/* unverified: 0x17 bytes around the call 0xbb2764: get_docking_approach_pos: the ship in the space of the dock's owner (group policy) */
+#define X4_RVA_SCRIPT_ACTION_DOCKING_APPROACH_BLOCK 0xbb2752u
+static const x4_function x4_pin_script_action_docking_approach_block = {0xbb2752u, 0x17u, "cc561ab461bbfbf3ddeeb587ae982a2aecb231d77e61a56980d6410f241f4944", "script_action.docking_approach_block"};
+/* unverified: 0x12 bytes around the call 0xbb3d47: get_trade_parking_pos: the partner in its zone (group policy) */
+#define X4_RVA_SCRIPT_ACTION_PARKING_A_BLOCK 0xbb3d3au
+static const x4_function x4_pin_script_action_parking_a_block = {0xbb3d3au, 0x12u, "2874558d5cf2de90bfde84d35fc6bf7e00817ad07b56285dcc6d5b26a1bb0a41", "script_action.parking_a_block"};
+/* unverified: 0x12 bytes around the call 0xbb3d59: get_trade_parking_pos: the ship as seen from the partner (group policy) */
+#define X4_RVA_SCRIPT_ACTION_PARKING_B_BLOCK 0xbb3d4cu
+static const x4_function x4_pin_script_action_parking_b_block = {0xbb3d4cu, 0x12u, "70026692ed56dd2fc3b6ff1a4b55c5997362a85d98561309d889729b08d5bf4e", "script_action.parking_b_block"};
+/* unverified: 0x14 bytes around the call 0xbb3e43: get_trade_parking_pos: the ship as seen from the partner (its other form) (group policy) */
+#define X4_RVA_SCRIPT_ACTION_PARKING_C_BLOCK 0xbb3e34u
+static const x4_function x4_pin_script_action_parking_c_block = {0xbb3e34u, 0x14u, "d4e3e62d27bb270550df0ac4760edf2cae9c6366bf93dfaf15d4631993f1ea1e", "script_action.parking_c_block"};
+/* unverified: 0x17 bytes around the call 0xbb3e85: get_trade_parking_pos: the partner as seen from the ship (group policy) */
+#define X4_RVA_SCRIPT_ACTION_PARKING_D_BLOCK 0xbb3e73u
+static const x4_function x4_pin_script_action_parking_d_block = {0xbb3e73u, 0x17u, "cea5af22bc06b0ce2efffdf2dbc28562d2031710976f73b12ffb4890fffcbb63", "script_action.parking_d_block"};
+/* unverified: 0xf bytes around the call 0xb9184e: attach_object: the thing as seen from its new holder (group policy) */
+#define X4_RVA_SCRIPT_ACTION_ATTACH_PLACE_BLOCK 0xb91844u
+static const x4_function x4_pin_script_action_attach_place_block = {0xb91844u, 0xfu, "1fe5c6900e542676e48b5039e1134adba26d92e6ca68716193b6a0d62ae1d900", "script_action.attach_place_block"};
+/* unverified: 0x12 bytes around the call 0xb91dbf: detach_object: the thing in the space it goes to (group policy) */
+#define X4_RVA_SCRIPT_ACTION_DETACH_PLACE_BLOCK 0xb91db2u
+static const x4_function x4_pin_script_action_detach_place_block = {0xb91db2u, 0x12u, "3286ca8e21b65570136b57d46f45d08c1d97cfec8110e6db9707eae493065f1e", "script_action.detach_place_block"};
+/* unverified: 0x1d bytes around the call 0xb8dabd: is_in_quadrant: one thing as seen from another (group policy) */
+#define X4_RVA_SCRIPT_ACTION_QUADRANT_BLOCK 0xb8daa5u
+static const x4_function x4_pin_script_action_quadrant_block = {0xb8daa5u, 0x1du, "5276ec8624f874ff0959a3c9960a6c16e5b5f593a2a80387f5f04a4e1eea4f45", "script_action.quadrant_block"};
+/* unverified: 0x11 bytes around the call 0x8373b4: check_is_area_obstructed: a thing in the zone (group policy) */
+#define X4_RVA_SCRIPT_ACTION_AREA_OBSTRUCTED_BLOCK 0x8373b0u
+static const x4_function x4_pin_script_action_area_obstructed_block = {0x8373b0u, 0x11u, "08726c8c2d668a7c55c71ab80fb60aa46556cbe84ca721845df4eebe5e454857", "script_action.area_obstructed_block"};
+/* unverified: 0x12 bytes around the call 0x837dd2: check_is_build_location_free: a thing in the zone (group policy) */
+#define X4_RVA_SCRIPT_ACTION_BUILD_PLACE_FREE_BLOCK 0x837dc5u
+static const x4_function x4_pin_script_action_build_place_free_block = {0x837dc5u, 0x12u, "36ae9b1a5fd8d6bea19c5bd48dda7870540a4d2906df3d8274f294b6c9c6dfe3", "script_action.build_place_free_block"};
+/* unverified: 0x18 bytes around the call 0xbc5f4c: find_pos_in_mass_traffic: the traffic's own frame in the space asked about (group policy) */
+#define X4_RVA_SCRIPT_ACTION_TRAFFIC_PLACE_BLOCK 0xbc5f39u
+static const x4_function x4_pin_script_action_traffic_place_block = {0xbc5f39u, 0x18u, "6d57f51ccca9434d88adc50e4eae8b9235ba13dd0281ba247e7dac2d0e41e2b5", "script_action.traffic_place_block"};
 
 /* ---- exec_state ---- */
 
@@ -5068,6 +5155,12 @@ static const x4_function x4_fn_sector_spatial_query_job_thunk = {0x7bbc70u, 0x0u
 #define X4_RVA_SECTOR_VTABLE 0x2b1ea48u /* audited: U::Sector vtable */
 /* checked: the event the area body posts (comment) */
 #define X4_RVA_SECTOR_SPATIAL_QUERY_EVENT_VTABLE 0x2ba5cd8u
+/* unverified: 0x12 bytes around the call 0x7870f3: a place tried in the search for a free one, from its sector into its zone (group policy) */
+#define X4_RVA_SECTOR_FREE_PLACE_INTO_ZONE_BLOCK 0x7870e6u
+static const x4_function x4_pin_sector_free_place_into_zone_block = {0x7870e6u, 0x12u, "6670126044850734b29c7557ade793650b22de7d51607a4730f2cc1a2a991c41", "sector.free_place_into_zone_block"};
+/* unverified: 0x1d bytes around the call 0x78721c: the free place found, from its zone back into the sector (group policy) */
+#define X4_RVA_SECTOR_FREE_PLACE_OUT_OF_ZONE_BLOCK 0x78720fu
+static const x4_function x4_pin_sector_free_place_out_of_zone_block = {0x78720fu, 0x1du, "a3b7c4c8459e3e3fd96a2b73cd4ab1b88628935a6ad45ffb09b2acbc65cfc3e9", "sector.free_place_out_of_zone_block"};
 
 /* ---- gravidar_zone_group ---- */
 
@@ -5552,6 +5645,12 @@ static const x4_function x4_fn_zone_collect_cached_waypoints = {0x8afaf0u, 0x0u,
 #define X4_RVA_ZONE_TEMP_PENDING_FLAG 0x3d72b88u
 #define X4_RVA_ZONE_TEMP_PENDING_ZONE 0x3d72c40u /* audited: the waiting zone, held with a reference */
 #define X4_RVA_ZONE_TEMP_PENDING_LOCK 0x3d72c48u /* audited: CRITICAL_SECTION over the flag and the zone */
+/* unverified: 0xd bytes around the call 0x835cc8: the search for a free place in a zone, the picture's form (a drop, a pod, a wreck): the one thing to keep clear of (group policy) */
+#define X4_RVA_ZONE_DROP_PLACE_ONE_THING_BLOCK 0x835cc0u
+static const x4_function x4_pin_zone_drop_place_one_thing_block = {0x835cc0u, 0xdu, "7aec5c90b4375c8a52dc6405fcb3ad4c328cb4d18a4b196b366ad5020580aa19", "zone.drop_place_one_thing_block"};
+/* unverified: 0xd bytes around the call 0x836976: the search for a free place in a zone, the picture's form: each thing beside it (group policy) */
+#define X4_RVA_ZONE_DROP_PLACE_EACH_THING_BLOCK 0x83696eu
+static const x4_function x4_pin_zone_drop_place_each_thing_block = {0x83696eu, 0xdu, "0ef41b38f0c7e7bc4f5fcd020bb9f5a1ab414d2fa516941565184a91c40e6132", "zone.drop_place_each_thing_block"};
 
 /* ---- cutscene_manager ---- */
 
@@ -8733,6 +8832,9 @@ static const x4_function x4_fn_build_task_construct_3aa1d0 = {0x3aa1d0u, 0x0u, "
 /* checked: vtable slot 0 (deleting destructor) called with 1 when X4 kept no task */
 #define X4_SLOT_BUILD_TASK_DELETE 0u
 #define X4_OFF_BUILD_TASK_ID 0x8u /* checked: the task's ID */
+/* audited: its construction sequence, a vector of pointers to entries */
+#define X4_OFF_BUILD_TASK_SEQUENCE 0x48u
+#define X4_RVA_BUILD_TASK_VTABLE 0x2aa88b8u /* audited: U::BuildTask vtable */
 /* checked: BuildTask field read for the validity test (uint32) (line 474) */
 #define X4_OFF_BUILD_TASK_VALID_COUNT 0x10u
 #define X4_OFF_BUILD_TASK_VALID_FIRST 0x18u /* checked: BuildTask field read for the validity test */
@@ -19531,6 +19633,93 @@ static const x4_site x4_site_script_action_get_safe_pos_zone_return = {0xc72e89u
 /* unverified: return address of the Sector::GetSafePos call */
 #define X4_RVA_SCRIPT_ACTION_GET_SAFE_POS_SECTOR_RETURN 0xc72f8eu
 static const x4_site x4_site_script_action_get_safe_pos_sector_return = {0xc72f8eu, 0u, NULL, &x4_fn_script_action_get_safe_pos_evaluate, 0x0u, X4_SITE_OTHER, 0x00};
+/* unverified: call 106: e8 call of 0x3dde10: the free place a script was given, into its zone, for the reservation, group policy */
+#define X4_RVA_SCRIPT_ACTION_FREE_PLACE_RESERVED_SITE 0xc7304du
+static const x4_site x4_site_script_action_free_place_reserved_site = {0xc7304du, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 107: e8 call of 0x3dde10: a place a script reserves, into its zone, group policy */
+#define X4_RVA_SCRIPT_ACTION_RESERVED_PLACE_SITE 0xbe2a82u
+static const x4_site x4_site_script_action_reserved_place_site = {0xbe2a82u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 108: e8 call of 0x3dde10: where a line of sight begins, in its space, group policy */
+#define X4_RVA_SCRIPT_ACTION_SIGHT_FROM_SITE 0xbcb813u
+static const x4_site x4_site_script_action_sight_from_site = {0xbcb813u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 109: e8 call of 0x3dde10: where a line of sight ends, in its space, group policy */
+#define X4_RVA_SCRIPT_ACTION_SIGHT_TO_SITE 0xbcbb18u
+static const x4_site x4_site_script_action_sight_to_site = {0xbcbb18u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 110: e8 call of 0x3dde10: the thing whose surface a script seeks, in the space asked about, group policy */
+#define X4_RVA_SCRIPT_ACTION_SURFACE_OF_SITE 0xbdea8bu
+static const x4_site x4_site_script_action_surface_of_site = {0xbdea8bu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 111: e8 call of 0x3dde10: the thing a surface point is sought towards (first use), group policy */
+#define X4_RVA_SCRIPT_ACTION_SURFACE_TOWARDS_A_SITE 0xbe01bfu
+static const x4_site x4_site_script_action_surface_towards_a_site = {0xbe01bfu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 112: e8 call of 0x3dde10: the thing a surface point is sought towards (second use), group policy */
+#define X4_RVA_SCRIPT_ACTION_SURFACE_TOWARDS_B_SITE 0xbe0560u
+static const x4_site x4_site_script_action_surface_towards_b_site = {0xbe0560u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 113: e8 call of 0x3dde10: move_to: its goal, from the space given into the sector, group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_PLACE_INTO_SECTOR_SITE 0x109c68du
+static const x4_site x4_site_script_action_move_to_place_into_sector_site = {0x109c68du, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 114: e8 call of 0x3dde10: move_to: its goal, from the sector into the zone there, group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_PLACE_INTO_ZONE_SITE 0x109c71bu
+static const x4_site x4_site_script_action_move_to_place_into_zone_site = {0x109c71bu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 115: e8 call of 0x3dde10: move_to: the thing it flies to, in its zone, group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_GOAL_IN_ZONE_SITE 0x109c927u
+static const x4_site x4_site_script_action_move_to_goal_in_zone_site = {0x109c927u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 116: e8 call of 0x3dde10: move_to: the ship itself, in the zone of its goal, group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_SHIP_IN_ZONE_SITE 0x109c96du
+static const x4_site x4_site_script_action_move_to_ship_in_zone_site = {0x109c96du, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 117: e8 call of 0x3dde10: move_to: the ship as seen from the thing it flies to, group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_SHIP_FROM_GOAL_SITE 0x109cb41u
+static const x4_site x4_site_script_action_move_to_ship_from_goal_site = {0x109cb41u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 118: e8 call of 0x3dde10: move_to: a thing on its way, in the zone, group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_THING_ON_WAY_SITE 0x109d846u
+static const x4_site x4_site_script_action_move_to_thing_on_way_site = {0x109d846u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 119: e8 call of 0x3dde10: move_to: a point ahead of the ship, in the zone (first use), group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_AHEAD_A_SITE 0x109da65u
+static const x4_site x4_site_script_action_move_to_ahead_a_site = {0x109da65u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 120: e8 call of 0x3dde10: move_to: a point ahead of the ship, in the zone (second use), group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_TO_AHEAD_B_SITE 0x109e002u
+static const x4_site x4_site_script_action_move_to_ahead_b_site = {0x109e002u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 121: e8 call of 0x3dde10: move_docking: the dock in the ship's space, group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_DOCKING_PLACE_SITE 0x109f9e2u
+static const x4_site x4_site_script_action_move_docking_place_site = {0x109f9e2u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 122: e8 call of 0x3dde10: move_approach_path: the first of its two things, in the zone, group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_APPROACH_A_SITE 0x10a2efau
+static const x4_site x4_site_script_action_move_approach_a_site = {0x10a2efau, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 123: e8 call of 0x3dde10: move_approach_path: the second of its two things, in the zone, group policy */
+#define X4_RVA_SCRIPT_ACTION_MOVE_APPROACH_B_SITE 0x10a2f0cu
+static const x4_site x4_site_script_action_move_approach_b_site = {0x10a2f0cu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 124: e8 call of 0x3dde10: get_docking_approach_pos: the ship in the space of the dock's owner, group policy */
+#define X4_RVA_SCRIPT_ACTION_DOCKING_APPROACH_SITE 0xbb2764u
+static const x4_site x4_site_script_action_docking_approach_site = {0xbb2764u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 125: e8 call of 0x3dde10: get_trade_parking_pos: the partner in its zone, group policy */
+#define X4_RVA_SCRIPT_ACTION_PARKING_A_SITE 0xbb3d47u
+static const x4_site x4_site_script_action_parking_a_site = {0xbb3d47u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 126: e8 call of 0x3dde10: get_trade_parking_pos: the ship as seen from the partner, group policy */
+#define X4_RVA_SCRIPT_ACTION_PARKING_B_SITE 0xbb3d59u
+static const x4_site x4_site_script_action_parking_b_site = {0xbb3d59u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 127: e8 call of 0x3dde10: get_trade_parking_pos: the ship as seen from the partner (its other form), group policy */
+#define X4_RVA_SCRIPT_ACTION_PARKING_C_SITE 0xbb3e43u
+static const x4_site x4_site_script_action_parking_c_site = {0xbb3e43u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 128: e8 call of 0x3dde10: get_trade_parking_pos: the partner as seen from the ship, group policy */
+#define X4_RVA_SCRIPT_ACTION_PARKING_D_SITE 0xbb3e85u
+static const x4_site x4_site_script_action_parking_d_site = {0xbb3e85u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 129: e8 call of 0x3dde10: attach_object: the thing as seen from its new holder, group policy */
+#define X4_RVA_SCRIPT_ACTION_ATTACH_PLACE_SITE 0xb9184eu
+static const x4_site x4_site_script_action_attach_place_site = {0xb9184eu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 130: e8 call of 0x3dde10: detach_object: the thing in the space it goes to, group policy */
+#define X4_RVA_SCRIPT_ACTION_DETACH_PLACE_SITE 0xb91dbfu
+static const x4_site x4_site_script_action_detach_place_site = {0xb91dbfu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 131: e8 call of 0x3dde10: is_in_quadrant: one thing as seen from another, group policy */
+#define X4_RVA_SCRIPT_ACTION_QUADRANT_SITE 0xb8dabdu
+static const x4_site x4_site_script_action_quadrant_site = {0xb8dabdu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 132: e8 call of 0x3dde10: check_is_area_obstructed: a thing in the zone, group policy */
+#define X4_RVA_SCRIPT_ACTION_AREA_OBSTRUCTED_SITE 0x8373b4u
+static const x4_site x4_site_script_action_area_obstructed_site = {0x8373b4u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 133: e8 call of 0x3dde10: check_is_build_location_free: a thing in the zone, group policy */
+#define X4_RVA_SCRIPT_ACTION_BUILD_PLACE_FREE_SITE 0x837dd2u
+static const x4_site x4_site_script_action_build_place_free_site = {0x837dd2u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 134: e8 call of 0x3dde10: find_pos_in_mass_traffic: the traffic's own frame in the space asked about, group policy */
+#define X4_RVA_SCRIPT_ACTION_TRAFFIC_PLACE_SITE 0xbc5f4cu
+static const x4_site x4_site_script_action_traffic_place_site = {0xbc5f4cu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
 static inline x4_script_action x4_script_action_none(void) {
     x4_script_action none = {0};
     return none;
@@ -21619,6 +21808,12 @@ static const x4_site x4_site_sector_exact_reciprocal_window_786f0a_site = {0x786
 /* audited: the temp-zone creation that posts its event at once */
 #define X4_RVA_SECTOR_CREATE_TEMP_ZONE_POST_NOW 0x787660u
 static const x4_site x4_site_sector_create_temp_zone_post_now = {0x787660u, 0u, NULL, NULL, 0x0u, X4_SITE_OTHER, 0x00};
+/* unverified: call 104: e8 call of 0x3dde10: a place tried in the search for a free one, from its sector into its zone, group policy */
+#define X4_RVA_SECTOR_FREE_PLACE_INTO_ZONE_SITE 0x7870f3u
+static const x4_site x4_site_sector_free_place_into_zone_site = {0x7870f3u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 105: e8 call of 0x3dde10: the free place found, from its zone back into the sector, group policy */
+#define X4_RVA_SECTOR_FREE_PLACE_OUT_OF_ZONE_SITE 0x78721cu
+static const x4_site x4_site_sector_free_place_out_of_zone_site = {0x78721cu, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
 static inline x4_sector x4_sector_none(void) {
     x4_sector none = {0};
     return none;
@@ -21959,6 +22154,12 @@ static const x4_site x4_site_zone_vtable_create_bullet_slot = {0x2b67d90u, 0u, N
 /* unverified: U::Zone vtable entry of slot 943, swapped by a data compare-and-swap (VSC_ZONE_SLOT) */
 #define X4_RVA_ZONE_GET_PHYSICS_SCENE_SLOT_SITE 0x2b67df8u
 static const x4_site x4_site_zone_get_physics_scene_slot_site = {0x2b67df8u, 0u, NULL, NULL, 0x0u, X4_SITE_OTHER, 0x00};
+/* unverified: call 135: e8 call of 0x3dde10: the search for a free place in a zone, the picture's form (a drop, a pod, a wreck): the one thing to keep clear of, group policy */
+#define X4_RVA_ZONE_DROP_PLACE_ONE_THING_SITE 0x835cc8u
+static const x4_site x4_site_zone_drop_place_one_thing_site = {0x835cc8u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
+/* unverified: call 136: e8 call of 0x3dde10: the search for a free place in a zone, the picture's form: each thing beside it, group policy */
+#define X4_RVA_ZONE_DROP_PLACE_EACH_THING_SITE 0x836976u
+static const x4_site x4_site_zone_drop_place_each_thing_site = {0x836976u, 0u, NULL, NULL, 0x3dde10u, X4_SITE_CALL, 0x00};
 static inline x4_zone x4_zone_none(void) {
     x4_zone none = {0};
     return none;
@@ -25938,6 +26139,8 @@ static inline int x4_build_task_is_handle(x4_build_task handle) {
 #define x4_build_task_read_paint_taken_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_PAINT_TAKEN, (out), (size))
 #define x4_build_task_read_id(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_ID), (out), (size)))
 #define x4_build_task_read_id_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_ID, (out), (size))
+#define x4_build_task_read_sequence(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_SEQUENCE), (out), (size)))
+#define x4_build_task_read_sequence_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_SEQUENCE, (out), (size))
 #define x4_build_task_read_valid_count(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_VALID_COUNT), (out), (size)))
 #define x4_build_task_read_valid_count_at(object, out, size) read_local((const unsigned char *)(object) + X4_OFF_BUILD_TASK_VALID_COUNT, (out), (size))
 #define x4_build_task_read_valid_first(handle, out, size) ((void)sizeof(x4_build_task_is_handle(handle)), read_local((const void *)((handle).raw + X4_OFF_BUILD_TASK_VALID_FIRST), (out), (size)))

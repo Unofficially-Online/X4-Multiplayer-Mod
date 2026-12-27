@@ -9,7 +9,7 @@
  * conversation would stand the player up on one PC and keep it seated on the other. So the PC of the player who
  * presses decides, when it records the key, and every PC carries out what was recorded. */
 static int cvo_talk_local_test = -1; /* tests: sector loading on (1) or off (0) */
-static volatile LONG64 cvo_keys_kept, cvo_talks_passed;
+static volatile LONG64 cvo_keys_kept, cvo_talks_passed, cvo_views_passed;
 static int cvo_talk_local(void) {
     return cvo_talk_local_test >= 0 ? cvo_talk_local_test : x4perf_satt_mode() == 2u;
 }
@@ -36,21 +36,31 @@ static int cvo_key_kept(unsigned slot, unsigned id) {
     InterlockedIncrement64(&cvo_keys_kept);
     return 1;
 }
+/* Until cvo_talk_back the manager reads idle; the state it had, idle when nothing was laid aside. */
+static LONG cvo_talk_lay(LONG volatile **at, volatile LONG64 *passed) {
+    unsigned char *manager = uimis_manager(UIMIS_CONVERSATION_MANAGER);
+    LONG state = CVO_IDLE;
+    if (!manager || !read_local(manager + UIMIS_CONV_STATE, &state, 4) || state == CVO_IDLE) {
+        return CVO_IDLE;
+    }
+    *at = (LONG volatile *)(void *)(manager + UIMIS_CONV_STATE);
+    InterlockedIncrement64(passed);
+    return InterlockedExchange(*at, CVO_IDLE);
+}
 /* X4's own key handler (0x71bac0: GET_UP, and UNDOCK on foot in 0x71b190) asks this PC's manager too, for player 1,
  * and sends no event while anybody talks. Around that one call the manager reads idle when the conversation is another
  * player's (the same on every PC), and always with sector loading on, where the presser's PC has decided; the state it
  * had comes back unless the call itself changed it. Player 1's own conversation, or nobody's, still keeps them. */
 static LONG cvo_talk_aside(LONG volatile **at) {
-    unsigned char *manager = NULL;
-    LONG state = CVO_IDLE;
     *at = NULL;
-    if ((!cvo_talk_local() && cvo_talk_keeps(1u)) || !(manager = uimis_manager(UIMIS_CONVERSATION_MANAGER)) ||
-        !read_local(manager + UIMIS_CONV_STATE, &state, 4) || state == CVO_IDLE) {
-        return CVO_IDLE;
-    }
-    *at = (LONG volatile *)(void *)(manager + UIMIS_CONV_STATE);
-    InterlockedIncrement64(&cvo_talks_passed);
-    return InterlockedExchange(*at, CVO_IDLE);
+    return !cvo_talk_local() && cvo_talk_keeps(1u) ? CVO_IDLE : cvo_talk_lay(at, &cvo_talks_passed);
+}
+/* X4's view keys (cockpit, outside, target, free camera) do nothing either while anybody talks. They change this PC's
+ * own picture only: around the call of this PC's player `slot` another player's conversation reads idle; its own, or
+ * nobody's, keeps the view as X4 does. */
+static LONG cvo_talk_aside_view(unsigned slot, LONG volatile **at) {
+    *at = NULL;
+    return cvo_talk_keeps(slot) ? CVO_IDLE : cvo_talk_lay(at, &cvo_views_passed);
 }
 static void cvo_talk_back(LONG volatile *at, LONG state) {
     if (at) {

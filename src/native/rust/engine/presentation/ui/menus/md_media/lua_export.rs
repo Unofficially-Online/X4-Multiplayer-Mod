@@ -1,11 +1,14 @@
-//! Lua: gate.md_media(1), gate.md_media_frame() (md_fullscreen's upkeep runs there too), gate.md_media_answer(seq),
+//! Lua: gate.md_media(1), gate.md_media_frame([how]) (md_fullscreen's upkeep runs there too), gate.md_media_answer(seq),
 //! gate.md_media_question(), gate.md_media_status() (the probe, the replay core, the bots; frame thread).
 use x4::Row;
 use x4::lua::Lua;
 use x4::{float, math};
 
+use crate::presentation::ui::menus::md_fullscreen::end_scenes;
+
 use super::answer_apply::answer;
 use super::c_api;
+use super::calls_end;
 use super::frame_apply::frame;
 use super::questions_find::{actor, question, question_of};
 use super::session_arm::arm;
@@ -18,15 +21,25 @@ pub fn md_media(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.md_media_frame(): the pictures the table holds (C: lua_md_media_frame).
+/// gate.md_media_frame(): the pictures the table holds (C: lua_md_media_frame). A save the session needs passes how
+/// far it goes, a few steps before X4 is asked: 1 ends the running calls that ask nothing, 2 also every full-screen
+/// scene a player could end, 3 every call and every full-screen scene. The second number is how many ended.
 pub fn md_media_frame(lua: &mut Lua) -> i32 {
-    let mut n = 0;
+    let (mut n, mut ended) = (0, 0);
     if c_api::accept_ui() {
+        let how = lua.number(1);
+        if how >= 1.0 {
+            ended = calls_end::end(how >= 3.0);
+        }
+        if how >= 2.0 {
+            ended += end_scenes(how >= 3.0);
+        }
         n = frame();
         let _ = c_api::fullscreen_frame(); // md_fullscreen installs and keeps its table here too
     }
     lua.push_number(f64::from(n));
-    1
+    lua.push_number(f64::from(ended));
+    2
 }
 
 /// Both notification lookups require an exact, nonzero sequence on the UI thread.

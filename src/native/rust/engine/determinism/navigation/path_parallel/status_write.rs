@@ -127,12 +127,17 @@ pub fn write_status(row: &mut Row<'_>) {
         }
     }
     super::leavers::fields(row);
+    super::long_job::fields(row);
     crate::perf::pipe_far::fields(row);
     crate::perf::pipe_path::status(row);
     crate::perf::v3_register::fields(row);
     crate::determinism::random::wake_spot::fields(row);
+    crate::determinism::scripts::offer_order::fields(row);
     crate::determinism::navigation::observe_speed::fields(row);
+    crate::determinism::navigation::copy_counts::fields(row);
+    crate::determinism::navigation::left_leader::fields(row);
     crate::determinism::attention::network_mend::fields(row);
     crate::determinism::attention::none_saved::fields(row);
+    crate::session::save_question::fields(row);
     row.i64("failures", c.failures.load(Ordering::Relaxed).wrapping_add(c_api::lean_hint_bad()));
 }

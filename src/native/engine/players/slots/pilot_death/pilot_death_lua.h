@@ -176,6 +176,25 @@ static int lua_pilot_death_home(lua_State *L) {
     }
     return 1;
 }
+/* gate.pilot_death_leaves(slot): the runtime ID of the ship a walking slot 2..N goes into its suit from (pvehk_leaves:
+ * the one it stands in), or nil. */
+static int lua_pilot_death_leaves(lua_State *L) {
+    double slot = p_lua_tonumber(L, 1);
+    uint64_t id = 0;
+    if (accept_ui() && pdeath_armed && isfinite(slot) && floor(slot) == slot && slot >= 2 &&
+        slot <= PILOT_SLOTS && pslots[(unsigned)slot].seated && pslots[(unsigned)slot].walking) {
+        unsigned char *const ship = pvehk_leaves((unsigned)slot);
+        if (ship) {
+            (void)read_local(ship + 8, &id, 8);
+        }
+    }
+    if (id && id < (1ULL << 53)) {
+        p_lua_pushnumber(L, (double)id);
+    } else {
+        p_lua_pushnil(L);
+    }
+    return 1;
+}
 /* gate.pilot_death_range(slot, meters): the probe's distance from that suit to that ship (negative: none). */
 static int lua_pilot_death_range(lua_State *L) {
     double slot = p_lua_tonumber(L, 1), meters = p_lua_tonumber(L, 2);

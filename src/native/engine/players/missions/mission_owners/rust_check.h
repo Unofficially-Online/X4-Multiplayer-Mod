@@ -187,6 +187,14 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_faction_expr_installe
 _Static_assert(_Generic(&(mpp_faction_expr_installed), volatile int *: 1, default: 0) == 0, "c_api.rs state mpp_faction_expr_installed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_faction_const_installed), int), "c_api.rs state mpp_faction_const_installed: not the C type");
 _Static_assert(_Generic(&(mpp_faction_const_installed), volatile int *: 1, default: 0) == 0, "c_api.rs state mpp_faction_const_installed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_pay_installed), int), "c_api.rs state mpp_pay_installed: not the C type");
+_Static_assert(_Generic(&(mpp_pay_installed), volatile int *: 1, default: 0) == 0, "c_api.rs state mpp_pay_installed: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_pays), volatile int64_t), "c_api.rs state mpp_pays: not the C type");
+_Static_assert(_Generic(&(mpp_pays), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_pays: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_pay_in), volatile int64_t), "c_api.rs state mpp_pay_in: not the C type");
+_Static_assert(_Generic(&(mpp_pay_in), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_pay_in: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_pay_out), volatile int64_t), "c_api.rs state mpp_pay_out: not the C type");
+_Static_assert(_Generic(&(mpp_pay_out), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_pay_out: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_faction_of), void *(*)(unsigned)), "c_api.rs state mpp_faction_of: not the C type");
 _Static_assert(_Generic(&(mpp_faction_of), void *(*volatile (*))(unsigned): 1, default: 0) == 0, "c_api.rs state mpp_faction_of: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_faction_saved), void *), "c_api.rs state mpp_faction_saved: not the C type");
@@ -235,6 +243,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_ai_refused), volatile
 _Static_assert(_Generic(&(mpp_ai_refused), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_ai_refused: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_ai_aboard), volatile int64_t), "c_api.rs state mpp_ai_aboard: not the C type");
 _Static_assert(_Generic(&(mpp_ai_aboard), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_ai_aboard: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_ai_scrapped), volatile int64_t), "c_api.rs state mpp_ai_scrapped: not the C type");
+_Static_assert(_Generic(&(mpp_ai_scrapped), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_ai_scrapped: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_ai_show_frames), volatile int64_t), "c_api.rs state mpp_ai_show_frames: not the C type");
 _Static_assert(_Generic(&(mpp_ai_show_frames), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state mpp_ai_show_frames: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_ai_show1_frames), volatile int64_t), "c_api.rs state mpp_ai_show1_frames: not the C type");
@@ -354,6 +364,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_generate), int (unsig
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_faction_enter), int (unsigned k)), "c_api.rs function mpp_faction_enter: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_faction_leave), void (unsigned k)), "c_api.rs function mpp_faction_leave: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_faction_literal), size_t (size_t value)), "c_api.rs function mpp_faction_literal: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_pay_named), int (const uint8_t *action, uint8_t *named)), "c_api.rs function mpp_pay_named: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(mpp_pay_note), void (int64_t before, int64_t after)), "c_api.rs function mpp_pay_note: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_show_slot), unsigned (void)), "c_api.rs function mpp_show_slot: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_cmd_reset), void (void)), "c_api.rs function mpp_cmd_reset: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(mpp_cmd_note), void (unsigned slot, uint64_t runtime)), "c_api.rs function mpp_cmd_note: not the C prototype");

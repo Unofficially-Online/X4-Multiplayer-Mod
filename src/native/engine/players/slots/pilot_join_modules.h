@@ -562,7 +562,7 @@ static int pjoin_m5_check(void) {
         }
     }
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
-        if (m->start[k - 1].kind > PSTART_SUIT || m->start[k - 1].post[PSLOT_POST_NAME_MAX]) {
+        if (m->start[k - 1].kind > PSTART_TRAVEL || m->start[k - 1].post[PSLOT_POST_NAME_MAX]) {
             return pjoin_m5_refuse("start_kind");
         }
     }

@@ -2,8 +2,11 @@
  * threads; the test polls the watch itself (swatch_poll) with the main thread's stretch set back in time,
  * then arms the real watch thread. */
 static HANDLE test_swatch_release;
-static DWORD WINAPI test_swatch_blocked(LPVOID unused) {
-    (void)unused;
+/* ready: the event it sets when it runs, or none. */
+static DWORD WINAPI test_swatch_blocked(LPVOID ready) {
+    if (ready) {
+        SetEvent(ready);
+    }
     WaitForSingleObject(test_swatch_release, INFINITE);
     return 0;
 }
@@ -19,6 +22,19 @@ static void test_swatch_times(HANDLE thread, uint64_t *kernel, uint64_t *user) {
     assert(GetThreadTimes(thread, &c, &e, &k, &u));
     *kernel = ((uint64_t)k.dwHighDateTime << 32) | k.dwLowDateTime;
     *user = ((uint64_t)u.dwHighDateTime << 32) | u.dwLowDateTime;
+}
+/* A thread that runs has come to its wait: its times stand still. */
+static void test_swatch_settle(HANDLE thread) {
+    for (unsigned settle = 0; settle < 200; settle++) {
+        uint64_t k0, u0, k1, u1;
+        test_swatch_times(thread, &k0, &u0);
+        Sleep(50);
+        test_swatch_times(thread, &k1, &u1);
+        if (k1 == k0 && u1 == u0) {
+            return;
+        }
+    }
+    assert(!"a thread that waits has no end of work");
 }
 static volatile LONG test_swatch_spinning;
 static DWORD WINAPI test_swatch_spin(LPVOID unused) {
@@ -158,17 +174,14 @@ static void test_step_watch(void) {
     assert(loader_ready);
     asset_h = CreateThread(NULL, 0, test_swatch_loader, loader_ready, 0, &asset_id);
     assert(asset_h && WaitForSingleObject(loader_ready, 30000) == WAIT_OBJECT_0);
+    /* So does the one that stands for X4's file thread, which the asset loader sleeps for. */
+    DWORD file_id = 0;
+    assert(ResetEvent(loader_ready));
+    HANDLE file_h = CreateThread(NULL, 0, test_swatch_loader, loader_ready, 0, &file_id);
+    assert(file_h && WaitForSingleObject(loader_ready, 30000) == WAIT_OBJECT_0);
     CloseHandle(loader_ready);
-    for (unsigned settle = 0;; settle++) { /* its times stand still: it is in its wait */
-        uint64_t k0, u0, k1, u1;
-        test_swatch_times(asset_h, &k0, &u0);
-        Sleep(50);
-        test_swatch_times(asset_h, &k1, &u1);
-        if (k1 == k0 && u1 == u0) {
-            break;
-        }
-        assert(settle < 200);
-    }
+    test_swatch_settle(asset_h); /* their times stand still: they are in their waits */
+    test_swatch_settle(file_h);
     /* A stretch of the threshold: STEP_HANG sample 1 with both stacks, the figures and the wall clock. */
     test_swatch_back(TEST_SWATCH_MS + 20);
     swatch_poll();
@@ -216,8 +229,16 @@ static void test_step_watch(void) {
         spin_h = CreateThread(NULL, 0, test_swatch_spin, NULL, 0, &spin_id);
         assert(spin_h && asset_h && describe(spin_h, L"swatch spinner") >= 0 &&
                describe(asset_h, L"Asset test loader") >= 0);
+        /* the file saver's name differs in its last word alone, and no step waits for it */
+        assert(describe(file_h, L"Async File Saver") >= 0);
         swatch_loaders_find();
         assert(swatch_loader_count == 1 && swatch_loader_ids[0] == asset_id);
+        assert(describe(file_h, L"Async File Loader") >= 0);
+        swatch_loaders_find();
+        assert(swatch_loader_count == 2 && swatch_loader_ids[0] != swatch_loader_ids[1]);
+        for (unsigned i = 0; i < 2; i++) {
+            assert(swatch_loader_ids[i] == asset_id || swatch_loader_ids[i] == file_id);
+        }
     }
     unsigned char *manager = VirtualAlloc(NULL, 0x110000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     assert(manager);
@@ -238,6 +259,14 @@ static void test_step_watch(void) {
     sorder_load_us += 5000000;
     InterlockedExchange64(&sorder_waiting, (LONG64)((15ull << 32) | 0x1234u));
     Sleep(400);
+    for (unsigned i = 0; i < 200; i++) { /* on a crowded PC the spinner gets its processor late: nobody is busiest yet */
+        uint64_t k, u;
+        test_swatch_times(spin_h, &k, &u);
+        if (k + u >= 1000000) { /* 100 ms */
+            break;
+        }
+        Sleep(50);
+    }
     swatch_threshold_ms = TEST_SWATCH_MS / 2;
     swatch_poll();
     assert(swatch_open_samples == 2 && swatch_lines == 2);
@@ -276,9 +305,14 @@ static void test_step_watch(void) {
                  (unsigned long)asset_id);
         const char *asset = strstr(text, want);
         assert(asset && strstr(asset, " user_ms=+0 ") && strstr(asset, "ntdll.dll+"));
+        snprintf(want, sizeof(want),
+                 "STEP_HANG_THREAD tick=8161 sample=2 why=loader id=%lu name=Async_File_Loader ",
+                 (unsigned long)file_id);
+        const char *file = strstr(text, want);
+        assert(file && strstr(file, " user_ms=+0 ") && strstr(file, "ntdll.dll+"));
         snprintf(want, sizeof(want), " why=cpu id=%lu ", (unsigned long)ui_id);
         assert(!strstr(text, want)); /* the UI thread: on the STEP_HANG line only */
-        assert(swatch_thread_lines == 4);
+        assert(swatch_thread_lines == 5);
     }
     /* The gate has the thread again: STEP_HANG_END with the samples, the hang's length and how it ended. */
     swatch_wait();
@@ -453,14 +487,14 @@ static void test_step_watch(void) {
                 GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription");
         static const WCHAR *const names[] = {L"JobThread_#1", L"JobThread_#2", L"Pathing_Manager"};
         DWORD ids[3];
-        HANDLE there = CreateEventW(NULL, TRUE, FALSE, NULL);
+        HANDLE there = CreateEventW(NULL, FALSE, FALSE, NULL); /* set by each in its turn */
         assert(describe && there);
         for (unsigned i = 0; i < 3; i++) {
-            HANDLE h = CreateThread(NULL, 0, i < 2 ? test_swatch_blocked : test_swatch_loader, i < 2 ? NULL : there, 0, &ids[i]);
-            assert(h && describe(h, names[i]) >= 0);
+            HANDLE h = CreateThread(NULL, 0, i < 2 ? test_swatch_blocked : test_swatch_loader, there, 0, &ids[i]);
+            assert(h && describe(h, names[i]) >= 0 && WaitForSingleObject(there, 30000) == WAIT_OBJECT_0);
+            test_swatch_settle(h); /* one that had not begun yet would sleep in a place of its own */
             CloseHandle(h); /* it ends with the others, at the release below */
         }
-        assert(WaitForSingleObject(there, 30000) == WAIT_OBJECT_0);
         CloseHandle(there);
         DeleteFileA(note);
         swatch_poll();
@@ -494,6 +528,30 @@ static void test_step_watch(void) {
         test_swatch_read(note, text, sizeof(text));
         assert(swatch_stand_rows == 2 && strstr(text, " threads=- ready=") && !strstr(text, " left=0 ") && strstr(text, " main="));
         assert(test_swatch_count(text, "STEP_HANG_WAITED tick=8161 name=Pathing_Manager ") == 1);
+        assert(strstr(text, " from=1000 ") && !strstr(text, " step=")); /* a player's row has no stack of the step's thread */
+        /* A test game asks for shorter ones; what is no such number leaves it at SWATCH_STAND_MS. */
+        static const struct {
+            const char *said;
+            unsigned from;
+        } asked[] = {{"249", 1000}, {"1000", 1000}, {"12345678", 1000}, {"soon", 1000}, {NULL, 1000}, {"250", 250}, {"300", 300}};
+        for (unsigned i = 0; i < sizeof(asked) / sizeof(*asked); i++) {
+            SetEnvironmentVariableA("X4LS_STAND_MS", asked[i].said);
+            swatch_stand_ms = 0;
+            assert(swatch_stand_from() == asked[i].from);
+        }
+        InterlockedExchange64(&swatch_since, 0);
+        swatch_poll();
+        DeleteFileA(note);
+        swatch_stand_rows = 0;
+        test_swatch_back(400);
+        swatch_stand_of = 0; /* behind it: it takes the stretch for one that has its row */
+        swatch_poll();
+        test_swatch_read(note, text, sizeof(text));
+        const char *const step = strstr(text, " step=");
+        assert(swatch_stand_rows == 1 && strstr(text, " from=300 ") && step && step > strstr(text, " main="));
+        assert(strncmp(step, " step=none", 10) && strncmp(step, " step=un", 8) && strchr(step, '>') && strchr(step, '>') < strchr(step, '\n'));
+        SetEnvironmentVariableA("X4LS_STAND_MS", NULL);
+        swatch_stand_ms = 0;
         InterlockedExchange64(&swatch_since, 0);
         swatch_poll();
         swatch_stand_rows = 0;
@@ -520,9 +578,11 @@ static void test_step_watch(void) {
     WaitForSingleObject(main_h, 2000);
     WaitForSingleObject(ui_h, 2000);
     WaitForSingleObject(asset_h, 2000);
+    WaitForSingleObject(file_h, 2000);
     CloseHandle(main_h);
     CloseHandle(ui_h);
     CloseHandle(asset_h);
+    CloseHandle(file_h);
     CloseHandle(test_swatch_release);
     swatch_loader_count = 0;
     test_swatch_reset();

@@ -69,6 +69,22 @@ static void test_rad_bank(const rdisp_xf *mz, const rdisp_xf *ship) {
         memcpy(test_rad_entry(i), f, 64);
     }
 }
+/* The same for a map with an entry of its own, as in the game: the camera in the map, the map hung at `hang` in the ship
+ * (root, map, ship, zone, sector). */
+static void test_rad_map_bank(const rdisp_xf *map, const rdisp_xf *hang, const rdisp_xf *ship) {
+    unsigned char *table = test_rad_table(), *entries = table + RDISP_TABLE_ENTRIES, *key = test_rad_holomap;
+    rdisp_xf in_ship, mz;
+    float f[16];
+    rdisp_compose(map, hang, &in_ship);
+    rdisp_compose(&in_ship, ship, &mz);
+    test_rad_bank(&mz, ship);
+    memmove(entries + 2 * RDISP_ENTRY, entries + RDISP_ENTRY, 3 * RDISP_ENTRY);
+    *(unsigned char **)table = key;
+    memcpy(entries + RDISP_ENTRY, &key, 8);
+    test_rd_floats(map, f);
+    memcpy(test_rad_entry(1), f, 64);
+    *(uint64_t *)(table + RDISP_TABLE_COUNT) = test_rad_count = 5;
+}
 /* The radar: camera+0x20 the controller (+0x90 the holomap, +0xa0 the offset), the holomap (+0x2c0 the behavior, +0x2e0 the
  * focus, +0x320 the centre), X4's vtables; second in the universe's list after the player camera. */
 static void test_rad_radar(uint64_t focus) {
@@ -147,7 +163,7 @@ static void test_rad_counters(void) {
     rradar_yaw = rradar_full_model = rradar_miss = rradar_rehung = rradar_written = rradar_restores =
             rradar_eye = rradar_foreign = 0;
     rradar_cached = rradar_full = rradar_nested = rradar_lag = rradar_refill = rradar_other = rradar_big =
-            rradar_hung = rradar_hung_whole = 0;
+            rradar_hung = rradar_hung_whole = rradar_map_turned = 0;
     rradar_lag_max = rradar_other_max = rradar_big_max = 0;
     rradar_residual_last = rradar_residual_max = rradar_centre_err_max = rradar_d_last = rradar_d_max = 0;
     memset(&rradar_d, 0, sizeof(rradar_d));
@@ -471,6 +487,56 @@ static void test_render_radar(void) {
                 assert(rradar_miss == 1 && !rradar_hung && !rradar_written && test_rad_bank_is(before));
             }
         }
+        /* 26 Dec, a respawn out of a suit: the map keeps the suit's turn in the new ship's cockpit. The camera in the ship
+         * is no model of the ship then, the camera in the map is, and it turns by the lead alone. */
+        for (unsigned turned = 0; turned < 2; turned++) {
+            rdisp_xf suit, s3, d3, hang, map, seen, zone, sector, root;
+            double y3[9], yd3[9];
+            float f[16];
+            test_rad_pose(&suit, -0.26, -2.8, 0.07, 0, 0, 0);
+            test_rad_pose(&s3, 0, -1.572, 0, 100, 0, 50);
+            test_rad_pose(&d3, 0.02, -1.45, 0.01, 101, 2, 53);
+            test_rad_pose(&hang, 0, 0, 0, 1, 2, 3);
+            for (unsigned i = 0; turned && i < 9; i++) { /* the suit's turn, seen from the ship */
+                hang.r[i] = suit.r[i / 3 * 3] * s3.r[i % 3 * 3] + suit.r[i / 3 * 3 + 1] * s3.r[i % 3 * 3 + 1] +
+                            suit.r[i / 3 * 3 + 2] * s3.r[i % 3 * 3 + 2];
+            }
+            assert(rradar_heading(&s3, y3) && rradar_heading(&d3, yd3));
+            rradar_whole = 0;
+            test_rad_unpresent();
+            test_rad_present(0, &d3);
+            test_rad_reset(RRADAR_ROTATE);
+            test_rd_floats(&s3, f);
+            memcpy(test_rd_blocks[TRD_SHIP], f, 64);
+            test_rad_model(y3, &map);
+            test_rad_map_bank(&map, &hang, &s3);
+            test_rad_keep(before);
+            test_rad_slot10(0);
+            assert(rradar_hung == 1 && rradar_map_turned == turned && !rradar_miss && !rradar_hung_whole &&
+                   rradar_written == 1 && rradar_restores == 1 && test_rad_bank_is(before) &&
+                   fabs(rradar_d_last - rradar_angle(y3, yd3)) < 1e-4 && rradar_d_last < 0.45);
+            test_rad_model(yd3, &map);
+            rdisp_compose(&map, &hang, &seen);
+            rdisp_compose(&seen, &d3, &zone);
+            rdisp_compose(&zone, &test_rd_z, &sector);
+            rdisp_compose(&sector, &test_rd_q, &root);
+            assert(test_rd_near(test_rad_seen[1], &map, 2e-3) && test_rd_near(test_rad_seen[2], &seen, 2e-3) &&
+                   test_rd_near(test_rad_seen[3], &zone, 2e-3) &&
+                   test_rd_near(test_rad_seen[4], &sector, 2e-3) &&
+                   test_rd_near(test_rad_seen[0], &root, 2e-3));
+            char text[1600];
+            assert(rradar_status(text, sizeof(text)) && strstr(text, turned ? " map_turned=1" : " map_turned=0"));
+            /* The camera in the map 0.05 rad off X4's: a miss, as before. */
+            rdisp_xf odd;
+            test_rad_pose(&odd, 0.05, 0, 0, 0, 0, 0);
+            test_rad_model(y3, &map);
+            rdisp_compose(&odd, &map, &odd);
+            test_rad_reset(RRADAR_ROTATE);
+            test_rad_map_bank(&odd, &hang, &s3);
+            test_rad_keep(before);
+            test_rad_slot10(0);
+            assert(rradar_miss == 1 && !rradar_hung && !rradar_written && test_rad_bank_is(before));
+        }
         test_rad_unpresent();
         test_rad_present(2, &d);
     }
@@ -648,7 +714,7 @@ static void test_render_radar(void) {
     render_rng_frame = UINT64_MAX;
     rf_slot10_r_us = rf_slot10_step_us = rf_slot10_r_calls = 0;
     puts("render radar: the radar camera of the universe's list turned to the drawn heading in slot 10 and put back bit for bit "
-         "(predictor of slot 3 and slot 8, stage 3, heading and full models, the holomap hung in the ship for slots 1, 2, 3 and 8, a level ship, observe, the render-only eye, no focus, "
+         "(predictor of slot 3 and slot 8, stage 3, heading and full models, the holomap hung in the ship for slots 1, 2, 3 and 8, a level ship, a map hung turned in its cockpit, observe, the render-only eye, no focus, "
          "no zone, model miss, not a radar, re-hung by rdisp_others, foreign counted, exception unwind, nesting, arming, status) PASS");
 }
 #include "x4/ui/tests/test_radar_bars.h"

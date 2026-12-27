@@ -580,6 +580,7 @@ x4::c_api! {
         lua_pilot_slot_made = lua_export::pilot_slot_made;
         lua_pilot_death_suit = lua_export::pilot_death_suit;
         lua_pilot_death_home = lua_export::pilot_death_home;
+        lua_pilot_death_leaves = lua_export::pilot_death_leaves;
         lua_pilot_death_range = lua_export::pilot_death_range;
         lua_pilot_death_out = lua_export::pilot_death_out;
         lua_pilot_death_in_suit = lua_export::pilot_death_in_suit;
@@ -721,6 +722,7 @@ x4::c_api! {
         fn slot_absent(k: c_uint) -> c_int = "pilot_slot_absent(k)";
         fn start_kind(k: c_uint) -> c_int = "pstart[k].kind ? 1 : 0";
         fn start_pass(k: c_uint, tick: u64) -> c_int = "pstart_pass(k, tick)";
+        fn first_travel(tick: u64) = "ptrv_first(tick)";
         fn native_ship() -> Address = "pnat_ship";
         fn aboard_until() -> u64 = "pveh_aboard_until";
         fn create_tick(k: c_uint) -> u64 = "pdeath_slots[k - 1].create_tick";
@@ -1529,6 +1531,7 @@ x4::c_api! {
         fn air_space() = "(void)pstk_record_event(PSTK_SPACE, 8, 1u)";
         fn air_at_controls(k: c_uint, ship: Address) -> c_int = "pfslot_at_controls(k, ship)";
         fn air_ship(k: c_uint) -> Address = "pslots[k].ship";
+        fn air_leaves(k: c_uint) -> Address = "pvehk_leaves(k)";
         fn air_under(component: Address, ship: Address) -> c_int = "uics_under(component, ship)";
         fn air_owner_override() -> c_int = "pvehk_owner_test != NULL";
         fn air_same_owner(ship: Address, suit: Address) -> c_int =

@@ -49,6 +49,10 @@ int x4pdeath_lua_pilot_death_home(lua_State *L);
 static int lua_pilot_death_home(lua_State *L) {
     return x4pdeath_lua_pilot_death_home(L);
 }
+int x4pdeath_lua_pilot_death_leaves(lua_State *L);
+static int lua_pilot_death_leaves(lua_State *L) {
+    return x4pdeath_lua_pilot_death_leaves(L);
+}
 int x4pdeath_lua_pilot_death_range(lua_State *L);
 static int lua_pilot_death_range(lua_State *L) {
     return x4pdeath_lua_pilot_death_range(L);

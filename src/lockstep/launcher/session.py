@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-from . import background, chatlog, exitwhy, extension, game, hangstacks, hostswitches, instance, ownsettings, perflog, priority, profile, savetext, steam, timelines, wineplat
+from . import background, chatlog, dlcs, exitwhy, extension, game, hangstacks, hostswitches, instance, ownsettings, perflog, priority, profile, savetext, steam, timelines, wineplat
 from . import saves as periodic
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -2173,7 +2173,10 @@ def capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log,
     state = {'run': str(run_dir), 'views': [], 'pids': [], 'relay_pid': None, 'launcher': os.getpid()}   # live while it runs
     save_state(o, state)
     try:
-        game.create_view(install, view, log=log)
+        leave = () if from_save else dlcs.left_out(game.installed_dlcs(install))   # the packs the host turned off (dlcs.py)
+        if leave:
+            log(f'capture: this new game is made without {game.dlc_names(leave)}')
+        game.create_view(install, view, leave_out=leave, log=log)
         state['views'].append(str(view))
         save_state(o, state)
         wait = capture_save_wait_tail()
@@ -2187,7 +2190,7 @@ def capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log,
                               config_tail=f'X4LAN_CONFIG.x4ls_autostart = "{gamestart}"\n' + wait
                               + (f'X4LAN_CONFIG.x4ls_autostart_import = "{import_start[0]}"\n' if import_start else ''))
         profile.prepare(profile.CAPTURE_PROFILE, [*game.dlc_ids(view), extension.EXTENSION_ID], o.width, o.height,
-                        snapshot=from_save, game=view)
+                        snapshot=from_save, game=view, disabled=leave)
         if import_start and not from_save:   # slot 1's own custom start: the editor's file in the capture profile
             folder = profile.profile_dir(profile.CAPTURE_PROFILE) / 'customgamestart'
             folder.mkdir(parents=True, exist_ok=True)

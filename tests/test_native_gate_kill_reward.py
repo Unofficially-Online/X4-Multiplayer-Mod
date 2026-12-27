@@ -142,14 +142,18 @@ class NotificationsPatchTests(unittest.TestCase):
         self.assertEqual(signal.get('chance'), 'if $X4LAN_Relay.$done then 0 else 100')   # the fallback: stock, as before
         self.assertEqual(signal.get('param'), stock_signal.get('param'))
         relay = signal.getprevious()
-        answer = relay.getprevious()
+        earner = relay.getprevious()   # the entry's own (8), an older save's entry: the NPC's mark
+        self.assertEqual((earner.tag, earner.get('name'), earner.get('exact')),
+                         ('set_value', '$X4LAN_Earner', 'if $curdata.count ge 8 then $curdata.{8} else @$curdata.{1}.$X4LAN_RewardPlayer'))
+        self.assertEqual(relay.get('value'), 'global.$X4LAN_Players? and @$X4LAN_Earner.exists')
+        answer = earner.getprevious()
         self.assertEqual((answer.tag, answer.get('name'), answer.get('exact')), ('set_value', '$X4LAN_Relay', 'table[$done = false]'))
         self.assertEqual(relay.tag, 'do_if')
         use = relay.find('set_value')
         self.assertEqual(use.get('name'), '$X4LAN_Use')
         # [earner, the stock cue, the stock table, the answer]
         norm = lambda s: re.sub(r'\s+', ' ', s).strip()
-        self.assertTrue(use.get('exact').startswith('[$curdata.{1}.$X4LAN_RewardPlayer, md.NPC_UseCases.UseCase, '))
+        self.assertTrue(use.get('exact').startswith('[$X4LAN_Earner, md.NPC_UseCases.UseCase, '))
         self.assertIn(norm(stock_signal.get('param')), norm(use.get('exact')))
         self.assertTrue(use.get('exact').endswith(', $X4LAN_Relay]'))
         self.assertEqual(relay.find('include_actions').get('ref'), 'X4LAN_SlotRelay')
@@ -164,6 +168,95 @@ class NotificationsPatchTests(unittest.TestCase):
         self.assertEqual([b.get('value') for b in branches], [f'$X4LAN_K == {k}' for k in range(1, 9)])
         self.assertEqual([b.find('signal_cue_instantly').get('cue') for b in branches], [f'md.X4LAN_SlotP{k}.Relay' for k in range(1, 9)])
         self.assertTrue(all(b.find('signal_cue_instantly').get('param') == '$X4LAN_Use' for b in branches))
+
+    def test_the_company_is_the_scopes_players_own(self):
+        lib = patched().xpath("/mdscript/cues/library[@name='X4LAN_RewardCompany']")
+        self.assertEqual((len(lib), lib[0].get('purpose')), (1, 'include_actions'))
+        first, asked = lib[0].find('actions')
+        self.assertEqual((first.get('name'), first.get('exact')), ('$X4LAN_Company', 'faction.player'))   # player 1, one company, no session
+        self.assertEqual(asked.get('value'), 'global.$X4LAN_Players?')
+        seat = asked.findall('set_value')
+        self.assertEqual([s.get('exact') for s in seat], ['global.$X4LAN_Players.indexof.{player.entity}'])
+        self.assertEqual(asked.find('do_if/set_value').get('exact'), '(global.$X4LAN_PlayerSlots.{$X4LAN_K})i')   # an empty seat before this one
+        own = asked.xpath("do_if[@value='$X4LAN_K gt 1']")[0]
+        self.assertEqual(own.find('set_value').get('exact'), "@md.X4LAN_PlayerIdentity.State.$byId.{'$x4lan_player' + $X4LAN_K}")
+        self.assertEqual(own.find('do_if').get('value'), 'typeof $X4LAN_F == datatype.faction and $X4LAN_F.hasownaccount')   # one company: none
+        self.assertEqual(own.find('do_if/set_value').get('exact'), '$X4LAN_F')
+
+    def test_the_licence_is_asked_of_the_killers_company(self):
+        where = "/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AttackResponse']/actions//do_if[contains(@value,'haslicence')]"
+        stock = etree.parse(str(STOCK[0])).xpath(where)
+        self.assertEqual(len(stock), 1)
+        ask = patched().xpath(where)
+        self.assertEqual(len(ask), 1)
+        self.assertEqual(ask[0].get('value'), stock[0].get('value').replace('faction.player.', '$X4LAN_Company.'))
+        self.assertNotEqual(ask[0].get('value'), stock[0].get('value'))
+        self.assertEqual([c.get('cue') for c in ask[0] if c.tag == 'signal_cue_instantly'], ['AccumulateRewards'])
+        row = ask[0].getprevious()
+        self.assertIn('REWARD_LICENCE', row.get('text'))
+        self.assertEqual(row.getprevious().get('ref'), 'X4LAN_RewardCompany')
+        self.assertEqual(row.getprevious().getprevious().get('name'), '$policelicence')
+
+    def test_one_entry_per_npc_and_company(self):
+        book = patched().xpath(ACCUMULATE + "/actions/do_if[@value='$faction and $object']")[0]
+        kids = [c for c in book if isinstance(c.tag, str)]
+        at = next(n for n, c in enumerate(kids) if c.get('name') == '$index')
+        self.assertEqual(kids[at + 1].get('ref'), 'X4LAN_RewardCompany')
+        mine = kids[at + 2]
+        self.assertEqual((mine.tag, mine.get('value'), mine[0].get('name'), mine[0].get('exact')), ('do_if', 'global.$X4LAN_Players?', '$index', '0'))
+        self.assertEqual(mine.find('do_all/do_if').get('value'),
+                         '$X4LAN_E.{1} == $npc and (if $X4LAN_E.count ge 7 then $X4LAN_E.{7} else faction.player) == $X4LAN_Company')
+        self.assertEqual(kids[at + 3].get('value'), 'not $index')   # stock: a new entry, else add to the one found
+        self.assertEqual(kids[at + 4].tag, 'do_else')
+        # the stock entry has six fields: the company is the 7th, the earner the 8th
+        new = kids[at + 3].find("set_value[@name='$curdata']").get('exact')
+        self.assertEqual(new.count(','), 5)
+        keep = kids[at + 5]
+        self.assertEqual((keep.get('value'), keep[0].get('value')), ('global.$X4LAN_Players?', '$curdata.count == 6'))
+        self.assertEqual([(a.tag, a.get('name'), a.get('exact')) for a in keep[0]],
+                         [('append_to_list', '$curdata', '$X4LAN_Company'), ('append_to_list', '$curdata', 'player.entity')])
+        self.assertEqual((keep[1].find('set_value').get('name'), keep[1].find('set_value').get('exact')), ('$curdata.{8}', 'player.entity'))
+        self.assertEqual(kids[at + 6].get('cue'), 'ReputationTriggerStart')
+
+    def test_the_bounty_goes_to_the_company_of_the_entry(self):
+        where = "/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='IllegalActivityReward']/actions//transfer_money"
+        stock = etree.parse(str(STOCK[0])).xpath(where)
+        self.assertEqual([p.get('to') for p in stock], ['faction.player'])
+        pay = patched().xpath(where)
+        self.assertEqual([p.get('to') for p in pay], ['if event.param.count ge 7 then event.param.{7} else faction.player'])
+        self.assertEqual({k: v for k, v in pay[0].attrib.items() if k != 'to'},
+                         {k: v for k, v in stock[0].attrib.items() if k != 'to'})   # the same money, from the same account
+        self.assertIn('REWARD_PAID', pay[0].getnext().get('text'))
+
+    def test_an_offence_throws_out_the_offenders_rewards_alone(self):
+        response = "/mdscript/cues/cue[@name='Init']/cues/cue[@name='IllegalActivity']/cues/cue[@name='AttackResponse']/actions"
+        throws = "//remove_value[@name='IllegalActivity.$rewardnpcs.{$i}']/.."
+        stock, mine = etree.parse(str(STOCK[0])).xpath(response + throws), patched().xpath(response + throws)
+        self.assertEqual((len(stock), len(mine)), (1, 1))
+        company = '(if IllegalActivity.$rewardnpcdata.{$i}.count ge 7 then IllegalActivity.$rewardnpcdata.{$i}.{7} else faction.player) == $X4LAN_Company'
+        self.assertEqual(mine[0].get('value'), stock[0].get('value') + ' and ' + company)
+        self.assertEqual([(e.tag, e.get('name')) for e in mine[0]][1:], [(e.tag, e.get('name')) for e in stock[0]])   # both lists, the same place
+        self.assertIn('REWARD_CANCELLED', mine[0][0].get('text'))
+        gate = mine[0].getparent().getparent()   # only when this station's NPC has a booking of that company
+        self.assertEqual((gate.get('value'), stock[0].getparent().getparent().get('value')), ('$X4LAN_Booked', 'IllegalActivity.$rewardnpcs.indexof.{$tradenpc}'))
+        look = gate.getprevious()
+        self.assertEqual((look.tag, look.find('do_if').get('value'), look.find('do_if/set_value').get('name')),
+                         ('do_all', '$X4LAN_E.{1} == $tradenpc and (if $X4LAN_E.count ge 7 then $X4LAN_E.{7} else faction.player) == $X4LAN_Company', '$X4LAN_Booked'))
+        self.assertEqual((look.getprevious().get('name'), look.getprevious().get('exact')), ('$X4LAN_Booked', '0'))
+        self.assertEqual(look.getprevious().getprevious().get('ref'), 'X4LAN_RewardCompany')
+
+    def test_a_stations_surplus_goes_to_its_own_company(self):
+        # stock: to="faction.player", read as player 1's company when the script loads
+        where = "/mdscript/cues/cue[@name='Init']/cues/cue[@name='PlayerOwnedMoneyUpdated']/actions"
+        stock = etree.parse(str(STOCK[0])).xpath(where + '//transfer_money')
+        self.assertEqual([t.get('to') for t in stock], ['faction.player'])
+        doc = patched()
+        pay = doc.xpath(where + '//transfer_money')
+        self.assertEqual(len(pay), 1)
+        self.assertEqual(pay[0].get('to'), '$accountholder.owner')
+        self.assertEqual({k: v for k, v in pay[0].attrib.items() if k != 'to'},
+                         {k: v for k, v in stock[0].attrib.items() if k != 'to'})   # the same money, from the same account
+        self.assertEqual(doc.xpath(where + "/set_value[@name='$accountholder']/@exact"), ['event.object'])
 
 
 if __name__ == '__main__':

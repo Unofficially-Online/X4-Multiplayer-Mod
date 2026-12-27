@@ -31,7 +31,8 @@ static void peye_pose(void *self, float *out, double time, unsigned char overwri
 /* In pres_enter, after the identity: both poses of the canonical player p1 (view = its cache entry of this bank).
  * A walking slot's pose is its own in the room it is in now, the scope's parent, so a walk keeps its
  * eye through a room move (counted eye_walk=rooms). A walker that stopped since the tick's update gets
- * none (counted stale). */
+ * none (counted stale). Slot 1's room is asked only for D, which is made of both seats: slot k's own seat
+ * is the same wherever slot 1 went in this tick. */
 static volatile LONG64 peye_walk_rooms, peye_walk_stale;
 static void peye_enter(unsigned char *p1, unsigned char *view, unsigned bank, const pslot_slot *s,
                        unsigned char *room1) {
@@ -47,7 +48,7 @@ static void peye_enter(unsigned char *p1, unsigned char *view, unsigned bank, co
         if (peye_key[1] != room1 || peye_key[3] != pslot_at(s)) {
             InterlockedIncrement64(&peye_walk_rooms);
         }
-    } else if (peye_key[1] != room1 || peye_key[3] != pslot_at(s)) {
+    } else if ((!peye_seat_mode && peye_key[1] != room1) || peye_key[3] != pslot_at(s)) {
         return;
     }
     unsigned char *ctl = NULL;

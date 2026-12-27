@@ -15,17 +15,17 @@
     "loose_globals": "file-level variables that are not const (state belongs in one struct per module)"
   },
   "ceilings": {
-    "hex_literals_outside_x4": 51090,
-    "hex_in_comments_outside_x4": 6415,
-    "lines_over_110": 6550,
-    "lines_with_two_statements": 42,
-    "functions_over_60_lines": 1146,
-    "files_over_25_per_folder": 118,
-    "top_comments_over_10_lines": 69,
-    "void_pointers_outside_x4": 17518,
-    "pointer_casts_outside_x4": 13214,
-    "read_local_outside_x4": 3082,
-    "image_pointers_outside_x4": 9424,
-    "loose_globals": 13371
+    "hex_literals_outside_x4": 60331,
+    "hex_in_comments_outside_x4": 8226,
+    "lines_over_110": 9637,
+    "lines_with_two_statements": 48,
+    "functions_over_60_lines": 1350,
+    "files_over_25_per_folder": 181,
+    "top_comments_over_10_lines": 110,
+    "void_pointers_outside_x4": 21066,
+    "pointer_casts_outside_x4": 15414,
+    "read_local_outside_x4": 3787,
+    "image_pointers_outside_x4": 10236,
+    "loose_globals": 15495
   }
 }

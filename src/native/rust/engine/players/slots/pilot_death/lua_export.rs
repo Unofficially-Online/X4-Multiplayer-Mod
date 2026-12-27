@@ -11,7 +11,7 @@ use x4::math::floor;
 
 use super::status_write::status;
 use super::types::{PLAYER_SLOTS, STATUS_BYTES, SUIT_ID, SUIT_TEXT_BYTES, TICK_MAX};
-use super::{arm, c_api, cause_note};
+use super::{airlock, arm, c_api, cause_note};
 use crate::players::slots::ship_lost;
 
 /// Runtime IDs from 2^53 on are no exact Lua number.
@@ -201,6 +201,17 @@ pub fn pilot_death_home(lua: &mut Lua) -> i32 {
         lua.push_number(home as f64);
     } else {
         lua.push_nil();
+    }
+    1
+}
+
+/// gate.pilot_death_leaves(slot): the runtime ID of the ship a walking slot 2..N goes into its suit from (the one it
+/// stands in), or nil.
+pub fn pilot_death_leaves(lua: &mut Lua) -> i32 {
+    let ship = suited_slot(lua.number(1)).and_then(airlock::leaves).filter(|&id| id < EXACT_IDS);
+    match ship {
+        Some(id) => lua.push_number(id as f64),
+        None => lua.push_nil(),
     }
     1
 }

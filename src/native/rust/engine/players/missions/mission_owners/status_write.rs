@@ -66,6 +66,7 @@ fn faction_fields(row: &mut Row<'_>) {
     for counter in [&c.ai_frames, &c.ai_entered, &c.ai_inside, &c.ai_conflicts, &c.ai_refused, &c.ai_aboard] {
         row.append_text("/").append_i64(v(counter));
     }
+    row.i64("ai_scrap", v(&c.ai_scrapped));
     let installed = STATE.sched_installed.get();
     row.key("sched").append_int(installed[0] + installed[1] + installed[2]);
     for counter in &c.sched_calls {
@@ -188,5 +189,8 @@ pub fn status(row: &mut Row<'_>) {
     }
     if row.fits() {
         super::actor_apply::status(row);
+    }
+    if row.fits() {
+        super::pay_apply::status(row);
     }
 }

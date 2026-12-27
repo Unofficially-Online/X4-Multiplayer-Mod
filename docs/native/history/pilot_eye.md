@@ -120,6 +120,16 @@ tick, client 2's camera at X4's own player's scout pose low in the bridge. So wh
 asked of X4's target (pilot_foot_slots `pfslot_seat_lookup`, the same lookup as the chair and the stand-up), counted
 `eye_target=`. A seat the ship answers (scouts, fighters, corvettes) is unchanged.
 
+## 26 Dec: one picture from the wrong place when player 1 changes room
+
+Player 1 got up, left in the suit or got a new ship: player 2's PC drew one picture of its own cockpit from metres
+behind the seat, with its display in place over it (test games of 0.29.4 and 0.29.5, the same steps in both: 257, and
+514 and 954 of the world behind a Resync). In each of these steps ten scopes had no eye, one step's worth of the 606 in
+60 steps. The scope compared slot 1's room with the one noted at the tick's update, as D needs it, and gave up; the
+picture then had player 1's pose (11.5 m along its new room) in player 2's cockpit. The product presents slot k's own
+seat, which nothing of slot 1's is in, so that mode no longer asks for slot 1's room. Slot k's own room is asked as
+before.
+
 Status (PILOT_INPUTS present row): `eye=stage/scopes/poses/lost/dx,dy,dz` (stage: on, same, seat, walk, skip:...,
 off:...; dx..dz: D's translation in slot k's room, metres), then when non-zero `eye_main= eye_target= eye_anchor=
 eye_walk=rooms/stale eye_controller=vtable:count`.

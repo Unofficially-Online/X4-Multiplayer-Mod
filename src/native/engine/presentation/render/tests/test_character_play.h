@@ -289,8 +289,13 @@ static void test_character_play(void) {
     word = frame;
     rows = cplay_rows;
     assert(test_cp_call(&loader, &word, TEST_CP_CHARACTER, TEST_CP_MOTION, 20) == 0);
-    assert(cplay_failures == 1 && !strcmp(cplay_stage, "sync_timeout") && cplay_rows == rows &&
-           !cplay_check());
+    assert(cplay_failures == 1 && !strcmp(cplay_stage, "sync_timeout") && !cplay_check());
+    /* The load that stops the game is on record: who asked, for which file, how long. */
+    assert(cplay_rows == rows + 1 && cplay_ring[rows].character == TEST_CP_CHARACTER &&
+           cplay_ring[rows].motion == TEST_CP_MOTION && cplay_ring[rows].loaded[0] == 2 &&
+           !cplay_ring[rows].loaded[1] && cplay_ring[rows].result == 3 && cplay_ring[rows].load_us >= 10000);
+    assert(cplay_row_text((unsigned)rows, text, sizeof(text)) && strstr(text, " before=a") &&
+           strstr(text, " loaded=u- ") && strstr(text, " result=3 "));
     test_cp_call(&loader, &word, TEST_CP_CHARACTER, TEST_CP_MOTION,
                  20); /* failed: passes through, nothing queued */
     assert(test_cp_queue_calls == queued + 1 && cplay_native == 3);

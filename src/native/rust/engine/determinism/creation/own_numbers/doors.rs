@@ -23,7 +23,9 @@ use crate::players::factions::faction_present;
 /// X4's lists: orders and what shares their numbers, accounts.
 pub(super) static LISTS: [&Global; 2] = [&order_registry::global::INSTANCE, &account_table::global::INSTANCE];
 /// The place of the first in what is kept for each.
-const ORDERS: usize = 0;
+pub(super) const ORDERS: usize = 0;
+/// That of the second.
+pub(super) const ACCOUNTS: usize = 1;
 /// A list's critical section.
 pub(super) const LOCK: usize = 0x10;
 
@@ -201,7 +203,7 @@ fn list_of(map: Address) -> Option<usize> {
 }
 
 /// Memory for a bank, from X4; 0: none.
-fn new_bank() -> usize {
+pub(super) fn new_bank() -> usize {
     memory::function::ALLOCATE.as_c_fn::<AllocateFn>()(BANK_BYTES, 0, 0, 0, 16)
 }
 

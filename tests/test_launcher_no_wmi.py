@@ -149,6 +149,88 @@ class NoCommandEndsAGame(unittest.TestCase):
             netlobby.LobbyGame.wait_start_menu(game_)
         self.assertEqual(lines, ['lobby: released 0 instance mutex handle(s)'])
 
+    def test_an_x4_closed_here_before_its_menu_ends_no_launcher(self):
+        """A host whose new game begins the moment X4 has started: the X4 is held, and its start still waits for the menu."""
+        from lockstep.launcher import netlobby
+        lines = []
+        gone = mock.Mock(pid=5)
+        with mock.patch.object(session, 'wait_for_log', side_effect=SystemExit('X4 exited (-9) before "Entering startmenu"')):
+            held = mock.Mock(proc=gone, closed_here=gone, log_path='x', start_wait=1, log=lines.append)
+            self.assertIs(netlobby.LobbyGame.wait_start_menu(held), False)
+            self.assertEqual(lines, ['lobby: X4 pid 5 was closed here before its start menu'])
+            died = mock.Mock(proc=gone, closed_here=mock.Mock(pid=4), log_path='x', start_wait=1, log=lines.append)
+            died.start_again.return_value = None
+            with self.assertRaises(SystemExit):   # an X4 that ends by itself is said as before
+                netlobby.LobbyGame.wait_start_menu(died)
+
+    def test_a_start_that_ends_before_x4_began_is_made_once_more(self):
+        """With real processes that end as Proton's do now and then: code 225, and X4's log was never opened."""
+        import threading
+        from lockstep.launcher import instance, netlobby
+        BEGINS = 'begins'
+
+        class Game(netlobby.LobbyGame):
+            log_path = property(lambda self: self.path)
+
+            def __init__(self, path, ends):
+                self.path, self.lines, self.log = path, [], lambda line: self.lines.append(line)
+                self.lock, self.form, self.record = threading.RLock(), object(), {'pids': []}
+                self.closed_here, self.tried_again, self.start_wait, self.ends = None, False, 20, list(ends)
+                self.proc = self.first = self.spawn(self.form)
+
+            def spawn(self, form):
+                end = self.ends.pop(0)
+                work = (f"import time; open({str(self.path)!r}, 'w').write('Entering startmenu'); time.sleep(60)" if end == BEGINS
+                        else f'import sys; sys.exit({end})')
+                self.spawned_at = netlobby.time.monotonic()
+                return subprocess.Popen([sys.executable, '-I', '-c', work])
+
+            def save_record(self):
+                pass
+
+        def shut(game_):
+            if game_.proc is not None:
+                game_.proc.kill()
+                game_.proc.wait(30)
+
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(netlobby, 'NEVER_BEGAN_PAUSE_S', 0), \
+                mock.patch.object(netlobby.lobby, 'stamp_pid'), mock.patch.object(netlobby.progress, 'event'), \
+                mock.patch.object(instance, 'freed', return_value=0):
+            path = Path(folder) / 'x4ls-c1.log'
+            with mock.patch.object(netlobby.sys, 'platform', 'linux'):
+                for code in (225, 1):
+                    game_ = Game(path, [code, BEGINS])
+                    try:
+                        self.assertTrue(game_.wait_start_menu())
+                        self.assertIsNot(game_.proc, game_.first)
+                        self.assertEqual(game_.record['pids'], [game_.proc.pid])
+                        self.assertIn(f'lobby: X4 pid {game_.first.pid} ended ({code}) before it began: started once more, '
+                                      f'pid {game_.proc.pid}', game_.lines)
+                    finally:
+                        shut(game_)
+                    path.unlink()
+
+                def given_up(ends, left, late=0):
+                    game_ = Game(path, ends)
+                    game_.spawned_at -= late
+                    with self.assertRaises(SystemExit):
+                        game_.wait_start_menu()
+                    self.assertEqual(len(game_.ends), left)
+
+                given_up([225, 225, BEGINS], 1)      # once, never twice
+                given_up([3, BEGINS], 1)             # another end
+                given_up([225, BEGINS], 1, late=30)  # an X4 that was there for longer
+                path.write_text('X4 opened its log', encoding='utf-8')
+                given_up([225, BEGINS], 1)           # X4 had begun
+                path.unlink()
+                closed = Game(path, [225, BEGINS])   # closed here while it waited for the second try
+                with mock.patch.object(netlobby.time, 'sleep',
+                                       side_effect=lambda s: s or closed.__dict__.update(closed_here=closed.first, proc=None)):
+                    self.assertIs(closed.wait_start_menu(), False)
+                self.assertEqual(len(closed.ends), 1)
+            with mock.patch.object(netlobby.sys, 'platform', 'win32'):
+                given_up([225, BEGINS], 1)           # never on Windows
+
     def test_no_command_of_the_launcher_is_checked(self):
         """subprocess with check=True raises on a PC where a Windows program fails: no launcher source uses it."""
         folder = Path(__file__).resolve().parents[1] / 'src/lockstep/launcher'

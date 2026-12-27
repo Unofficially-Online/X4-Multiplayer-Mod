@@ -439,7 +439,9 @@ separate games). Now any end of the session on a client is one path (`native_gat
                                   [Quit X4]
 ```
 
-  What happened, by cause: `left` "You left the multiplayer session." / "The other players play on without you.";
+  What happened, by cause: `left` "You left the multiplayer session." / "The other players play on without you." (the
+  host, whose game ends with them: "Without the host the game is saved on the other players' PCs and ends there too: any
+  of them can continue it from the Multiplayer page.");
   `error` as above; `stop` reason 1 "The session was ended for every player.", 193 (dropped) "Your game did not keep up
   with the others, so the session went on without it.", 7, 8, 104, 106-108 "The connection to the other players was
   lost.", any other "This game stopped taking part: one of the multiplayer checks failed." The info line says the same

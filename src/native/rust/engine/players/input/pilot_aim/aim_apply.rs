@@ -4,7 +4,7 @@
 use x4::Address;
 use x4::c::Opaque;
 
-use super::assist_resolve::{assist_target, slot_target};
+use super::assist_resolve::{assist_target, gun_target};
 use super::c_api;
 use super::cone_compute::cone;
 use super::config_read::config;
@@ -48,7 +48,7 @@ fn lock(slot: u32, index: u32, call: &AimCall, target: Address, gun: Address) ->
 fn turn(slot: u32, controller: Address, result: u8) -> u8 {
     if result != 0 {
         STATE.turn_for.set(opaque(controller));
-        STATE.turn_target.set(opaque(slot_target(slot)));
+        STATE.turn_target.set(opaque(gun_target(slot)));
     }
     result
 }

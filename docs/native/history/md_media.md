@@ -139,6 +139,21 @@ person the scene's camera makes (0x10d5f90) were only the first thing to differ.
 Status `same_key=<starts beside a call of ours with that key>` (the same on every PC) and `menu_key=<beside one that is
 not ours>`.
 
+## A Resync's save ends the calls (26 Dec)
+
+A player's Resync was refused for 152 s and given up (0.29.4, from his report): X4 saves nothing while a cutscene is
+listed (reason 9), and calls had followed each other. The save after a desync now ends them itself
+(`calls_end`, `gate.md_media_frame(1)`, the probe's `M.end_scenes`): from the third refused try on, three steps before the
+next one, every call goes as at its own timeout. X4's scripts know that case (READING of md/npc_usecases.xml, which every
+story's call runs through: OnMonitorCutsceneStopped): the line is spoken on, the story gets its signal at the end, and the
+next line opens a new picture. So the calls are ended before every try, not once. A picture that has not started yet stays
+for the next try: older dialogue code (md/lib_dialog.xml) speaks its first line at the event of the start, and without it
+that story stands for ten minutes. The full-screen scenes: md_fullscreen.md. Row `SAVE_ENDS_SCENES how= ended= tries=`.
+
+A call that asks its player something is another case: X4's script takes the end of its picture for no answer
+(aiscripts/player.interaction.xml: result 'abort'), and the choice is gone. Such a call stays until its own timeout (10 to
+20 s nearly everywhere) and is ended only with `gate.md_media_frame(3)`, from the sixtieth refused try on.
+
 ## Not covered
 
 The owner's monitor that takes the notification up after its ready event (it shows the caption over noise), a joiner

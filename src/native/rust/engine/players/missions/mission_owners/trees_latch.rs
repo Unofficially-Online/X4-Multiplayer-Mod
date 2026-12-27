@@ -5,7 +5,7 @@ use x4::data::cue;
 
 use super::claims_set;
 use super::owners_find::{self, owner_of};
-use super::place_resolve::{cue_script, cue_state, static_id};
+use super::place_resolve::{cue_script, cue_state, static_id, story_step};
 use super::state::{STATE, count};
 use super::types::{SHOWN, SLOT_ONCE, SLOTS_U32, ShownRec, TREE_WATCH};
 
@@ -82,7 +82,8 @@ pub fn enter_watch(cue_at: Address) -> bool {
     true
 }
 
-/// ...and ends: fired and still nobody's, it is the tree's slot's until it waits again (mpp_tree_leave_watch).
+/// ...and ends: fired and still nobody's, it is the tree's slot's until it waits again; a story's step (STORY_STEP)
+/// gives that slot the whole story (mpp_tree_leave_watch).
 pub fn leave_watch() {
     if STATE.tree_top.get() == 0 {
         return;
@@ -95,6 +96,12 @@ pub fn leave_watch() {
         || static_id(cue_at) != watch.id
         || owners_find::slot_of(cue_at) != 0
     {
+        return;
+    }
+    if story_step(cue_at) {
+        if claims_set::claim_story(watch.slot, cue_at) {
+            count(&STATE.counts.story_claimed);
+        }
         return;
     }
     if !claims_set::claim_id(watch.slot | SLOT_ONCE, watch.id) {

@@ -145,6 +145,32 @@ class ExplainTests(unittest.TestCase):
         self.assertNotIn('ahead by', text)
         self.assertIn('likely cause: ship M 00000000000101ab (space 201) parted in position, velocity at step 4321', text)
 
+    def test_a_far_ship_shows_its_looks_before_and_behind(self):
+        # A far ship is in one step of 64: alike at 4257, then PC 2's is ahead at 4321 and 4385 and beside its way at 4449.
+        import struct
+
+        def far(apart):
+            rows = []
+            for look, x, y in ((-64, 100.0, 2.0), (0, 132.0 + apart, 2.0), (64, 164.0 + apart, 2.0), (128, 196.0, 2.0 + apart)):
+                h = '%016x' % (round(x * 1000 + y * 7) * 0x9e3779b1)
+                words = struct.pack('<3f', x, y, -1.0) + bytes(36) + struct.pack('<3f', 10.0, 0, 0) + bytes(12)
+                rows += ['[X4LAN] NATIVE_GATE MOTION_STEP tick=%d hash=%s near=0 slice=1 spaces=1 rows=1 scope=all' % (4321 + look, h),
+                         '[X4LAN] NATIVE_GATE MOTION_HASHES tick=%d i=0 101cc:202:%s:2' % (4321 + look, h),
+                         '[X4LAN] NATIVE_GATE MOTION_SHIP tick=%d key=00000000000101cc space=0000000000000202 type=2b82440 '
+                         'ctl=2c51158 flags=2 count=0 hash=%s w=%s' % (4321 + look, h, ''.join('%08x' % v for v in struct.unpack('<18I', words)))]
+                if not look:
+                    rows.append('[X4LAN] NATIVE_GATE DIGEST_PARTS tick=4321 sample=11 pilot=22 rid=44 motion=%s world=77 hash=%s' % (h, h))
+            return ['[X4LAN] NATIVE_GATE SYNCVIEW_OUT first=4321 compared=4321 mismatches=1 diverged=false digests=1:aa,2:bb'] + rows
+        with tempfile.TemporaryDirectory() as d:
+            text = self.motion_logs(d, far(0), far(1.25))
+        self.assertIn('ship M 00000000000101cc in space 202: position differs', text)
+        self.assertIn('-64 steps: alike; PC 1 at (100, 2, -1), 10 m/s, space 202, controller 2c51158', text)
+        self.assertIn('+0 steps: 1.25 m apart: PC 2 +1.25 m along its flight (+0.125 s), 0 m across; PC 1 at (132, 2, -1)', text)
+        self.assertIn('+64 steps: 1.25 m apart: PC 2 +1.25 m along its flight (+0.125 s), 0 m across; PC 1 at (164, 2, -1)', text)
+        self.assertIn('+128 steps: 1.25 m apart: PC 2 +0 m along its flight (+0 s), 1.25 m across; PC 1 at (196, 2, -1)', text)
+        self.assertIn('far from the players, parted in position at step 4321 or up to 63 steps before it', text)
+        self.assertNotIn('ahead by', text)
+
     def test_a_docked_ship_names_its_bay_and_platform(self):
         # A docked motion row carries its bay key and the platform hash.
         pc1 = {t: 100.0 for t in range(4300, 4340)}

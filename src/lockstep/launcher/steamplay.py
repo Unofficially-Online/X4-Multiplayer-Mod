@@ -1476,6 +1476,11 @@ class HelperBackend(netplay.Backend):
         except (SystemExit, OSError, ValueError):
             return None
 
+    def x4_page(self):
+        """The profile X4 Online's own X4 starts in: what was pressed on its Extensions page before it was closed."""
+        from . import profile
+        return profile.PLAYER_PROFILE
+
     def workshop_sync(self, install, items, say):
         """GETMODS' second step (netplay.Flow.get_mods): X4's own Workshop sync fetches the subscribed items."""
         self.helper.workshop_sync(install, items, say)

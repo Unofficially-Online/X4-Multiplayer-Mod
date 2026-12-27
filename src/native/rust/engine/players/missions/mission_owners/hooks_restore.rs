@@ -4,6 +4,7 @@ use x4::data::{cue, md_scheduler};
 use x4::{image, patch};
 
 use super::c_api;
+use super::pay_apply;
 use super::state::STATE;
 use super::types::{
     CREATE_SITES, FACTION_CONST_SITE, FACTION_EXPR_SITE, REMOVE_NOTIFY_SITE, SCHED_SITES,
@@ -48,6 +49,7 @@ fn faction_literal_uninstall() {
 /// X4's two calls back; false when one was not ours any more (mpp_hook_uninstall).
 pub fn hook_uninstall() -> bool {
     let mut ok = true;
+    pay_apply::uninstall();
     faction_literal_uninstall();
     remove_notify_uninstall();
     for (i, &rva) in CREATE_RVAS.iter().enumerate() {

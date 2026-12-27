@@ -122,7 +122,7 @@ DESYNC_SAVE = re.compile(r'(?:^|-)desync-t(\d+)\.json$')
 PRESSED = re.compile(r'NATIVE_GATE RESYNC_PRESSED slot=(\d+) .*?\bat=(\d+)')
 SAVE_ASKED = re.compile(r'NATIVE_GATE DESYNC_SAVE asked slot=(\d+) ok=(\w+)(?: why=(\S+))?')
 SAVE_DONE = re.compile(r'NATIVE_GATE PLAYER_SAVE saved name=desync-t(\d+) ')
-SAVE_TROUBLE = re.compile(r'PLAYER_SAVE_(FAILED|RETRY|GAVE_UP|WAITS) name=desync-t(\d+) .*?\bwhy=(\S+)')
+SAVE_TROUBLE = re.compile(r'PLAYER_SAVE_(FAILED|RETRY|GAVE_UP|WAITS) name=desync-t(\d+) .*?\bwhy=(\S+)(?:.*? talk=(own|[1-9]\d?)\b)?')
 # The game itself puts the press's save off while player 1 is out in the spacesuit (native_gate_probe.lua milestone_frame:
 # a save of it cannot be continued) and makes it by itself once they are back in a ship: one row when it begins, then one
 # about every 100 s; armed when it is made at last. 24 Dec, a player's report: the host pressed Resync in their suit, was
@@ -255,14 +255,18 @@ WHY = {'manual': 'it restarts only when the host presses Resync', 'recent': 'it 
        'left': 'the host left the game before it was saved', 'ended': 'the game ended before it was saved'}
 
 
-def save_refusal(why):
+def save_refusal(why, talks='', own=False):
     """X4's refusal of a save (the gate's why=is_saving_possible_<n>, engine_save_pending, ...) in words, and what the
-    host can do: (reason, act)."""
+    host can do: (reason, act). talks: the name of the player whose conversation it is, own: the host's."""
     code = why[len('is_saving_possible_'):] if why.startswith('is_saving_possible_') else ''
     if code == '9':
-        return 'a call or cutscene is playing', 'End or skip it to go on.'
-    if code == '10':
-        return 'a conversation is open', 'Leave the conversation to go on.'
+        return 'a call or cutscene is playing', 'It is ended in a few seconds.'   # (the probe's M.end_scenes)
+    if code in ('6', '7'):   # X4 has one conversation for the whole game, and saves only while nobody is in it or about to be
+        if own:
+            return 'you are in a conversation', 'End your conversation to go on.'
+        return f"{talks or 'a player'} is in a conversation", f"{talks or 'That player'} can end it."
+    if code == '10':   # a message with a question on this PC's monitor (a gate from before save_question, or native Linux)
+        return 'a question is on the monitor', 'Answer it or let it pass to go on.'
     if code:
         return (f'X4 says saving is not possible here, its reason {code}',
                 'Get back into a ship in normal flight (no menu, scene, docking or jump under way) to go on.')
@@ -889,6 +893,7 @@ class Watch:
         self.again = 0           # host: the number of the newest ask for a save of now (save_again), new at every ask
         self.again_at = None     # host: its clock while that save is waited for, None: it is not
         self.again_row = None    # host: press_tick at that ask: another one is the new save's row
+        self.save_talk = ''      # host: whose conversation X4 refuses that save for: a slot, 'own', '' = none or not known
         self.save_word = None    # host: the gate's newest word of a desync save: ('asked'|'saved'|kind, tick, why, clock)
         self.save_said = None    # host: the refusal the page was told (said once a reason)
         self.refusal = None      # host: X4's refusal of the press's save in words (save_refusal), once its row came
@@ -1231,6 +1236,7 @@ class Watch:
             if found.group(1) in ('FAILED', 'RETRY', 'WAITS'):
                 self.save_retries += 1
             self.save_word = ('gave_up' if found.group(1) == 'GAVE_UP' else 'refused', int(found.group(2)), found.group(3), now)
+            self.save_talk = found.group(4) or ''
 
     def save_from(self, now):
         """The clock the waits for the save run from at the earliest: now, while the game is on its way to the step its
@@ -1312,7 +1318,9 @@ class Watch:
         if word is not None and word[1] is not None and floor is not None and word[1] <= floor:
             word = None   # a row of an older save (the split's)
         if word is not None and word[0] in ('refused', 'gave_up', 'not_asked'):
-            reason, act = save_refusal(word[2])
+            talks = self.save_talk if self.save_talk.isdigit() else ''
+            reason, _ = save_refusal(word[2], talks and f'player {talks}', self.save_talk == 'own')   # the log's: no names
+            shown, act = save_refusal(word[2], talks and self.slot_label(talks), self.save_talk == 'own')
             self.refusal = reason
             if word[0] != 'refused':
                 return 'save_refused'
@@ -1320,7 +1328,7 @@ class Watch:
             if self.save_said != reason:
                 self.save_said = reason
                 self.log(f"rejoin: X4 refused the resync's save ({word[2]}): {reason}; it is tried again every second")
-                self.show('saving', TEXT['save_refused'].format(why=reason, act=act).strip(), True)
+                self.show('saving', TEXT['save_refused'].format(why=shown, act=act).strip(), True)
             return None
         if (word is None or word[0] == 'asked') and now - max(self.press_seen, self.save_from(now)) > SAVE_WORD_S:
             return 'save_missing'

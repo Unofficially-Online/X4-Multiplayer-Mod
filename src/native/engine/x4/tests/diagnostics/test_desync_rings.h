@@ -98,6 +98,7 @@ static void test_drows_scripts(const char *path, char *text) {
         const unsigned mask = script_rng_mask, options = script_rng_options, active = stats.active;
         const LONG64 cursor = script_rng_cursor;
         script_rng_draw_ring = 0;
+        assert(!drows_dump("script-old", path, out, sizeof(out)) && strstr(out, "refused=not_armed"));
         script_rng_armed = 1;
         script_rng_mask = SCRIPT_RNG_AI;
         script_rng_options = 0;
@@ -135,6 +136,44 @@ static void test_drows_scripts(const char *path, char *text) {
                strstr(text, "SCRIPT_RING_1 tick=34010 ") && strstr(text, " tick=33974 ") &&
                strstr(text, " owner=000000000007e6dc ") && strstr(text, " seed=8e01ce207c9b172f ") &&
                strstr(text, " draws=39 name=trade.find.free ") && strstr(text, " evicted=0 cut=0\n"));
+        /* The turns before those 4,096: short rows up to the one before the first full row, and with
+         * the longest of all rows the oldest are left out, not the newest. */
+        const LONG64 end = count - DROWS_SCRIPT_ROWS;
+        for (LONG64 i = count - SCRIPT_RNG_RING; i < end; i++) {
+            script_rng_row_t *r = &script_rng_ring[(uint64_t)i % SCRIPT_RNG_RING];
+            memset(r, 0, sizeof(*r));
+            r->tick = 33000u + (unsigned)(i & 0xff);
+            r->owner = 0x7e6dc;
+            r->detail = 0x159;
+            r->ordinal = 1;
+            r->draws = 2;
+            strcpy(r->name, "move.generic");
+        }
+        script_rng_row_t *before = &script_rng_ring[(uint64_t)(end - 1) % SCRIPT_RNG_RING];
+        before->tick = 33973;
+        before->draws = UINT32_MAX;
+        assert(drows_dump("script-old", path, out, sizeof(out)) && strstr(out, "ok=1 "));
+        got = test_drows_read(path, text, DROWS_MAX_BYTES + 4096);
+        assert(got < DROWS_MAX_BYTES && test_drows_lines(text, "ROW ") == DROWS_SCRIPT_OLD_ROWS &&
+               strstr(text, "SCRIPT_OLD_RING_1 tick=34010 ") &&
+               strstr(text, " 7e6dc 159 1 2 move.generic\n") &&
+               strstr(text, "ROW 33973 7e6dc 159 1 -1 move.generic\nEND ") &&
+               strstr(text, " evicted=0 cut=0\n"));
+        for (LONG64 i = count - SCRIPT_RNG_RING; i < end; i++) {
+            script_rng_row_t *r = &script_rng_ring[(uint64_t)i % SCRIPT_RNG_RING];
+            memset(r, 0xff, sizeof(*r));
+            memset(r->name, 's', sizeof(r->name));
+            r->draws = UINT32_MAX - 1;
+        }
+        before->tick = 33973;
+        assert(drows_dump("script-old", path, out, sizeof(out)) && strstr(out, "ok=1 "));
+        got = test_drows_read(path, text, DROWS_MAX_BYTES + 4096);
+        assert(got < DROWS_MAX_BYTES && test_drows_lines(text, "ROW ") > 0 &&
+               test_drows_lines(text, "ROW ") < DROWS_SCRIPT_OLD_ROWS && strstr(text, "\nROW 33973 ") &&
+               strstr(text, " evicted=0 cut=0\n"));
+        /* fewer turns than the full rows take: nothing is older */
+        script_rng_cursor = 10;
+        assert(drows_dump("script-old", path, out, sizeof(out)) && strstr(out, "ok=1 rows=0 "));
         script_rng_cursor = cursor;
         script_rng_armed = armed;
         script_rng_rows = rows;

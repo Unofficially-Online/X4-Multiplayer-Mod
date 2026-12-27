@@ -1,8 +1,8 @@
 //! The hits payload, one claim's bytes in its first form, a projectile's portable key.
 use super::c_api::lockstep_seed;
 use super::types::{
-    CLAIM_BYTES, CLAIM_VERSION, CLAIMS_MAX, CLAIMS_OLD_MAX, Claim, INCOMING, LOT_CLAIM, LOT_HEAD, LOT_SPREAD, LOT_TARGET,
-    LOT_VERSION, OUTGOING, PROJECTILE_DOMAIN,
+    CLAIM_BYTES, CLAIM_VERSION, CLAIMS_MAX, CLAIMS_OLD_MAX, Claim, INCOMING, LOT_CLAIM, LOT_HEAD, LOT_SPREAD,
+    LOT_TARGET, LOT_VERSION, OUTGOING, PROJECTILE_DOMAIN,
 };
 
 /// A projectile's portable key: the same on every client.

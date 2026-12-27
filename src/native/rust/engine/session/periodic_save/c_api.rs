@@ -16,6 +16,7 @@ use super::{
     engine_check, flag_read, jobs_find, lua_export, quit_save, result_write, save_apply, save_arm,
     volume_read,
 };
+use crate::session::save_question;
 
 x4::c_api! {
     module "session/periodic_save" prefix x4psave;
@@ -187,11 +188,15 @@ pub fn join_pins_check(why: &mut [u8]) -> c_int {
     join_pins_check_c(why.as_mut_ptr().cast::<c_char>(), why.len())
 }
 
-/// X4's IsSavingPossible(game, online 0) as C calls it (GameClass's own answer: 1 yes, else a reason code).
+/// X4's IsSavingPossible(game, online 0) as C calls it (GameClass's own answer: 1 yes, else a reason code), without the
+/// message on this PC's monitor: every PC answers alike (session/save_question).
 pub fn is_saving_possible() -> u32 {
     let possible = game_class::proposed::function::IS_SAVING_POSSIBLE.as_c_fn::<PossibleCall>();
     let game = x4::image::address(game_class::global::INSTANCE.rva);
-    possible(game.as_c().cast::<c_void>(), 0) as u32
+    let shown = save_question::hold();
+    let answer = possible(game.as_c().cast::<c_void>(), 0) as u32;
+    save_question::back(shown);
+    answer
 }
 
 /// IsSavingPossible's prototype (session/join's join_possible_fn).

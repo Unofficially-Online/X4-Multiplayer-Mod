@@ -114,6 +114,8 @@ static int pfoot_status(char *out, size_t capacity) {
         status_append_i64(&row, pfoot_posts_other);
         status_i64(&row, "docked_starts", pfoot_docked_starts);
         status_i64(&row, "walking_starts", pfoot_walking_starts);
+        status_i64(&row, "put_outs", pfoot_put_outs);
+        status_i64(&row, "moved_outs", pfoot_moved_outs);
     }
     if (status_fits(&row) && pfoot_armed && (pfoot_state != PFOOT_SEATED || pfoot_on)) {
         const int d = pfoot_diag(status_at(&row), status_room(&row)); /* at the row's end */

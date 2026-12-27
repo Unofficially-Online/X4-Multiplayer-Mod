@@ -1,0 +1,223 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- X4's usual headquarters script behind the Terran story: it goes on with the player who flew the last chapter (a session
+     default: this patch ships with native_gate_hq_story_players.xml and the approach relays md/x4lan_approach_p<k>.xml).
+
+     The story's last line leaves the station here ($X4LAN_Handover) with the slot of the player who flew it ($X4LAN_HolderSlot).
+     X4LAN_PassKeep: as long as `player` in this script is somebody else, that player's relay is asked, from a frame nobody owns,
+       for X4LAN_StoryTake: the step with which the gate gives a story nobody owns to a player, whole
+       (players/missions/mission_owners.h MPP_STORY_STEP). A load undoes that until a mission of the script runs: it asks again.
+     X4LAN_HandOver: the script is that player's: X4's own phase behind the Terran story begins. Boso Ta's talk is theirs to
+       answer, the ship is made beside them, and 'the player's company' is theirs.
+     X4LAN_HandOverLate: the script could not be given (somebody holds it) or that player has left: after 30 seconds X4's phase
+       begins as it always did, so nobody waits for ever. Whichever comes first takes the station away: it begins once.
+     Both signal X4's phase INSTANTLY, as the story's own last line does: only that word carries the station (md.xsd).
+     The ship: whoever sits in the ship first gets the station. For the first seconds behind a load the script is nobody's again
+       (its mission gives it back at step 32, the players are named at step 130) and player 1 may sit in a ship. So with a
+       company each that check waits until `player` is the player of the note. In one shared company the station goes to the
+       same company either way: X4's own check, and nobody waits for a friend who left.
+     Player 1's own ending, a player alone and every other start: no note is written and nothing above runs.
+     X4LAN_Ears: whoever of the players 2..8 this script goes on with, by this way or by X4's usual one, it hears what THEY do.
+     Simulation state alone is read, so every client decides at the same step.
+     Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
+<diff>
+ <add sel="/mdscript/cues/cue[@name='Start']/cues">
+  <cue name="X4LAN_PassKeep" checkinterval="1s">
+   <conditions>
+    <check_value value="$X4LAN_HolderSlot? and global.$X4LAN_Players? and not global.$X4LAN_PlayerSlots? and global.$X4LAN_Players.count ge $X4LAN_HolderSlot"/>
+    <check_value value="@global.$X4LAN_Players.{$X4LAN_HolderSlot}.exists and player.entity != global.$X4LAN_Players.{$X4LAN_HolderSlot}"/>
+   </conditions>
+   <actions>
+    <set_value name="$X4LAN_Answer" exact="table[]"/>
+    <set_value name="$X4LAN_Ask" exact="[global.$X4LAN_Players.{$X4LAN_HolderSlot}, X4LAN_StoryTake, @$HQ, $X4LAN_Answer]"/>
+    <do_if value="$X4LAN_HolderSlot == 2"><signal_cue_instantly cue="md.X4LAN_ApproachP2.Fire" param="$X4LAN_Ask"/></do_if>
+    <do_elseif value="$X4LAN_HolderSlot == 3"><signal_cue_instantly cue="md.X4LAN_ApproachP3.Fire" param="$X4LAN_Ask"/></do_elseif>
+    <do_elseif value="$X4LAN_HolderSlot == 4"><signal_cue_instantly cue="md.X4LAN_ApproachP4.Fire" param="$X4LAN_Ask"/></do_elseif>
+    <do_elseif value="$X4LAN_HolderSlot == 5"><signal_cue_instantly cue="md.X4LAN_ApproachP5.Fire" param="$X4LAN_Ask"/></do_elseif>
+    <do_elseif value="$X4LAN_HolderSlot == 6"><signal_cue_instantly cue="md.X4LAN_ApproachP6.Fire" param="$X4LAN_Ask"/></do_elseif>
+    <do_elseif value="$X4LAN_HolderSlot == 7"><signal_cue_instantly cue="md.X4LAN_ApproachP7.Fire" param="$X4LAN_Ask"/></do_elseif>
+    <do_elseif value="$X4LAN_HolderSlot == 8"><signal_cue_instantly cue="md.X4LAN_ApproachP8.Fire" param="$X4LAN_Ask"/></do_elseif>
+    <debug_text text="'[X4LAN] HQ_PASS slot=%s from=%s fired=%s first=%s time=%s'.[$X4LAN_HolderSlot, player.entity, @$X4LAN_Answer.$done, $X4LAN_Handover?, player.age]"/>
+    <remove_value name="$X4LAN_Ask"/>
+    <remove_value name="$X4LAN_Answer"/>
+   </actions>
+   <cues>
+    <cue name="X4LAN_PassKeep_Again">
+     <delay exact="3s" comment="behind a load the talk may be seconds away"/>
+     <actions>
+      <reset_cue cue="X4LAN_StoryTake"/>
+      <reset_cue cue="X4LAN_PassKeep"/>
+     </actions>
+    </cue>
+   </cues>
+  </cue>
+  <cue name="X4LAN_StoryTake">
+   <conditions><event_cue_signalled/></conditions>
+   <cues>
+    <cue name="X4LAN_HandOver" checkinterval="1s">
+     <conditions><check_value value="$X4LAN_Handover? and $X4LAN_HolderSlot? and player.entity == @global.$X4LAN_Players.{$X4LAN_HolderSlot}"/></conditions>
+     <actions>
+      <debug_text text="'[X4LAN] HQ_PASSED slot=%s player=%s time=%s'.[$X4LAN_HolderSlot, player.entity, player.age]"/>
+      <signal_cue_instantly cue="Phase_Terranborn" param="$X4LAN_Handover"/>
+      <remove_value name="$X4LAN_Handover"/>
+     </actions>
+    </cue>
+   </cues>
+  </cue>
+  <cue name="X4LAN_HandOverLate" checkinterval="1s">
+   <conditions><check_value value="$X4LAN_Handover? and $X4LAN_HandoverTime? and player.age gt $X4LAN_HandoverTime + 30s"/></conditions>
+   <actions>
+    <debug_text text="'[X4LAN] HQ_NOT_PASSED slot=%s player=%s time=%s'.[@$X4LAN_HolderSlot, player.entity, player.age]"/>
+    <signal_cue_instantly cue="Phase_Terranborn" param="$X4LAN_Handover"/>
+    <remove_value name="$X4LAN_Handover"/>
+    <remove_value name="$X4LAN_HolderSlot"/>
+   </actions>
+  </cue>
+  <!-- Whose doings the script hears. X4 ties a waiting step 'the player does X' to whoever is the player when the step BEGINS to
+       wait, and a load begins every waiting step anew before the script is a player's again: as player 1. The gate hands the
+       other players' doings to scripts nobody owns, and this one is player k's: behind a Resync between the landing and the lift
+       nobody heard player 2's lift, and with a company each 'a research has started' was never heard (read 27 Dec).
+       So when the script runs as another player than the one its steps were last made for (none noted: player 1, as X4 makes them),
+       every one of them that still WAITS begins to wait again, now as this player. A step that ran, runs or has not begun is left.
+       The note is a word, on the player's own object and in this script. A load leaves the objects of players 2..8 out and they are
+       made anew, so the word on the object is gone and the steps are made again behind EVERY load. A note that names the player
+       would not do: our own step gives every name kept in a script the new object right behind the load, before this one asks (dock-c
+       and dock-d, 27 Dec: no row behind the Resync). X4's 'the game was loaded' would not either: it comes on a late guest's PC alone.
+       X4LAN_EarsJoin: a late guest's load makes them as player 1's on that PC alone: at the word that names the rebuilt players
+       all PCs make them again in one step, in one order. It makes no instance: that would take a number all PCs share.
+       The two lists are held against the stock script by the test. The hints of X4's building lesson are not in them. -->
+  <cue name="X4LAN_Ears" checkinterval="1s">
+   <conditions>
+    <check_value value="global.$X4LAN_Players? and global.$X4LAN_Players.count gt 1"/>
+    <check_value value="player.entity.exists and global.$X4LAN_Players.indexof.{player.entity} gt 0"/>
+    <check_value value="if player.entity == global.$X4LAN_Players.{1} then $X4LAN_EarsKey? else (not player.entity.$X4LAN_EarsKey? or @$X4LAN_EarsKey != player.entity.$X4LAN_EarsKey)"/>
+   </conditions>
+   <actions>
+    <do_if value="player.entity == global.$X4LAN_Players.{1}">
+     <remove_value name="$X4LAN_EarsKey"/>
+    </do_if>
+    <do_else>
+     <do_if value="not player.entity.$X4LAN_EarsKey?">
+      <set_value name="player.entity.$X4LAN_EarsKey" exact="'%s/%s'.[global.$X4LAN_Players.indexof.{player.entity}, player.age]"/>
+     </do_if>
+     <set_value name="$X4LAN_EarsKey" exact="player.entity.$X4LAN_EarsKey"/>
+    </do_else>
+    <set_value name="$X4LAN_EarsCount" exact="0"/>
+    <do_if value="PATCH_Relocate_Boron_Tank_Room_Wait_Perform.state == cuestate.waiting"><reset_cue cue="PATCH_Relocate_Boron_Tank_Room_Wait_Perform"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_SignalLeak_Unlocked.state == cuestate.waiting"><reset_cue cue="Phase_SignalLeak_Unlocked"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_SignalLeak_Player_Interaction.state == cuestate.waiting"><reset_cue cue="Phase_SignalLeak_Player_Interaction"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_SignalLeak_Crate_Collected.state == cuestate.waiting"><reset_cue cue="Phase_SignalLeak_Crate_Collected"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_TheAnomaly_Entered_Anomaly.state == cuestate.waiting"><reset_cue cue="Phase_TheAnomaly_Entered_Anomaly"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Claiming_The_HQ_Elevator_Button.state == cuestate.waiting"><reset_cue cue="Phase_Claiming_The_HQ_Elevator_Button"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Terranborn_Elevator_Button.state == cuestate.waiting"><reset_cue cue="Phase_Terranborn_Elevator_Button"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Escape_Chatter_1.state == cuestate.waiting"><reset_cue cue="Phase_Escape_Chatter_1"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Escape_Briefing_Observed_UI.state == cuestate.waiting"><reset_cue cue="Phase_Escape_Briefing_Observed_UI"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Boron_Player_Docks_At_HQ_First_Time.state == cuestate.waiting"><reset_cue cue="Phase_Boron_Player_Docks_At_HQ_First_Time"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Research_Opened.state == cuestate.waiting"><reset_cue cue="Research_Opened"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Player_Entered_Lab.state == cuestate.waiting"><reset_cue cue="Player_Entered_Lab"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Research_Entry_Selected.state == cuestate.waiting"><reset_cue cue="Research_Entry_Selected"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Datavaults_Start.state == cuestate.waiting"><reset_cue cue="Datavaults_Start"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Datavaults_Unlock.state == cuestate.waiting"><reset_cue cue="Datavaults_Unlock"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="RM_EngineMod_TrialInterrupted.state == cuestate.waiting"><reset_cue cue="RM_EngineMod_TrialInterrupted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="RM_ShieldMod_Player_Hit.state == cuestate.waiting"><reset_cue cue="RM_ShieldMod_Player_Hit"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <!-- a research is told to the player whose company the station is: with one shared company that is player 1, whom these steps
+         hear since the start, and behind every load again -->
+    <set_value name="$X4LAN_EarsCompany" exact="faction.player"/>
+    <do_if value="@global.$X4LAN_Companies.{'$' + $X4LAN_EarsCompany.id} == true">
+     <do_if value="Research_Started.state == cuestate.waiting"><reset_cue cue="Research_Started"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="Research_Cancelled.state == cuestate.waiting"><reset_cue cue="Research_Cancelled"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="Research_Completed.state == cuestate.waiting"><reset_cue cue="Research_Completed"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="Research_Added.state == cuestate.waiting"><reset_cue cue="Research_Added"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_DeliverResources_Production_Ended.state == cuestate.waiting"><reset_cue cue="RM_DeliverResources_Production_Ended"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_EngineMod_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_EngineMod_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_EngineMod_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_EngineMod_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_ShieldMod_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_ShieldMod_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_ShieldMod_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_ShieldMod_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_ShipMod_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_ShipMod_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_ShipMod_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_ShipMod_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_WeaponMod_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_WeaponMod_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_WeaponMod_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_WeaponMod_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_SETA_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_SETA_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_SETA_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_SETA_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_SETA_Fisnished_V2.state == cuestate.waiting"><reset_cue cue="RM_SETA_Fisnished_V2"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_Warp_HQ_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_Warp_HQ_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_Warp_HQ_ProductionFinished.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionFinished"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    </do_if>
+    <debug_text text="'[X4LAN] HQ_EARS why=player player=%s company=%s renewed=%s time=%s'.[player.entity, $X4LAN_EarsCompany, $X4LAN_EarsCount, player.age]"/>
+    <remove_value name="$X4LAN_EarsCompany"/>
+    <remove_value name="$X4LAN_EarsCount"/>
+   </actions>
+   <cues>
+    <cue name="X4LAN_Ears_Again">
+     <delay exact="1s"/>
+     <actions><reset_cue cue="X4LAN_Ears"/></actions>
+    </cue>
+   </cues>
+  </cue>
+  <cue name="X4LAN_EarsJoin">
+   <conditions>
+    <event_object_signalled object="player.galaxy" param="'x4lan_join_plot_watch'"/>
+    <check_value value="global.$X4LAN_Players? and @event.param2.{1} and player.entity != event.param2.{1} and event.param2.indexof.{player.entity} gt 0"/>
+   </conditions>
+   <actions>
+    <set_value name="player.entity.$X4LAN_EarsKey" exact="'%s/%s'.[event.param2.indexof.{player.entity}, player.age]"/>
+    <set_value name="$X4LAN_EarsKey" exact="player.entity.$X4LAN_EarsKey"/>
+    <set_value name="$X4LAN_EarsCount" exact="0"/>
+    <do_if value="PATCH_Relocate_Boron_Tank_Room_Wait_Perform.state == cuestate.waiting"><reset_cue cue="PATCH_Relocate_Boron_Tank_Room_Wait_Perform"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_SignalLeak_Unlocked.state == cuestate.waiting"><reset_cue cue="Phase_SignalLeak_Unlocked"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_SignalLeak_Player_Interaction.state == cuestate.waiting"><reset_cue cue="Phase_SignalLeak_Player_Interaction"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_SignalLeak_Crate_Collected.state == cuestate.waiting"><reset_cue cue="Phase_SignalLeak_Crate_Collected"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_TheAnomaly_Entered_Anomaly.state == cuestate.waiting"><reset_cue cue="Phase_TheAnomaly_Entered_Anomaly"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Claiming_The_HQ_Elevator_Button.state == cuestate.waiting"><reset_cue cue="Phase_Claiming_The_HQ_Elevator_Button"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Terranborn_Elevator_Button.state == cuestate.waiting"><reset_cue cue="Phase_Terranborn_Elevator_Button"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Escape_Chatter_1.state == cuestate.waiting"><reset_cue cue="Phase_Escape_Chatter_1"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Escape_Briefing_Observed_UI.state == cuestate.waiting"><reset_cue cue="Phase_Escape_Briefing_Observed_UI"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Phase_Boron_Player_Docks_At_HQ_First_Time.state == cuestate.waiting"><reset_cue cue="Phase_Boron_Player_Docks_At_HQ_First_Time"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Research_Opened.state == cuestate.waiting"><reset_cue cue="Research_Opened"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Player_Entered_Lab.state == cuestate.waiting"><reset_cue cue="Player_Entered_Lab"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Research_Entry_Selected.state == cuestate.waiting"><reset_cue cue="Research_Entry_Selected"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Datavaults_Start.state == cuestate.waiting"><reset_cue cue="Datavaults_Start"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="Datavaults_Unlock.state == cuestate.waiting"><reset_cue cue="Datavaults_Unlock"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="RM_EngineMod_TrialInterrupted.state == cuestate.waiting"><reset_cue cue="RM_EngineMod_TrialInterrupted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <do_if value="RM_ShieldMod_Player_Hit.state == cuestate.waiting"><reset_cue cue="RM_ShieldMod_Player_Hit"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    <!-- a research is told to the player whose company the station is: with one shared company that is player 1, whom these steps
+         hear since the start, and behind every load again -->
+    <set_value name="$X4LAN_EarsCompany" exact="faction.player"/>
+    <do_if value="@global.$X4LAN_Companies.{'$' + $X4LAN_EarsCompany.id} == true">
+     <do_if value="Research_Started.state == cuestate.waiting"><reset_cue cue="Research_Started"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="Research_Cancelled.state == cuestate.waiting"><reset_cue cue="Research_Cancelled"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="Research_Completed.state == cuestate.waiting"><reset_cue cue="Research_Completed"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="Research_Added.state == cuestate.waiting"><reset_cue cue="Research_Added"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_DeliverResources_Production_Ended.state == cuestate.waiting"><reset_cue cue="RM_DeliverResources_Production_Ended"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_EngineMod_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_EngineMod_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_EngineMod_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_EngineMod_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_ShieldMod_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_ShieldMod_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_ShieldMod_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_ShieldMod_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_ShipMod_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_ShipMod_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_ShipMod_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_ShipMod_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_WeaponMod_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_WeaponMod_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_WeaponMod_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_WeaponMod_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_SETA_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_SETA_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_SETA_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_SETA_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_SETA_Fisnished_V2.state == cuestate.waiting"><reset_cue cue="RM_SETA_Fisnished_V2"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_Warp_HQ_ProductionStarted.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionStarted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_Warp_HQ_ProductionAborted.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionAborted"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+     <do_if value="RM_Warp_HQ_ProductionFinished.state == cuestate.waiting"><reset_cue cue="RM_Warp_HQ_ProductionFinished"/><set_value name="$X4LAN_EarsCount" operation="add"/></do_if>
+    </do_if>
+    <debug_text text="'[X4LAN] HQ_EARS why=guest player=%s company=%s renewed=%s time=%s'.[player.entity, $X4LAN_EarsCompany, $X4LAN_EarsCount, player.age]"/>
+    <remove_value name="$X4LAN_EarsCompany"/>
+    <remove_value name="$X4LAN_EarsCount"/>
+   </actions>
+   <cues>
+    <cue name="X4LAN_EarsJoin_Again">
+     <delay exact="1s"/>
+     <actions><reset_cue cue="X4LAN_EarsJoin"/></actions>
+    </cue>
+   </cues>
+  </cue>
+ </add>
+ <!-- $X4LAN_PlayerSlots: the players' numbers are not their places in the list just now (one of several left): X4's own check. -->
+ <add sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Phase_Terranborn']/cues/cue[@name='Phase_Terranborn_Intro_Conv_Start']/cues/cue[@name='Phase_Terranborn_Ownership_Speak_2']/cues/cue[@name='Phase_Terranborn_On_Ship']/conditions">
+  <check_value value="not $X4LAN_HolderSlot? or not (global.$X4LAN_Companies? and global.$X4LAN_Companies.keys.count gt 0) or global.$X4LAN_PlayerSlots? or player.entity == @global.$X4LAN_Players.{$X4LAN_HolderSlot}"/>
+ </add>
+</diff>

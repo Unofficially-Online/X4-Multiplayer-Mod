@@ -16,7 +16,8 @@
 --     version byte 1, then records: length u8, export index u16, encoded arguments), 0x59 'Y' hybrid
 --     sector record (determinism/attention/hybrid.h, native_gate_hybrid, version byte 1), 0x43 'C' chat between the players
 --     (native_gate_chat_core.lua, version byte 1: presentation only, see K.PRESENTATION), 0x56 'V' periodic save report
---     (9 bytes: version 1, the save's tick u32 LE, this client's X4 save call in ms u32 LE; native_gate_save_adapt), 0x5a 'Z' the sectors a player's map shows
+--     (9 bytes: version 1, the save's tick u32 LE, this client's X4 save call in ms u32 LE, or from 0xfd000000 on how a save went; the probe's
+--     report_heard), 0x5a 'Z' the sectors a player's map shows
 --     (native_gate_map_fresh_core.lua: version byte 1, then 1..4 changes of 6 bytes), 0x49 'I' runtime ID recycling cells
 --     (lockstep_runtime_ids.h rrc_report_text, native_gate_runtime_ids_recycle: version byte 1, round u32, first cell u16, count u8,
 --     then 14 bytes a cell; the probe's section adapter)
@@ -476,6 +477,8 @@ end
 -- of the cause any more. So every EVERY steps each client says how many random words its scripts have drawn since the
 -- last time, and the sum of who drew them in the step before. All clients hear the same parts at the same step and find
 -- the same first unlike one: a row in the log (in a test game that asks also the rings as they stand then), never an alarm.
+-- As many words but another sum = other scripts were woken: most often by a menu that is open on one PC alone, whose
+-- listeners draw nothing. That is counted for itself (woken=, SCRIPT_DRAWS_WOKEN).
 -- It travels in the chat's section (presentation only: nothing of it enters the receipt) while no line is sent, as a part
 -- with message number 0, which no line has: version 1 | 0 | 'D' | step u32 | words u32 | sum u32, big endian.
 --   p: chat (the section's adapter so far, or nil), read() -> words drawn so far, the last step's sum (hex) or nil,
@@ -484,7 +487,7 @@ end
 K.DRAWS_HEAD,K.DRAWS_BYTES,K.DRAWS_EVERY,K.DRAWS_KEEP='010044',15,20,16
 function K.draws(p)
  local every,chat,log,rings=p.every or K.DRAWS_EVERY,p.chat or {},p.log or function() end,p.rings or function() end
- local D={sent=0,compared=0,unlike=0,adapter={}}
+ local D={sent=0,compared=0,unlike=0,woken=0,adapter={}}
  local at,total,out,due      -- the last step looked at, its words; the part that waits; the step whose rings are due
  local heard={}              -- step -> what was heard first of it, and from whom
  -- Every step of the simulation, at one place of it.
@@ -498,7 +501,7 @@ function K.draws(p)
    out=K.DRAWS_HEAD..string.format('%08x%08x',tick,(words-total)%4294967296)..('0000000'..sum):sub(-8)
   end
   at,total=words and tick or nil,words
-  if tick%600==0 then log('SCRIPT_DRAWS tick='..tick..' sent='..D.sent..' compared='..D.compared..' unlike='..D.unlike..' first='..tostring(D.first or '-')) end
+  if tick%600==0 then log('SCRIPT_DRAWS tick='..tick..' sent='..D.sent..' compared='..D.compared..' unlike='..D.unlike..' first='..tostring(D.first or '-')..' woken='..D.woken) end
  end
  local function hear(tick,slot,hex)
   local step=#hex==2*K.DRAWS_BYTES and tonumber(hex:sub(7,14),16)
@@ -508,13 +511,16 @@ function K.draws(p)
   if not first then heard[step]={slot=slot,said=said};return end
   D.compared=D.compared+1
   if first.said==said or first.told then return end
-  first.told=true;D.unlike=D.unlike+1
-  if not D.first then D.first,due=step,step end
-  if D.unlike<=3 or D.unlike%30==0 then
-   local function words(s) return tonumber(s:sub(1,8),16) end
-   local row=string.format('SCRIPT_DRAWS_UNLIKE step=%d from=%d heard=%d slots=%d,%d words=%d|%d sum=%s|%s unlike=%d first=%d',step,step-every,tick,
-    first.slot,slot,words(first.said),words(said),first.said:sub(9),said:sub(9),D.unlike,D.first)
-   D.first_row=D.first_row or row   -- a desync's record says it again: the log's beginning may be out of a report
+  local function words(s) return tonumber(s:sub(1,8),16) end
+  local kind,since='unlike','first'
+  if words(first.said)==words(said) then kind,since='woken','first_woken' end
+  first.told=true;D[kind]=D[kind]+1
+  if not D[since] then D[since],due=step,step end
+  if D[kind]<=3 or D[kind]%30==0 then
+   local row=string.format('SCRIPT_DRAWS_%s step=%d from=%d heard=%d slots=%d,%d words=%d|%d sum=%s|%s %s=%d first=%d',kind:upper(),step,step-every,tick,
+    first.slot,slot,words(first.said),words(said),first.said:sub(9),said:sub(9),kind,D[kind],D[since])
+   -- A desync's record says the first again (the log's beginning may be out of a report): the first with other words if there is one.
+   if not D.first_row or kind=='unlike' and D.unlike==1 then D.first_row=row end
    log(row)
   end
  end

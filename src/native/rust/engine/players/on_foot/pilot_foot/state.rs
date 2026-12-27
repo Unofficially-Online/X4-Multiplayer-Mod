@@ -98,6 +98,12 @@ pub struct State {
     pub docked_starts: AtomicI64,
     /// Starts walking at take+1.
     pub walking_starts: AtomicI64,
+    /// Times X4 stood its own player up by itself (the ship they sat in was sold).
+    pub put_outs: AtomicI64,
+    /// Times an X4 script put its own player from the seat into another room.
+    pub moved_outs: AtomicI64,
+    /// Moved out so, slot 1 still counts as in the pilot's seat of the ship it stands in: nobody's seat to adopt.
+    pub script_seat: Flag,
     /// X4's first-person context refresh (the image's, or a test's).
     pub fp_refresh: Cell<Option<RefreshFn>>,
     /// A foreign SPACE edge was not recorded (+1 off, -1 on), nor the edge answering it; 0 none.
@@ -213,6 +219,9 @@ pub static STATE: State = State {
     ship_docks_test: Cell::new(None),
     docked_starts: AtomicI64::new(0),
     walking_starts: AtomicI64::new(0),
+    put_outs: AtomicI64::new(0),
+    moved_outs: AtomicI64::new(0),
+    script_seat: Flag::new(false),
     fp_refresh: Cell::new(None),
     k1_held: Cell::new(0),
     lua_menus: Cell::new(-1),

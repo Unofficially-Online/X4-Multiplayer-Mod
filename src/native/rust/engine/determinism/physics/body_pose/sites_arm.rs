@@ -6,6 +6,7 @@ use x4::patch::{CodePage, CodeWriter};
 use x4::{Address, Ordering, OwnCells, gate};
 
 use super::c_api;
+use super::dodge;
 use super::state::{STATE, stage_set};
 use super::types::{
     ACTIVE_BYTES, ACTIVE_OPCODE, ACTIVE_ORIGINAL, ACTIVE_PATCHED, Mode, NAV_LAYER, NAV_LAYER_BYTES,
@@ -276,6 +277,7 @@ pub fn restore() {
         }
     }
     all &= c_api::dock_restore();
+    all &= dodge::restore();
     if STATE.refs_done.is_set() {
         let state = refs_state();
         if state == SiteState::Original || (state == SiteState::Ours && refs_swap(false)) {
@@ -413,6 +415,7 @@ pub fn arm(mode: Mode) -> bool {
         }
     }
     stage_set(c"armed");
+    dodge::install();
     true
 }
 
@@ -431,6 +434,9 @@ pub fn owned() -> bool {
     if STATE.refs_done.is_set() && refs_state() != SiteState::Ours {
         return false;
     }
+    if !dodge::owned() {
+        return false;
+    }
     let want = stubs_bytes();
     STATE.page.get().is_some_and(|page| page.holds(0, &want))
 }
@@ -439,6 +445,7 @@ pub fn owned() -> bool {
 /// a changed site (C's bpose_check).
 pub fn check() -> bool {
     STATE.counts.tick_rows.swap(0, Ordering::SeqCst);
+    dodge::drain();
     if STATE.counts.failures.load(Ordering::SeqCst) != 0 {
         return false;
     }

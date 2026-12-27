@@ -3,12 +3,14 @@ import contextlib
 import importlib.util
 import io
 import re
+import sys
 import tempfile
 import unittest
 import xml.dom.minidom
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'src'))   # session() puts its own ROOT there, which a test here replaces
 spec = importlib.util.spec_from_file_location('mission_matrix', ROOT / 'tools/dev/mission_matrix.py')
 matrix = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(matrix)

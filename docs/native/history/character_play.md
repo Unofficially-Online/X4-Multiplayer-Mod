@@ -153,6 +153,12 @@ that for a key it need not load, and passed X4's 'none' on: the body started in 
 PC that had to load the file. Now the lookup asks X4 again when it finds the asset there (late= in the CHARACTER_PLAY
 row, each client's own count), so the body gets its character in the step in which it asks, on every client.
 
+## 26 Dec: a failed load names its person
+
+A test game ended by reason 188, `sync_timeout`, and named nobody: a play whose load fails wrote no row, only a
+lookup's did. Now the row is written first (`loaded=u`, `result=3`): the person, the character, the motion and the
+time waited.
+
 ## The C test (presentation/render/tests/test_character_play.h)
 
 native_gate_character_play (presentation/render/character_play.h): the DF2 wharf patrol's class race on a mock

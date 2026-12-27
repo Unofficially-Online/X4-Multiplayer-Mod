@@ -129,6 +129,60 @@ class HostSide(MasterCase):
         self.assertIsNone(nethost.take_pre_upload(self.key(), log=self.logs_here.append))
         self.assertEqual(self.second()['code'], self.old['code'])
 
+    def test_the_log_says_how_the_save_went(self):
+        _, pre = self.ahead()
+        self.assertTrue(pre.done.wait(5) and pre.ok, self.logs_here)
+        size = self.files.snapshot.stat().st_size
+        rows = [line for line in self.logs_here if line.startswith('resync: the save went ')]
+        self.assertEqual(len(rows), 1, self.logs_here)
+        self.assertRegex(rows[0], rf'^resync: the save went .+: {size} -> \d+ bytes, sent in \d+\.\d s \(\d+\.\d Mbit/s\)$')
+
+    def test_the_log_says_why_nothing_went_ahead(self):
+        netkeep.drop_all()
+        _, pre = self.ahead()
+        self.assertTrue(pre.done.wait(5))
+        self.assertFalse(pre.ok)
+        self.assertIn('resync: nothing is uploaded ahead (the ports of the round before are not kept): the continue uploads normally',
+                      self.logs_here)
+
+    def asked(self, rejoin, answers):
+        """What Flow.master gives a host whose round begins while the server's health answers so: (a client or None, times asked)."""
+        left, asked = list(answers), []
+
+        def health(client):
+            asked.append(client.timeout)
+            if not left.pop(0):
+                raise masterclient.MasterError('unreachable', 'timed out', 0)
+        flow = types.SimpleNamespace(config=netplay.FlowConfig(kit=None, release=RELEASE, master_url='http://127.0.0.1', rejoin=rejoin),
+                                     log=self.logs_here.append, net={'masterclient': masterclient}, state=mock.Mock(), job=None)
+        job = nethost.HostJob(flow, types.SimpleNamespace(kind='CONTINUE', players=2))
+        with mock.patch.object(masterclient.MasterClient, 'health', health), mock.patch.object(netplay, 'MASTER_ASK_GAP_S', 0):
+            return netplay.Flow.master(flow, job.ask_master)[0], len(asked)
+
+    def test_a_server_slow_to_answer_does_not_part_the_players(self):
+        """Without it the host of the round behind a resync played on the LAN, and nobody found him."""
+        rejoin = {'game_id': self.old['game_id'], 'secret': self.old['secret'], 'mode': 'direct'}
+        client, times = self.asked(rejoin, [False, False, True])
+        self.assertEqual((client is not None, times), (True, 3))
+        with mock.patch.object(nethost, 'SERVER_SILENT_S', 0):
+            self.assertEqual(self.asked(rejoin, [False] * 3), (None, 3))    # it is really gone: the others come to this PC
+            client, times = self.asked(dict(rejoin, mode='relay'), [False] * 20 + [True])
+        self.assertEqual((client is not None, times), (True, 21))           # they come through the server alone: no other road
+        self.assertEqual(self.asked(None, [False]), (None, 1))              # a first start: the LAN at once, as before
+        self.assertEqual(self.asked({'game_id': 'lan', 'secret': ''}, [False]), (None, 1))   # a LAN game's resync too
+
+    def test_it_is_not_asked_while_the_save_is_on_its_way(self):
+        rejoin, go = {'game_id': self.old['game_id'], 'secret': self.old['secret']}, threading.Event()
+        client, pre = self.ahead(upload=go)
+        self.assertTrue(client.at['upload'].wait(5), self.logs_here)
+        found, times = self.asked(rejoin, [])
+        self.assertEqual((found is not None, times), (True, 0))
+        go.set()
+        self.assertTrue(pre.done.wait(5) and pre.ok, self.logs_here)
+        self.assertEqual(self.asked(rejoin, [])[1], 0)
+        nethost.cancel_pre_upload()                                          # thrown away: it says nothing about the server any more
+        self.assertEqual(self.asked(rejoin, [True])[1], 1)
+
     def given_up(self):
         """The next round's host job, cancelled at its start; what it undoes at its end is still to be called."""
         flow = types.SimpleNamespace(config=netplay.FlowConfig(kit=None, release=RELEASE, rejoin={'game_id': self.old['game_id']}),

@@ -12,6 +12,8 @@
 //! with the banks taking turns that is every second step. A woken ship's controller is therefore stamped before the
 //! swap as it would have been in this step: the refresh of the next one, and no call before it, takes what the order
 //! left.
+//!
+//! The same calls tell `determinism::navigation::left_leader` when the orders begin and end, also with the register off.
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 
 use x4::data::{formation, navigation_agent, navigation_controller, pathing_manager, positional};
@@ -23,6 +25,7 @@ use x4::sync::X4Lock;
 use x4::{Address, Cell, Row, image};
 
 use super::slots;
+use crate::determinism::navigation::left_leader;
 use crate::determinism::navigation::path_parallel::fast_cheap::AGENT_FORMATION_PARENT;
 
 /// X4's ApplyQueuedOrders(manager).
@@ -122,7 +125,7 @@ pub(super) fn with_formation(agent: Address, each: &mut impl FnMut(Address)) {
 }
 
 /// The Agent of runtime ID `id` in the manager's map (NULL: none).
-pub(super) fn agent_of(manager: Address, id: u64) -> Address {
+pub(crate) fn agent_of(manager: Address, id: u64) -> Address {
     let mut node = manager.offset(MAP_ROOT).load_plain::<Address>();
     for _ in 0..MAP_DEPTH {
         if node.is_null() {
@@ -200,7 +203,12 @@ fn stamp_words(controller: Address, now: f64, bank: u32) -> bool {
 
 /// In the place of X4's three calls, and of ours at a join (frame thread): who has an order is awake.
 extern "C" fn apply(manager: usize) -> usize {
-    let own = || image::address(APPLY).as_c_fn::<Apply>().map_or(0, |own| own(manager));
+    let own = || {
+        left_leader::orders_start(Address::new(manager));
+        let result = image::address(APPLY).as_c_fn::<Apply>().map_or(0, |own| own(manager));
+        left_leader::orders_done();
+        result
+    };
     if ARMED.load(Relaxed) != 1 {
         return own();
     }
@@ -295,12 +303,22 @@ pub(super) fn arm() {
         return;
     }
     super::forget();
-    let taken = (0..CALLS.len()).all(call) && slots::arm();
+    let taken = order_calls() && slots::arm();
     if !taken {
-        let _ = put_back();
+        let _ = if left_leader::wanted() { slots::restore() } else { put_back() };
     }
     N.store(0, Relaxed);
     ARMED.store(if taken { 1 } else { 2 }, Relaxed);
+}
+
+/// X4's three calls are ours, or go to `apply` from now on; false: one cannot (frame thread, no pass runs).
+pub(crate) fn order_calls() -> bool {
+    (0..CALLS.len()).all(call)
+}
+
+/// They still are.
+pub(crate) fn order_calls_ours() -> bool {
+    SITES.iter().all(Site::owned)
 }
 
 /// X4's call number `n` goes to `apply` through a jump of ours.

@@ -443,6 +443,9 @@ D.ON={
  -- STOPGAP (27 Nov): a second stand-up of player 2+ on a bridge started 4.4 m ahead of the seat and fell to the hull (the
  -- seated first-person pose X4 glides to identity for its own player was left from the first stand-up).
  {'native_gate_pfslot_settle',true,'native_gate_pilot_foot_slots','STOPGAP: a player 2+ who gets up a second time on a bridge starts at the seat, as player 1 does, and does not fall through the floor (on every client)'},
+ -- X4 makes its own player stand up when the ship under them changes hands (boarded, 25 Dec); players 2+ stayed seated in it
+ -- and went over to the new owner themselves.
+ {'native_gate_pfslot_owner',true,'native_gate_pilot_foot_slots','a player 2+ whose ship is taken over gets out of its seat, as player 1 does, and stays with their own company (on every client)'},
  {'native_gate_pilot_teleport',true,'native_gate_pilot_foot_slots native_gate_pilot_foot_bodies','a player 2+ who gets up where nobody may stand (a fighter docked inside a carrier) is put at the ship bridge transporter as player 1 is, in that player own scope on every client, the fade on its own screen only; X4 connecting such a player stops safely (222)'},
  {'native_gate_teleport_room_entry',true,'native_gate_pilot_teleport','run the game teleport handler for walking players in slots 2 and up, then refresh interiors and evaluate room attention with the arriving player'},
  {'native_gate_player_settings_per_slot',true,'native_gate_ui_replay~faction','each slot its own faction settings'},
@@ -873,6 +876,7 @@ D.DIAGNOSTIC={
  {'native_gate_join_stnw','hot join: false leaves the containers float +0xa14 as the load set it (an A/B switch; unset = a joiner takes the session value on stations and ships, STNW; 1 stations only, 2 ships only)'},
  {'native_gate_join_avatar_tell','hot join: false lets a joiner tell the figures lift, follow and walk again at its first tick (an A/B switch; unset = only at the tell tick, a joiner takes the told state from the world it loaded)'},
  {'native_gate_join_viewm','hot join: false leaves the published motion of the view blocks out of the package and the joiner its own (an A/B switch; unset = the session motion at T rides along, VIEWM)'},
+ {'native_gate_join_plans','hot join: false leaves the places of the stations planned modules out of the package and the joiner those its load worked out of angles (an A/B switch; unset = the session places at T ride along, PLANS)'},
  {'native_gate_join_avdc','hot join: false leaves every avoidance cache as each client holds it at T+1 (an A/B switch; unset = every client refreshes them in step T+1, AVDC)'},
  {'native_gate_join_dockp','hot join: false leaves a docking ship DockPathBehaviour as the joiner load made it (an A/B switch; unset = UNDK carries the session state, DOCKP)'},
  {'native_gate_join_pk_attn','hot join: false leaves a rejoining slot rebuilt P_k and Computer at the attention level X4 gives new objects (an A/B switch; unset = the session level, PKAT)'},

@@ -63,6 +63,7 @@ pub fn reset_state() {
     STATE.on.set(false);
     STATE.local_fp.set(-1);
     STATE.state.set(FootState::SEATED);
+    STATE.script_seat.set(false);
     STATE.transition_tick.set(0);
     STATE.leave_tick.set(0);
     STATE.stage.set(CText::of(c"armed"));

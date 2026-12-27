@@ -405,10 +405,12 @@ Core (core/gate.c; the Linux gate uses the same numbers where ported):
   84 AI schedule          85 travel
   86 MD timed / boot hold 87 MD resume
   88 AI wait RNG          89 time snapshot
-  90 render RNG           92 find order
+  90 render RNG           91 pilot inputs (the Linux gate's: LX_PILOT_STOP_REASON 91)
+  92 find order
   93 region RNG           94 bullet cadence (the Linux gate's: LXBC_STOP_REASON 94)
   95 nav cadence / nav player                       96 world created (CREATED_STOP_REASON)
-  97 view                 98 camera offset (removed, reserved)   99 test harness close only
+  97 view (the Linux gate's: LX_VIEW_STOP_REASON 97)
+  98 camera offset (removed, reserved)              99 test harness close only
 
 Modules (define, owner):
   100 MT_STOP_REASON            determinism/physics/mass_traffic.h; on the Linux gate LMT_STOP_REASON (linux/gate_mass_traffic.h)
@@ -423,6 +425,7 @@ Modules (define, owner):
   110 SPAWN_RNG_STOP_REASON     determinism/random/spawn_rng.h
   111 HITN_STOP_REASON          determinism/physics/hit_native.h
   112 PFIRE_STOP_REASON         players/slots/pilot_fire.h
+                                on the Linux gate 112 LX_PFIRE_STOP_REASON (linux/gate_pilot_weapons.h)
   113 PNAT_STOP_REASON          players/input/pilot_native.h
   114 ADAPT_STOP_FORWARD        core/net/adaptive.h (protocol 5 forwarding: a tick run on the relay's forwarded copies, its
                                 permit names other inputs)
@@ -440,6 +443,7 @@ Modules (define, owner):
   138 CAMFOL_STOP_REASON        determinism/attention/camera_anchor.h (removed in the 8 Dec cut; number reserved)
   139 SPEAK_TIMER_STOP          determinism/scripts/npc/speak_timer.h (was 130)
   140 SS_STOP_REASON            presentation/ui/ship_sound.h
+                                on the Linux gate 140 LX_SS_STOP_REASON (linux/gate_ship_sound_rng.h)
   141 DW_STOP_REASON            diagnostics/watches/draw_watch.h (removed in the 8 Dec cut; number reserved)
   142 PT_STOP_REASON            players/player_timer.h
   143 WR_STOP_REASON            determinism/random/warp_rng.h
@@ -457,19 +461,24 @@ Modules (define, owner):
   153 UIC_STOP_REASON           presentation/ui/replay/ui_cargo.h (removed in the 8 Dec cut; number reserved)
   154 SPR_STOP_REASON           diagnostics/census/supply_rows.h
   155 PSTK_STOP_REASON          players/input/pilot_stock.h
+                                on the Linux gate 155 LX_PSTK_STOP_REASON (linux/gate_pilot_stock.h)
   156 PMATH_STOP_REASON         determinism/float/portable_math.h
   157 XRCP_STOP_REASON          determinism/float/exact_reciprocal.h
   158 FPENV_STOP_REASON         determinism/float/fp_env.h
   159 PDEC_STOP_REASON          determinism/float/decimal.h
   160 VPS_STOP_REASON           players/slots/virtual_players.h
   161 PSLOT_STOP_REASON         players/slots/pilot_slots.h
+                                on the Linux gate 161 LX_PSLOT_STOP_REASON (linux/gate_pilot_slots.h)
   162 PRES_STOP_REASON          players/slots/pilot_present.h
+                                on the Linux gate 162 LX_PRES_STOP_REASON (linux/gate_pilot_present.h)
   163 PDEATH_STOP_REASON        players/slots/pilot_death.h (with the foot modules: a ship lost while its slot is off the
                                 seat is no death, event lost:k; X4 killing its player on foot: player_killed)
+                                on the Linux gate 163 LX_PDEATH_STOP_REASON (linux/gate_pilot_lifecycle.h)
   164 UIREP_STOP_REASON         presentation/ui/replay/ui_replay.h: the replay and every UI family (guard, trade,
                                 build, assets, missions, conversation, faction; the why names the module);
                                 presentation/ui/menus/player_settings.h (whys player_settings_install, _hook_lost,
                                 _restore, _scope, _scope_open, _present)
+                                on the Linux gate 164 LX_UIREP_STOP_REASON (linux/gate_ui_replay.h)
   165 RC_STOP_REASON            determinism/attention/region_camera.h (was 130); on the Linux gate's shape refresh LXSH_STOP_KEYS
   166 RC_MINING_STOP            determinism/attention/region_camera.h (group mining); on the Linux gate LXMC_STOP_REASON,
                                 linux/gate_mining_camera.h (whys entry_changed, block_changed)
@@ -536,6 +545,7 @@ Modules (define, owner):
                                 our stub page changed at a gate tick)
   198 NRW_STOP_REASON           diagnostics/watches/nav_refresh_watch.h (native_gate_nav_refresh_watch: the refresh's entry or our
                                 stub page changed at a gate tick)
+                                on the Linux gate 198 LX_NRW_STOP_REASON (linux/gate_nav_local_hold.h)
   199 SCW_STOP_REASON           diagnostics/watches/spline_calc_watch.h; on the Linux gate LXSP_STOP_REASON (linux/gate_spline_phase.h)
                                 (native_gate_spline_calc_watch: the spline calculator's entry or our stub page changed at
                                 a gate tick; native_gate_spline_phase on the Linux gate: a drain unreadable or past its
@@ -543,6 +553,7 @@ Modules (define, owner):
   200 JOIN_STOP_REASON          session/join/join.h (hot join: a strict joiner's admission refused; the status line's
                                 rx_detail names why: contexts_differ, wakes_unplaced, md_heap_differs, clock,
                                 ids_foreign, created_entries, rid_*, pins, engine)
+                                on the Linux gate 200 LX_JOIN_STOP_REASON (linux/gate_pilot_lifecycle.h)
   201 ECONOMY_RNG_STOP_REASON   Linux economy load RNG detour
   202 PATH_TRANSFORM_OBSERVER_STOP_REASON Linux path-transform observer
   203 NAVMESH_POST_STOP_REASON Linux NavMesh producer-post observer (ownership/pin failure)
@@ -595,6 +606,7 @@ Modules (define, owner):
                                 source_entry_lost, computer_site_lost; and presentation/ui/ship_open.h's native_gate_ship_sound_open,
                                 a default on every client: ship slot 1147 (0x7dcb00) in one of the six ship vtables no
                                 longer ours, why open_slot_lost; status PLAYER_SOUND open=)
+                                on the Linux gate 221 LX_PSND_STOP_REASON (linux/gate_pilot_present.h)
   222 PTELE_STOP_REASON         players/slots/pilot_teleport.h (native_gate_pilot_teleport, a default: X4's move of a slot 2..N
                                 player on foot to a ship or station. With native_gate_teleport_room_entry the original
                                 handler runs while connected. A failed attach, arrival or park (teleport_source,
@@ -630,8 +642,10 @@ Modules (define, owner):
   228 SBODY_STOP_REASON         determinism/attention/ship_bodies.h (native_gate_ship_bodies, a default: Ship slot 876's two "too far"
                                 exits ask whether a player 2..N is within 250 km of the ship; one of its two sites no longer
                                 ours: site_lost. The arming refuses: late, pins, page, site; status SHIP_BODIES)
+                                on the Linux gate 228 LX_SBODY_STOP_REASON (linux/gate_ship_bodies.h)
   229 GSW_STOP_REASON          determinism/navigation/gate_sweep.h (native_gate_gate_sweep, a default: Gate slots 674 and 1068 (vtable
                                 entries) no longer ours: entry_lost. The arming refuses: late, pins, entry; status GATE_SWEEP)
+                                on the Linux gate 229 LX_GSW_STOP_REASON (linux/gate_gate_sweep.h)
   230 RRADAR_STOP_REASON         presentation/render/render_radar.h (native_gate_render_radar, a default: the HUD radar's camera
                                 turned with the drawn own ship inside slot 10; whys pins, nested; a foreign write
                                 into X4's radar bank is counted, not a stop)
@@ -709,6 +723,7 @@ Modules (define, owner):
                                 never the simulation's; an entry's jump no longer ours: entry_lost; an exception
                                 through a wrapped call: exception. The pins refuse the arming: pins; a page or CAS
                                 failure: page, entry; status PRESENT_RNG)
+                                on the Linux gate 251 LX_PRNG_STOP_REASON (linux/gate_present_rng.h)
   252 NAVS_STOP_REASON          determinism/navigation/nav_search.h (native_gate_nav_search: X4's nav graph search stops after a count
                                 of its steps, not of its wall-clock time; one of its two counter reads in the A* loop
                                 0x108f2a0 (or, with native_gate_nav_search_watch, the search's entry 0x108cc00) no longer
@@ -745,6 +760,7 @@ Modules (define, owner):
   257 TBOOT_STOP_REASON         determinism/random/turret_boot.h (native_gate_turret_boot, a default: no turret weapon-mode update
                                 before the first admitted step; the call at 0x4f0d7b no longer ours; why site_lost. The
                                 pins refuse the arming: pins; a page or CAS failure: page, site; status TURRET_BOOT)
+                                on the Linux gate 257 LX_TBOOT_STOP_REASON (linux/gate_turret_boot.h)
   258 PBOMB_STOP_REASON         players/slots/pilot_bomb.h (native_gate_pilot_bomb, a default: U::BombLauncher's Move (vtable
                                 slot 674, 0x849440) runs for each slot's launcher in that slot's scope with the slot's
                                 trigger, secondary trigger and camera pick of the tick (PSTK_FLAG_PICK); the vtable slot

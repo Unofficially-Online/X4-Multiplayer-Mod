@@ -8,6 +8,8 @@ pub const POST_NAME_MAX: usize = 40;
 pub const POSITION_LIMIT: f64 = 100000.0;
 /// The largest component of the saved forward axis the Lua method accepts.
 pub const AXIS_LIMIT: f64 = 1.0;
+/// A player's activity "travel" (ui_replay's UIREP_ACTIVITY_TRAVEL).
+pub const ACTIVITY_TRAVEL: i32 = 1;
 /// pdeath_slot.out of a slot out in its suit (pilot_death's "2 in its suit").
 pub const OUT_IN_SUIT: u32 = 2;
 
@@ -20,6 +22,8 @@ x4::c_enum! {
         FOOT = 1,
         /// Out in its suit, with the saved ship as home.
         SUIT = 2,
+        /// At its helm in travel mode: nothing but the kind.
+        TRAVEL = 3,
     }
 }
 

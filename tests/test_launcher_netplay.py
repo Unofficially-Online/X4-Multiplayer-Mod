@@ -2,6 +2,7 @@
 browse flows against fakes of the master server and of package 2's modules (tests/netplay_fakes.py). Real sockets on
 this PC only (a host's lobby and file service on loopback); no X4 runs here, and no master, router or remote host is
 contacted."""
+import functools
 import hashlib
 import json
 import socket
@@ -1584,6 +1585,10 @@ class HostStarts(FlowCase):
         host.request('HOST|1|2|Friday')
         self.wait_phase(host, 'hosting')
         joiner = self.flow('joiner', fakes.network(master))
+        # each step told where it is taken: its own thread tells the latest one only, and these tiny files are here before it wakes
+        inline = mock.patch.object(netplay, 'StepSender', functools.partial(netplay.StepSender, inline=True))
+        inline.start()
+        self.addCleanup(inline.stop)
         joiner.request('JOINCODE|k7qx3fna')
         self.assertTrue(fakes.wait_for(lambda: self.fields(host).get('can_start') is True, 20), host.state.lines)
         self.assertIn('Every player is ready: Start the game when you are.', host.state.lines)
@@ -1687,12 +1692,58 @@ class JoinWithMaster(FlowCase):
         self.assertEqual(asked.count('session-save.xml.gz'), 2)
         self.assertEqual(len([r for r in host.logs if 'session-save.xml.gz broke off' in r and 'sent once more' in r]), 1)
 
-    def test_a_server_that_still_holds_the_dead_line_is_asked_again(self):
-        """Its 'busy' (the same file is under way) lasts until its own time limit has passed."""
-        host, asked = self.host_whose_upload_breaks(4, 'unreachable', 'busy', again=30)
+    def while_receiving(self, answers):
+        """The server says for so many questions that it still receives the file (None: on and on). The list of questions."""
+        questions = []
+
+        def receiving(master, game_id, secret, name):
+            questions.append(name)
+            return answers is None or len(questions) <= answers
+        patcher = mock.patch.object(fakes.FakeMaster, 'api_receiving', receiving)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return questions
+
+    def test_nothing_is_sent_while_the_server_still_receives_the_first_try(self):
+        """Its 'busy' lasts until the file is whole or its own time limit has passed."""
+        questions = self.while_receiving(3)
+        host, asked = self.host_whose_upload_breaks(1, again=30)
         self.wait_phase(host, 'hosting')
-        self.assertEqual(asked.count('session-save.xml.gz'), 5)
-        self.assertEqual(len([r for r in host.logs if 'broke off' in r]), 1)
+        self.assertEqual((asked.count('session-save.xml.gz'), len(questions)), (2, 4))
+        self.assertEqual(len([r for r in host.logs if 'broke off' in r and 'sent once more' in r]), 1)
+        self.assertEqual(len([r for r in host.logs if 'still receiving session-save.xml.gz' in r]), 1)
+
+    def test_a_save_that_arrived_behind_the_break_is_not_sent_again(self):
+        """Only the answer was lost."""
+        questions, real = self.while_receiving(2), fakes.FakeMaster.api_upload
+        sent = []
+
+        def upload(master, game_id, secret, name, path):
+            answer = real(master, game_id, secret, name, path)
+            sent.append(name)
+            if name == 'session-save.xml.gz':
+                raise fakes.MasterError('unreachable', 'The read operation timed out', 0)
+            return answer
+        with mock.patch.object(fakes.FakeMaster, 'api_upload', upload), mock.patch('lockstep.launcher.nethost.UPLOAD_PAUSE_S', 0.01):
+            _, host, _ = self.hosted(reachable=True)
+        self.assertEqual((sent.count('session-save.xml.gz'), len([q for q in questions if q == 'session-save.xml.gz'])), (1, 3))
+        self.assertTrue([r for r in host.logs if 'session-save.xml.gz stands at the server whole' in r])
+
+    def test_cancel_is_heard_while_the_save_is_on_its_way(self):
+        self.while_receiving(None)
+        host, asked = self.host_whose_upload_breaks(1, again=30)
+        self.assertTrue(fakes.wait_for(lambda: 'still on its way' in ' '.join(host.state.lines), 10), host.state.lines)
+        host.cancel()
+        self.assertTrue(fakes.wait_for(lambda: host.state.phase == 'idle', 10), host.state.phase)
+        self.assertEqual(asked.count('session-save.xml.gz'), 1)
+
+    def test_a_server_that_receives_for_ever_ends_the_job_with_the_reason_of_the_break(self):
+        self.while_receiving(None)
+        with mock.patch('lockstep.launcher.nethost.UPLOAD_COMING_S', 0.1):
+            host, asked = self.host_whose_upload_breaks(9, 'unreachable', 'busy')
+            self.wait_phase(host, 'error', 20)
+        self.assertEqual(asked.count('session-save.xml.gz'), 2)
+        self.assertIn('the connection was aborted', ' '.join(host.state.lines))
 
     def upload_fails_after(self, code, tries):
         host, asked = self.host_whose_upload_breaks(9, code)

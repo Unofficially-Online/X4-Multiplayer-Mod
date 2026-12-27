@@ -3,8 +3,10 @@
 
 // Modules (one line each, sorted).
 pub mod agent;
+pub(crate) mod copy_counts;
 pub mod gate_sweep;
 pub mod highway_players;
+pub(crate) mod left_leader;
 pub mod nav;
 pub mod nav_cadence;
 pub mod nav_local_hold;

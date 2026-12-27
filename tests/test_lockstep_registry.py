@@ -9,7 +9,9 @@ ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT/'src/native/engine'
 REGISTRY = (ROOT/'docs/LOCKSTEP-REGISTRY.txt').read_text(encoding='utf-8')
 # Counts and flags, not stop reasons (VIEW_EXTRA_STOPS: the stops of a phantom player's route, determinism/attention/view_points/view_points.h).
-NOT_REASONS = {'PSLOT_STOP_WAIT', 'PFIRE_STOP', 'PNAT_STOP_IN_MENU', 'PNAT_FULL_STOP', 'VIEW_EXTRA_STOPS'}
+# PSTK_FLY_MENU_STOPS: a bit of the flight settings ("Maintain Speed in Menus" is off).
+NOT_REASONS = {'PSLOT_STOP_WAIT', 'PFIRE_STOP', 'PNAT_STOP_IN_MENU', 'PNAT_FULL_STOP', 'VIEW_EXTRA_STOPS',
+               'PSTK_FLY_MENU_STOPS'}
 # Another define for an owner's code: the Linux gate's ports, the lookahead's drop (the protocol 5 number).
 ALIASES = {'LMT_STOP_REASON': 'MT_STOP_REASON', 'LXMC_STOP_REASON': 'RC_MINING_STOP', 'LOOKAHEAD_STOP_DROPPED': 'ADAPT_STOP_DROPPED',
            'LINUX_EVENT_RNG_STOP_REASON': 'EVENT_RNG_STOP_REASON', 'LINUX_BUILD_RNG_STOP_REASON': 'BRNG_STOP_REASON',
@@ -18,11 +20,16 @@ ALIASES = {'LMT_STOP_REASON': 'MT_STOP_REASON', 'LXMC_STOP_REASON': 'RC_MINING_S
            'LXWL_STOP_REASON': 'WLAY_STOP_REASON',  # the Linux worker layout (Windows' 224)
            'LXIO_STOP_REASON': 'IORDER_STOP_REASON',  # the Linux island order (Windows' 215)
            'LXCO_STOP_REASON': 'CORIENT_STOP_REASON',  # the Linux contact orient (Windows' 219)
-           'LXUL_STOP_REASON': 'UL_STOP_REASON'}  # the Linux UI lazy updates (Windows' 170)
+           'LXUL_STOP_REASON': 'UL_STOP_REASON',  # the Linux UI lazy updates (Windows' 170)
+           # the Linux gate's own copy of a module, by the same name and number
+           **{f'LX_{name}_STOP_REASON': f'{name}_STOP_REASON'
+              for name in ('PFIRE', 'SS', 'PSTK', 'PSLOT', 'PRES', 'PDEATH', 'UIREP', 'NRW', 'JOIN',
+                           'PSND', 'SBODY', 'GSW', 'PRNG', 'TBOOT')}}
 # Module defines that carry a core code: 96 world created, 58 spline, the Linux gate's nav (41/42) and shape (45/46) ports.
 CORE_PORTS = {'CREATED_STOP_REASON': 96, 'LSJ_STOP_REASON': 58, 'LXN_INSTALL_STOP': 41, 'LXN_STOP_REASON': 42,
               'LXBC_STOP_REASON': 94,   # the Linux bullet cadence (Windows' core 94)
               'LXSH_STOP_INSTALL': 45, 'LXSH_STOP_FAILURE': 46,
+              'LX_PILOT_STOP_REASON': 91, 'LX_VIEW_STOP_REASON': 97,   # the Linux gate's pilot inputs and view points
               'LEAVE_STOP_REASON': 6}   # the player's Quit (session/leave.h): the closed window's core code
 
 

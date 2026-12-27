@@ -188,6 +188,7 @@ static void *noct_octree_with(noct_octree_fn original, void *builder) {
         ++noct_join_marked_hides;
     } else { /* shown already, or asked before arming */
         noct_show(octree, key);
+        noct_shape_put(key, content);
         if (!r) {
             ++noct_unrecorded;
         }
@@ -202,8 +203,9 @@ static void noct_request_with(noct_request_fn original, void *cache, uint64_t id
     if (noct_installed && noct_lock_ready && (noct_deadline() || noct_snapshot)) {
         EnterCriticalSection(&noct_lock);
         if (noct_deadline()) {
+            const int later = noct_shape_ask(id * 2 + (flag & 1u)); /* a station: the join sees whether it is another */
             noct_note_request(id, flag);
-            building = id && noct_building == id * 2 + (flag & 1u);
+            building = later || (id && noct_building == id * 2 + (flag & 1u));
         }
         noct_snap_note(id, flag);
         LeaveCriticalSection(&noct_lock);
@@ -247,6 +249,7 @@ static void noct_invalidate_with(noct_invalidate_fn original, unsigned site, voi
                 noct_erase(r);
                 kept = 1;
             }
+            noct_shape_drop(id * 2 + flag);
         }
     }
     ++noct_invalidations;
@@ -277,7 +280,9 @@ static uint32_t noct_asks(uint32_t ask) {
 static void **noct_get_with(noct_get_fn original, noct_request_fn request, unsigned site, void *cache,
                             void **out, void *object, uint32_t flag, uint32_t ask) {
     ask = noct_asks(ask);
+    noct_in_lookup = 1;
     void **result = original(cache, out, object, flag, ask);
+    noct_in_lookup = 0;
     if (!noct_deadline() || !out) {
         return result;
     }
@@ -290,6 +295,7 @@ static void **noct_get_with(noct_get_fn original, noct_request_fn request, unsig
     EnterCriticalSection(&noct_lock);
     if (octree) {
         hidden = noct_hidden_find(octree) >= 0;
+        *out = octree = noct_shape_found(id * 2 + (flag & 1u), octree, &hidden);
         if (hidden) {
             ++noct_hides;
         }
@@ -312,7 +318,9 @@ static void **noct_get_with(noct_get_fn original, noct_request_fn request, unsig
         EnterCriticalSection(&noct_lock);
         ++noct_rerequests;
         LeaveCriticalSection(&noct_lock);
+        noct_in_lookup = 1;
         noct_request_with(request, cache, id, flag & 0xffu);
+        noct_in_lookup = 0;
     }
     return result;
 }

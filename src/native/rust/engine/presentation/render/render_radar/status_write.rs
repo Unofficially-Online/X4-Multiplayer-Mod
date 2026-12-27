@@ -132,4 +132,5 @@ pub fn status(row: &mut Row, chain: x4::CText) {
     row.append_u64(c_api::hung());
     row.append_text("/");
     row.append_u64(c_api::hung_whole());
+    row.u64("map_turned", c_api::map_turned());
 }

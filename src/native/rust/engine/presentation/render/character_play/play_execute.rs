@@ -25,7 +25,13 @@ fn prepare(row: &mut PlayRow, loader: &Loader, timeout: u32) -> Option<()> {
             let keep = i == 1 || c::near.get() == 0;
             let (got, us) = assets_load::load(loader, key, timeout, keep);
             row.load_us = row.load_us.wrapping_add(us);
-            row.loaded[i] = if got? { 1 } else { 2 };
+            row.loaded[i] = if got == Some(true) { 1 } else { 2 };
+            if got.is_none() {
+                // The load the gate stops for keeps its row too: who asked and for which file.
+                row.result = 3;
+                publish(row);
+                return None;
+            }
         }
     }
     Some(())

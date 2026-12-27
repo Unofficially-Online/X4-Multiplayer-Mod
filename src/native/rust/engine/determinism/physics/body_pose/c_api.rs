@@ -10,6 +10,7 @@ use x4::{Address, Row};
 
 use super::calls_resolve::{Call, Context, call_from_x4, call_resolve, is_on};
 use super::departures::{departed_at, departing};
+use super::dodge;
 use super::lua_export;
 use super::original_view_write::{original_write, overlaps};
 use super::sites_arm::{
@@ -28,6 +29,8 @@ use super::types::{
 pub type HierFn = extern "C" fn(*mut c_void, *mut f32, *mut c_void, u64) -> *mut c_void;
 /// X4's GetTransformRelativeTo: (a, m[16], time, b, flag) (C's ptf_gtr_fn).
 pub type GtrFn = extern "C" fn(*mut c_void, *mut f32, f64, *mut c_void, u8);
+/// X4's copy of a radar unit's contacts: (unit, list) (dodge.rs).
+type CopyFn = extern "C" fn(*mut c_void, *mut c_void);
 /// A test's stand-in for the hierarchy transform (None in the game).
 pub type HierNative = Option<HierFn>;
 /// A test's stand-in for GetTransformRelativeTo (None in the game).
@@ -147,6 +150,37 @@ extern "C" fn bpose_hook_nav_ship(a: *mut c_void, out: *mut f32, b: *mut c_void,
 /// NavigationController::vfunc33 raycast hit_comp->zone obstacle probe transform (r9b = 0).
 extern "C" fn bpose_hook_nav_hit(a: *mut c_void, out: *mut f32, b: *mut c_void, flag: u64) -> *mut c_void {
     hook_call(SITE_NAV_HIT, a, out, b, flag)
+}
+
+/// X4's own copy at `rva` of the contacts of `unit` into `list`.
+pub fn copy_call(rva: u32, unit: Address, list: Address) {
+    let copy = x4::image::address(rva).as_c_fn::<CopyFn>().expect("X4's contact copy");
+    copy(unit.as_c().cast(), list.as_c().cast());
+}
+
+/// Hook of the dodge list's refresh.
+extern "C" fn dodge_hook_refresh(unit: *mut c_void, list: *mut c_void) {
+    dodge::copied(0, Address::new(unit as usize), Address::new(list as usize));
+}
+
+/// Hook of the radar's publish, the contacts found.
+extern "C" fn dodge_hook_found(unit: *mut c_void, list: *mut c_void) {
+    dodge::copied(1, Address::new(unit as usize), Address::new(list as usize));
+}
+
+/// Hook of the radar's publish, the second list.
+extern "C" fn dodge_hook_second(unit: *mut c_void, list: *mut c_void) {
+    dodge::copied(2, Address::new(unit as usize), Address::new(list as usize));
+}
+
+/// The hook of dodge.rs's call `i`.
+pub fn copy_hook(i: usize) -> Code {
+    let hook: CopyFn = match i {
+        0 => dodge_hook_refresh,
+        1 => dodge_hook_found,
+        _ => dodge_hook_second,
+    };
+    Code::of::<CopyFn>(hook)
 }
 
 /// The transform hooks followed by the contact test.

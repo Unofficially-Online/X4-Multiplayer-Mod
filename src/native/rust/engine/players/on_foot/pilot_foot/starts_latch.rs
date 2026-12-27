@@ -3,7 +3,9 @@ use x4::data::{component, player, player_controller, walking_bank};
 use x4::{Address, CText};
 
 use super::bank_compute;
-use super::posts_resolve::{aboard_at, at_post, in_pilot_seat, post_aboard, post_player, ship_docked_seat};
+use super::posts_resolve::{
+    aboard_at, at_post, in_pilot_seat, moved_out, post_aboard, post_player, ship_docked_seat,
+};
 use super::state::{STATE, count};
 use super::types::FootState;
 use super::{at, base, c_api, read_pointer};
@@ -49,12 +51,25 @@ pub fn docked_start(tick: u64, controller: Address, ship: Address) -> bool {
 
 /// A save made on foot starts walking (FirstPersonController, no PlayerController, the same on every PC):
 /// true = WALKING taken (pfoot_walking_start); a shipless start walks with no ship. So does one who sits at a post of a ship
-/// that no player flies, as while playing (at_post).
+/// that no player flies, as while playing (at_post). A save made where a script had put the player into another ship's
+/// room still has the pilot's position, and X4 loads it: the state that move left (moved_out).
 pub fn walking_start(tick: u64, controller: Address, ship: Address) -> bool {
     // A shipless start (slot 1's saved ID the placeholder, no ship yet: Queen's Herald, Stranded, Boso) is
     // the state a slot 1 whose ship was lost while it walked is in, until it sits down in a ship
     // (check_resolve's Adopt).
     let player_object = post_player();
+    if STATE.armed.is_set()
+        && controller.is_null()
+        && !player_object.is_null()
+        && !base().is_null()
+        && in_pilot_seat(player_object)
+        && moved_out(player_object, ship)
+    {
+        take(FootState::DOCKED, tick, c"moved");
+        STATE.script_seat.set(true);
+        count(&STATE.moved_outs);
+        return true;
+    }
     if !STATE.armed.is_set()
         || !controller.is_null()
         || (ship.is_null() && c_api::shipless_first() == 0)

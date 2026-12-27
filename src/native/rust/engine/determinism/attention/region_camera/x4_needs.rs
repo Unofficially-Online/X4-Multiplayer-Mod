@@ -152,7 +152,7 @@ pub static LOADS: Cell<[LoadSite; 26]> = Cell::new([
 
 /// Call sites in stub order. Read-only after initialization.
 #[rustfmt::skip]
-pub static CALL_SITES: Cell<[CallSite; 104]> = Cell::new([
+pub static CALL_SITES: Cell<[CallSite; 137]> = Cell::new([
     call(&data::field::proposed::site::MOVE_CAMERA_ZONE_SITE, group::FIELDS, NO_MOVE),
     call(&data::mass_traffic::proposed::site::TEST_NEAR_CAMERA_CLUSTER_SITE, group::TRAFFIC, R12_TO_R8),
     direct(
@@ -286,6 +286,39 @@ pub static CALL_SITES: Cell<[CallSite; 104]> = Cell::new([
     call(&data::mass_traffic::proposed::site::RENDER_NETWORK_NEAR_SITE, group::TRAFFIC_PASS, NO_MOVE),
     call(&data::mass_traffic_update_task::proposed::site::RUN_NEAR_SITE, group::TRAFFIC_PASS, NO_MOVE),
     call(&data::mass_traffic::proposed::site::REPAIR_BOX_SITE, group::POLICY, NO_MOVE),
+    call(&data::sector::proposed::site::FREE_PLACE_INTO_ZONE_SITE, group::POLICY, NO_MOVE),
+    call(&data::sector::proposed::site::FREE_PLACE_OUT_OF_ZONE_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::FREE_PLACE_RESERVED_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::RESERVED_PLACE_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::SIGHT_FROM_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::SIGHT_TO_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::SURFACE_OF_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::SURFACE_TOWARDS_A_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::SURFACE_TOWARDS_B_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_TO_PLACE_INTO_SECTOR_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_TO_PLACE_INTO_ZONE_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_TO_GOAL_IN_ZONE_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_TO_SHIP_IN_ZONE_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_TO_SHIP_FROM_GOAL_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_TO_THING_ON_WAY_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_TO_AHEAD_A_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_TO_AHEAD_B_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_DOCKING_PLACE_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_APPROACH_A_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::MOVE_APPROACH_B_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::DOCKING_APPROACH_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::PARKING_A_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::PARKING_B_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::PARKING_C_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::PARKING_D_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::ATTACH_PLACE_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::DETACH_PLACE_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::QUADRANT_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::AREA_OBSTRUCTED_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::BUILD_PLACE_FREE_SITE, group::POLICY, NO_MOVE),
+    call(&data::script_action::proposed::site::TRAFFIC_PLACE_SITE, group::POLICY, NO_MOVE),
+    call(&data::zone::proposed::site::DROP_PLACE_ONE_THING_SITE, group::POLICY, NO_MOVE),
+    call(&data::zone::proposed::site::DROP_PLACE_EACH_THING_SITE, group::POLICY, NO_MOVE),
 ]);
 
 /// Jumps in the order checked by the ownership pass. Read-only after initialization.
@@ -355,7 +388,7 @@ pub static JUMP_SITES: Cell<[JumpSite; 12]> = Cell::new([
 
 /// Code checks in first-failure order. Read-only after initialization.
 #[rustfmt::skip]
-pub static PINS: Cell<[Pin; 189]> = Cell::new([
+pub static PINS: Cell<[Pin; 222]> = Cell::new([
     pin(&data::region_manager::proposed::function::RUN_PASS, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_POSITION, group::REGION),
     pin(&data::camera::proposed::function::GET_CACHED_TRANSFORM, group::REGION),
@@ -551,6 +584,39 @@ pub static PINS: Cell<[Pin; 189]> = Cell::new([
     pin(&data::mass_traffic::proposed::pin::RBTREE_REBALANCE, group::POLICY),
     pin(&data::mass_traffic::proposed::function::WAYPOINT_TREE_EMPLACE, group::POLICY),
     pin(&data::mass_traffic::proposed::pin::REPAIR_BOX_BLOCK, group::POLICY),
+    pin(&data::sector::proposed::pin::FREE_PLACE_INTO_ZONE_BLOCK, group::POLICY),
+    pin(&data::sector::proposed::pin::FREE_PLACE_OUT_OF_ZONE_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::FREE_PLACE_RESERVED_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::RESERVED_PLACE_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::SIGHT_FROM_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::SIGHT_TO_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::SURFACE_OF_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::SURFACE_TOWARDS_A_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::SURFACE_TOWARDS_B_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_TO_PLACE_INTO_SECTOR_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_TO_PLACE_INTO_ZONE_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_TO_GOAL_IN_ZONE_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_TO_SHIP_IN_ZONE_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_TO_SHIP_FROM_GOAL_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_TO_THING_ON_WAY_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_TO_AHEAD_A_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_TO_AHEAD_B_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_DOCKING_PLACE_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_APPROACH_A_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::MOVE_APPROACH_B_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::DOCKING_APPROACH_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::PARKING_A_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::PARKING_B_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::PARKING_C_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::PARKING_D_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::ATTACH_PLACE_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::DETACH_PLACE_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::QUADRANT_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::AREA_OBSTRUCTED_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::BUILD_PLACE_FREE_BLOCK, group::POLICY),
+    pin(&data::script_action::proposed::pin::TRAFFIC_PLACE_BLOCK, group::POLICY),
+    pin(&data::zone::proposed::pin::DROP_PLACE_ONE_THING_BLOCK, group::POLICY),
+    pin(&data::zone::proposed::pin::DROP_PLACE_EACH_THING_BLOCK, group::POLICY),
 ]);
 
 /// Names used by the status row. Read-only after initialization.

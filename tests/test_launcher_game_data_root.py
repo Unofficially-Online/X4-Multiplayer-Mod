@@ -267,7 +267,7 @@ class PassedDownTests(Base):
         lines = netkit.failure_lines('The saved game cannot be continued:', caught.exception)
         self.assertEqual(lines[1], f'{why} (save: evening-c1-t367944.xml.gz)')
         logged = []
-        flow = types.SimpleNamespace(log=logged.append, failed=lambda *_: None, ended=lambda *_: None)
+        flow = types.SimpleNamespace(log=logged.append, failed=lambda *_, **__: None, ended=lambda *_: None)
         job = netplay.Job.__new__(netplay.Job)
         long_help = 'What to do: ' + 'x' * 400 + ' and then this.'
         job.flow, job.stall_limit, job.step_text, job.cleanups = flow, 0, 'starting', []

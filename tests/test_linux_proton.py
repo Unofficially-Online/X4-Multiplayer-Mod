@@ -452,7 +452,14 @@ class Replaced(unittest.TestCase):
             f'view = game.create_view(m._SETUP.game, Path({str(home / "lanes/c1")!r}))\n'
             'assert (view / "X4.exe").is_file() and (view / "extensions/ego_dlc_split").is_symlink()\n'
             'game.remove_view(view)\n'
-            'assert not view.exists() and (m._SETUP.game / "X4.exe").is_file()\n')
+            'assert not view.exists() and (m._SETUP.game / "X4.exe").is_file()\n'
+            # a pack the host turned off: X4's Extensions page still lists it, by its content.xml alone (dlcs.py)
+            '(m._SETUP.game / "extensions/ego_dlc_split/content.xml").write_text("<content id=\\"ego_dlc_split\\"/>")\n'
+            f'view = game.create_view(m._SETUP.game, Path({str(home / "lanes/c1")!r}), leave_out=("ego_dlc_split",),\n'
+            '                        turned_off=("ego_dlc_split",))\n'
+            'pack = view / "extensions/ego_dlc_split"\n'
+            'assert not pack.is_symlink() and [f.name for f in pack.iterdir()] == ["content.xml"]\n'
+            'assert game.installed_dlcs(view) == {} and game.dlc_ids(view) == []\n')
         env = dict(os.environ, PYTHONPATH=str(ROOT / 'src'))
         env.pop('X4ONLINE_PLATFORM', None)
         subprocess.run([sys.executable, '-B', '-c', script], env=env, check=True)

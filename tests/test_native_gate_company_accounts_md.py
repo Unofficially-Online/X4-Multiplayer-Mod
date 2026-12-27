@@ -70,6 +70,49 @@ class CompanyAccountsTests(unittest.TestCase):
 
 
 @unittest.skipIf(etree is None, 'needs lxml')
+class CompanyStationSurplusTests(unittest.TestCase):
+    """What player 2's station held above its limit stayed in it, player 1's went to player 1 at once (26 Dec, own companies,
+    0.29.4: 500,000 Cr into each)."""
+
+    def test_every_client_for_the_pool_companies_only(self):
+        c = cue(IDENTITY, 'CompanyStationSurplus')
+        self.assertEqual((c.get('instantiate'), c.xpath('conditions/*/@value')), ('true', ['State.$ready']))
+        self.assertTrue(c.get('checkinterval'))
+        guard = c.xpath('actions/do_all/do_if')[0].get('value')
+        self.assertIn('typeof $f == datatype.faction', guard)
+        self.assertIn('$f.hasownaccount', guard)          # coop: no pool company holds one
+        self.assertNotIn('faction.player', etree.tostring(c.xpath('actions')[0], encoding='unicode'))   # X4 pays player 1 itself
+
+    def test_the_stations_own_company_gets_it(self):
+        c = cue(IDENTITY, 'CompanyStationSurplus')
+        self.assertEqual([(f.get('owner'), f.get('multiple')) for f in c.xpath('.//find_station')], [('$f', 'true')])
+        self.assertEqual([dict(p.attrib) for p in c.xpath('.//transfer_money')],
+                         [{'from': '$s', 'to': '$f', 'amount': '$rest'}])
+
+    def test_the_rule_is_x4s(self):
+        c = cue(IDENTITY, 'CompanyStationSurplus')
+        paid = c.xpath('.//transfer_money')[0].getparent()
+        station = paid.getparent()
+        self.assertEqual(paid.get('value'), '$had * 2 gt $need * 3 and $rest ge 1Cr')
+        self.assertEqual(station.get('value'), '$s.isoperational and $s.hasownaccount and $s.maxbudget ge 0Cr and '
+                                               '$s.money gt [$s.maxbudget, 100000Cr].max')
+        # what production needs is asked only of a station that passed all else
+        self.assertEqual([(v.get('name'), v.get('exact')) for v in station.findall('set_value')],
+                         [('$need', '$s.productionmoney'), ('$had', '$s.money'),
+                          ('$rest', '$had - [$s.minbudget, $need].max')])
+        self.assertEqual(etree.tostring(c, encoding='unicode').count('productionmoney'), 1)
+
+    def test_it_says_every_ten_minutes_that_it_stands(self):
+        # by the game's time alone: no step of the session's start and no loading sets the mark, so a late guest's is the same
+        c = cue(IDENTITY, 'CompanyStationSurplus')
+        said = c.xpath('actions/do_if')[0]
+        self.assertEqual(said.get('value'), 'not @State.$surplusSaid or player.age ge State.$surplusSaid + 10min')
+        everywhere = etree.parse(str(IDENTITY)).xpath('//set_value[@name="State.$surplusSaid"]')
+        self.assertEqual([v.get('exact') for v in everywhere], ['player.age'])
+        self.assertEqual(everywhere[0].getparent().get('value'), said.get('value'))
+
+
+@unittest.skipIf(etree is None, 'needs lxml')
 class CompanyBuildManagersTests(unittest.TestCase):
     """The owner's station that took no plan (19 Dec, player 2, own companies): its build storage had no manager, so X4's
     build script never ran there (three test saves: player 1's storages 4 of 4 with a manager, player 2's 0 of 5)."""

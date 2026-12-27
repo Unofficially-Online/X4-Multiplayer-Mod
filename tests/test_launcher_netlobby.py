@@ -276,14 +276,14 @@ class Backend(unittest.TestCase):
                 mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
                 mock.patch.object(netlobby.netkit, 'beside_fits', lambda **kwargs: True), \
                 mock.patch.object(netlobby.netkit, 'make_session') as made_by:
-            # the page's X4 makes a new game itself, not when it runs without a DLC of this PC: that game would have none either
+            # the page's X4 makes a new game itself, not when it runs with other DLCs than the game is to have (its own then)
             self.game.x4_open, self.game.target = True, self.game
             self.backend.host_session(2, None, None)
             self.assertIn('same_x4', made_by.call_args.kwargs)
-            self.game.dlcs_left_out = lambda: ('ego_dlc_mini_01',)
+            self.game.other_dlcs = lambda: 'this X4 runs without Hyperion Pack'
             self.backend.host_session(2, None, None)
             self.assertNotIn('same_x4', made_by.call_args.kwargs)
-            del self.game.dlcs_left_out, self.game.target
+            del self.game.other_dlcs, self.game.target
         with mock.patch.dict(netlobby.os.environ, {netlobby.SAME_X4_ENV: '0'}), \
                 mock.patch.object(netlobby.netkit, 'cached_session', lambda *args, **kwargs: None), \
                 mock.patch.object(netlobby.netkit, 'make_session', make), \

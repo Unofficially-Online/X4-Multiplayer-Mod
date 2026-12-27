@@ -73,8 +73,7 @@ pub fn take_out(take: Take, cache: Address, counts: Array<u64>) -> bool {
     for i in 0..c::extra_count.get() as usize {
         let key = c::entry(&c::extras, i).get();
         c::locked(|| forget(key));
-        let own =
-            if key & 1 == 0 { nav_octree_cache::BY_OBJECT } else { nav_octree_cache::BY_OBJECT_FLAG1 };
+        let own = if key & 1 == 0 { nav_octree_cache::BY_OBJECT } else { nav_octree_cache::BY_OBJECT_FLAG1 };
         c::take_out(take, cache, cache.offset(own), key >> 1);
     }
     c::extra_count.set(0);

@@ -361,6 +361,64 @@ const raise_lua_event_action_number_return  0xc208cd  status=proposed  -- Execut
 const raise_lua_event_action_boundary_return  0xc2095a  status=proposed  -- Execute+0x14a: the sink call that raises Boundary
 site get_safe_pos_zone_return  0xc72e89  in=get_safe_pos_evaluate  status=proposed  -- return address of the Zone::GetSafePos call
 site get_safe_pos_sector_return  0xc72f8e  in=get_safe_pos_evaluate  status=proposed  -- return address of the Sector::GetSafePos call
+pin free_place_reserved_block  0xc73040  len=0x1d  status=proposed  -- 0x1d bytes around the call 0xc7304d: the free place a script was given, into its zone, for the reservation (group policy)
+site free_place_reserved_site  0xc7304d  kind=call  target=0x3dde10  status=proposed  -- call 106: e8 call of 0x3dde10: the free place a script was given, into its zone, for the reservation, group policy
+pin reserved_place_block  0xbe2a75  len=0x12  status=proposed  -- 0x12 bytes around the call 0xbe2a82: a place a script reserves, into its zone (group policy)
+site reserved_place_site  0xbe2a82  kind=call  target=0x3dde10  status=proposed  -- call 107: e8 call of 0x3dde10: a place a script reserves, into its zone, group policy
+pin sight_from_block  0xbcb803  len=0x15  status=proposed  -- 0x15 bytes around the call 0xbcb813: where a line of sight begins, in its space (group policy)
+site sight_from_site  0xbcb813  kind=call  target=0x3dde10  status=proposed  -- call 108: e8 call of 0x3dde10: where a line of sight begins, in its space, group policy
+pin sight_to_block  0xbcbb0b  len=0x12  status=proposed  -- 0x12 bytes around the call 0xbcbb18: where a line of sight ends, in its space (group policy)
+site sight_to_site  0xbcbb18  kind=call  target=0x3dde10  status=proposed  -- call 109: e8 call of 0x3dde10: where a line of sight ends, in its space, group policy
+pin surface_of_block  0xbdea7d  len=0x13  status=proposed  -- 0x13 bytes around the call 0xbdea8b: the thing whose surface a script seeks, in the space asked about (group policy)
+site surface_of_site  0xbdea8b  kind=call  target=0x3dde10  status=proposed  -- call 110: e8 call of 0x3dde10: the thing whose surface a script seeks, in the space asked about, group policy
+pin surface_towards_a_block  0xbe01af  len=0x15  status=proposed  -- 0x15 bytes around the call 0xbe01bf: the thing a surface point is sought towards (first use) (group policy)
+site surface_towards_a_site  0xbe01bf  kind=call  target=0x3dde10  status=proposed  -- call 111: e8 call of 0x3dde10: the thing a surface point is sought towards (first use), group policy
+pin surface_towards_b_block  0xbe0550  len=0x15  status=proposed  -- 0x15 bytes around the call 0xbe0560: the thing a surface point is sought towards (second use) (group policy)
+site surface_towards_b_site  0xbe0560  kind=call  target=0x3dde10  status=proposed  -- call 112: e8 call of 0x3dde10: the thing a surface point is sought towards (second use), group policy
+pin move_to_place_into_sector_block  0x109c67d  len=0x15  status=proposed  -- 0x15 bytes around the call 0x109c68d: move_to: its goal, from the space given into the sector (group policy)
+site move_to_place_into_sector_site  0x109c68d  kind=call  target=0x3dde10  status=proposed  -- call 113: e8 call of 0x3dde10: move_to: its goal, from the space given into the sector, group policy
+pin move_to_place_into_zone_block  0x109c704  len=0x1c  status=proposed  -- 0x1c bytes around the call 0x109c71b: move_to: its goal, from the sector into the zone there (group policy)
+site move_to_place_into_zone_site  0x109c71b  kind=call  target=0x3dde10  status=proposed  -- call 114: e8 call of 0x3dde10: move_to: its goal, from the sector into the zone there, group policy
+pin move_to_goal_in_zone_block  0x109c910  len=0x1c  status=proposed  -- 0x1c bytes around the call 0x109c927: move_to: the thing it flies to, in its zone (group policy)
+site move_to_goal_in_zone_site  0x109c927  kind=call  target=0x3dde10  status=proposed  -- call 115: e8 call of 0x3dde10: move_to: the thing it flies to, in its zone, group policy
+pin move_to_ship_in_zone_block  0x109c956  len=0x1c  status=proposed  -- 0x1c bytes around the call 0x109c96d: move_to: the ship itself, in the zone of its goal (group policy)
+site move_to_ship_in_zone_site  0x109c96d  kind=call  target=0x3dde10  status=proposed  -- call 116: e8 call of 0x3dde10: move_to: the ship itself, in the zone of its goal, group policy
+pin move_to_ship_from_goal_block  0x109cb2a  len=0x1c  status=proposed  -- 0x1c bytes around the call 0x109cb41: move_to: the ship as seen from the thing it flies to (group policy)
+site move_to_ship_from_goal_site  0x109cb41  kind=call  target=0x3dde10  status=proposed  -- call 117: e8 call of 0x3dde10: move_to: the ship as seen from the thing it flies to, group policy
+pin move_to_thing_on_way_block  0x109d82f  len=0x1c  status=proposed  -- 0x1c bytes around the call 0x109d846: move_to: a thing on its way, in the zone (group policy)
+site move_to_thing_on_way_site  0x109d846  kind=call  target=0x3dde10  status=proposed  -- call 118: e8 call of 0x3dde10: move_to: a thing on its way, in the zone, group policy
+pin move_to_ahead_a_block  0x109da55  len=0x15  status=proposed  -- 0x15 bytes around the call 0x109da65: move_to: a point ahead of the ship, in the zone (first use) (group policy)
+site move_to_ahead_a_site  0x109da65  kind=call  target=0x3dde10  status=proposed  -- call 119: e8 call of 0x3dde10: move_to: a point ahead of the ship, in the zone (first use), group policy
+pin move_to_ahead_b_block  0x109dff2  len=0x15  status=proposed  -- 0x15 bytes around the call 0x109e002: move_to: a point ahead of the ship, in the zone (second use) (group policy)
+site move_to_ahead_b_site  0x109e002  kind=call  target=0x3dde10  status=proposed  -- call 120: e8 call of 0x3dde10: move_to: a point ahead of the ship, in the zone (second use), group policy
+pin move_docking_place_block  0x109f9cf  len=0x18  status=proposed  -- 0x18 bytes around the call 0x109f9e2: move_docking: the dock in the ship's space (group policy)
+site move_docking_place_site  0x109f9e2  kind=call  target=0x3dde10  status=proposed  -- call 121: e8 call of 0x3dde10: move_docking: the dock in the ship's space, group policy
+pin move_approach_a_block  0x10a2ee2  len=0x1d  status=proposed  -- 0x1d bytes around the call 0x10a2efa: move_approach_path: the first of its two things, in the zone (group policy)
+site move_approach_a_site  0x10a2efa  kind=call  target=0x3dde10  status=proposed  -- call 122: e8 call of 0x3dde10: move_approach_path: the first of its two things, in the zone, group policy
+pin move_approach_b_block  0x10a2eff  len=0x12  status=proposed  -- 0x12 bytes around the call 0x10a2f0c: move_approach_path: the second of its two things, in the zone (group policy)
+site move_approach_b_site  0x10a2f0c  kind=call  target=0x3dde10  status=proposed  -- call 123: e8 call of 0x3dde10: move_approach_path: the second of its two things, in the zone, group policy
+pin docking_approach_block  0xbb2752  len=0x17  status=proposed  -- 0x17 bytes around the call 0xbb2764: get_docking_approach_pos: the ship in the space of the dock's owner (group policy)
+site docking_approach_site  0xbb2764  kind=call  target=0x3dde10  status=proposed  -- call 124: e8 call of 0x3dde10: get_docking_approach_pos: the ship in the space of the dock's owner, group policy
+pin parking_a_block  0xbb3d3a  len=0x12  status=proposed  -- 0x12 bytes around the call 0xbb3d47: get_trade_parking_pos: the partner in its zone (group policy)
+site parking_a_site  0xbb3d47  kind=call  target=0x3dde10  status=proposed  -- call 125: e8 call of 0x3dde10: get_trade_parking_pos: the partner in its zone, group policy
+pin parking_b_block  0xbb3d4c  len=0x12  status=proposed  -- 0x12 bytes around the call 0xbb3d59: get_trade_parking_pos: the ship as seen from the partner (group policy)
+site parking_b_site  0xbb3d59  kind=call  target=0x3dde10  status=proposed  -- call 126: e8 call of 0x3dde10: get_trade_parking_pos: the ship as seen from the partner, group policy
+pin parking_c_block  0xbb3e34  len=0x14  status=proposed  -- 0x14 bytes around the call 0xbb3e43: get_trade_parking_pos: the ship as seen from the partner (its other form) (group policy)
+site parking_c_site  0xbb3e43  kind=call  target=0x3dde10  status=proposed  -- call 127: e8 call of 0x3dde10: get_trade_parking_pos: the ship as seen from the partner (its other form), group policy
+pin parking_d_block  0xbb3e73  len=0x17  status=proposed  -- 0x17 bytes around the call 0xbb3e85: get_trade_parking_pos: the partner as seen from the ship (group policy)
+site parking_d_site  0xbb3e85  kind=call  target=0x3dde10  status=proposed  -- call 128: e8 call of 0x3dde10: get_trade_parking_pos: the partner as seen from the ship, group policy
+pin attach_place_block  0xb91844  len=0xf  status=proposed  -- 0xf bytes around the call 0xb9184e: attach_object: the thing as seen from its new holder (group policy)
+site attach_place_site  0xb9184e  kind=call  target=0x3dde10  status=proposed  -- call 129: e8 call of 0x3dde10: attach_object: the thing as seen from its new holder, group policy
+pin detach_place_block  0xb91db2  len=0x12  status=proposed  -- 0x12 bytes around the call 0xb91dbf: detach_object: the thing in the space it goes to (group policy)
+site detach_place_site  0xb91dbf  kind=call  target=0x3dde10  status=proposed  -- call 130: e8 call of 0x3dde10: detach_object: the thing in the space it goes to, group policy
+pin quadrant_block  0xb8daa5  len=0x1d  status=proposed  -- 0x1d bytes around the call 0xb8dabd: is_in_quadrant: one thing as seen from another (group policy)
+site quadrant_site  0xb8dabd  kind=call  target=0x3dde10  status=proposed  -- call 131: e8 call of 0x3dde10: is_in_quadrant: one thing as seen from another, group policy
+pin area_obstructed_block  0x8373b0  len=0x11  status=proposed  -- 0x11 bytes around the call 0x8373b4: check_is_area_obstructed: a thing in the zone (group policy)
+site area_obstructed_site  0x8373b4  kind=call  target=0x3dde10  status=proposed  -- call 132: e8 call of 0x3dde10: check_is_area_obstructed: a thing in the zone, group policy
+pin build_place_free_block  0x837dc5  len=0x12  status=proposed  -- 0x12 bytes around the call 0x837dd2: check_is_build_location_free: a thing in the zone (group policy)
+site build_place_free_site  0x837dd2  kind=call  target=0x3dde10  status=proposed  -- call 133: e8 call of 0x3dde10: check_is_build_location_free: a thing in the zone, group policy
+pin traffic_place_block  0xbc5f39  len=0x18  status=proposed  -- 0x18 bytes around the call 0xbc5f4c: find_pos_in_mass_traffic: the traffic's own frame in the space asked about (group policy)
+site traffic_place_site  0xbc5f4c  kind=call  target=0x3dde10  status=proposed  -- call 134: e8 call of 0x3dde10: find_pos_in_mass_traffic: the traffic's own frame in the space asked about, group policy
 
 class script_context
 field lifetime  0x8  status=proposed  -- the context's lifetime word

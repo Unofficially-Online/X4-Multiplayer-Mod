@@ -1,6 +1,7 @@
 //! The BODY_POSE_ROW text and the BODY_POSE status row (C's bpose_row_text and bpose_status).
 use x4::{Ordering, Row};
 
+use super::dodge;
 use super::state::STATE;
 use super::types::{MATRIX, Matrix, Mode, PortableRef, RING, SITE_CALLS, SITES, row_kind};
 
@@ -64,18 +65,22 @@ pub fn row_text_write(index: u64, count: i64, row: &mut Row<'_>) -> i32 {
     let native = matrix_hex(&r.native.get());
     row.u64("index", index);
     row.u64("tick", r.tick.get());
-    row.text("kind", row_kind::NAMES[if kind < 4 { kind as usize } else { 0 }]);
+    row.text("kind", row_kind::NAMES.get(kind as usize).unwrap_or(&row_kind::NAMES[0]));
     ref_field(row, "a", a);
     ref_field(row, "b", b);
     row.hex_digits("ctrl", r.ctrl_vt.get(), 8);
     row.hex64("time", time);
+    let site = r.site.get() as usize;
+    if let Some(name) = dodge::row_site(site) {
+        row.text("sim", "-").text("native", "-").text("site", name);
+        return row.end();
+    }
     if kind == row_kind::OTHER {
         row.text("sim", "-");
     } else {
         row.chars("sim", &sim);
     }
     row.chars("native", &native);
-    let site = r.site.get() as usize;
     row.text("site", SITE_CALLS[if site < SITES { site } else { 0 }].name);
     row.end()
 }
@@ -132,5 +137,6 @@ pub fn status_write(row: &mut Row<'_>) -> i32 {
     row.append_text("/");
     row.append_i64(changed);
     row.int("refs", STATE.refs_done.raw());
+    dodge::status_write(row);
     row.end()
 }

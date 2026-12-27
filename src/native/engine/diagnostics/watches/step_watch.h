@@ -69,7 +69,7 @@ static char swatch_line[4096];
 static swatch_ttable swatch_tlast, swatch_tnow;
 static int swatch_tlast_set;
 static int64_t swatch_tbase_since; /* the stretch whose base swatch_tlast is */
-/* X4's asset loader threads (found at each gate start). */
+/* X4's asset loader threads and its file thread (found at each gate start). */
 static DWORD swatch_loader_ids[SWATCH_LOADERS];
 static unsigned swatch_loader_count;
 static volatile LONG64 swatch_thread_lines, swatch_thread_takes;

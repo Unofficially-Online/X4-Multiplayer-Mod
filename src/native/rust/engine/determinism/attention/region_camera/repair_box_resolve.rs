@@ -18,10 +18,10 @@ const X4_ROW: u32 = 0x123;
 /// The policy row of ours.
 const OUR_ROW: u32 = 0x124;
 /// X4's answer counts as another place from here on, squared metres (1 cm).
-const APART: f32 = 1.0e-4;
+pub(super) const APART: f32 = 1.0e-4;
 
 /// The part's portable key and the twelve floats of a place (no fourth column) as one word (C's rc_place_hash).
-fn hash(key: u64, place: &[f32; 16]) -> u64 {
+pub(super) fn hash(key: u64, place: &[f32; 16]) -> u64 {
     let mut h = key ^ 0xcbf2_9ce4_8422_2325;
     for (i, value) in place.iter().enumerate() {
         if i & 3 != 3 {
@@ -37,8 +37,7 @@ pub fn repair_box(part: Address, out: Address, ship: Address, flag: u8) -> Addre
     if policy() == 0 || world_gone() || part.is_null() || out.is_null() || ship.is_null() || part == ship {
         return traffic_relative(call::REPAIR_BOX, part, out, ship, flag);
     }
-    let mut x4 = PosRot::default();
-    x4.m = out.load_plain::<[f32; 16]>();
+    let mut x4 = PosRot { m: out.load_plain::<[f32; 16]>() };
     call_native_traffic_rel(call::REPAIR_BOX, part, Address::new(x4.m.as_mut_ptr() as usize), ship, flag);
     let answer = traffic_relative(call::REPAIR_BOX, part, out, ship, flag);
     let ours = out.load_plain::<[f32; 16]>();

@@ -52,6 +52,7 @@ class CollectorTests(unittest.TestCase):
             (folder / 'mpsave').mkdir(parents=True)
         self.log = []
         self.keeper = saves.Collector(root / 'run/saves', keep=2, tick_hz=30, log=self.log.append)
+        self.addCleanup(lambda: self.keeper.zipper.wait(30))   # before the folder goes: Windows deletes no file that is still being zipped
 
     def save(self, client, tick, body=None, ext='xml.gz'):
         body = body or f'world {tick} client {client}'.encode()

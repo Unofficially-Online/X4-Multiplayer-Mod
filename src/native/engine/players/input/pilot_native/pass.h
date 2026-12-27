@@ -343,6 +343,16 @@ static int pnat_pass(uint64_t tick, unsigned char *controller, pilot_refresh_fn 
             if (tick >= pstk_first_apply) {
                 uirep_target_sweep(pnat_player()); /* slot 1's target that left the world */
             }
+#ifndef X4MP_RUST_PILOT_FOOT_SLOTS
+            if (!pfslot_owner_pass()) { /* a ship that changed hands: its player stands up, before any key */
+                return pnat_fail(pfoot_why);
+            }
+#ifndef X4MP_RUST_PILOT_TELEPORT
+            if (!ptele_story_pass()) { /* a story moves its player into a room: on foot by now */
+                return pnat_fail(ptele_why);
+            }
+#endif
+#endif
             if ((pstk_slot_mask & ~1u) && tick >= pstk_first_apply && !pslot_replay(tick)) {
                 return pnat_fail(pfoot_failed ? pfoot_why : pslot_why);
             }

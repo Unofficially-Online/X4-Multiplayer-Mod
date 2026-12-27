@@ -1573,6 +1573,8 @@ static void test_pilot_slots_absent(unsigned char *region, unsigned char *input,
      * update (the bound byte 0); slot 3 is not here, its note goes unused. */
     pslot_start_throttle[2] = pslot_start_throttle[3] = 0.25f;
     pslot_start_throttled[2] = pslot_start_throttled[3] = 1;
+    /* both flew in travel mode: slot 2 goes into it again (pilot_start), no ship does without its player */
+    pstart[2].kind = pstart[3].kind = PSTART_TRAVEL;
     const LONG64 opened = pslot_start_throttles;
     assert(pslot_seat_all(take) && pslots[2].seated && !pslots[3].seated && test_pslot_singleton() == p1);
     {
@@ -1584,6 +1586,8 @@ static void test_pilot_slots_absent(unsigned char *region, unsigned char *input,
         assert(pslot_bank_u8(2, X4_RVA_PLAYER_CONTROLLER_BANK_BOUND, &bound));
         assert(open == 0.25f && !bound && pslot_start_throttles == opened + 1);
         assert(!pslot_start_throttled[2] && !pslot_start_throttled[3]);
+        assert(pstart[2].kind == PSTART_TRAVEL && !pstart[3].kind);
+        memset(pstart, 0, sizeof(pstart));
     }
     /* 9: slots 1 and 2 have their records, slot 3 none (its row is the relay's stand-in): neutral, not a stop. */
     assert(test_absent_stage(1, 6) && test_absent_stage(2, 6) && !test_absent_stage(3, 6));
@@ -3279,6 +3283,18 @@ static void test_pilot_slots(void) {
         memcpy(chain + PRES_PARENT, &player, 8);
         memcpy(test_pres_universe_anchor + PRES_PARENT, &link, 8);
         assert(pres_anchor_placed(universe, &pslots[2]));
+        /* The outside view: the camera's scene hangs on the ship, not on the player. The anchor in that
+         * scene is where X4 puts it; in a scene that is not the camera's it is not. */
+        unsigned char ship[0x100], *outside = ship, *scene_was = NULL;
+        memset(ship, 0, sizeof(ship));
+        memcpy(chain + PRES_PARENT, &outside, 8);
+        memcpy(&scene_was, universe + PRES_CAMERA_SCENE, 8);
+        assert(!pres_anchor_placed(universe, &pslots[2]));
+        memcpy(universe + PRES_CAMERA_SCENE, &link, 8);
+        assert(pres_anchor_placed(universe, &pslots[2]));
+        memcpy(universe + PRES_CAMERA_SCENE, &outside, 8);
+        assert(!pres_anchor_placed(universe, &pslots[2]));
+        memcpy(universe + PRES_CAMERA_SCENE, &scene_was, 8);
         memcpy(test_pres_universe_anchor + PRES_PARENT, &saved, 8);
     }
     /* The HUD's place: X4's own call in the scope put the anchor in ship 2's room. */

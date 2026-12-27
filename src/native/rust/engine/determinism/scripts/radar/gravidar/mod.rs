@@ -5,7 +5,7 @@
 //! _gravidar_time_sync, _gravidar_overlap = 'shadow'. Kept C: c_kept.h, c_kept_hold.h.
 //! History: docs/native/history/gravidar.md
 pub mod c_api;
-mod contacts_read;
+pub(crate) mod contacts_read;
 mod lua_export;
 mod passes_apply;
 mod rows_write;

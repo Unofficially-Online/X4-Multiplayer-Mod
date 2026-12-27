@@ -1,8 +1,9 @@
 /* UI lazy: what one client's UI looks at never brings a station's state up to date in the simulation.
  * X4 updates cargo, trade offers, unit capacity, builds and map ship refreshes lazily, when something asks, and
- * notes since when a waiting build lacks a ware, which wares a container needs and what money for them, and takes away
- * the order behind one whose trade is gone; each client's UI asks at its own times. A query from the UI (Lua or the
- * map's drawing) is skipped; the simulation's own calls run keyed per container, so whoever asks first gets the same result.
+ * notes since when a waiting build lacks a ware, which wares a container needs and what money for them, takes away the
+ * order behind one whose trade is gone, and takes a reservation that is over off its list; each client's UI asks at its
+ * own times. A query from the UI (Lua or the map's drawing) is skipped; the simulation's own calls run keyed per
+ * container, so whoever asks first gets the same result.
  * Turn on: native_gate_ui_lazy = 'key' (on in every session; also 'observe', 'block'). Stop 170.
  * Unit capacity is computed without updating the cache. Other queries show the last simulation state.
  * History: docs/native/history/ui_lazy.md */
@@ -12,7 +13,7 @@
  *   ul_window(from, to), ul_arm(mode)   lua_ui_lazy (gate.ui_lazy, the probe): before the snapshot load
  *   ul_cargo, ul_trade, ul_units,       called by X4 through the detours, any thread
  *   ul_build, ul_map, ul_note, ul_need,
- *   ul_money, ul_orders
+ *   ul_money, ul_orders, ul_reserved, ul_reserved_all, ul_cargo_after
  *   ul_check()                          gate_tick_body, every gate tick: else stop 170 (UL_STOP_REASON)
  *   ul_restore()                        finish, at the stop
  *   ul_status(out, cap)                 lua_ui_lazy_status: the ui_lazy_status row

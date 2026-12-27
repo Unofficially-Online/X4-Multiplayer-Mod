@@ -325,14 +325,14 @@ class JoinJob(netplay.Job):
     def master_files(self, code=None, game_id=None, listed=None):
         """The game at the master joined (a ticket and a slot; left again when the job ends) and its session here: the
         files downloaded and checked, the overlay built. (master, game, files)."""
-        master, note = self.flow.master()
+        master, note = self.flow.master(self.ask_patiently)
         if master is None:
             raise netplay.JobFailed('Join codes and public games need the master server.',
                                     note or 'This kit names no master server: join with an invite code or an address.')
         info = self.look_up(master, code, game_id, listed)
         self.check_release(info)
         self.joining = {'master': master, 'game_id': info['game_id']}
-        joined = self.master_join(master, info['game_id'], code)
+        joined = self.master_join(master, info['game_id'], code, lobby=info.get('state') == 'lobby')
         game = {'master': master, 'game_id': info['game_id'], 'ticket': joined['ticket'], 'slot': joined['slot'],
                 'name': netplay.clean_name(info.get('name') or 'the game'), 'code': code or '', 'info': info,
                 'players_max': int(info.get('players_max') or 0), 'beat': 'lobby',
@@ -445,12 +445,13 @@ class JoinJob(netplay.Job):
         while True:
             why = 'the code still names the game before the resync'
             try:
-                if code:
-                    info = master.code(code)
-                else:
-                    info = listed or self.find_listed(master, game_id)
+                def ask():
+                    return master.code(code) if code else listed or self.find_listed(master, game_id)
+                info = ask() if self.rejoining() else self.ask_patiently(master, ask)   # (a round after a resync asks on below)
             except errors as error:
                 if self.rejoining() is None or not code:
+                    if netplay.no_answer(error):
+                        raise netplay.JobFailed('The master server does not answer:', netplay.error_why(error)) from None
                     raise netplay.JobFailed('The master server does not know this game:', netplay.error_why(error)) from None
                 info, why = None, netplay.error_why(error)
                 if getattr(error, 'status', 0) != 404:
@@ -514,12 +515,13 @@ class JoinJob(netplay.Job):
             raise netplay.JobFailed(f'This game is from another release ({theirs[:40] or "unknown"}); this PC has {mine[:40]}.',
                                     f'Every player needs the same release: {what}')
 
-    def master_join(self, master, game_id, code):
+    def master_join(self, master, game_id, code, lobby=False):
         """The master's join (a ticket, a slot, the session files); again while the host has not uploaded them all (its
         game is registered before its uploads; after a Resync the host saves, prepares and uploads the continued game),
         every UPLOAD_EVERY_S (after a resync: join_every) for at most UPLOAD_WAIT_S. A round after a restart never takes the
         session of the round before (old_session: the same session save): that is waited past as a session not uploaded
-        yet. In such a round a refusal that says nothing about the game is waited past too (asks_again)."""
+        yet. In such a round a refusal that says nothing about the game is waited past too (asks_again). lobby: the game
+        has not started."""
         errors = netplay.master_error_types(self.net)
         self.show('joining', 'Joining the game...')
         began, attempt, old = time.monotonic(), 0, self.old_session()
@@ -544,7 +546,12 @@ class JoinJob(netplay.Job):
                     extra['start'] = picked
                 if self.fresh_join():
                     extra['fresh'] = True
-                joined = master.join(game_id, self.config.release, code=code, **extra)
+                def ask():
+                    return master.join(game_id, self.config.release, code=code, **extra)
+                # Twice is once in a lobby: the master drops the earlier join of this launcher's id (server.py retake). Not
+                # so for a slot played before in a running game: there, and after a resync (asks_again), one question.
+                patient = lobby and launcher and not resyncline.round_after(self.config)
+                joined = self.ask_patiently(master, ask) if patient else ask()
             except errors as error:
                 if self.asks_again(error) and time.monotonic() - began < UPLOAD_WAIT_S:
                     why = netplay.error_why(error)
@@ -1154,7 +1161,8 @@ class JoinJob(netplay.Job):
                                     f'Every player needs the same DLCs: take them out of {x4game.DLC_OFF_ENV}, then join again.')
         if missing:
             raise netplay.JobFailed(f'The host\'s game uses DLC this PC does not have: {x4game.dlc_names(missing)}.',
-                                    'Every player needs the same DLCs: install them in Steam, then join again.')
+                                    'Every player needs the same DLCs: install them in Steam, then join again. Or the host '
+                                    'starts a new game with them off: Host, DLC packs.')
         if extra and leaves_out:
             self.flow.log(f'netplay: the host\'s game runs without {x4game.dlc_names(extra)}: this PC\'s X4 leaves them out for it')
         elif extra:
@@ -1185,7 +1193,9 @@ class JoinJob(netplay.Job):
         self._check_and_activate_mods(wanted)
 
     def _check_and_activate_mods(self, wanted):
-        from . import mods
+        from . import dlcs, mods
+        mods.game_begins()
+        dlcs.activate(())   # what this PC turned off for its own next new game has no part in the host's game
         if not wanted:
             mods.activate([])
             self.flow.log('netplay: the host\'s game uses no mods: this PC\'s mods stay off for it (its view links none)')

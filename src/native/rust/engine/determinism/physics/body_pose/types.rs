@@ -124,8 +124,12 @@ pub mod row_kind {
     pub const OTHER: u32 = 2;
     /// A greeting site's call within NEAR_METRES.
     pub const NEAR: u32 = 3;
+    /// A neighbour (b) left out of a ship's (a) list by this PC's drawing copy alone (dodge.rs).
+    pub const LEFT_OUT: u32 = 4;
+    /// A neighbour kept in the list by the drawing copy although it left (dodge.rs).
+    pub const KEPT: u32 = 5;
     /// The kinds' names in rows, by kind.
-    pub const NAMES: [&str; 4] = ["sim", "observe", "other", "near"];
+    pub const NAMES: [&str; 6] = ["sim", "observe", "other", "near", "left_out", "kept"];
 }
 
 /// One redirected call: its fact, its name in rows and the pins that must hold before it is swapped.

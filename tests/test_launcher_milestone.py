@@ -527,6 +527,51 @@ class ContinueTests(unittest.TestCase):
             with self.assertRaisesRegex(tool.MilestoneError, 'slot 2: throttle'):
                 tool.continue_lines(session)
 
+    def test_a_slot_saved_in_travel_mode_flies_in_it_again(self):
+        """X4 writes the mode into every player's own line; player 1's stays there, players 2..N's goes to the session (26 Dec)."""
+        tool = __import__('native_gate_milestones')
+        text = save_text(2).replace(' id="[0x160455]"', ' activity="travel" id="[0x160455]"')
+        self.assertEqual(text.count('activity="travel"'), 1)
+        flew = {'player': '0000000000160455', 'ship': '000000000003ce11', 'walking': False, 'inventory': [], 'research': [], 'throttle': 1.0}
+        slot1 = {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': []}
+
+        def begun(saved, row, **options):
+            shutil.rmtree(self.root / 'new', ignore_errors=True)
+            self.prepare(self.milestone(saved, slots={'1': slot1, '2': row}), **options)
+            session = json.loads((self.root / 'new/session.json').read_text())
+            return session, next(x for x in tool.continue_lines(session) if 'native_gate_continue' in x)
+        session, line = begun(text, flew)
+        self.assertIs(session['continue']['slots']['2'].get('travel'), True)
+        self.assertIn('travel=true', line)
+        for saved, row, options in ((save_text(2), flew, {}),                            # not in travel mode
+                                    (text, dict(flew, throttle=None), {}),               # not at the helm of the ship it flew
+                                    (text, dict(flew, post='gunnercontrol'), {}),
+                                    (text, flew, {'keep_flight': True})):                # the drive runs on as saved
+            with self.subTest(row=row, options=options):
+                session2, line = begun(saved, row, **options)
+                self.assertNotIn('travel', session2['continue']['slots']['2'])
+                self.assertNotIn('travel=', line)
+        for wrong in (dict(travel=1), dict(travel=True, throttle=None)):
+            slot = dict(session['continue']['slots']['2'], **wrong)
+            with self.assertRaisesRegex(tool.MilestoneError, 'slot 2: travel'):
+                tool.continue_lines(dict(session, **{'continue': dict(session['continue'], slots=dict(session['continue']['slots'], **{'2': slot}))}))
+
+    def test_who_flew_in_travel_mode_and_lost_the_ship_begins_at_rest_in_the_other_one(self):
+        """An outside reading, 26 Dec: the word stayed on a player who gets a new ship, and the check refused the save for everybody."""
+        tool = __import__('native_gate_milestones')
+        spare = self.owned('0x4bb20', 'x4lan_player2', cockpit=True)
+        at = '<connection connection="ships">\n'
+        for name, more, ship in (('a new ship', '', milestone.late_hull(2)), ('another of their own', spare, '000000000004bb20')):
+            with self.subTest(name):
+                self.setUp()
+                text = save_text(2, slot2_owner='argon').replace(' id="[0x160455]"', ' activity="travel" id="[0x160455]"')
+                self.assertEqual(text.count('activity="travel"'), 1)
+                first = {**json.loads(json.dumps(FIRST)), 'mode': 'factions'}
+                result, session, _ = self.with_hull(self.milestone(text.replace(at, at + more, 1), session=first, recipe=dict(RECIPE, mode='factions')))
+                self.assertEqual((result['outcome'], session['hulls']['2']), ('ready', ship))
+                self.assertFalse({'travel', 'throttle'} & set(session['continue']['slots']['2']))
+                self.assertNotIn('travel=', next(x for x in tool.continue_lines(session) if 'native_gate_continue' in x))
+
     def test_a_slot_saved_at_a_post_takes_its_first_seat_there(self):
         slots = {'1': {'player': '0000000000069539', 'ship': '0000000000069534', 'walking': False, 'inventory': None, 'research': [],
                        'post': None},

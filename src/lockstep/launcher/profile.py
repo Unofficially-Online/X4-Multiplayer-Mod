@@ -425,12 +425,15 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
     are copied in (ownsettings.py); last_note says what came over. game: the game folder X4 runs from (a view): the table of
     spoken line lengths from its English text goes into the profile (speechlengths.py; speech_lines: its lines, 0 none)."""
     global last_note
-    from . import ownsettings
+    from . import dlcs, ownsettings
     path = profile_dir(profile, root)
     if root is None:
         refuse_in_use(profile)   # the real profiles only: a test's own folder has no X4 on it
         check_documents()
     source = own_source(own, root)
+    # a DLC pack turned on or off on X4's own Extensions page in this profile is in its content.xml, which goes now
+    presses = root is None and profile != CAPTURE_PROFILE and dlcs.counts(own)
+    pressed = dlcs.look(profile) if presses else []
     # a player's start without an own profile keeps what the last multiplayer game set (ownsettings.keep_without_own)
     player = own is not None and ownsettings.enabled()
     try:
@@ -451,6 +454,8 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
     if keep is not None:
         library_notes.append(f'{STATION_PLANS} (kept in multiplayer)')
     global locked_notes
+    if presses:
+        dlcs.made_anew(profile, done=False)
     try:
         locked_notes = clear_profile(path, keep=keep) if path.exists() else []
         (path / 'save').mkdir(parents=True, exist_ok=True)
@@ -467,6 +472,8 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
             # a cloud-synced Documents folder: two PCs of one account share this profile folder, and each start rewrites it
             last_note += '; the multiplayer profile is in a OneDrive folder'
         (path / 'content.xml').write_text(content_xml(extension_ids, disabled=disabled), encoding='utf-8')
+        if presses:
+            dlcs.made_anew(profile, done=True)
         for name, data in ui_memory.items():
             (path / name).write_bytes(data)
         for name, data in libraries.items():
@@ -486,6 +493,8 @@ def prepare(profile, extension_ids, width=1280, height=720, snapshot=None, root=
         raise
     except OSError as error:
         raise ProfileFolderError(profile_folder_error(path, error)) from error
+    if pressed:
+        library_notes.append(dlcs.told(pressed))
     if library_notes or locked_notes:
         last_note = '; '.join(filter(None, [*locked_notes, last_note] + library_notes))
     if snapshot:

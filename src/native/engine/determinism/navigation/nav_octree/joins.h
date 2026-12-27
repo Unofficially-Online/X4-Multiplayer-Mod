@@ -179,6 +179,7 @@ static int noct_deadline_join(unsigned char *cache, noct_build_fn build, uint64_
             }
             r->state = NOCT_R_VISIBLE;
             r->octree = NULL;
+            noct_shape_shown(r->key, r->content);
             ++noct_published;
             --noct_live;
             LONG64 at = InterlockedIncrement64(&noct_rows) - 1;
@@ -285,6 +286,7 @@ static void noct_publish(noct_record *r, uint64_t tick, uint64_t asked, uint64_t
     if (!noct_apart) {
         noct_model_shown(r);
     }
+    noct_shape_shown(r->key, r->content);
     const LONG64 at = InterlockedIncrement64(&noct_rows) - 1;
     noct_ring[(uint64_t)at % NOCT_RING] = (noct_row){.tick = tick,
                                                      .id = r->key >> 1,
@@ -357,6 +359,7 @@ static int noct_join_with(unsigned char *cache, noct_build_fn build, uint64_t ti
     LARGE_INTEGER t0, t1, frequency;
     QueryPerformanceCounter(&t0);
     noct_snap_capture(tick); /* first: this frame's requests are collected before any build of them */
+    noct_shapes_look(cache, tick); /* before the numbers are given: a station asked for anew gets one now */
     if (noct_join_hold) {
         noct_join_hold = 0;
         noct_join_wait(cache, tick);

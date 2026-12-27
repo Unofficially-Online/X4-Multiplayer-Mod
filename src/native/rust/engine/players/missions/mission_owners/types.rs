@@ -115,6 +115,9 @@ pub const PLACE_DENIED_NAMES: [&[u8]; PLACE_DENIED_SCRIPTS] =
     [b"GenericMissions", b"Guidance", b"NPC_Instantiation", b"Signal_Leaks"];
 /// The cue name denied in every script (mpp_place_denied_cue: md.GenericMissions.OfferOnObject's).
 pub const PLACE_DENIED_CUE: &[u8] = b"RemoveDueToDistance";
+/// The step our patches add to a stock story nobody owns (MPP_STORY_STEP): fired in a slot's approach tree, the
+/// whole story is that slot's.
+pub const STORY_STEP: &[u8] = b"X4LAN_StoryTake";
 /// The cache of scripts found allowed (mpp_place_scripts_allowed's 64).
 pub const PLACE_SEEN: usize = 64;
 /// Watched static cues of the open tree at most (MPP_TREE_WATCH).
@@ -222,6 +225,29 @@ pub const FACTION_CONST_TARGET: u32 = 0xccd540;
 pub const FACTION_CONST_ARGUMENT: [u8; 3] = [0x49, 0x8b, 0xc8];
 /// Stub offset on `mpp_page` for `FACTION_CONST_SITE`, after `FACTION_EXPR_STUB` (`224 + 96`).
 pub const FACTION_CONST_STUB: u32 = 320;
+/// `Scripts::TransferMoneyAction`: Execute's place in the action's table (9.00 RVA)...
+pub const PAY_ENTRY: u32 = 0x02c0_bd58;
+/// ...and X4's own Execute(action, state, frame).
+pub const PAY_EXECUTE: u32 = 0x00c0_24d0;
+/// The action's bytes: the payer, the receiver, the sum (16 bytes each) and the result (32) end here.
+pub const PAY_ACTION_BYTES: usize = 0x78;
+/// The payer: a value, its tag and at +8 what it holds.
+pub const PAY_PAYER: usize = 0x28;
+/// The receiver, the same.
+pub const PAY_RECEIVER: usize = 0x38;
+/// Execute's code that reads them: `lea r13, [rcx+28h]`, `lea r15, [r14+38h]`, and both results taken as a company
+/// when their tag is `FACTION_VALUE_TAG`.
+pub const PAY_LAYOUT: [(u32, &[u8]); 3] = [
+    (0x00c0_250c, &[0x4c, 0x8d, 0x69, 0x28]),
+    (0x00c0_258c, &[0x4d, 0x8d, 0x7e, 0x38]),
+    (
+        0x00c0_2607,
+        &[
+            0x83, 0x7d, 0xd0, 0x49, 0x4c, 0x0f, 0x44, 0x65, 0xd8, 0x4c, 0x8b, 0xf3, 0x83, 0x7d, 0xc0, 0x49,
+            0x4c, 0x0f, 0x44, 0x75, 0xc8,
+        ],
+    ),
+];
 /// The page's distance to the constructor stays this far inside a rel32 (the C's 0x1000000 margin).
 pub const REACH_MARGIN: i64 = 0x0100_0000;
 

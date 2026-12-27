@@ -132,3 +132,16 @@ Before X4's pose of a head (fpc_base's hook on slot 49), whatever the mode: a he
 X4 sways it with none, which its pose allows (it tests +0x90 before both uses). Gone is: no pathing state at +0x30, or a
 table that is neither the PlayerController's nor a slot's copy of it. `pose=` in the row counts the poses asked and, behind
 the stroke, the heads that had to be parted: 0, or a head outlived its controller by a road nobody knows yet.
+
+Player 1's head on player 2's PC, found in the same reports: player 2 teleports, and inside its scope the way back to the
+cockpit hangs the camera with player 1 lent to X4 as the universe's player (perf/space_guard/view_player.rs, 24 Dec). X4 then
+asks for a head for that player's controller, and the maker's rule put the open scope before everything else. Four of ten
+players' logs of 0.29.4 have such a head, always from an own teleport on while player 1 sits in a ship. Now the
+controller's slot goes before the scope, and while player 1 is lent X4 acts for player 1. A slot's new controller is in no
+record yet: it stays the scope's, also when it stands on player 1's last ship.
+
+The sweep never ran in a game. It stood in the gate's tick under 'only on the frame thread', but the gate's tick is on X4's
+main thread and the frame thread is another one by definition: swept=0 in every log, and its test called it by hand. Now it
+runs in the frame's own call and takes dead heads too (X4 makes no new head beside one). At a controller's end its heads on
+the chain that the walk camera has taken off for a scope lose it as well. HEAD_OWN row: `sweeps=` (0: the sweep does not
+run), `dead=` heads without a living controller taken off or parted.

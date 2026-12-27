@@ -53,6 +53,7 @@ class FakeMaster:
         self.calls = []
         self.retakes = True   # a master since lobbyfix-3 (12 Dec): a launcher's join retakes the slot its earlier join holds
         self.retaken = []
+        self.lost = {}   # {call: how many of its next answers never arrive}; the master did what was asked
         self.lock = threading.Lock()
 
     def module(self):
@@ -72,7 +73,11 @@ class FakeMaster:
                         master.calls.append((name, args, kwargs))
                     if not master.reachable and name != 'echo_address':
                         raise MasterError('unreachable', 'the master server does not answer')
-                    return method(*args, **kwargs)
+                    answer = method(*args, **kwargs)
+                    if master.lost.get(name, 0) > 0:
+                        master.lost[name] -= 1
+                        raise MasterError('unreachable', 'timed out')
+                    return answer
                 return call
 
         return types.SimpleNamespace(MasterClient=Client, MasterError=MasterError,
@@ -204,6 +209,13 @@ class FakeMaster:
             progress(half, len(data))
             progress(len(data), len(data))
         return Path(dest)
+
+    def api_receiving(self, game_id, secret, name):
+        return False
+
+    def api_stands(self, game_id, ticket, name, path):
+        assert ticket == self.games[game_id]['host_ticket']
+        return self.games[game_id]['files'].get(name) == Path(path).read_bytes()
 
     def api_lobby(self, game_id, ticket, since=0, wait=25):
         time.sleep(0.02)

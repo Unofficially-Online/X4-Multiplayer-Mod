@@ -28,7 +28,7 @@ fn depart(k: u32, tick: u64) -> bool {
         return true;
     }
     let home = c_api::air_runtime(k);
-    let ship = c_api::air_ship(k);
+    let ship = c_api::air_leaves(k); // the one it stands in, not always its own; read before the walk ends
     let (object, room) = location(k);
     c_api::air_lose(k);
     if !release_body(k) || !release_seat(k) {

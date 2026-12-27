@@ -64,3 +64,29 @@ deflate. So it applies only to a save folder on a volume without a seek penalty 
 anything else saves at the level. Measured live with two clients on one disk and the same 381 MB XML: X4's save took
 3.44-3.49 s against 3.07-3.08 s at level 1, and both clients stalled 4.3 s about ten seconds later, at a stand-up's
 synchronous loads, while the XML was read, gzipped and deleted. So it is opt-in and level 1 stays the default.
+
+## A question on one player's monitor (26 Dec 2026)
+
+Read in X4's code, not met by a player: IsSavingPossible (`0x9f2510`) answers 10 while the message that this PC's monitor
+shows (the messages' manager `0x6cf1798`, `+0x50`) asks its player something, and GameClass::Save (`0x9f0dd0`) asks the same
+again before it writes. The codes were noted wrongly above: 6 is an open conversation, 7 one about to begin, 10 this
+question. A ship's question comes with a picture, which X4 counts as a cutscene, so every PC answers 9 for it alike. The
+question at a furnace, for a player who tows a wreck there, has no picture and is shown to that player alone: their PC would
+refuse the autosave that the others make, and a save touches the world that makes it.
+
+So the word is none while we ask and while X4 saves (`src/native/rust/engine/session/save_question`), for the autosave, the
+players' saves, a resync's and the one for a joiner, as SETA's conditions already had it. The message stays on the monitor
+and can be answered. The save a player makes after the connection is gone (`ticklog.local_save`) asks a second time with the
+word taken away for good. PATH_PARALLEL's `save_question=` counts how often a message was held back, twice a save.
+
+## A refused save is tried again by every PC or by none (26 Dec 2026)
+
+Measured on 0.29.4 (a question open on one player's monitor alone): X4 refused that PC's autosave at step 3,265, the other
+PC made it, both worlds went on alike for 270 steps, and at 3,535 the refused PC alone prepared its second try
+(`save_prepare` hands the missions' owners to X4's scripts): the shared numbers were unlike from 3,536. The question itself
+no longer refuses a save (above); any other reason that strikes one PC alone still did this. A refusal is now reported like a
+made save, in the `save` input section, whose second number is a duration in ms or, from 0xfd000000 on, how the save went
+with X4's code. Every PC applies the reports at one step and decides from them alone: a save that anybody made is not tried
+again, one that nobody made is tried again by all, 300 steps behind it; reports applied more than 240 steps behind it change
+nothing. The PC that could not make it goes without that one save. The same holds for the milestones' and the players' saves;
+only the save after a desync stays each PC's own. Rows: `PERIODIC_SAVE_RETRY`, `SAVE_AGAIN`, on every PC alike.

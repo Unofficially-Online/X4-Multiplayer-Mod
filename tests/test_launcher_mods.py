@@ -630,6 +630,65 @@ class FlowModsTest(Fixture):
             self.assertEqual(flow.activate_host_mods(), [])
         self.assertEqual(mods.active(), [])
 
+    def late_ticked_mods(self, saved):
+        """The Host form's thread is still reading the ticked mod when a game goes on from `saved`, and ends after it."""
+        flow = self.flow()
+        lines, reads = [], []
+        flow.log = lines.append
+        flow.read_host_starts = lambda: reads.append([m['folder'] for m in mods.active()]) or ([], {})
+        flow.show_host_mods = lambda: None
+        flow.show_host_starts = lambda rows=None, expected=None: None
+        entered, go_on = threading.Event(), threading.Event()
+        real = mods.host_entries
+
+        def slow(*args):
+            entered.set()
+            go_on.wait(5)
+            return real(*args)
+
+        mods.no_game()   # as Flow.__init__
+        with mock.patch.object(mods, 'chosen', lambda local=None: ['sitemod']), \
+                mock.patch.object(mods, 'choose', lambda names, local=None: names), \
+                mock.patch.object(mods, 'default_cache', lambda: mods.HashCache(None)), \
+                mock.patch.object(mods, 'host_entries', slow):
+            flow.first_host_mods()
+            self.assertTrue(entered.wait(5))
+            worker = flow._mods_worker
+            flow.activate_saved_mods(saved)
+            go_on.set()
+            worker.join(5)
+            self.assertFalse(worker.is_alive())
+        return flow, lines, reads
+
+    def test_a_continued_game_keeps_the_mods_of_its_save(self):
+        cache = mods.HashCache(None)
+        saved = mods.record([mods.with_hash(mods.installed(self.install)['ws_3306781107'], cache)])
+        _flow, lines, reads = self.late_ticked_mods({'mods': saved})
+        self.assertEqual([m['folder'] for m in mods.active()], ['ws_3306781107'])
+        self.assertTrue([line for line in lines if 'wait for the next game' in line])
+        self.assertNotIn(['sitemod'], reads)   # nor does the list of starts come from them
+
+    def test_a_continued_game_without_mods_stays_without(self):
+        self.late_ticked_mods({'mods': [], 'save': None})
+        self.assertEqual(mods.active(), [])
+
+    def test_a_joined_game_keeps_the_hosts_mods_and_a_tick_after_it_counts_again(self):
+        entry = mods.with_hash(mods.installed(self.install)['sitemod'], mods.HashCache(None))
+        other = mods.with_hash(mods.installed(self.install)['ws_3306781107'], mods.HashCache(None))
+        mods.activate([entry])
+        self.assertIsNone(mods.activate_ticked([other]))
+        self.assertEqual([m['folder'] for m in mods.active()], ['sitemod'])
+        flow = self.flow()
+        said = []
+        flow.set_host_mods = said.append
+        flow.job = mock.Mock(replaceable=False)   # a game is being made: the tick is only kept
+        flow.dispatch(netplay.parse_request('MODS|ws_3306781107'))
+        self.assertIsNone(mods.activate_ticked([other]))
+        flow.job = None
+        flow.dispatch(netplay.parse_request('MODS|ws_3306781107'))
+        self.assertEqual(said, [['ws_3306781107']] * 2)
+        self.assertEqual([m['folder'] for m in mods.activate_ticked([other])], ['ws_3306781107'])
+
     def test_rapid_set_host_mods_coalesces_and_serializes_without_races(self):
         import threading
         flow = self.flow()
@@ -648,7 +707,7 @@ class FlowModsTest(Fixture):
         def fake_chosen(local=None):
             return list(chosen_store)
 
-        def fake_activate():
+        def fake_activate(beside=False):
             nonlocal active_now, max_concurrent
             with guard:
                 active_now += 1

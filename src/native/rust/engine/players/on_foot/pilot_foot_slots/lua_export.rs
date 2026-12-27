@@ -121,7 +121,7 @@ pub fn pilot_foot_walking(lua: &mut Lua) -> i32 {
     let mut walking = false;
     if let Some(k) = slot_argument(lua) {
         walking = if k == 1 {
-            c_api::foot_armed() != 0 && c_api::foot_walking() != 0
+            c_api::foot_stands() != 0
         } else {
             armed() && c_api::slot_seated(k) != 0 && slot(k).walking.get() != 0
         };

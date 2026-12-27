@@ -108,6 +108,7 @@ static void join_gate_fields(join_tables *t, uint64_t tick) {
     memcpy(t->gate.digest, digest, 64);
     t->gate.cid = join_cid_get();
     t->gate.unpaused = join_unpaused_get();
+    t->gate.flags = x4own_join_word(tick);
 }
 /* The boundaries after T+1 .. T+10 that restore GRAVP: mended at T+1 and T+2, counted after. */
 #define JOIN_GRAVP_RESTORE_TICKS 10u
@@ -166,6 +167,24 @@ static void join_models_row(uint64_t completed, unsigned joiner, int done, const
         crash_note_write(row, n < (int)sizeof(row) ? n : (int)sizeof(row) - 1);
     }
 }
+/* What every PC makes the same behind a join's step, one row each: the list of orders' and trades' numbers
+ * (x4/id_maps/load.h), who sees what (players/factions/faction_present.h). */
+static void join_even_row(const char *name, int32_t (*text)(char *, uint32_t), uint64_t completed,
+                          int joiner) {
+    char row[640];
+    int n = snprintf(row, sizeof(row), "[X4LAN] NATIVE_GATE %s tick=%llu joiner=%d", name,
+                     (unsigned long long)completed, joiner);
+    const int32_t more = text(row + n, (uint32_t)(sizeof(row) - (size_t)n - 3u));
+    if (more > 0) {
+        n += more;
+        memcpy(row + n, "\r\n", 3);
+        crash_note_write(row, n + 2);
+    }
+}
+static void join_even_rows(uint64_t completed, int joiner) {
+    join_even_row("JOIN_NUMBERS", x4own_join_text, completed, joiner);
+    join_even_row("JOIN_VISION", x4vis_join_text, completed, joiner);
+}
 static void join_models_forget(uint64_t completed) {
     uint64_t c[NOCT_LEAVE_COUNTS];
     const int done = noct_join_models(c);
@@ -182,6 +201,9 @@ static void join_boundary(uint64_t completed) {
         join_pord_drain(completed);
         /* X4MP_V3_REGISTER: every ship visited after T, as on the joiner. T from SAVE_AT, under no switch. */
         x4v3r_joined(completed);
+        x4vis_join_even(completed);
+        x4own_join_even(completed); /* last: what is above may still end an order */
+        join_even_rows(completed, 0);
     }
     if (join_rx.based && completed == join_rx.t.gate.tick) { /* the joiner's own first join has just been */
         join_models_row(completed, 2, 1, noct_join_swept);
@@ -429,7 +451,7 @@ static void join_boundary(uint64_t completed) {
             return;
         }
     }
-    join_cap.possible = (unsigned)((join_possible_fn)(X4P(JOIN_SAVE_POSSIBLE)))(X4P(JOIN_SAVE_GAME), 0);
+    join_cap.possible = join_save_possible();
     if (join_cap.possible != 1) {
         char why[32]; /* X4's own reason as a number, as a saved game's row says it (periodic_save) */
         snprintf(why, sizeof(why), "is_saving_possible_%u", join_cap.possible);
@@ -715,6 +737,7 @@ static void join_boundary(uint64_t completed) {
     join_cap.turt = t.nturt;
     join_cap.smov = t.nsmov;
     join_cap.bayf = t.nbayf;
+    join_plans_saved(&t);
     JOIN_CAP_PHASE(5);
     QueryPerformanceCounter(&t2);
     t.gate.save_us = join_cap.save_us;

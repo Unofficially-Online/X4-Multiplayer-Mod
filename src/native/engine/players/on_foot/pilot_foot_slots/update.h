@@ -91,11 +91,15 @@ static int pfslot_claim_ok(unsigned k) {
     return pfslot_armed && k >= 2 && k <= PILOT_SLOTS && pslots[k].seated &&
            (pslots[k].controller || pslots[k].docked) && !pfslots[k].walking && !pilot_slots[k - 1].dead;
 }
-/* A seated slot's GET_UP key in this tick's records (pilot_foot_body.h parks the bodies before any stand-up;
- * a seat click stands nobody up). */
+/* A stand-up in this pass (pilot_foot_body.h parks the bodies before any): a seated slot's GET_UP key in this tick's
+ * records (a seat click stands nobody up), or a ship that changed hands or a story's word (owner.h; C only):
+ * pfslot_owner_pass runs behind the bodies' guard. */
 static int pfslot_getup_due(uint64_t tick) {
     for (unsigned k = 2; pfslot_armed && k <= PILOT_SLOTS; k++) {
         const pstk_slot_frame *frame = &pstk_slot_frames[k - 1];
+        if (pfslot_owner_due[k] || pfslot_story_due[k]) {
+            return 1;
+        }
         if (frame->tick != tick || pfslots[k].walking || !pslots[k].seated) {
             continue;
         }

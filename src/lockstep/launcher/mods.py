@@ -23,12 +23,15 @@ line that names the mod and what to do. With no mod picked, nothing changes (no 
 
 The ACTIVE mods of this launcher process (the game being hosted or joined) travel in the environment variable
 X4LS_GAME_MODS (JSON: the record with each mod's folder on this PC): every view, profile, start catalog and the session
-tools started as subprocesses (x4ls new-session's capture) read it from there."""
+tools started as subprocesses (x4ls new-session's capture) read it from there. A game's own list (activate) stays: what
+the host ticked on the Host form is switched on beside it, for the list of starts, only while no game has its own
+(activate_ticked): a Continue, a Resync and a join run the mods of the save or of the host, whichever thread is last."""
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import threading
 
 ENV = 'X4LS_GAME_MODS'
 APP_ID = '392160'
@@ -464,11 +467,14 @@ def format_lobby_mismatch(problems, max_lines=4):
 
 
 def view_extensions(view):
-    """Sorted folder names inside <view>/extensions (what this X4's isolated view exposes)."""
+    """Sorted folder names inside <view>/extensions (what this X4's isolated view exposes), without the DLC packs that
+    are there by name only (game.turned_off)."""
     extensions = Path(view) / 'extensions' if isinstance(view, (str, os.PathLike)) else None
     if extensions is None or not extensions.is_dir():
         return []
-    return sorted(p.name for p in extensions.iterdir() if p.is_dir())
+    from . import game
+    off = game.turned_off(view)
+    return sorted(p.name for p in extensions.iterdir() if p.is_dir() and p.name not in off)
 
 
 def view_extension_specs(view):
@@ -476,9 +482,11 @@ def view_extension_specs(view):
     extensions = Path(view) / 'extensions' if isinstance(view, (str, os.PathLike)) else None
     if extensions is None or not extensions.is_dir():
         return []
+    from . import game
+    off = game.turned_off(view)
     specs = []
     for folder in sorted(extensions.iterdir(), key=lambda p: p.name.lower()):
-        if not folder.is_dir():
+        if not folder.is_dir() or folder.name in off:
             continue
         tag = content_tag(folder)
         version = clean_text(tag.get('version')) if tag is not None else ''
@@ -615,9 +623,48 @@ def explain_extension_mismatch(slot_extensions, player_names=None, desync=False)
 
 # ---- the active mods of this launcher (the game it hosts or joins) ----
 
+_SWITCH = threading.Lock()   # the jobs and the Host form's thread switch mods on side by side
+_game_has_its_own = False
+
+
 def activate(entries, environ=None):
     """The game's mods (entries with their folder on this PC) for every view, profile and session tool from now on;
-    [] or None: none (as without mods). Returns the record."""
+    [] or None: none (as without mods). They stay until no_game. Returns the record."""
+    global _game_has_its_own
+    with _SWITCH:
+        if environ is None:
+            _game_has_its_own = True
+        return _switch_on(entries, environ)
+
+
+def activate_ticked(entries):
+    """The mods the host ticked, while no game has its own (activate); once one has: None, and nothing changes."""
+    with _SWITCH:
+        return None if _game_has_its_own else _switch_on(entries, None)
+
+
+def no_game():
+    """No game is being made here (a new page, a tick on the Host form): the ticked mods count again."""
+    global _game_has_its_own
+    with _SWITCH:
+        _game_has_its_own = False
+
+
+def game_begins():
+    """A game with mods and DLC packs of its own is being made or joined here: from now on the Host form's ticks do not
+    change what is active (activate_ticked, while_no_game), until no_game."""
+    global _game_has_its_own
+    with _SWITCH:
+        _game_has_its_own = True
+
+
+def while_no_game(change):
+    """change() while no game has its own, and what it returned; once one has: None, and it is not called."""
+    with _SWITCH:
+        return None if _game_has_its_own else change()
+
+
+def _switch_on(entries, environ):
     environ = os.environ if environ is None else environ
     entries = list(entries or [])
     if not entries:

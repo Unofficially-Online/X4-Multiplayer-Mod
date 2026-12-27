@@ -130,10 +130,12 @@ pub fn site(rel: i64) -> [u8; SITE_BYTES] {
     [op, a, b, c, d, 0x66, 0x90]
 }
 
-/// The stock frame pass runs before scopes open. An uninstalled module leaves both cells untouched.
+/// The stock frame pass runs before scopes open. An uninstalled module leaves both cells untouched. The sweep is here
+/// because the gate's tick, which asks for it too, runs on X4's main thread and never on the frame thread.
 pub fn frame() {
     if STATE.installed.is_set() {
         refresh();
+        super::heads_filter::sweep();
         super::teleport_view::arm();
         super::teleport_view::own_view();
     }

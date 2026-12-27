@@ -1287,6 +1287,39 @@ class SessionPage(unittest.TestCase):
         self.assertEqual(g.quits, 1)
         self.assertIn('SESSION_LEAVE slot=p2 to=page', fake.lua_list(g.logs))
 
+    def test_the_page_tells_the_host_that_the_game_ends_for_the_others_too(self):
+        """26 Dec: the host read that the others play on without them. A game ends with its host: saved on the others' PCs."""
+        on = 'The others play on without you'
+        for config, hosts in (("slot = 'p1'", True), ("slot = 'p2'", False), ("slot = 'p1', native_gate_host_slot = 2", False),
+                              ("slot = 'p2', native_gate_host_slot = 2", True), ("slot = 'p1', native_gate_host_left = false", False)):
+            with self.subTest(config=config):
+                lua = LuaRuntime()
+                lua.execute(SESSION + fake.WIDGETS + fake.MENU + '\nmenu.isStartmenu = false\n')
+                lua.execute("X4LAN_CONFIG = {lobby = {files = {}, session = true}}")
+                lua.execute(LOBBY)
+                g = lua.globals()
+                g.files['./extensions/x4_lan_lab/lobby/state.lua'] = launcher_lobby.state_text(
+                    7, 'session', ['You are player 1 of 2.'], code='K7QX-3FNA', network={'mode': 'direct', 'ping_ms': 40},
+                    players=[{'slot': 1, 'ready': True, 'host': True}, {'slot': 2, 'ready': True}])
+                lua.execute("cfg = {%s, native_gate_tick_hz = 30, host = '127.0.0.1', port = 47000, "
+                            "lobby = {files = {}, session = true}}" % config)
+                install, tick = lua.execute(MP_BLOCK + '\nreturn mp_menu.install,mp_menu.tick')
+                install()
+                g.menu.submenuHandler('x4lan_mp')
+                drawn = fake.Drawn(lua, g)
+                self.assertEqual(any('ends for them too' in t for t in drawn.tips()), hosts)
+                drawn.press('Leave the game')
+                asked = fake.Drawn(lua, g)
+                self.assertEqual(any(t.startswith('Leave? You host:') for t in asked.texts()), hosts)
+                self.assertEqual(any(on in t for t in asked.texts()), not hosts)
+                asked.press('Leave')
+                tick()
+                ended = fake.Drawn(lua, g)
+                self.assertEqual(fake.lua_list(g.widget_errors), [])
+                self.assertIn('You left the multiplayer session.', ended.texts())
+                self.assertEqual(any('any of them can continue it' in t for t in ended.texts()), hosts)
+                self.assertEqual('The other players play on without you.' in ended.texts(), not hosts)
+
     def test_the_session_page_says_direct_or_via_host_per_pair_from_the_relays_p2p_row(self):
         row = ('NATIVE_GATE P2P pairs=2/6 1-2=-/89.7 1-3=-/57.2 1-4=-/60.0 2-3=40.0/146.5 2-4=-/150.1 3-4=99.0/90.0 '
                'first=78/5 mismatched=0 refused=0 sent=120 hellos=6')

@@ -75,11 +75,16 @@ pub(super) fn forget() {
     LOOKS.set([[NONE; KEPT]; 4]);
 }
 
+/// Somebody joins, behind the same step on every PC: what was done to the lists is told from here on.
+pub(super) fn anew() {
+    DONE.iter().for_each(|done| done.store(0, Relaxed));
+}
+
 /// Keep who does `kind` with `handle` now, the `nth` of its kind.
 fn keep(kind: usize, handle: u64, nth: u64) {
     let nth = nth as usize;
     let (from, step) = if kind == OWN { (2, SELDOM) } else { (0, 1) };
-    if nth >= KEPT && nth % step != 0 {
+    if nth >= KEPT && !nth.is_multiple_of(step) {
         return;
     }
     let place = if nth < KEPT { (from, nth) } else { (from + 1, nth / step % KEPT) };

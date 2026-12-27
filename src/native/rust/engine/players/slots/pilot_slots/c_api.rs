@@ -698,6 +698,10 @@ x4::c_api! {
         fn start_throttle_set(k: c_uint, open: f32) =
             "(void)(pslot_start_throttle[k] = open, pslot_start_throttled[k] = 1)";
         fn start_throttles_add() = "(void)InterlockedIncrement64(&pslot_start_throttles)";
+        fn start_travels(k: c_uint) -> c_int = "pstart[k].kind == PSTART_TRAVEL";
+        fn start_travel_set(k: c_uint) =
+            "(void)(pdeath_armed && !pstart[k].kind ? pstart[k].kind = PSTART_TRAVEL : 0)";
+        fn start_travel_clear(k: c_uint) = "(void)memset(&pstart[k], 0, sizeof(pstart[k]))";
         fn seat_live_cleared_add() = "(void)InterlockedIncrement64(&pslot_seat_live_cleared)";
         fn seat_live_seats_add() = "(void)InterlockedIncrement64(&pslot_seat_live_seats)";
         // The seats' end, the caller ring and table, the checks, the pass and the replay, arming (lifecycle).

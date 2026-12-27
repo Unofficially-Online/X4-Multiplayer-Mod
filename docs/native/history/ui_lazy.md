@@ -201,3 +201,31 @@ Status: `orders=<menus>/<simulation>/<other threads>/<map>`, of the looks at a q
 `state` is the number of orders, the current one's place in bit 32.
 A menu that counts orders (the number of trips) counts the dead trade, as in X4, and those behind it until the simulation
 looks.
+
+## The reservations at a station (26 Dec)
+
+READING: X4 keeps the wares reserved at a container in a list at `+0x980`, 48 bytes each: who, the deal, the ware, the
+amount, until when. One is over when its deal is gone, its time has passed or who reserved is gone (0x4133e0). Nobody
+clears the list by the clock: the first who looks takes such a one off, and its amount goes back to an offer that is
+still there (0x413480; an offer of a mission, or the one behind the deal). Three looks do it that menus reach: one ware
+(0x412490: a station's reservations, what can be bought, whether two can trade), all wares (0x4126d0: the volume
+reserved, prices of repairs, builds and research), and the cargo after all orders (0x3ff3a0: a ship's cargo pages).
+Every reader leaves out what is over, so the sums are the same whether it was taken off or not.
+
+What is not the same: whoever of the simulation takes one off when a reservation is removed (0x413060) has X4 renew all
+offers of that station at once, by force. X4's trade script asks for a removal at every delivery and every purchase, and
+an ordinary deal finds nothing of its own there. A building site's event (0x3862e0) does the same. So where a freighter
+or a miner with a reservation dies and one player has a page open that asks for that station, the next ship that trades
+there renews its offers on every client but that one: other offers, and another time for the next renewal. A forced
+test game has shown the renewals (rsv-0294g-force: eight on one client, none on the one whose menu had asked), and unlike
+counts of trade news behind them, but no desync in the 1,700 steps that followed; in the players' reports looked at so
+far the two sides' renewals were alike.
+
+0x412490, 0x4126d0 and 0x3ff3a0 are the targets ten to twelve (`reserved`, `reservedall`, `cargoafter`). While a menu
+or the map looks at a container where one is over, a list without those that are over lies there: X4 counts the same and
+finds none to take off; then its own list lies there again. The simulation's look takes them off as in X4, and so does a
+replayed trade update. Without one that is over X4 looks by itself.
+Status: `reserved=<menus>/<simulation>/<other threads>/<map>` of all three, of the looks at a container where one was
+over: the simulation's number is the same on every client. `reservedlooks` lists lent, `reservedleft` reservations left
+out of them; in a row `a1` is how many were over, `state` how many lay in the list. In UI_LAZY_CALLERS they are `r`, `s`
+and `a`; `t:4132d5/b90840` counts the renewals behind a removal.

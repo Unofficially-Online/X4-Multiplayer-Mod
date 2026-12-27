@@ -137,9 +137,10 @@ def table(cat, names=None, mode='coop', log=print):
     and the game's mods, in X4's layering): a mod's start is found there, never by a list naming it.
     names: {(page, line): text} of the game's text (gamedata.texts) for the labels; a start without one is named by
     its literal name, else its id."""
-    from . import mods, newsession
+    from . import dlcs, mods, newsession
     gamestarts, session_start = newsession.tools()
     names = names or {}
+    packs = dlcs.start_packs(cat.libraries) if getattr(cat, 'libraries', None) else {}   # the DLC a start lives in
     rows, refused = [], {}
     order = sorted(cat.starts, key=lambda sid: sid != DEFAULT)   # stable: the catalog's order after the default
     labels = {sid: label_of(cat.starts[sid].get('name'), names) or short(sid) for sid in order}
@@ -178,6 +179,8 @@ def table(cat, names=None, mode='coop', log=print):
             continue
         ref = name_ref(cat.starts[sid].get('name'))
         row = {'id': sid, 'label': labels[sid], 'story': story}
+        if sid in packs:   # the Host form keeps this pack on while the start is chosen
+            row['dlc'] = packs[sid]
         if galaxy_of(gamestarts, rec) != default_galaxy(gamestarts):   # a base game start in another galaxy: its own
             row.update(universe=galaxy_of(gamestarts, rec), others=True)
         if ref:
@@ -421,7 +424,8 @@ def players_start(rows, start, others=''):
 def slot_starts(rows, row, text, others_named=False):
     """{slot: gamestart id} of the Host form's own start per slot (HOST's slots=<k>:<id>,...; 'host': the host's own
     start): each must be one of others_rows(rows, row) (a base game start, a game mod's start with its copy: each slot its
-    own copy). 'host' for a base game start whose other players play it anyway (no others start named) is no entry.
+    own copy). The host's base game start, as 'host' or by its own name, is no entry when the other players play it anyway
+    (no others start named): a player with an entry gets that start's ship and kit alone, without its story.
     ValueError names a start the other players cannot take."""
     out = {}
     own = others_rows(rows, row)
@@ -429,7 +433,7 @@ def slot_starts(rows, row, text, others_named=False):
         k, _, sid = item.partition(':')
         if not k.isdigit() or not 2 <= int(k) <= 8:
             raise ValueError(f'{item!r} is not <slot 2..8>:<start>')
-        if sid == 'host':
+        if sid in ('host', row['id']):
             if not row.get('galaxy') and not others_named:
                 continue   # the host's base game start: what player k plays anyway
             sid = row['id']

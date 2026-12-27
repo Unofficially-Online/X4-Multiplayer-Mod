@@ -90,6 +90,8 @@ pub fn status(row: &mut Row<'_>, capacity: usize) -> i32 {
         .append_i64(value(&c.lock_calls))
         .append_text(" class=")
         .append_i64(value(&c.class_refused))
+        .append_text(" persons=")
+        .append_i64(value(&c.persons))
         .append_text(" turn=")
         .append_i64(value(&c.via_answers))
         .append_text("/")
@@ -125,6 +127,9 @@ pub fn status(row: &mut Row<'_>, capacity: usize) -> i32 {
         .append_text("/")
         .append_i64(c_api::fire_differs());
     row.append_text(" fold=").append_i64(STATE.fold_total.get());
+    let [ship, target, spot] = STATE.cone_parts.get();
+    row.append_text(" cone_parts=").append_hex_u64(ship).append_text("/").append_hex_u64(target);
+    row.append_text("/").append_hex_u64(spot);
     let count = STATE.edge_count.get();
     if fits(row) && count != 0 {
         row.append_text(" edges=");

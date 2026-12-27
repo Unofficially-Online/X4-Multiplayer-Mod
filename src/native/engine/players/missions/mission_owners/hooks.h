@@ -20,6 +20,8 @@ static unsigned char mpp_faction_const_original[5], mpp_faction_const_patched[5]
 static int mpp_faction_const_installed;
 static int mpp_remove_notify_keep(const void *mission);
 static uintptr_t mpp_faction_literal(uintptr_t value);
+static void mpp_pay_install(void);
+static void mpp_pay_uninstall(void);
 static __attribute__((noinline)) void mpp_remove_notify_hook(void *mission, uint32_t kind, void *text,
                                                              unsigned char is_active) {
     if (!mpp_remove_notify_keep(mission)) {
@@ -448,6 +450,7 @@ static void mpp_faction_literal_uninstall(void) {
 /* X4's two calls back; 0 when one was not ours any more. */
 static int mpp_hook_uninstall(void) {
     int ok = 1;
+    mpp_pay_uninstall();
     mpp_faction_literal_uninstall();
     mpp_remove_notify_uninstall();
     for (unsigned i = 0; i < MPP_CREATE_SITES; i++) {
@@ -526,5 +529,6 @@ static int mpp_hook_install(void) {
     }
     mpp_remove_notify_install();
     mpp_faction_literal_install();
+    mpp_pay_install();
     return 1;
 }

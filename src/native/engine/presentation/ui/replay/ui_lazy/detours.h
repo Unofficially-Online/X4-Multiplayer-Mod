@@ -43,6 +43,7 @@ static unsigned char *ul_trampoline(unsigned i) {
 #include "x4/ui_lazy/needs.h"
 #include "x4/ui_lazy/money.h"
 #include "x4/ui_lazy/orders.h"
+#include "x4/ui_lazy/reserved.h"
 static void ul_cargo(void *container, double now, uint64_t force) {
     uint64_t bits, seed = 0;
     memcpy(&bits, &now, 8);
@@ -212,6 +213,47 @@ static void ul_orders(void *queue) {
         ((ul_orders_fn)(void *)ul_trampoline(UL_ORDERS))(queue);
     }
 }
-static void *const ul_entries[UL_TARGETS] = {(void *)ul_cargo, (void *)ul_trade, (void *)ul_units, (void *)ul_build,
-                                             (void *)ul_map,   (void *)ul_note,  (void *)ul_need,  (void *)ul_money,
-                                             (void *)ul_orders};
+/* The reservations at a container, asked by a menu or the map: X4's answer, and none is taken off the list. The
+ * simulation's look, and one inside a replayed update, takes off those that are over, on every client in one step. */
+static uint64_t ul_reserved_ask(unsigned target, void *container, void *a2, void *a3, uint64_t a4, uint64_t a5,
+                                uint64_t a6, uint64_t a7) {
+    ul_reserved_kept kept;
+    if (!ul_reserved_look(target, container, &kept)) {
+        return ((ul_reserved_fn)(void *)ul_trampoline(target))(container, a2, a3, a4, a5, a6, a7);
+    }
+    uint64_t result = 0;
+    __try {
+        result = ((ul_reserved_fn)(void *)ul_trampoline(target))(container, a2, a3, a4, a5, a6, a7);
+    } __finally {
+        ul_reserved_show(container, &kept);
+    }
+    return result;
+}
+/* The amount of one ware: (container, ware, kinds, who reserved, three flags). */
+static uint64_t ul_reserved(void *container, void *ware, void *kinds, uint64_t who, uint64_t a5, uint64_t a6,
+                            uint64_t a7) {
+    return ul_reserved_ask(UL_RESERVED, container, ware, kinds, who, a5, a6, a7);
+}
+/* The amounts of all wares: (container, sold, bought, unused, flag, unused, flag). */
+static uint64_t ul_reserved_all(void *container, void *sold, void *bought, uint64_t a4, uint64_t a5, uint64_t a6,
+                                uint64_t a7) {
+    return ul_reserved_ask(UL_RESERVED_ALL, container, sold, bought, a4, a5, a6, a7);
+}
+/* A container's cargo behind its first `orders` trade orders and its reservations, written where X4 plans its storage. */
+static uint64_t ul_cargo_after(void *container, uint64_t orders) {
+    ul_reserved_kept kept;
+    if (!ul_reserved_look(UL_CARGO_AFTER, container, &kept)) {
+        return ((ul_cargo_after_fn)(void *)ul_trampoline(UL_CARGO_AFTER))(container, orders);
+    }
+    uint64_t result = 0;
+    __try {
+        result = ((ul_cargo_after_fn)(void *)ul_trampoline(UL_CARGO_AFTER))(container, orders);
+    } __finally {
+        ul_reserved_show(container, &kept);
+    }
+    return result;
+}
+static void *const ul_entries[UL_TARGETS] = {
+    (void *)ul_cargo,  (void *)ul_trade,    (void *)ul_units,        (void *)ul_build,
+    (void *)ul_map,    (void *)ul_note,     (void *)ul_need,         (void *)ul_money,
+    (void *)ul_orders, (void *)ul_reserved, (void *)ul_reserved_all, (void *)ul_cargo_after};

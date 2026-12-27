@@ -100,6 +100,12 @@ volatile int64_t *x4pfoot_state_pfoot_docked_starts(void);
 #define pfoot_docked_starts (*x4pfoot_state_pfoot_docked_starts())
 volatile int64_t *x4pfoot_state_pfoot_walking_starts(void);
 #define pfoot_walking_starts (*x4pfoot_state_pfoot_walking_starts())
+volatile int64_t *x4pfoot_state_pfoot_put_outs(void);
+#define pfoot_put_outs (*x4pfoot_state_pfoot_put_outs())
+volatile int64_t *x4pfoot_state_pfoot_moved_outs(void);
+#define pfoot_moved_outs (*x4pfoot_state_pfoot_moved_outs())
+int *x4pfoot_state_pfoot_script_seat(void);
+#define pfoot_script_seat (*x4pfoot_state_pfoot_script_seat())
 void (*(*x4pfoot_state_pfoot_fp_refresh(void)))(char);
 #define pfoot_fp_refresh (*x4pfoot_state_pfoot_fp_refresh())
 int *x4pfoot_state_pfoot_k1_held(void);
@@ -202,6 +208,10 @@ static inline int pfoot_walking(void) {
 int x4pfoot_pfoot_seated_off_controls(void);
 static inline int pfoot_seated_off_controls(void) {
     return x4pfoot_pfoot_seated_off_controls();
+}
+int x4pfoot_pfoot_stands(void);
+static inline int pfoot_stands(void) {
+    return x4pfoot_pfoot_stands();
 }
 int x4pfoot_pfoot_post_start(uint64_t tick, const uint8_t *controller, const uint8_t *ship);
 static inline int pfoot_post_start(uint64_t tick, const uint8_t *controller, const uint8_t *ship) {

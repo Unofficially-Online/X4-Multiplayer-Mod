@@ -108,6 +108,12 @@ pub struct Counters {
     pub faction_same: AtomicI64,
     /// ...changed inside the scope (not kept).
     pub faction_changed: AtomicI64,
+    /// Payments in a slot's name whose payer or receiver was the constant company (`mpp_pays`).
+    pub pays: AtomicI64,
+    /// ...cents the slots' companies got (`mpp_pay_in`).
+    pub pay_in: AtomicI64,
+    /// ...cents they gave (`mpp_pay_out`).
+    pub pay_out: AtomicI64,
     /// Owned frames switched to their owner's scope.
     pub switched: AtomicI64,
     /// ...refused.
@@ -126,6 +132,8 @@ pub struct Counters {
     pub ai_refused: AtomicI64,
     /// ...found aboard the slot's seated ship.
     pub ai_aboard: AtomicI64,
+    /// Frames of the order that has a ship taken apart, for a slot on foot in it.
+    pub ai_scrapped: AtomicI64,
     /// AI frames that show for slots 2..N.
     pub ai_show_frames: AtomicI64,
     /// Calls applied to a ship that has a live component.
@@ -309,6 +317,8 @@ pub struct State {
     pub faction_const_patched: Cell<[u8; SITE_BYTES]>,
     /// 1 while our bytes are in (`mpp_faction_const_installed`).
     pub faction_const_installed: Cell<i32>,
+    /// 1 while the pay action's Execute is ours (`mpp_pay_installed`).
+    pub pay_installed: Cell<i32>,
     /// The mission faction's lookup (mpp_faction_of; tests replace it).
     pub faction_of: Cell<Option<extern "C" fn(u32) -> Opaque>>,
     /// X4's player faction the open scope replaced (mpp_faction_saved).
@@ -467,6 +477,7 @@ pub static STATE: State = State {
     faction_const_original: Cell::new([0; SITE_BYTES]),
     faction_const_patched: Cell::new([0; SITE_BYTES]),
     faction_const_installed: Cell::new(0),
+    pay_installed: Cell::new(0),
     faction_of: Cell::new(Some(super::faction_apply::faction_of_native)),
     faction_saved: Cell::new(Opaque::NULL),
     faction_put: Cell::new(Opaque::NULL),
@@ -558,6 +569,9 @@ pub static STATE: State = State {
         faction_swaps: ZERO,
         faction_same: ZERO,
         faction_changed: ZERO,
+        pays: ZERO,
+        pay_in: ZERO,
+        pay_out: ZERO,
         switched: ZERO,
         switch_refused: ZERO,
         switch_back_fails: ZERO,
@@ -567,6 +581,7 @@ pub static STATE: State = State {
         ai_conflicts: ZERO,
         ai_refused: ZERO,
         ai_aboard: ZERO,
+        ai_scrapped: ZERO,
         ai_show_frames: ZERO,
         cmd_notes: ZERO,
         cmd_frames: ZERO,

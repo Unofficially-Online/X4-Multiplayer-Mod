@@ -32,6 +32,8 @@ RESYNC_PORT_WAIT_S = 60   # ... and behind a resync, where the ended round's job
 PORT_EVERY_S = 0.5
 UPLOAD_AGAIN_S = 60       # an upload that broke off is sent again for this long: the server holds a dead line for 30 s
 UPLOAD_PAUSE_S = 3        # (limits.socket_timeout_s) and answers 'busy' to the same file until then
+UPLOAD_COMING_S = 600     # a file the server is still receiving behind a break at this end is waited for this long
+SERVER_SILENT_S = 40      # behind a resync the lobby server is asked for this long before the others are awaited on the LAN
 SESSION_LOOP_S = 0.5     # during the session: late check-ins, the players for the in-session page
 # X4 closing for a session's restart, said first (lobbyfix-1, 11 Dec: the owner read it as a crash)
 RESTART_SAY_S = netplay.RESTART_NOTICE_S
@@ -106,6 +108,7 @@ def check_continue_dlcs(save_path, installed, log=None):
 
 class HostJob(netplay.Job):
     """One hosted game, from the session to the end of its session."""
+    ASKS_IN = 'preparing'
 
     def run(self):
         legacy = self.request.kind == 'HOST' and self.request.players == 0
@@ -178,7 +181,7 @@ class HostJob(netplay.Job):
         note = note_pre if master_asked else ''
         if not master_asked and (not legacy or opened):
             asked = time.monotonic()
-            master, note = self.flow.master()
+            master, note = self.flow.master(self.ask_master)
             if master is not None:
                 dt = time.monotonic() - asked
                 self.net_row('master health', dt, 'redone')
@@ -201,7 +204,7 @@ class HostJob(netplay.Job):
 
     def build_manifest(self, total, opened, start, story):
         """Lightweight lobby-first manifest validated by joiners in < 1 s before any capture or download."""
-        from . import customstarts, game as x4game
+        from . import customstarts, dlcs as new_game, game as x4game
         dlcs = None
         try:
             dlcs = self.flow.backend.installed_dlcs()
@@ -218,8 +221,8 @@ class HostJob(netplay.Job):
             'mods': mods.active_record(),
             'card_rules': rules,
         }
-        if dlcs is not None:
-            manifest['dlcs'] = dict(dlcs)
+        if dlcs is not None:   # the game to be made: without the packs this host turned off
+            manifest['dlcs'] = new_game.of_new_game(dlcs)
         build = x4game.local_build()
         if build:
             manifest['x4'] = build
@@ -972,8 +975,10 @@ class HostJob(netplay.Job):
         if self.request.kind == 'CONTINUE':
             return self.prepare_continue()
         own = self.flow.backend.kit_session()
-        if legacy or own is not None:   # the kit's own session: made without mods
+        if legacy or own is not None:   # the kit's own session: made without mods, and with the DLCs its save names
+            from . import dlcs
             mods.activate([])
+            dlcs.activate(())
         elif callable(getattr(self.flow, 'activate_host_mods', None)):   # the mods the host chose (mods.py): every view
             self.flow.activate_host_mods()                               # and the session tools run them
         if legacy:
@@ -1261,7 +1266,8 @@ class HostJob(netplay.Job):
             finder = getattr(self.flow.backend, 'installed_dlcs', None)
             installed = finder() if callable(finder) else None
             if base is None:   # a save and a recipe that name none (a host without a DLC): X4 will run what is installed
-                return dict(installed) if isinstance(installed, dict) else None
+                from . import dlcs
+                return dlcs.of_new_game(installed) if isinstance(installed, dict) else None
             return {name: (installed or {}).get(name) or version for name, version in base.items()}
         merged = dict(base or {})
         extra = sorted(set(active) - set(merged))
@@ -1710,6 +1716,36 @@ class HostJob(netplay.Job):
         return {'report_save': False} if takes else {}
 
     # resync-net (18 Dec): the timing rows of the host's network set-up and what a resync's next round reuses of it
+    def ask_master(self, client, question):
+        """The first question to the lobby server in a round (Flow.master). Behind a Resync of one of its games it decides
+        more than at a first start: without an answer this PC hosts on the LAN, and the players are parted. It is not asked
+        while the game made ahead is there or its save still on the way: the server took that one moments ago, and on a slow
+        line the question may wait behind the save (26 Dec, 1 Mbit/s up: 'does not answer', and the host began alone).
+        Else it is asked for SERVER_SILENT_S when the others come to this PC's address (its own relay: they find the LAN's
+        lobby there), and as long as they look for the game when all they have is its code at the server."""
+        ended = self.config.rejoin if self.resync_round() else {}
+        if not ended.get('secret'):
+            return question()
+        ahead = _PRE_UPLOAD[0]
+        if ahead is not None and ahead.game is not None and not ahead.cancelled.is_set() and (ahead.ok or not ahead.done.is_set()):
+            return None
+        from .rejoin import REJOIN_WAIT_S
+        wait = SERVER_SILENT_S if ended.get('mode') == 'direct' else REJOIN_WAIT_S
+        until, said = time.monotonic() + wait, False
+        while True:
+            try:
+                return self.ask_patiently(client, question)
+            except netplay.master_error_types(self.net) as error:
+                if 0 < int(getattr(error, 'status', 0) or 0) < 500 or time.monotonic() >= until:
+                    raise
+                if not said:
+                    said = True
+                    self.flow.log(f'netplay: the lobby server does not answer behind the resync ({netplay.error_why(error)}): '
+                                  f'asked for at most {wait} s, the other players come back through it')
+            self.show('preparing', 'The lobby server does not answer yet. The other players come back through it: asking again...',
+                      f'For at most {max(1, int(until - time.monotonic()))} s more. Cancel stops it.')
+            self.sleep(netplay.MASTER_ASK_GAP_S)
+
     def resync_round(self):
         """True when this round is a resync's next round (config.rejoin: the ended game's id)."""
         return bool((getattr(self.config, 'rejoin', None) or {}).get('game_id'))
@@ -1923,35 +1959,6 @@ class HostJob(netplay.Job):
         found = [str(row.get('ip')) for row in rows if isinstance(row, dict) and netplay.session.IPV4.fullmatch(str(row.get('ip')))]
         return list(dict.fromkeys(found)) or [lobby.local_address()]
 
-    def delta_base(self, files=None):
-        """Previous round's session-save.xml.gz path for resync delta packing, or None when full packing is required.
-
-        Only used on resync rounds with no open drop-in slots (drop-in players join after game start when the master
-        forbids replacing session files) and when X4MP_SAVE_DELTA is enabled."""
-        if not self.resync_round() or not delta_wanted():
-            return None
-        if files is not None and drop_in(files):
-            return None
-        rejoin_cfg = getattr(self.config, 'rejoin', None)
-        if not isinstance(rejoin_cfg, dict):
-            return None
-        snap = Path(files.snapshot) if (files is not None and getattr(files, 'snapshot', None)) else None
-        raw = str(rejoin_cfg.get('base_save') or '').strip()
-        cand = Path(raw) if raw else None
-        if cand is None or not cand.is_file():
-            base_sha = str(rejoin_cfg.get('base_save_sha256') or '').strip()
-            kit = getattr(self.config, 'kit', None)
-            cand = netkit.local_save(kit, base_sha) if (kit is not None and base_sha) else None
-        if cand is None or not cand.is_file():
-            return None
-        if snap is not None:
-            try:
-                if cand.resolve() == snap.resolve():
-                    return None
-            except OSError:
-                pass
-        return cand
-
     def upload(self, master, game, files):
         errors = netplay.master_error_types(self.net)
         folder = self.flow.backend.work_folder() / 'upload'
@@ -1975,9 +1982,12 @@ class HostJob(netplay.Job):
                 self.check()
                 try:
                     words = resyncline.sending(sent, size, host=False)
-                    with resyncline.Ticker(lambda text: self.show('preparing', text, plain), words,
-                                           on=resyncline.round_after(self.config)):
-                        seconds = self.send_file(master, game, name, path, errors)
+                    after = resyncline.round_after(self.config)
+                    with resyncline.Ticker(lambda text: self.show('preparing', text, plain), words, on=after) as ticker:
+                        def on_its_way():
+                            ticker.words = resyncline.ON_ITS_WAY
+                            self.show('preparing', resyncline.line(ticker.words, on=after) or f'{ticker.words}.', plain)
+                        seconds = self.send_file(master, game, name, path, errors, on_its_way)
                     sent += Path(path).stat().st_size
                     if name == netkit.SESSION_SAVE:
                         note_uplink(Path(path).stat().st_size, seconds)
@@ -1995,12 +2005,12 @@ class HostJob(netplay.Job):
                 Path(paths[netkit.SESSION_SAVE]).unlink(missing_ok=True)
             (folder / savepack_name()).unlink(missing_ok=True)
 
-    def send_file(self, master, game, name, path, errors):
+    def send_file(self, master, game, name, path, errors, on_its_way=None):
         """One session file to the server, sent again from its start when the connection broke: a line that drops for a
-        moment in a big save ended the round for every player. A server that has not noticed yet says 'busy' (the first
-        try still counts as under way): asked again until it has (UPLOAD_AGAIN_S after the break). Returns the seconds of
-        the try that arrived."""
-        broke = None
+        moment in a big save ended the round for every player. Before that the server is asked what became of the try
+        (came_after_all). UPLOAD_AGAIN_S after the break it is given up, the seconds in which the server was still
+        receiving not counted. Returns the seconds of the try that arrived."""
+        broke = first = None
         while True:
             began = time.monotonic()
             try:
@@ -2009,16 +2019,18 @@ class HostJob(netplay.Job):
             except errors as error:
                 if getattr(error, 'code', '') not in ('unreachable', 'busy'):
                     raise
+                now = time.monotonic()
+                first = first or error   # what broke it: a 'busy' behind it tells a player nothing
                 if broke is None:
-                    broke = time.monotonic()
-                    self.flow.log(f'netplay: the upload of {name} broke off ({netplay.error_why(error)}): sent once more')
-                elif time.monotonic() - broke >= UPLOAD_AGAIN_S:
-                    raise
-            end = time.monotonic() + UPLOAD_PAUSE_S
-            while time.monotonic() < end:
-                self.check()
-                time.sleep(min(LOOP_S, UPLOAD_PAUSE_S))
-            self.check()
+                    broke = now
+                elif now - broke >= UPLOAD_AGAIN_S:
+                    raise first
+                why = netplay.error_why(error)
+            there, coming = came_after_all(master, game, name, path, errors, self.flow.log, self.check, on_its_way)
+            if there:
+                return time.monotonic() - began
+            broke += coming
+            self.flow.log(f'netplay: the upload of {name} broke off after {now - began:.1f} s ({why}): sent once more')
 
     def upload_full_fallback(self, master, game, files):
         """A joiner lacked the previous round's base save for delta unpack: pack and upload the full session save
@@ -2034,7 +2046,7 @@ class HostJob(netplay.Job):
         upload_path = save_path
         try:
             if saved > cap or pack_wanted(saved):
-                job = savepack.PackJob(save_path, full_path, preset=pack_preset(netplay.resync_net(self.config)), base=None)
+                job = savepack.PackJob(save_path, full_path, preset=pack_preset(netplay.resync_net(self.config)))
                 self.on_end(job.stop)
                 try:
                     packed, _ = job.wait(self.check)
@@ -2082,8 +2094,7 @@ class HostJob(netplay.Job):
         preset = pack_preset(netplay.resync_net(self.config))
         if preset != savepack.XZ_PRESET:
             self.net_row(f'pack preset {preset} (uplink {UPLINK["bps"] * 8 / 1e6:.1f} Mbit/s)', 0, 'slow uplink')
-        base = self.delta_base(files)
-        job = savepack.PackJob(files.snapshot, folder / savepack_name(), preset=preset, base=base)
+        job = savepack.PackJob(files.snapshot, folder / savepack_name(), preset=preset)
         self.on_end(job.stop)
         return job
 
@@ -2097,9 +2108,8 @@ class HostJob(netplay.Job):
             return save
         job = getattr(self, 'pack_job', None)
         if job is None or job.source != Path(save):
-            base = self.delta_base(files)
             job = savepack.PackJob(save, Path(folder) / savepack_name(),
-                                   preset=pack_preset(netplay.resync_net(self.config)), base=base)
+                                   preset=pack_preset(netplay.resync_net(self.config)))
             self.on_end(job.stop)
             self.pack_job = job
         if not job.finished.is_set():
@@ -3184,14 +3194,7 @@ OLD_SAVE_CAP = 64 << 20        # session-save.xml.gz on a master that does not s
 FILE_CAP_MAX = 1 << 40
 PACK_OVER = 8 << 20            # a larger session save goes to the master packed (savepack: about 44 % of its size)
 SAVE_PACK_VARIABLE = 'X4MP_SAVE_PACK'   # 0: a save goes packed only when it is over the master's cap
-SAVE_DELTA_VARIABLE = 'X4MP_SAVE_DELTA' # 0: disable resync delta packing (always upload full packed save)
 NEED_FULL_PREFIX = 'need_full:'         # joiner step.why prefix requesting full save fallback when base save is missing
-
-
-def delta_wanted(environ=None):
-    """Whether resync delta packing is enabled (default True; X4MP_SAVE_DELTA=0 disables it)."""
-    setting = ((os.environ if environ is None else environ).get(SAVE_DELTA_VARIABLE) or '').strip()
-    return setting != '0'
 
 
 def ms_since(then, clock=time.time):
@@ -3563,27 +3566,37 @@ def _slot_fields_for(saved, chat_name, players_max):
     return fields
 
 
-def _delta_base_for(rejoin_cfg, kit, files=None):
-    """Previous round's session-save.xml.gz path for resync delta packing, or None when full packing is required."""
-    if not delta_wanted() or not isinstance(rejoin_cfg, dict):
-        return None
-    if files is not None and drop_in(files):
-        return None
-    snap = Path(files.snapshot) if (files is not None and getattr(files, 'snapshot', None)) else None
-    raw = str(rejoin_cfg.get('base_save') or '').strip()
-    cand = Path(raw) if raw else None
-    if cand is None or not cand.is_file():
-        base_sha = str(rejoin_cfg.get('base_save_sha256') or '').strip()
-        cand = netkit.local_save(kit, base_sha) if (kit is not None and base_sha) else None
-    if cand is None or not cand.is_file():
-        return None
-    if snap is not None:
+def came_after_all(master, game, name, path, errors, log, check, on_its_way=None):
+    """Behind a break at this end: (True when the file stands at the server whole, the seconds in which the server was still
+    receiving it). Something near the PC may take a save in a second and let it out in a minute: the launcher hears no answer
+    and calls it broken off, while the server receives it. A second copy sent then only keeps the server busy (26 Dec: the
+    first one stood there whole for 30 s when the round was given up). So nothing is sent while the server receives, and
+    before anything is sent it is asked what it has."""
+    began, coming = time.monotonic(), 0.0
+    while True:
+        end = time.monotonic() + UPLOAD_PAUSE_S
+        while time.monotonic() < end:
+            check()
+            time.sleep(min(LOOP_S, UPLOAD_PAUSE_S))
+        check()
         try:
-            if cand.resolve() == snap.resolve():
-                return None
-        except OSError:
-            pass
-    return cand
+            if master.receiving(game['game_id'], game['secret'], name):
+                if not coming:
+                    log(f'netplay: the server is still receiving {name}: waited for, not sent again')
+                    if on_its_way:
+                        on_its_way()
+                coming = time.monotonic() - began
+                if coming < UPLOAD_COMING_S:
+                    continue
+                return False, coming
+            if master.stands(game['game_id'], game['host_ticket'], name, path):
+                log(f'netplay: {name} stands at the server whole, {time.monotonic() - began:.1f} s after its upload broke '
+                    'off here: taken as sent')
+                return True, coming
+            return False, coming
+        except errors:   # no answer: asked on, as long as a dead line is waited for
+            if time.monotonic() - began - coming >= UPLOAD_AGAIN_S:
+                return False, coming
 
 
 class PreUpload:
@@ -3633,6 +3646,10 @@ class PreUpload:
     def _check_cancel(self):
         if self.cancelled.is_set():
             raise netplay.Cancelled()
+
+    def not_ahead(self, why):
+        """Nothing is uploaded beside X4's leave: the next round does it, which everybody waits for. The log says why."""
+        self.log(f'resync: nothing is uploaded ahead ({why}): the continue uploads normally')
 
     def cancel(self):
         """Thrown away. Its game has left the master when this returns, also while its upload still runs: as long as it is
@@ -3718,7 +3735,7 @@ class PreUpload:
             more = bool(players) and players != int(saved['players'])
             if more:
                 if new_players_refusal(saved, players):
-                    return
+                    return self.not_ahead('new players this save cannot take')
                 players = players or int(saved['players'])
                 can_open = (slot == 1) if getattr(req, 'open_slots', ()) else True
                 plan = continue_plan(saved, req, can_open=can_open, returning=False)
@@ -3738,9 +3755,9 @@ class PreUpload:
             if want_rejoin or files.recipe.get('rejoin'):
                 try:
                     files = netkit.session_with_rejoin(self.config.kit, files, want_rejoin, self.log)
-                except (netkit.KitError, OSError):
+                except (netkit.KitError, OSError) as error:
                     if not want_rejoin:
-                        return
+                        return self.not_ahead(f'its session was not made again: {error}')
             self._check_cancel()
             opened = drop_in(files)
             total = files.players
@@ -3755,7 +3772,7 @@ class PreUpload:
             joinable = bool(files.recipe.get('rejoin'))
             rejoin_slots = rejoin_of(files)
             if joinable and only:
-                return
+                return self.not_ahead('a game to join while it runs, and only the server\'s relay')
             kept = netkeep.peek((port, tcp_port))
             if (opened and not own_relay) or only:
                 direct = False
@@ -3764,13 +3781,13 @@ class PreUpload:
             elif kept is not None:
                 reach = dict(kept.reach or {})
                 direct = bool(reach.get('tcp') and reach.get('udp'))
-            else:
-                return   # no parked NAT/probe state: let HostJob run ports_and_probe normally
+            else:   # no parked NAT/probe state: let HostJob run ports_and_probe normally
+                return self.not_ahead('the ports of the round before are not kept')
             if joinable and not direct:
-                return
-            master, _note = self.master_fn()
+                return self.not_ahead('a game to join while it runs, and this PC is not reached from outside')
+            master, note = self.master_fn()
             if master is None:
-                return
+                return self.not_ahead(f'no server: {note}' if note else 'no server')
             self._check_cancel()
             errors = netplay.master_error_types(self.net)
             if kept is not None and kept.pings is not None:
@@ -3829,7 +3846,8 @@ class PreUpload:
                         master.delete(created['game_id'], str(created.get('secret') or ''))
                     except Exception:   # noqa: BLE001
                         pass
-                return   # older master: let HostJob run its slot-1 fallback + notice
+                # older master: let HostJob run its slot-1 fallback + notice
+                return self.not_ahead('the server does not take this player as the host')
             game = checked_created(created)
             beat = netplay.Heartbeat(master, game['game_id'], game['secret'], errors, self.log,
                                      state=lambda: ('lobby', 0))
@@ -3846,30 +3864,32 @@ class PreUpload:
             original_save = Path(paths[netkit.SESSION_SAVE])
             saved_size = original_save.stat().st_size
             packed_path = original_save
+            pack_s, how = 0.0, 'as it is'
             used_delta = False
             if saved_size > cap or pack_wanted(saved_size):
                 job = netkit.take_pack_ahead(files.snapshot)
                 if job is None:
-                    base = _delta_base_for(self.rejoin_info, self.config.kit, files)
-                    job_kw = {'preset': pack_preset(netplay.resync_net(self.config))}
-                    if base is not None:
-                        job_kw['base'] = base
-                    job = savepack.PackJob(original_save, folder / savepack_name(), **job_kw)
+                    job = savepack.PackJob(original_save, folder / savepack_name(),
+                                           preset=pack_preset(netplay.resync_net(self.config)))
                 with self.lock:
                     self.pack_job = job
                 try:
                     packed, header = job.wait(self._check_cancel)
-                    packed_size = packed.stat().st_size
+                    packed_size, pack_s = packed.stat().st_size, job.seconds
+                    rejoin.resync_step(self.log, 'packed')
                     if packed_size < saved_size and packed_size <= cap:
                         packed_path = packed
                         used_delta = isinstance(header, dict) and header.get('format') == savepack.DELTA_FORMAT
+                        how = f'packed whole in {pack_s:.1f} s'
                     else:
                         packed.unlink(missing_ok=True)
                         if saved_size > cap:
-                            return
-                except savepack.PackError:
+                            return self.not_ahead(f'its save is too large for the server ({packed_size} bytes packed, {cap} allowed)')
+                        how = f'as it is ({packed_size} bytes packed, no smaller)'
+                except savepack.PackError as error:
                     if saved_size > cap:
-                        return
+                        return self.not_ahead(f'its save is too large for the server and cannot be packed: {error}')
+                    how = f'as it is (not packed: {error})'
                 finally:
                     with self.lock:
                         self.pack_job = None
@@ -3877,7 +3897,7 @@ class PreUpload:
             size = sum(Path(p).stat().st_size for p in paths.values())
             self.status_text = f'Uploading the session for the other players ({size >> 20} MB)...'
             packed_save = Path(paths[netkit.SESSION_SAVE]).name != netkit.SESSION_SAVE
-            sent = 0
+            sent, send_s = 0, 0.0
             try:
                 for fname, fpath in paths.items():
                     self._check_cancel()
@@ -3886,7 +3906,10 @@ class PreUpload:
                     fsize = Path(fpath).stat().st_size
                     sent += fsize
                     if fname == netkit.SESSION_SAVE:
-                        note_uplink(fsize, time.monotonic() - t_one)
+                        send_s = time.monotonic() - t_one
+                        note_uplink(fsize, send_s)
+                        self.log(f'resync: the save went {how}: {saved_size} -> {fsize} bytes, sent in {send_s:.1f} s '
+                                 f'({fsize * 8 / 1e6 / max(send_s, 0.001):.1f} Mbit/s)')
             finally:
                 if packed_path != original_save:
                     packed_path.unlink(missing_ok=True)
@@ -3904,7 +3927,7 @@ class PreUpload:
                      + (', delta' if used_delta else '') + f') in {dt:.1f} s beside the leave')
             rejoin.resync_step(self.log, 'pre_uploaded')
             perflog.record('host', 'pre_upload_ms', dt * 1000.0, bytes=sent, packed=packed_save,
-                           delta=used_delta, ok=True)
+                           delta=used_delta, ok=True, pack_ms=round(pack_s * 1000), send_ms=round(send_s * 1000))
         except netplay.Cancelled:
             pass
         except Exception as error:   # noqa: BLE001 - never blocks or breaks the resync; HostJob uploads normally

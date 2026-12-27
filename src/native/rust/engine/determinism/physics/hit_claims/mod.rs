@@ -14,7 +14,9 @@ mod types;
 // The C boundary also supplies the section record used by hit_native.
 pub mod c_api;
 
-pub use claims_encode::{claim_decode, claim_encode, payload_decode, payload_encode, payload_fit, projectile_key};
+pub use claims_encode::{
+    claim_decode, claim_encode, payload_decode, payload_encode, payload_fit, projectile_key,
+};
 pub use claims_resolve::{claims_resolve, defer_ticks, reset};
 pub use claims_stage::{stage, was_consumed};
 pub use hits_measure::{norm1, within, world_point};

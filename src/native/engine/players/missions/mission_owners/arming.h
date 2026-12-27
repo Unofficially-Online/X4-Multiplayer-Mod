@@ -3,7 +3,8 @@
 /* ---- Arming ---- */
 
 static void mpp_ai_reset(void) {
-    mpp_ai_frames = mpp_ai_entered = mpp_ai_inside = mpp_ai_conflicts = mpp_ai_refused = mpp_ai_aboard = 0;
+    mpp_ai_frames = mpp_ai_entered = mpp_ai_inside = mpp_ai_conflicts = mpp_ai_refused = mpp_ai_aboard =
+            mpp_ai_scrapped = 0;
     mpp_ai_show_frames = mpp_ai_show1_frames = 0;
     memset(mpp_ai_show_depth, 0, sizeof(mpp_ai_show_depth));
     mpp_cmd_reset();
@@ -60,6 +61,7 @@ static int mpp_arm(void) {
     mpp_expect_seq = 0;
     mpp_expect_pushed = mpp_expect_claimed = mpp_expect_dropped = 0;
     mpp_remove_notify_held = 0;
+    mpp_pays = mpp_pay_in = mpp_pay_out = 0;
     mpp_reset_story();
     mpp_notice_open = mpp_notice_depth = 0;
     mpp_notice_frames = mpp_notice_claims = mpp_notice_forwarded = 0;

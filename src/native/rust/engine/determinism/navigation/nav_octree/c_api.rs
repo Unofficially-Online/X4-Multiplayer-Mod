@@ -1,11 +1,11 @@
 //! The octree probe's C boundary. C tests see the same tables and counters as the gate.
 use core::ffi::CStr;
 
-use x4::c::{
-    CRITICAL_SECTION, CVar, LargeInteger, Opaque, Volatile, Word, c_char, c_int, c_uint,
-    flag as truth, refer, void,
-};
 use crate::win_ffi::c_long;
+use x4::c::{
+    CRITICAL_SECTION, CVar, LargeInteger, Opaque, Volatile, Word, c_char, c_int, c_uint, flag as truth,
+    refer, void,
+};
 use x4::data::nav_octree::proposed::function as octree_fn;
 use x4::data::nav_octree_builder::proposed::function as make_fn;
 use x4::data::nav_octree_cache::{self, function as cache_fn, proposed::function as native};
@@ -19,17 +19,18 @@ use super::types::{
     AGREED, Assignment, BASE_SITES, BUILD, BUILT, CAPTURED, CHUNK_BYTES, CLIENTS, Context, DEADLINE,
     DEFAULT_DELAY, DUE_MAX, EMPTY, EXISTING, FOUND, FREE, GATE_CLIENTS_MAX, GET, GONE, HIDDEN, Hidden,
     INVALIDATE, INVALIDATED, Invalidation, JOIN_MS, JoinKey, KEY_NONE, LOOK_ROWS, Lookup, MAKE, MAX_DELAY,
-    MISS, NEVER, NOCT_FRESH, NOCT_HIDDEN, NOCT_INVALS, NOCT_JOIN_MARKS, NOCT_JOIN_WAITS,
-    NOCT_LEAVE_COUNTS, NOCT_LOOK_FRAME, NOCT_LOOK_RING, NOCT_ORDER, NOCT_RECORDS, NOCT_RING, NOCT_SNAPS, NOOP, OBSERVE, OFF, Order, PENDING,
-    PILOTS, PLACE, POP, POSE, Part, REPORT_BITS, REPORT_BYTES, REQUEST, REQUESTED, Record, Redirect, Report,
-    SCRATCH_PARTS, SHOWN_ROWS, SITES, STOP_REASON, STUB_BYTES, SYNC, Shown, Snapshot, VISIBLE,
+    MISS, NEVER, NOCT_FRESH, NOCT_HIDDEN, NOCT_INVALS, NOCT_JOIN_MARKS, NOCT_JOIN_WAITS, NOCT_LEAVE_COUNTS,
+    NOCT_LOOK_FRAME, NOCT_LOOK_RING, NOCT_ORDER, NOCT_RECORDS, NOCT_RING, NOCT_SNAPS, NOOP, OBSERVE, OFF,
+    Order, PENDING, PILOTS, PLACE, POP, POSE, Part, REPORT_BITS, REPORT_BYTES, REQUEST, REQUESTED, Record,
+    Redirect, Report, SCRATCH_PARTS, SHOWN_ROWS, SITES, STOP_REASON, STUB_BYTES, SYNC, Shown, Snapshot,
+    VISIBLE,
 };
 use super::x4_needs::{LOOK_RETURNS, PATCH_SITES, site};
 use super::{
     builds_drain, builds_track, content_hash, counters_reset, installation_run, join_adopt, join_export,
-    join_extras, join_wait, joins_run, lookups_count, lua_export, models_leave, order_compute, records_apply, report_encode,
-    reports_apply, requests_read, requests_track, results_track, rows_write, sites_update, snapshots_capture,
-    snapshots_replay, snapshots_track, status_write, visibility_apply,
+    join_extras, join_wait, joins_run, lookups_count, lua_export, models_leave, order_compute, records_apply,
+    report_encode, reports_apply, requests_read, requests_track, results_track, rows_write, sites_update,
+    snapshots_capture, snapshots_replay, snapshots_track, status_write, visibility_apply,
 };
 
 /// One element of a shared table. The caller holds the octree lock for its entire use.

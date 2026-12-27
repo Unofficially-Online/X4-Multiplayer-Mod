@@ -81,6 +81,12 @@ fn identity(ship: Address) -> Option<u64> {
     ship.offset(component::RUNTIME_ID.offset).read::<u64>().filter(|&id| id != 0)
 }
 
+/// The runtime ID of the ship slot k would go into a suit from: the one it stands in, else its own (pvehk_leaves).
+pub fn leaves(k: u32) -> Option<u64> {
+    let ship = if walking(k) { c_api::air_leaves(k) } else { Address::NULL };
+    if ship.is_null() { None } else { identity(ship) }
+}
+
 /// Only another slot's pilot at the controls blocks the ship; a walker aboard leaves the seat free.
 pub fn others_ship(k: u32, ship: Address) -> bool {
     if ship.is_null() || identity(ship).is_none() {

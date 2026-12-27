@@ -55,7 +55,7 @@ static int ul_caller_order(const void *a, const void *b) {
     }
     return p->c1 < q->c1 ? -1 : p->c1 > q->c1;
 }
-/* UI_LAZY_CALLERS: one token per call site in a fixed order, 'c|t|u|b|m|n|w|p|o:caller/above=count'. */
+/* UI_LAZY_CALLERS: one token per call site in a fixed order, 'c|t|u|b|m|n|w|p|o|r|s|a:caller/above=count'. */
 static int ul_callers_text(char *out, size_t cap) {
     static ul_caller_t sorted[UL_CALLERS];
     unsigned n = 0;
@@ -70,7 +70,7 @@ static int ul_callers_text(char *out, size_t cap) {
     status_u64(&row, "full", ul_callers_full);
     for (unsigned i = 0; i < n && status_fits(&row); i++) {
         status_separate(&row);
-        status_append_char(&row, "ctubmnwpo"[sorted[i].target < UL_TARGETS ? sorted[i].target : 0]);
+        status_append_char(&row, "ctubmnwporsa"[sorted[i].target < UL_TARGETS ? sorted[i].target : 0]);
         status_append_text(&row, ":");
         status_append_hex(&row, sorted[i].c0);
         status_append_text(&row, "/");

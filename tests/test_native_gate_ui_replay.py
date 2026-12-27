@@ -2309,6 +2309,37 @@ class SlotLibraryTests(unittest.TestCase):
         self.assertEqual(values(g.calls)[-2:], ['bypass:0', 'unscope:2'])
 
 
+class EndTalkTests(unittest.TestCase):
+    """A save that must be made ends the open conversation (S.end_talk): X4's own cancel in its owner's scope, on every client
+    alike. Mocked gate and global: the order of the calls and the answer, not the game."""
+
+    def session(self, status, own=2, answer='true'):
+        lua, g = client()
+        lua.execute(f'''
+          calls={{}}
+          gate.mpp_scope=function(k) calls[#calls+1]='scope:'..k;return 1 end
+          gate.mpp_unscope=function(k) calls[#calls+1]='unscope:'..k;return 1 end
+          gate.ui_replay_bypass=function(on) calls[#calls+1]='bypass:'..on end
+          gate.conversation_owner_status=function() return '{status}' end
+          env.CancelConversation=function(...) assert(select('#',...)==0);calls[#calls+1]='cancel';return {answer} end
+          S=X4LAN_UI_REPLAY_CORE.session({{gate=gate,C=C,env=env,log=log,mask=7,own_slot={own},conv_slots=true,mpp=true,
+            slot_ships=function() return {{}} end}})
+          slot,taken,mine=S.end_talk()''')
+        return (g.slot, g.taken, g.mine), values(g.calls)
+
+    def test_the_owners_conversation_ends_in_its_scope(self):
+        cancel = ['bypass:1', 'cancel', 'bypass:0']
+        self.assertEqual(self.session('armed=1 owner=2 since=7 manager=5.1 '), ((2, True, True), ['scope:2'] + cancel + ['unscope:2']))
+        self.assertEqual(self.session('armed=1 owner=2 since=7 manager=5.1 ', own=1)[0], (2, True, False))
+        self.assertEqual(self.session('armed=1 owner=1 since=7 manager=5.1 ', own=1), ((1, True, True), cancel))
+        self.assertEqual(self.session('armed=1 owner=0 since=0 manager=3.1 ', own=1), ((1, True, True), cancel))   # nobody's: player 1's
+
+    def test_no_conversation_calls_nothing_and_one_x4_keeps_open_is_said(self):
+        self.assertEqual(self.session('armed=1 owner=0 since=0 manager=1.0 '), ((None, None, None), []))
+        self.assertEqual(self.session('armed=1 owner=2 since=7 manager=5.1 ', answer='false')[0], (2, False, True))
+        self.assertEqual(self.session('armed=1 owner=2 since=7 manager=5.1 ', answer="error('gone')")[0], (2, False, True))
+
+
 class SlotKnownTests(unittest.TestCase):
     """The owner's 19 Dec report (joiner, own companies): the research menu did not open. X4's menu lists a research only
     when it is a known researchable; with native_gate_research_known slot 2's company reads its own list, which nothing

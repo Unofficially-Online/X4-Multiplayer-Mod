@@ -646,6 +646,48 @@
     </do_all>
    </actions>
   </cue>
+  <!-- What a company's station holds above its limit goes to its company, as player 1's does (26 Dec 2026). X4 tells its
+       scripts that a station of the player got money only when the owner is g_PlayerFaction at that moment (0x3f8b30), so
+       for a station of x4lan_player<k> never outside slot k's scope: it kept what it earned (MEASURED on 0.29.4: 500,000 Cr
+       paid into each player's station, player 1's handed them over at once, player 2's kept them to the end) and player k
+       had to fetch the money by hand. Here every client asks at the same ticks and by X4's own rule
+       (md.Notifications.PlayerOwnedMoneyUpdated): over the largest of its upper limit, one and a half times what its
+       production needs, and 100,000 Cr, all goes but the larger of its lower limit and that need. A station without an upper
+       limit (below 0) keeps its money, as there; a build storage is never asked, as there. Player 1's company and everybody's
+       in one company are X4's own. The need is asked last: it makes X4 look through the station's wares.
+       NOT for a game with sector sharing as it is: there a far station's money is each PC's own, and what makes the payment
+       the same (budgets.rs) stands at X4's event, which a question by the clock does not raise.
+       Rows COMPANY_SURPLUS: at=stands every ten minutes of the game's time (the mark is in the save, so a round after a
+       Resync says it within that), at=paid for each payment. -->
+  <cue name="CompanyStationSurplus" instantiate="true" checkinterval="5s">
+   <conditions><check_value value="State.$ready"/></conditions>
+   <actions>
+    <set_value name="$companies" exact="0"/>
+    <do_all exact="16" counter="$i">
+     <set_value name="$f" exact="@State.$byId.{'$x4lan_player' + $i}"/>
+     <do_if value="typeof $f == datatype.faction and $f.hasownaccount">
+      <set_value name="$companies" operation="add"/>
+      <find_station name="$stations" owner="$f" space="player.galaxy" multiple="true"/>
+      <do_all exact="$stations.count" counter="$j">
+       <set_value name="$s" exact="$stations.{$j}"/>
+       <do_if value="$s.isoperational and $s.hasownaccount and $s.maxbudget ge 0Cr and $s.money gt [$s.maxbudget, 100000Cr].max">
+        <set_value name="$need" exact="$s.productionmoney"/>
+        <set_value name="$had" exact="$s.money"/>
+        <set_value name="$rest" exact="$had - [$s.minbudget, $need].max"/>
+        <do_if value="$had * 2 gt $need * 3 and $rest ge 1Cr">
+         <transfer_money from="$s" to="$f" amount="$rest"/>
+         <debug_text text="'[X4LAN] COMPANY_SURPLUS at=paid slot=%s station=%s had=%s rest=%s left=%s company=%s time=%s'.[$i, $s.idcode, $had, $rest, $s.money, $f.money, player.age]"/>
+        </do_if>
+       </do_if>
+      </do_all>
+     </do_if>
+    </do_all>
+    <do_if value="not @State.$surplusSaid or player.age ge State.$surplusSaid + 10min">
+     <set_value name="State.$surplusSaid" exact="player.age"/>
+     <debug_text text="'[X4LAN] COMPANY_SURPLUS at=stands companies=%s time=%s'.[$companies, player.age]"/>
+    </do_if>
+   </actions>
+  </cue>
   <!-- A player's own company's build storages get the manager X4 gives the player faction's (the owner's station that took
        no plan, 19 Dec 2026). X4 runs aiscripts/build.buildstorage on the build storage's manager alone, and that script
        takes a confirmed plan over (event_build_added, process_build). A company's storage made before the gate answers

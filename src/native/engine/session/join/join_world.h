@@ -109,6 +109,7 @@
  *   capture/economy.h           FOBJ, PMOD, NEED: spawned objects, processing modules, resource needs
  *   capture/containers_1.h      ACCT, KIDS, DOOR: accounts, the order of children, dock doors
  *   capture/deferred_events.h   BCLK, DEFR: the body clock's notes, events posted deferred at T
+ *   capture/plans.h            PLANS: where the modules of the construction sequences stand
  *   capture/containers_2.h      DKEY, DRON, REFP, SPWN, BNDS: keys, drones, prices, spawns, bounds
  *   capture/ship_state.h        SHGR, SHPW and the RCNT admission
  *   capture/views_grav.h        VIEWP and VIEWF captures, VIEWK's shape, the EVQ census, GRAV's capture

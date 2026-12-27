@@ -230,12 +230,14 @@ static int pslot_hook_intact(void) {
 #include "players/slots/pilot_slots/seat/seat_settle.h"
 
 /* The throttles of the save, to the slots whose player is here: nobody is at the controls of a parked
- * slot. */
+ * slot, and no ship goes into travel mode without its player (pilot_start). */
 static void pslot_throttles(uint64_t take) {
     for (unsigned k = 2; k <= PILOT_SLOTS; k++) {
         if (pslot_start_throttled[k] && pilot_slot_enrolled(k, take) && !pilot_slot_dropped(k, take) &&
             pslot_throttle_open(k, pslot_start_throttle[k])) {
             InterlockedIncrement64(&pslot_start_throttles);
+        } else if (pslot_start_throttled[k] && pstart[k].kind == PSTART_TRAVEL) {
+            memset(&pstart[k], 0, sizeof(pstart[k]));
         }
         pslot_start_throttled[k] = 0;
     }

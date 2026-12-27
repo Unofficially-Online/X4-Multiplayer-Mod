@@ -46,6 +46,7 @@ MOD_DIFF = '''<?xml version="1.0" encoding="utf-8"?>
 </diff>
 '''
 BASE_ROWS = ['alpha_start', 'beta_start', 'war_start', 'gamma_start']
+BASE_DLCS = {'gamma_start': 'ego_dlc_split'}   # the start that needs a DLC pack (hoststarts.table)
 
 
 def mod_catalog(directory, extra=(MOD,)):
@@ -94,7 +95,8 @@ class TableTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             rows, refused = hoststarts.table(stock.catalog_in(d))
             self.assertEqual([row['id'] for row in rows], BASE_ROWS)
-            self.assertFalse([row for row in rows if set(row) - {'id', 'label', 'story', 'page', 'line'}])
+            self.assertFalse([row for row in rows if set(row) - {'id', 'label', 'story', 'page', 'line', 'dlc'}])
+            self.assertEqual({row['id']: row['dlc'] for row in rows if 'dlc' in row}, BASE_DLCS)
             self.assertEqual(sorted(refused), ['lesson_start', 'station_start', 'suit_start'])
         with tempfile.TemporaryDirectory() as d:   # the mod's catalog read, the mod not a game mod: no galaxy start
             rows, refused = hoststarts.table(mod_catalog(d))
@@ -263,7 +265,8 @@ class OtherGalaxyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, active(TC):
             rows, refused = hoststarts.table(tc_catalog(d), {(1021, 600): 'Trader'})
             self.assertEqual([row['id'] for row in rows], BASE_ROWS + ['tc_trader', 'tc_pilot'])
-            self.assertFalse([row for row in rows[:4] if set(row) - {'id', 'label', 'story', 'page', 'line'}])
+            self.assertFalse([row for row in rows[:4] if set(row) - {'id', 'label', 'story', 'page', 'line', 'dlc'}])
+            self.assertEqual({row['id']: row['dlc'] for row in rows if 'dlc' in row}, BASE_DLCS)
             self.assertEqual(rows[4], {'id': 'tc_trader', 'label': 'Trader', 'story': False, 'galaxy': True, 'mod': TC,
                                        'universe': 'tc_galaxy_macro', 'others': True, 'page': 1021, 'line': 600})
             self.assertIn('no start of its galaxy tc_show_galaxy_macro', refused['tc_show'])

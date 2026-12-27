@@ -145,11 +145,13 @@ static int pjoin_resume(uint64_t tick, unsigned char *controller) {
     const uint32_t foot = pjoin_m5_foot_state();
     if (pnat_armed && (foot == PFOOT_POST || foot == PFOOT_WALKING || foot == PFOOT_DOCKED)) {
         /* ...and slot 1 on foot at T (PFOOT_WALKING): X4's player loaded walking, as take+1 starts there;
-         * or in the pilot's seat of a docked ship (PFOOT_DOCKED): no PlayerController until it undocks */
+         * or in the pilot's seat of a docked ship (PFOOT_DOCKED): no PlayerController until it undocks; or where a
+         * script put them, X4's position still the pilot's (pfoot_walking_start takes that one, as DOCKED) */
         unsigned char *ship =
                 pstk_slot && pstk_slot <= pilot_slot_count ? pilot_slots[pstk_slot - 1].object : NULL;
         if (foot == PFOOT_WALKING  ? !pfoot_walking_start(tick, controller, ship)
-            : foot == PFOOT_DOCKED ? !pfoot_docked_start(tick, controller, ship)
+            : foot == PFOOT_DOCKED ? !pfoot_docked_start(tick, controller, ship) &&
+                                             !pfoot_walking_start(tick, controller, ship)
                                    : !pfoot_post_start(tick, controller, ship)) {
             pjoin_resume_why = foot == PFOOT_WALKING  ? "walking_start"
                                : foot == PFOOT_DOCKED ? "docked_start"

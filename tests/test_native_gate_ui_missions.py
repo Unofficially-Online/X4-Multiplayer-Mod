@@ -489,6 +489,18 @@ class ConversationTests(unittest.TestCase):
         self.assertEqual(uirep.values(g.stock_calls), ['scope:2', 'skipline', 'unscope:2'])
         self.assertIsNone(g.FAILED)
 
+    def test_a_save_waits_on_at_every_click_of_the_talks_own_player(self):
+        """S.talk_said (the probe's X4LAN_TALK.said) at the step the click runs on every client, whether X4 took the call or not;
+        nobody else's click counts. A talk nobody owns is player 1's."""
+        for slot, owner, want in ((1, 1, [110]), (2, 2, [110]), (8, 8, [110]), (1, 0, [110]), (2, 0, []), (1, 2, []), (2, 1, []), (3, 2, [])):
+            for record in ('0400', '1200'):                                      # ReturnFromMenu; the skip-line key
+                with self.subTest(slot=slot, owner=owner, record=record):
+                    lua, g = self.status_session(slot, owner, '4.1')
+                    lua.execute(self.SKIP + ';SAID={};S.talk_said=function(tick) SAID[#SAID+1]=tick end')
+                    lua.execute(f"SKIP=0;LOCAL=0;DUE={{[110]='{slot}:73:{record}'}};S.apply(110)")
+                    self.assertEqual(uirep.values(g.SAID), want)
+                    self.assertIsNone(g.FAILED)
+
     def test_a_skip_line_of_another_player_is_not_applied(self):
         for slot, owner in ((1, 2), (2, 1), (3, 2)):
             lua, g = self.status_session(slot, owner, '4.1')

@@ -8,7 +8,7 @@ use x4::{Address, CText};
 use super::c_api;
 use super::posrot_compute::posrot;
 use super::state::STATE;
-use super::types::{LAG_TICKS, OUT_IN_SUIT, POST_NAME_MAX, PosRot, Start, StartKind};
+use super::types::{ACTIVITY_TRAVEL, LAG_TICKS, OUT_IN_SUIT, POST_NAME_MAX, PosRot, Start, StartKind};
 use x4::data;
 
 /// The runtime ID of a saved ID: 0 for 0, else the tests' stand-in or the world's identities (pstart_runtime).
@@ -43,13 +43,39 @@ pub fn pass(slot: u32, tick: u64) -> bool {
     if start.kind == StartKind::SUIT {
         return suit_start(slot, start.id, tick);
     }
-    if start.kind != StartKind::FOOT {
+    if start.kind != StartKind::FOOT && start.kind != StartKind::TRAVEL {
         return drop_start(slot);
     }
     if tick < c_api::pilot_start().wrapping_add(LAG_TICKS) {
         return true;
     }
-    foot_start(slot, &start)
+    if start.kind == StartKind::TRAVEL { travel_start(slot) } else { foot_start(slot, &start) }
+}
+
+/// At its helm in travel mode, by the way of the slot's own key: X4's test whether the ship can, then X4's setter;
+/// true done, false failed (pdeath_why names it) (pstart_travel).
+fn travel_start(slot: u32) -> bool {
+    c_api::start_clear(slot);
+    if c_api::slot_walking(slot) != 0
+        || c_api::slot_controller(slot).is_null()
+        || c_api::slot_player(slot).is_null()
+        || c_api::activities_armed() == 0
+    {
+        c_api::death_event(CText::of(c"notravel"), slot);
+        return true;
+    }
+    if c_api::slot_enter(slot) == 0 {
+        c_api::set_why(CText::of(c"start_scope"));
+        return false;
+    }
+    c_api::activity_start(slot, ACTIVITY_TRAVEL);
+    if c_api::slot_leave(slot) == 0 {
+        c_api::set_why_leave(CText::of(c"start_leave"));
+        return false;
+    }
+    let travels = c_api::activity(slot) == ACTIVITY_TRAVEL;
+    c_api::death_event(CText::of(if travels { c"travel" } else { c"notravel" }), slot);
+    true
 }
 
 /// A suit start: the hull is the saved suit, so the slot is out in it with the saved ship as home; else dropped.

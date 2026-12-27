@@ -112,3 +112,22 @@ is none on a job thread, and in the first step after a load it is the time the t
 client's own, so after a Resync or a rejoin one client would have set a load under way anew and another not. Row:
 tow_early (such questions), tow_clock (a load's steps whose thread's previous time was not the one noted: none but in the
 first step after a load).
+
+## 2026-12-26: a question for a ship's place that ends its bond (counted)
+An autopilot's ship can keep its place relative to another object. Its controller's place (0xea5a90) and speed (0xea6290)
+first look at that bond (0xea3c20): when the other object's zone, live, is gone, or lies in another sector than the space
+that is asked for, the question itself ends the bond. The ship is set to the place it kept (0xea5390, which queues an order
+for the pathing manager with the asking thread's time) and gets its speed (0xea5790). nav_local_hold holds another call
+(0xea2a20). So a HUD, a map or a picture of one client could give the simulation an order the others do not have. Found
+by reading; no game has shown it. Six real games of 0.29.0 to 0.29.3.1 parted in the flight of one far ship with every
+script alike; in the one that was read (a freighter just out of a dock) it was one step's way along its flight.
+
+Both calls go through ours and X4's function runs unchanged. The BOND_ENDED row, among the status rows, so also in a
+player's log around a parting: asked (questions of a bond, each client's own), and of those that ended one: sim (the
+simulation or its pathing pass asked) and sum (step times ship over them), both equal on all clients; here (this client's
+own phase, its HUD's helper or its picture asked: above 0 is the fault); other (any other thread: above 0 is the same
+fault); last and ship (step and ship of the last of these two); tested.
+
+X4MP_BOND_ASK=N, a test: from step 600 on client N puts one of its own questions in 200 steps for a space without a zone.
+X4 then ends that ship's bond on client N alone (tested, here above 0 there): it shows that the row counts, and whether
+one such order parts the worlds.

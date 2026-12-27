@@ -53,7 +53,15 @@ typedef struct {
 } ptele_delivery;
 static void ptele_deliver(void *player, void *context) {
     const ptele_delivery *d = context;
+    if (ptele_connect_only) {
+        (void)ptele_connect(player, d->room, d->place);
+        return;
+    }
     ptele_x4(player, player, d->time, d->room, d->place, 0, d->posted, 0);
+}
+/* X4 did not take the player into a story's room: back where they were, and the game goes on. */
+static int ptele_story_refused(const char *why) {
+    return ptele_connect_only && why && !strcmp(why, "teleport_arrival");
 }
 /* In the walking slot's scope. X4 needs a real source connection for the old room ID and for removal
  * from that room. The destination must already be the character's scene when the handler places it.
@@ -98,7 +106,7 @@ static const char *ptele_enter_room(unsigned k, unsigned char *old, ptele_delive
     unsigned char *room = why ? old : d->room;
     *(unsigned char *volatile *)(s->player + 0x70) = room;
     s->walk_room = room == s->room ? NULL : room;
-    if (!why) {
+    if (!why || ptele_story_refused(why)) {
         pfbody_park_in(s, room, level);
     }
     return why;
@@ -155,7 +163,7 @@ static const char *ptele_apply(unsigned k, double time, unsigned char *room, voi
     if (ptele_room_entry) {
         ptele_delivery d = {time, room, place, posted};
         why = ptele_enter_room(k, old, &d);
-        if (why) {
+        if (why && !ptele_story_refused(why)) {
             ptele_failed_slot = k;
             (void)ptele_fail(why);
         }

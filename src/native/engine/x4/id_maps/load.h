@@ -32,6 +32,38 @@ static void idm_canon_all(void) {
         InterlockedIncrement64(ok ? &idm_resets : &idm_refusals);
     }
 }
+/* A player joins, and the list of orders' and trades' numbers is made the same on every PC
+ * (determinism/creation/own_numbers/evened.rs): behind the save's step on those that play, around the load on the one that
+ * joins. A C build has none of it. */
+#ifdef X4_RUST_BRIDGE
+extern void x4own_join_even(uint64_t tick);     /* every PC that plays, before the save */
+extern uint32_t x4own_join_word(uint64_t tick); /* for the save's package; 0 none */
+extern void x4own_join_arm(uint32_t word);      /* the joiner, before its load */
+extern void x4own_join_begin(void);             /* the old world is gone */
+extern void x4own_join_end(uint64_t tick);      /* the joiner is admitted, its first step comes next */
+extern int32_t x4own_join_text(char *out, uint32_t room);
+#else
+static __attribute__((unused)) void x4own_join_even(uint64_t tick) {
+    (void)tick;
+}
+static __attribute__((unused)) uint32_t x4own_join_word(uint64_t tick) {
+    (void)tick;
+    return 0;
+}
+static __attribute__((unused)) void x4own_join_arm(uint32_t word) {
+    (void)word;
+}
+static void x4own_join_begin(void) {
+}
+static __attribute__((unused)) void x4own_join_end(uint64_t tick) {
+    (void)tick;
+}
+static __attribute__((unused)) int32_t x4own_join_text(char *out, uint32_t room) {
+    (void)out;
+    (void)room;
+    return 0;
+}
+#endif
 /* GameClass::Load's call to the world's reset, through the stub (the thread that loads). */
 static void idm_world_reset(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     idm_original(a, b, c, d);
@@ -39,6 +71,7 @@ static void idm_world_reset(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
     if (InterlockedExchange(&idm_armed, 0)) {
         idm_canon_all();
     }
+    x4own_join_begin();
 }
 static int32_t idm_rel_to(const void *target) {
     return (int32_t)((intptr_t)target - (intptr_t)(X4P(IDM_LOAD_CALL) + 5));

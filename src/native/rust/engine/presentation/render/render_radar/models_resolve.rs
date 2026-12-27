@@ -46,19 +46,21 @@ fn base(original: &Bank, z: u32, ship: Address, zone: Pose, simulated: Pose) -> 
     pose
 }
 
-/// The camera can hang directly in the ship, with a remembered preference on ambiguous frames.
+/// The camera in the ship or in the map, `pose` at `index`, can be X4's own, with a remembered preference on
+/// ambiguous frames.
 fn hung(
     base: &Base,
-    z: u32,
+    index: u32,
+    pose: Pose,
     offset: &Pose,
     drawn: &Pose,
     headings: Option<(Matrix, Matrix)>,
     residual: &mut f64,
 ) -> Option<Model> {
-    let full = frames::difference(&c_api::multiply(&offset.r, &base.source.r), &base.ship.r);
-    let yaw = headings
-        .map_or(1e30, |(from, _)| frames::difference(&c_api::multiply(&offset.r, &from), &base.ship.r));
-    *residual = if full < yaw { full } else { yaw };
+    let full = frames::difference(&c_api::multiply(&offset.r, &base.source.r), &pose.r);
+    let yaw =
+        headings.map_or(1e30, |(from, _)| frames::difference(&c_api::multiply(&offset.r, &from), &pose.r));
+    *residual = residual.min(full).min(yaw);
     let (fits_full, fits_yaw) = (full <= TOLERANCE, yaw <= TOLERANCE);
     if !fits_full && !fits_yaw {
         return None;
@@ -68,7 +70,7 @@ fn hung(
     }
     let whole = fits_full && (!fits_yaw || c_api::whole() != 0);
     let (from, to) = if whole { (base.source.r, drawn.r) } else { headings.expect("matching yaw") };
-    Some(Model { kind: HUNG, index: z - 1, pose: base.ship, from, to, whole })
+    Some(Model { kind: HUNG, index, pose, from, to, whole })
 }
 
 /// A zone model uses yaw first and then the entire rotation if yaw does not fit.
@@ -146,7 +148,16 @@ pub fn resolve(
     let mut residual = 1e30;
     let mut model = None;
     if base.refill {
-        model = hung(&base, z, offset, drawn, headings, &mut residual);
+        model = hung(&base, z - 1, base.ship, offset, drawn, headings, &mut residual);
+        // A map hung in its cockpit with the turn of the ship before it (a respawn out of a suit) turns the
+        // camera with it: only the camera in the map, entry 1, is X4's then.
+        if model.is_none() && z > 2 {
+            let map = c_api::pose(&c_api::entry(original, 1));
+            model = hung(&base, 1, map, offset, drawn, headings, &mut residual);
+            if model.is_some() {
+                c_api::bump_map_turned();
+            }
+        }
     }
     if let Some((from, to)) = headings {
         if model.is_none() {

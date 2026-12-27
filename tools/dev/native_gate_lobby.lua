@@ -242,6 +242,12 @@ function UI.take_pick(key, choices)
   end
   return nil
 end
+-- The same for a button (its cell): KEY=<id> presses it once, by the handler X4 calls at a person's click.
+function UI.press_pick(cell, key, id)
+  if cell.properties.active and UI.take_pick(key, {{id = id}}) then
+    cell.handlers.onClick()
+  end
+end
 function UI.dropdown(row, col, span, choices, current, on_choose, active, tip, key)
   local cell = UI.cell(row, col, span)
   local properties = {active = active ~= false, startOption = current, textOverride = ''}
@@ -1229,14 +1235,16 @@ function UI.session_page(ftable, info)
   local can_leave = not info.left and info.active()
   if info.confirming then
     row = ftable:addRow(false, {bgColor = UI.color('optionsmenu_cell_background')})
-    UI.text(row, 2, 4, 'Leave? The others play on without you; this game pauses.', 'warning')
+    UI.text(row, 2, 4, info.hosts and "Leave? You host: the game is saved on the others' PCs and ends for them too."
+      or 'Leave? The others play on without you; this game pauses.', 'warning')
     row = ftable:addRow({id = 'x4lan_mp_leave_confirm'}, {})
     UI.button(row, 3, 1, 'Leave', function() info.leave() end, can_leave, 'Stop taking part now', nil, 'text_warning')
     UI.button(row, 4, 2, 'Stay', function() info.confirm(false) end, true)
   else
     row = ftable:addRow({id = 'x4lan_mp_leave'}, {})
     UI.button(row, 3, 3, 'Leave the game', function() info.confirm(true) end, can_leave,
-      'Stop taking part: the others play on without you, this game pauses')
+      info.hosts and "Stop taking part: you host, so the game is saved on the others' PCs and ends for them too"
+        or 'Stop taking part: the others play on without you, this game pauses')
   end
   UI.session_report(ftable, info, cols, 'session')
 end
@@ -1558,7 +1566,8 @@ function lobby.loading_view()   -- nil, or on ('on' / 'off'), its line, whether 
 end
 function lobby.loading_request(choice)   -- the request of a choice, nil for none
   local on, _, open = lobby.loading_view()
-  if open and (choice == 'on' or choice == 'off') and choice ~= on then
+  if open and (choice == 'on' or choice == 'off') and (choice ~= on or lobby.loading_sent) then
+    lobby.loading_sent = true   -- the state read last may be older than the last click: from the first on, every choice is sent
     return 'LOADING|' .. (choice == 'on' and '1' or '0')
   end
   return nil
@@ -1699,7 +1708,7 @@ function lobby.second_click(text)
     return false
   end
   local kind = text:match('^[A-Z]+')
-  if kind == 'MOD' or kind == 'MODS' then
+  if kind == 'MOD' or kind == 'MODS' or kind == 'DLC' then
     return false
   end
   local since = lobby.now() - taken.at
@@ -2729,6 +2738,117 @@ function lobby.mod_rows(rows)
   end
 end
 
+-- The DLC packs of a NEW game (state.host_dlcs: {id, label, on, why}, every pack of this PC's X4; the launcher's dlcs.py),
+-- under the mods' rows and as they are: the packs that are Off, one On/Off row each, and the row 'DLC packs' whose button
+-- opens them all (form.dlcs_open). A friend without a pack that is off can join. A press sends DLC|<id>|on or off, kept
+-- for the next new games; a saved game keeps the packs it was made with. A pack that is needed (why: by another pack or a
+-- mod that is on; or a chosen start lives in it) stays on, and its row says so.
+lobby.DLC_TIP = 'Off: the new game is made without this pack, and players who do not have it can join. '
+  .. 'Saved games keep the packs they were made with'
+lobby.DLCS_TIP = 'Every DLC pack of this PC\'s X4: turn off the ones a friend does not have, for a new game'
+lobby.DLCS_MAX = 32
+lobby.dlc_pending = {}      -- DLC id -> {on, at, stamp}, as lobby.mod_pending
+-- The name of a start chosen on the form that lives in this pack, or nil.
+function lobby.dlc_start(id)
+  local chosen = {lobby.chosen_start()}
+  if lobby.others_row_shown() then
+    chosen[#chosen + 1] = lobby.chosen_others()
+    for k = 2, math.min(tonumber(form.players) or 0, MAX_PLAYERS) do
+      local _, slot = lobby.slot_choices(k)
+      for _, entry in ipairs(lobby.host_starts()) do
+        if entry.id == slot then
+          chosen[#chosen + 1] = entry
+        end
+      end
+    end
+  end
+  for _, entry in ipairs(chosen) do
+    if type(entry) == 'table' and entry.dlc == id then
+      return lobby.start_name(entry)
+    end
+  end
+  return nil
+end
+function lobby.dlcs_list()
+  local list = type(lobby.state.host_dlcs) == 'table' and lobby.state.host_dlcs or {}
+  local out = {}
+  local t = lobby.now and lobby.now() or 0
+  for _, entry in ipairs(list) do
+    if #out < lobby.DLCS_MAX and type(entry) == 'table' and type(entry.id) == 'string'
+        and entry.id:match('^ego_dlc_[a-z0-9_]+$') then
+      local on = entry.on == true
+      local pending = lobby.dlc_pending[entry.id]
+      if pending then
+        local age = t - pending.at
+        local newer = lobby.state.stamp == nil or lobby.state.stamp ~= pending.stamp
+        if age < 0 or age >= lobby.MOD_PENDING_S or (on == pending.on and newer) then
+          lobby.dlc_pending[entry.id] = nil
+        else
+          on = pending.on
+        end
+      end
+      local why = field(entry.why, 120)
+      if on and why == '' then
+        local start = lobby.dlc_start(entry.id)
+        why = start and ('The start ' .. start .. ' needs it.') or ''
+      end
+      out[#out + 1] = {id = entry.id, label = field(entry.label or entry.id, MAX_NAME_BYTES), on = on,
+        why = on and why ~= '' and why or nil}
+    end
+  end
+  return out
+end
+-- (the packs the form shows, how many are off): all of them while the list is open, else the ones that are Off.
+function lobby.dlcs_shown()
+  local out, off = {}, 0
+  for _, entry in ipairs(lobby.dlcs_list()) do
+    off = off + (entry.on and 0 or 1)
+    if form.dlcs_open or not entry.on then
+      out[#out + 1] = entry
+    end
+  end
+  return out, off
+end
+function lobby.dlcs_open(open)
+  form.dlcs_open = open == true
+  lobby.redraw_next = true
+end
+function lobby.dlc_send(id, on)
+  lobby.dlc_pending[id] = {on = on == true, at = lobby.now and lobby.now() or 0, stamp = lobby.state.stamp}
+  lobby.redraw_next = true
+  request('DLC|' .. id .. '|' .. (on and 'on' or 'off'))
+end
+function lobby.dlc_text(entry)
+  if entry.why then
+    return 'On. ' .. entry.why
+  end
+  return entry.on and 'On (click to turn off)' or 'Off (click to turn on)'
+end
+function lobby.dlc_rows(rows)
+  if #lobby.dlcs_list() == 0 then
+    return
+  end
+  local shown, off = lobby.dlcs_shown()
+  for _, entry in ipairs(shown) do
+    if entry.why then
+      rows[#rows + 1] = info('x4lan_lobby_dlc_' .. entry.id, 'DLC pack: ' .. entry.label .. ': ' .. lobby.dlc_text(entry))
+    else
+      rows[#rows + 1] = button('x4lan_lobby_dlc_' .. entry.id, 'DLC pack: ' .. entry.label, lobby.dlc_text(entry), function()
+        if free() then
+          lobby.dlc_send(entry.id, not entry.on)
+        end
+      end, free, lobby.DLC_TIP)
+    end
+  end
+  if form.dlcs_open then
+    rows[#rows + 1] = button('x4lan_lobby_dlcsdone', 'DLC packs', 'Done', function() lobby.dlcs_open(false) end, free,
+      'Close the list of DLC packs')
+  else
+    rows[#rows + 1] = button('x4lan_lobby_dlcschange', off == 0 and 'DLC packs: all on' or 'DLC packs', 'Change ...',
+      function() lobby.dlcs_open(true) end, free, lobby.DLCS_TIP)
+  end
+end
+
 -- Continue a game: the saved games of this PC (state.saved_games, the launcher's savedgames.page_rows: one row per game,
 -- newest game first, with the time of its newest save beside its name). Each game's saves are a dropdown (its row's
 -- list, newest first: autosaves, named saves, milestones, each with its players, the game time played and when it was
@@ -3351,6 +3471,7 @@ local function host_rows(rows)
       or DROP_IN_OFF}
   start_row(rows)
   lobby.mod_rows(rows)
+  lobby.dlc_rows(rows)
   local function company_value()
     return COMPANY_CHOICES, form.company
   end
@@ -4521,6 +4642,39 @@ function lobby.native_mod_rows(form_table)
   end
 end
 
+-- The DLC packs' rows (lobby.dlcs_list), directly under the mods'.
+function lobby.native_dlc_rows(form_table)
+  if #lobby.dlcs_list() == 0 then
+    return
+  end
+  local shown, off = lobby.dlcs_shown()
+  local row
+  for _, entry in ipairs(shown) do
+    local id = 'x4lan_lobby_dlc_' .. entry.id
+    row = form_table:addRow({id = id}, {})
+    UI.text(row, 1, 2, 'DLC pack: ' .. entry.label, free() and 'label' or 'inactive', nil, lobby.DLC_TIP)
+    if entry.why then
+      UI.text(row, 3, 2, lobby.dlc_text(entry), 'info')
+    else
+      local cell = UI.button(row, 3, 2, lobby.dlc_text(entry), function()
+        if free() then
+          lobby.dlc_send(entry.id, not entry.on)
+        end
+      end, free(), lobby.DLC_TIP, action_error(id), entry.on and 'text_positive' or nil)
+      UI.press_pick(cell, 'dlc', entry.id)
+    end
+  end
+  row = form_table:addRow({id = form.dlcs_open and 'x4lan_lobby_dlcsdone' or 'x4lan_lobby_dlcschange'}, {})
+  if form.dlcs_open then
+    UI.button(row, 4, 1, 'Done', function() lobby.dlcs_open(false) end, free(), 'Close the list of DLC packs',
+      action_error('x4lan_lobby_dlcsdone'))
+  else
+    UI.text(row, 1, 2, off == 0 and 'DLC packs: all on' or 'DLC packs', free() and 'label' or 'inactive', nil, lobby.DLCS_TIP)
+    UI.press_pick(UI.button(row, 4, 1, 'Change ...', function() lobby.dlcs_open(true) end, free(), lobby.DLCS_TIP,
+      action_error('x4lan_lobby_dlcschange')), 'dlcs', 'open')
+  end
+end
+
 local function forms_table(form_table, width)
   local cols = 4
   local state = lobby.state
@@ -4662,6 +4816,7 @@ local function forms_table(form_table, width)
     end
   end
   lobby.native_mod_rows(form_table)
+  lobby.native_dlc_rows(form_table)
   row = form_table:addRow({id = 'x4lan_lobby_company'}, {})
   UI.text(row, 1, 1, 'Company', free() and 'label' or 'inactive', nil, COMPANY_TIP)
   UI.dropdown(row, 2, 3, COMPANY_CHOICES, form.company, function(id)
@@ -6090,6 +6245,22 @@ local function draw_native(options, head)
 end
 lobby.draw_native = draw_native
 
+-- X4's own Extensions page in X4 Online's X4: its On/Off on an official pack counts for the next new game hosted here (the
+-- launcher reads what X4 wrote: dlcs.py), and one sentence of ours above X4's own says so, and why a saved game may show
+-- another list. X4 asks its menu for that text at every draw. Not in a Steam-started X4 (PIPE): that page is the player's own.
+lobby.EXTENSIONS_TEXT = 'X4 Online: a DLC pack turned on or off here counts for the next NEW game you host, after X4 was '
+  .. 'started again. A saved game keeps the packs it was made with.'
+function lobby.extensions_page(options)
+  local stock = options.warningExtensions
+  if PIPE or lobby_config.netplay ~= true or type(stock) ~= 'function' then
+    return
+  end
+  options.warningExtensions = function(...)
+    local text = stock(...)
+    return type(text) == 'string' and (lobby.EXTENSIONS_TEXT .. '\n\n' .. text) or text
+  end
+end
+
 local function install(options)
   local rows = page_rows()
   -- lobby.title: the entry's name (a playtest kit's menu says so, so a PC with it and an X4 Online install shows two
@@ -6148,6 +6319,7 @@ local function install(options)
     end
     return stock_handle(parameter, ...)
   end
+  lobby.extensions_page(options)
   lobby.options = options
   lobby.installed = true
   note('MENU_INSTALLED rows=' .. #rows)

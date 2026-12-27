@@ -73,6 +73,9 @@ fn slot_turn(k: u32, tick: u64, take: u64, controller: Address) -> Turn {
     if k == 1 && tick == take.wrapping_add(2) {
         suit_at_start(tick, controller);
     }
+    if k == 1 {
+        c_api::first_travel(tick);
+    }
     if k >= 2 && c_api::start_kind(k) != 0 && c_api::start_pass(k, tick) == 0 {
         return Turn::Refused;
     }

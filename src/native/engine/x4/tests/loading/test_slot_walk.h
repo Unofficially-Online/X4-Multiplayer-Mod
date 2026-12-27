@@ -98,7 +98,7 @@ static void test_slotw_sites(void) {
     assert(slotw_state() < 0 && !slotw_owned());
     X4P(slotw_name_places[0].back)[0] ^= 1;
     assert(slotw_owned());
-    char out_status[512];
+    char out_status[768];
     assert(slotw_status(out_status, sizeof(out_status)) > 0 &&
            strstr(out_status, "installed=1 calls=9 keyed=1 created=0 parent=7 unkeyed=1 threads=0 ui=1 ") &&
            strstr(out_status, " named=0 moved=0 unnamed=0 numbers=0000000000000000 rows="));

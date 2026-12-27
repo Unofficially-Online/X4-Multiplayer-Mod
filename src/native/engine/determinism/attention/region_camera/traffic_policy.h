@@ -503,4 +503,158 @@ static void *rc_repair_box(void *part, float *out, void *ship, unsigned char fla
     }
     return answer;
 }
+/* Where a place or a thing that a script asks about lies in another space (calls 104..136): the search for a free place,
+ * a place reserved, a line of sight, a point on a surface, the flight orders, places to dock and to park, the rest, and
+ * the things a drop's place keeps clear of.
+ * X4 asked 0x3dde10, which answers from the picture's copy: it holds a new zone, or a far ship's turn, on the PC that has
+ * drawn since and not yet on the other, and one ship was given two goals. Here the same question goes to the simulation's
+ * transforms, by way of the nearest parent both share. rc_place_apart: how often X4's place was more than 1 cm from it,
+ * for each kind. rc_place_x4, rc_place_ours: the sums over X4's answers and over ours, in any order of the calls.
+ * X4's own answer stays where no parent is shared (rc_place_none; it goes into both sums, so a difference shows) and on
+ * every thread but the one that runs the steps (rc_place_helper, in no sum): a helper of the walk would read a transform
+ * another one is writing. */
+static volatile LONG64 rc_place_asked[RC_PLACE_KINDS], rc_place_apart[RC_PLACE_KINDS], rc_place_x4, rc_place_ours;
+static volatile LONG64 rc_place_none, rc_place_helper;
+/* The scripts get the simulation's places; X4MP_SCRIPT_PLACE=0 gives them X4's own, counted (all clients alike). */
+static int rc_place_on;
+static void rc_place_prepare(void) { /* when the policy group arms, before the load */
+    char value[4];
+    rc_place_on = !(GetEnvironmentVariableA("X4MP_SCRIPT_PLACE", value, sizeof(value)) == 1 && value[0] == '0');
+}
+/* The last places asked about, for a desync's report (diagnostics/damage_ring.h): whose script asked, which call, what lay
+ * where, X4's answer and ours. Two PCs' rows side by side name the first question or answer that was another one. */
+#define RC_PLACES_KEPT 4096u
+typedef struct {
+    uint64_t step, owner, thing, space;
+    unsigned index;
+    float asked[3], x4[3], ours[3];
+    char script[48];
+} rc_place_kept;
+static rc_place_kept rc_places_kept[RC_PLACES_KEPT];
+static volatile LONG64 rc_places_seen;
+static void rc_place_keep(unsigned index, const unsigned char *thing, const unsigned char *space, const float *asked,
+                          const float *x4, const float *ours) {
+    rc_place_kept *k = &rc_places_kept[(uint64_t)(InterlockedIncrement64(&rc_places_seen) - 1) % RC_PLACES_KEPT];
+    const script_rng_frame *f = script_rng_current;
+    k->step = stats.issued;
+    k->owner = f ? f->id.owner : 0;
+    memcpy(&k->thing, thing + 8, 8);
+    memcpy(&k->space, space + 8, 8);
+    k->index = index;
+    memcpy(k->asked, asked, 12);
+    memcpy(k->x4, x4, 12);
+    memcpy(k->ours, ours, 12);
+    memcpy(k->script, f && f->id.name[0] ? f->id.name : "-", f && f->id.name[0] ? sizeof(k->script) - 1 : 2);
+    k->script[sizeof(k->script) - 1] = 0;
+}
+#define RC_PLACE_DEPTH 17u
+/* The nearest of `a` and its parents that is `b` or one of its parents; NULL: none, or a parent cannot be read. */
+static void *rc_common_parent(void *a, void *b) {
+    unsigned char *p = a;
+    for (unsigned i = 0; p && i < RC_PLACE_DEPTH; i++) {
+        unsigned char *q = b;
+        for (unsigned j = 0; q && j < RC_PLACE_DEPTH; j++) {
+            if (q == p) {
+                return p;
+            }
+            if (!read_local(q + 0x70, &q, 8)) {
+                return NULL;
+            }
+        }
+        if (!read_local(p + 0x70, &p, 8)) {
+            return NULL;
+        }
+    }
+    return NULL;
+}
+static const unsigned char rc_place_kind[RC_PLACE_CALLS] = {0, 0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 7, 7};
+static void *rc_script_place(unsigned index, void *thing, float *out, void *space, unsigned char flag) {
+    const unsigned call = RC_PLACE_CALL + index, kind = rc_place_kind[index];
+    InterlockedIncrement64(&rc_stub_calls[call]);
+    const rc_traffic_rel_fn native = rc_traffic_rel_native
+                                             ? rc_traffic_rel_native
+                                             : (rc_traffic_rel_fn)(void *)(X4P(rc_calls[call].target));
+    if (!rc_policy || rc_world_gone() || !out || thing == space) {
+        return native(thing, out, space, flag);
+    }
+    /* Not X4's MoveWorker, which runs the steps and their scripts; while the walk of the ships is spread over cores nobody
+     * bears that name, the world stands still, and all of them take the one road. */
+    if (hud_here() || (ui_thread_move && GetCurrentThreadId() != ui_thread_move)) {
+        InterlockedIncrement64(&rc_place_helper);
+        return native(thing, out, space, flag);
+    }
+    void *const common = rc_common_parent(thing, space);
+    if (!common) {
+        void *const answer = native(thing, out, space, flag);
+        const LONG64 sum = (LONG64)rc_place_hash(kind, out);
+        InterlockedIncrement64(&rc_place_none);
+        InterlockedExchangeAdd64(&rc_place_x4, sum);
+        InterlockedExchangeAdd64(&rc_place_ours, sum);
+        return answer;
+    }
+    __declspec(align(16)) float x4[16], ours[16], pose[16];
+    const float asked[3] = {out[0], out[1], out[2]};
+    memcpy(x4, out, sizeof(x4));
+    memcpy(ours, out, sizeof(ours));
+    native(thing, x4, space, flag);
+    const double now = rc_thread_time();
+    if (thing != common) {
+        rc_gtr(thing, pose, now, common);
+        rc_pose_forward(ours, ours, pose);
+    }
+    if (space != common) {
+        rc_gtr(space, pose, now, common);
+        rc_pose_relative(ours, ours, pose);
+    }
+    memcpy(out, rc_place_on ? ours : x4, sizeof(ours));
+    const float dx = x4[0] - ours[0], dy = x4[1] - ours[1], dz = x4[2] - ours[2];
+    const int apart = !(dx * dx + dy * dy + dz * dz <= 1.0e-4f);
+    InterlockedIncrement64(&rc_place_asked[kind]);
+    if (apart) {
+        InterlockedIncrement64(&rc_place_apart[kind]);
+    }
+    InterlockedExchangeAdd64(&rc_place_x4, (LONG64)rc_place_hash(kind, x4));
+    InterlockedExchangeAdd64(&rc_place_ours, (LONG64)rc_place_hash(kind, ours));
+    if (apart || kind != RC_PLACE_KINDS - 1u) { /* a drop asks about every thing in its zone: only X4's other answers */
+        rc_place_keep(index, thing, space, asked, x4, ours);
+    }
+    return out;
+}
+#define RC_PLACE_HOOK(i)                                                                 \
+    static void *rc_place##i(void *thing, float *out, void *space, unsigned char flag) { \
+        return rc_script_place(i##u, thing, out, space, flag);                           \
+    }
+RC_PLACE_HOOK(0)
+RC_PLACE_HOOK(1)
+RC_PLACE_HOOK(2)
+RC_PLACE_HOOK(3)
+RC_PLACE_HOOK(4)
+RC_PLACE_HOOK(5)
+RC_PLACE_HOOK(6)
+RC_PLACE_HOOK(7)
+RC_PLACE_HOOK(8)
+RC_PLACE_HOOK(9)
+RC_PLACE_HOOK(10)
+RC_PLACE_HOOK(11)
+RC_PLACE_HOOK(12)
+RC_PLACE_HOOK(13)
+RC_PLACE_HOOK(14)
+RC_PLACE_HOOK(15)
+RC_PLACE_HOOK(16)
+RC_PLACE_HOOK(17)
+RC_PLACE_HOOK(18)
+RC_PLACE_HOOK(19)
+RC_PLACE_HOOK(20)
+RC_PLACE_HOOK(21)
+RC_PLACE_HOOK(22)
+RC_PLACE_HOOK(23)
+RC_PLACE_HOOK(24)
+RC_PLACE_HOOK(25)
+RC_PLACE_HOOK(26)
+RC_PLACE_HOOK(27)
+RC_PLACE_HOOK(28)
+RC_PLACE_HOOK(29)
+RC_PLACE_HOOK(30)
+RC_PLACE_HOOK(31)
+RC_PLACE_HOOK(32)
 #endif

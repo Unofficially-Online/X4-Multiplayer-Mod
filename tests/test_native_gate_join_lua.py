@@ -144,6 +144,12 @@ class Client(unittest.TestCase):
         self.g.result = 'failed|700|3|0|00|00|2|is_saving_possible'
         self.assertEqual(join.decode_record(c.proposal(701, 480))['reason'], 'not_possible')
         self.assertEqual(list(self.g.handed.values()), ['talk 3 true', 'talk 3 false'])   # alone: the relay asks again
+        # X4's 6 and 7 are the world's one conversation, open on every client: with several savers the relay asks again
+        # (busy) while each asked step ends it; alone, and for a video on one screen (9), as before
+        for tick, mask, code, reason in ((800, 3, 6, 'busy'), (900, 3, 7, 'busy'), (1000, 2, 6, 'not_possible'), (1100, 3, 9, 'not_possible')):
+            c.apply(tick-40, self.inputs('', '', join.encode_record(join.OP_SAVE_AT, 3, tick, mask=mask, nonce=1)), 3)
+            self.g.result = f'failed|{tick}|3|0|00|00|2|is_saving_possible_{code}'
+            self.assertEqual(join.decode_record(c.proposal(tick+1, 480))['reason'], reason, code)
         late = self.g.make(2)
         late.apply(600, self.inputs('', '', join.encode_record(join.OP_SAVE_AT, 3, 601, mask=2, nonce=1)), 3)
         self.assertEqual(join.decode_record(late.proposal(600, 480))['reason'], 'not_armed')

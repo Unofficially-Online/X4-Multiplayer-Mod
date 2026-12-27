@@ -101,10 +101,14 @@ static uint64_t cplay_execute(cplay_fn original, const sorder_loader *loader, ui
             /* with the near rule only the motions are kept alive */
             int got = cplay_load(loader, keys[i], timeout_ms, &us, i == 1 || !cplay_near);
             r.load_us += us;
+            r.loaded[i] = got > 0 ? 1 : 2;
             if (got < 0) {
-                return CPLAY_ORIGINAL; /* the gate stops at the tick check */
+                /* the gate stops at the tick check; its row says who asked and for which file */
+                r.result = 3;
+                LONG64 at = InterlockedIncrement64(&cplay_rows) - 1;
+                cplay_ring[(uint64_t)at % CPLAY_RING] = r;
+                return CPLAY_ORIGINAL;
             }
-            r.loaded[i] = got ? 1 : 2;
         }
     }
     const int keyed = cplay_mode == CPLAY_SYNC;

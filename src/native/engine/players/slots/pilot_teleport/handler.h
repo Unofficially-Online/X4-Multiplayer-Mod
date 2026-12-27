@@ -56,6 +56,11 @@ static void ptele_handler(void *self, void *target, double time, void *room, voi
 /* ---- Its install ---- */
 
 static int ptele_install(int on) {
+#ifdef PTELE_STORY
+    if (!ptele_story_install(on)) {
+        return 0;
+    }
+#endif
     if (on && !ptele_installed) {
         if (!script_rng_slot_swap(PTELE_ENTRY, X4P(PTELE_HANDLER), (void *)ptele_handler)) {
             return 0;

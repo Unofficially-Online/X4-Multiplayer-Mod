@@ -252,6 +252,16 @@ class Page(unittest.TestCase):
         boxes[0].handlers.onDropDownConfirmed(None, 'on')
         self.assertEqual(requests(), ['LOADING|1'])
 
+    def test_a_second_click_before_the_launchers_answer_is_sent_too(self):
+        # 26 Dec: On and Off again in one moment: Off was what the last state said, was not sent, and the game began with On
+        for first, second in (('on', 'off'), ('off', 'on')):
+            with self.subTest(first=first):
+                _, _, boxes, requests = self.view({'on': first == 'off', 'fixed': ''})
+                for choice in (first, second, first, second):
+                    boxes[0].handlers.onDropDownConfirmed(None, choice)
+                asked = {'on': 'LOADING|1', 'off': 'LOADING|0'}
+                self.assertEqual(requests(), [asked[first], asked[second], asked[first], asked[second]])
+
     def test_a_value_set_on_this_pc_is_shown_and_not_changed(self):
         g, drawn, boxes, requests = self.view({'on': False, 'fixed': 'X4MP_SPLIT_ATTENTION=0'})
         self.assertIs(g.props_of(boxes[0].properties).active, False)

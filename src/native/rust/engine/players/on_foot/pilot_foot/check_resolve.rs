@@ -4,8 +4,8 @@ use x4::data::controller;
 use x4::{Address, CText};
 
 use super::posts_resolve::{
-    at_post, docked_seat, in_pilot_seat, left_pilot_seat, post_aboard, post_player, ship_docked_seat,
-    ship_docks,
+    at_post, docked_seat, in_pilot_seat, left_pilot_seat, moved_out, post_aboard, post_player, put_out,
+    ship_docked_seat, ship_docks,
 };
 use super::state::{STATE, count};
 use super::types::{FootState, GRACE_TICKS, LEAVE_TICKS};
@@ -57,14 +57,28 @@ pub fn check(
             count(&STATE.adopted);
             return Check::Seated;
         }
-        // Its ship docks: X4 replaced the PlayerController the pass held with its docking controller.
-        if !controller_now.is_null() || held.get().is_null() || !ship_docks(ship_now) {
+        if !controller_now.is_null() || held.get().is_null() {
             return Check::Seated;
         }
-        STATE.state.set(FootState::DOCKED);
+        if ship_docks(ship_now) {
+            // Its ship docks: X4 replaced the PlayerController the pass held with its docking controller.
+            STATE.state.set(FootState::DOCKED);
+            count(&STATE.docks);
+        } else if put_out(post_player(), ship_now) {
+            // X4 stood its player up itself, as it does when the ship the player sits in is sold.
+            STATE.state.set(FootState::WALKING);
+            count(&STATE.put_outs);
+        } else if moved_out(post_player(), ship_now) {
+            // An X4 script put its player into another room: in a seat without a controller until they get up.
+            let still_seated = in_pilot_seat(post_player());
+            STATE.script_seat.set(still_seated);
+            STATE.state.set(if still_seated { FootState::DOCKED } else { FootState::WALKING });
+            count(&STATE.moved_outs);
+        } else {
+            return Check::Seated;
+        }
         STATE.transition_tick.set(tick);
         held.set(Address::new(0));
-        count(&STATE.docks);
     }
     if STATE.state.get() == FootState::LEAVING {
         if !controller_now.is_null() && controller_now == held.get() {
@@ -96,8 +110,15 @@ pub fn check(
         // (a teleport): walking. Simulation state.
         let state = STATE.state.get();
         let player = post_player();
+        if left_pilot_seat(player) {
+            STATE.script_seat.set(false);
+        }
         if matches!(state, FootState::WALKING | FootState::POST | FootState::DOCKED) {
-            let seat_ship = if in_pilot_seat(player) { c_api::ship_around(player) } else { Address::NULL };
+            let seat_ship = if in_pilot_seat(player) && !STATE.script_seat.is_set() {
+                c_api::ship_around(player)
+            } else {
+                Address::NULL
+            };
             if !seat_ship.is_null() && seat_ship != ship_now {
                 if ship_docked_seat(seat_ship) && c_api::adopt_docked(seat_ship) != 0 {
                     STATE.state.set(FootState::DOCKED);
@@ -136,6 +157,7 @@ pub fn check(
         return Check::Walking;
     }
     // A PlayerController again: sat down (adopted), another vehicle where one is expected, else stop.
+    STATE.script_seat.set(false);
     let ship = match read_pointer(controller_now.offset(controller::OBJECT)) {
         Some(ship) if !ship.is_null() => ship,
         _ => return controller_failed(),

@@ -2,10 +2,10 @@
 #![allow(clippy::not_unsafe_ptr_arg_deref)]
 use core::ffi::c_void;
 
+use crate::win_ffi::{c_long, c_ulong};
 use x4::Address;
 use x4::CText;
 use x4::c::*;
-use crate::win_ffi::{c_long, c_ulong};
 
 use x4::call::IsClassByte;
 use x4::data::component;
@@ -42,11 +42,11 @@ use super::standin_answers_get::SceneAnswer;
 use super::standins_locate::{MANAGERS, PAIRS, SHADOWS};
 pub use super::standins_locate::{k_cameras, k_manager, k_shadow};
 use super::state::{
-    ActivateFn, BoundsFn, CollectFn, EffectFn, GetOffsetFn, GtrFn, HwSetFn, LaneCameraFn, MtRbtreeRebalanceFn,
-    MtWpAllocFn, MtWpConstructFn, MtWpEmplaceFn, MtWpFilterFn, PARTS, PICK_RING, PoseAtFn, ProbeDistanceFn,
-    ProbeOffsetFn, ProbeVectorFn, ProbeWalkFn, RC_CALLS, RC_JUMPS, RC_PICK_ROWS, RC_PROBE_SITES, RC_SITES,
-    RandFn, RsimAncestorFn, RsimDistanceFn, RsimPositionFn, SHAPE_KEY_TABLE, STATE, TrafficRelFn, XsDistanceFn,
-    XsExternalFn, XsPlayerFn, XsTargetFn, ZoneTestFn,
+    ActivateFn, BoundsFn, CollectFn, EffectFn, GetOffsetFn, GtrFn, HwSetFn, LaneCameraFn,
+    MtRbtreeRebalanceFn, MtWpAllocFn, MtWpConstructFn, MtWpEmplaceFn, MtWpFilterFn, PARTS, PICK_RING,
+    PoseAtFn, ProbeDistanceFn, ProbeOffsetFn, ProbeVectorFn, ProbeWalkFn, RC_CALLS, RC_JUMPS, RC_PICK_ROWS,
+    RC_PLACE_KINDS, RC_PROBE_SITES, RC_SITES, RandFn, RsimAncestorFn, RsimDistanceFn, RsimPositionFn,
+    SHAPE_KEY_TABLE, STATE, TrafficRelFn, XsDistanceFn, XsExternalFn, XsPlayerFn, XsTargetFn, ZoneTestFn,
 };
 use super::status;
 use super::stores::cell_generations_filter::Generation;
@@ -59,24 +59,24 @@ use super::stores::{
 use super::traffic_keep;
 use super::types;
 use super::types::{
-    AREA_ACTIVATE_CALL, AREA_OBJ_PROB_CALL, AREA_OBJ_PROB_DOMAIN, AREA_OBJ_YIELD_DOMAIN,
-    AREA_REC_PROB_CALL, AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN, BANK, CAMERA_IN_MANAGER,
-    CAMERA_IN_UNIVERSE, CAMERA_SIZE, CAMERAS, EFFECT_CAMERA_CALL, EFFECT_ROWS, FILL_AREA_CALL,
-    FILL_AREA_DOMAIN, FILL_DOMAIN, FILL_ENTRIES, FILL_REFRESH_CALL, FILL_YIELD_CALL, FILL_YIELD_DOMAIN,
-    FS_CELLS, FS_EXCLUDE_CALL, FS_GENERATE_CALL, FS_REMOVED_CALL, FS_RETURN_CALL, FS_RUN_CALL,
-    FS_STORE_BYTES, FV_FAR, FV_GTR_CALL, FV_OFFSET_CALL, HWROW_CALL, HWROW_RING, MANAGER, MANAGER2,
-    MtEmplaceResult, PLAYER_IN_UNIVERSE, POSE_DEPTH, PROBE_CALL, PROBE_SITES, RSIM_CLUSTER_CALL,
-    RSIM_EFFECT_CALL, RSIM_POSITION_CALL, RSIM_SECTOR_CALL, SHADOW, SHAPE_INTERVAL_CALL, SHAPE_KEYS,
-    SHAPE_RNG_DOMAIN, SHAPE_UPDATE_CALL, SITES, SOUND_CALL, STANDINS, THUNK_SIZE, XS_DISTANCE_CALL,
-    XS_EXTERNAL_CALL, XS_TARGET_CALL, YieldCtx, call, group, object, row_group, slot,
+    AREA_ACTIVATE_CALL, AREA_OBJ_PROB_CALL, AREA_OBJ_PROB_DOMAIN, AREA_OBJ_YIELD_DOMAIN, AREA_REC_PROB_CALL,
+    AREA_REC_PROB_DOMAIN, AREA_REC_YIELD_DOMAIN, BANK, CAMERA_IN_MANAGER, CAMERA_IN_UNIVERSE, CAMERA_SIZE,
+    CAMERAS, EFFECT_CAMERA_CALL, EFFECT_ROWS, FILL_AREA_CALL, FILL_AREA_DOMAIN, FILL_DOMAIN, FILL_ENTRIES,
+    FILL_REFRESH_CALL, FILL_YIELD_CALL, FILL_YIELD_DOMAIN, FS_CELLS, FS_EXCLUDE_CALL, FS_GENERATE_CALL,
+    FS_REMOVED_CALL, FS_RETURN_CALL, FS_RUN_CALL, FS_STORE_BYTES, FV_FAR, FV_GTR_CALL, FV_OFFSET_CALL,
+    HWROW_CALL, HWROW_RING, MANAGER, MANAGER2, MtEmplaceResult, PLAYER_IN_UNIVERSE, POSE_DEPTH, PROBE_CALL,
+    PROBE_SITES, RSIM_CLUSTER_CALL, RSIM_EFFECT_CALL, RSIM_POSITION_CALL, RSIM_SECTOR_CALL, SHADOW,
+    SHAPE_INTERVAL_CALL, SHAPE_KEYS, SHAPE_RNG_DOMAIN, SHAPE_UPDATE_CALL, SITES, SOUND_CALL, STANDINS,
+    THUNK_SIZE, XS_DISTANCE_CALL, XS_EXTERNAL_CALL, XS_TARGET_CALL, YieldCtx, call, group, object, row_group,
+    slot,
 };
 use super::views::{effect_views_resolve, field_fill_apply, field_views_filter};
 use super::x4_needs::{CALL_SITES, FIELD_ADDRESSES, GROUP_NAMES, JUMP_SITES, LOADS, PINS, traffic_once};
 use super::{
     ancestors_find, controllable_resolve, effect_camera_resolve, effect_rows_log, load_traffic,
     mining_near_resolve, object_standin_resolve, passes_check, pick_rows_log, policy_thunks_write,
-    poses_latch, region_ancestors_resolve, region_position_get, repair_box_resolve, slots_locate,
-    stand_ins_resolve, standin_answers_get, standin_camera_write, traffic_activation_log,
+    poses_latch, region_ancestors_resolve, region_position_get, repair_box_resolve, script_place_resolve,
+    slots_locate, stand_ins_resolve, standin_answers_get, standin_camera_write, traffic_activation_log,
     traffic_camera_resolve, transform_compute, transform_get, world_watch, zone_tests_filter,
 };
 
@@ -436,6 +436,39 @@ pub fn stub_target(i: u32) -> Address {
         101 => entry_tp_near_view(),
         102 => entry_tp_near_task(),
         103 => Address::new(c_functions::rc_repair_box as *const () as usize),
+        104 => Address::new(c_functions::rc_place0 as *const () as usize),
+        105 => Address::new(c_functions::rc_place1 as *const () as usize),
+        106 => Address::new(c_functions::rc_place2 as *const () as usize),
+        107 => Address::new(c_functions::rc_place3 as *const () as usize),
+        108 => Address::new(c_functions::rc_place4 as *const () as usize),
+        109 => Address::new(c_functions::rc_place5 as *const () as usize),
+        110 => Address::new(c_functions::rc_place6 as *const () as usize),
+        111 => Address::new(c_functions::rc_place7 as *const () as usize),
+        112 => Address::new(c_functions::rc_place8 as *const () as usize),
+        113 => Address::new(c_functions::rc_place9 as *const () as usize),
+        114 => Address::new(c_functions::rc_place10 as *const () as usize),
+        115 => Address::new(c_functions::rc_place11 as *const () as usize),
+        116 => Address::new(c_functions::rc_place12 as *const () as usize),
+        117 => Address::new(c_functions::rc_place13 as *const () as usize),
+        118 => Address::new(c_functions::rc_place14 as *const () as usize),
+        119 => Address::new(c_functions::rc_place15 as *const () as usize),
+        120 => Address::new(c_functions::rc_place16 as *const () as usize),
+        121 => Address::new(c_functions::rc_place17 as *const () as usize),
+        122 => Address::new(c_functions::rc_place18 as *const () as usize),
+        123 => Address::new(c_functions::rc_place19 as *const () as usize),
+        124 => Address::new(c_functions::rc_place20 as *const () as usize),
+        125 => Address::new(c_functions::rc_place21 as *const () as usize),
+        126 => Address::new(c_functions::rc_place22 as *const () as usize),
+        127 => Address::new(c_functions::rc_place23 as *const () as usize),
+        128 => Address::new(c_functions::rc_place24 as *const () as usize),
+        129 => Address::new(c_functions::rc_place25 as *const () as usize),
+        130 => Address::new(c_functions::rc_place26 as *const () as usize),
+        131 => Address::new(c_functions::rc_place27 as *const () as usize),
+        132 => Address::new(c_functions::rc_place28 as *const () as usize),
+        133 => Address::new(c_functions::rc_place29 as *const () as usize),
+        134 => Address::new(c_functions::rc_place30 as *const () as usize),
+        135 => Address::new(c_functions::rc_place31 as *const () as usize),
+        136 => Address::new(c_functions::rc_place32 as *const () as usize),
         _ => Address::NULL,
     }
 }
@@ -448,14 +481,15 @@ x4::c_api! {
         rc_k_shadow: [c_uint; VIEW_MAX] = SHADOWS;
         rc_k_cameras: [c_uint; VIEW_MAX] = PAIRS;
         rc_sites: [LoadSite; 26] = LOADS;
-        rc_calls: [CallSite; 104] = CALL_SITES;
+        rc_calls: [CallSite; 137] = CALL_SITES;
         rc_jumps: [JumpSite; 12] = JUMP_SITES;
-        rc_pins: [Pin; 189] = PINS;
+        rc_pins: [Pin; 222] = PINS;
         rc_group_names: [*const c_char; 26] = GROUP_NAMES;
         rc_gone: Volatile<c_long> = STATE.gone;
         rc_universe: Volatile<*mut c_void> = STATE.universe;
         rc_mode: c_int = PARTS.mode;
         rc_installed: c_int = PARTS.installed;
+        rc_place_on: c_int = PARTS.place_on;
         rc_lt_prepared: c_int = PARTS.lt_prepared;
         rc_lt_patched: c_int = PARTS.lt_patched;
         rc_lt_patches: u64 = PARTS.lt_patches;
@@ -601,6 +635,12 @@ x4::c_api! {
         rc_repair_apart: Volatile<i64> = STATE.repair_apart;
         rc_repair_x4: Volatile<i64> = STATE.repair_x4;
         rc_repair_ours: Volatile<i64> = STATE.repair_ours;
+        rc_place_asked: [Volatile<i64>; RC_PLACE_KINDS] = STATE.place_asked;
+        rc_place_apart: [Volatile<i64>; RC_PLACE_KINDS] = STATE.place_apart;
+        rc_place_x4: Volatile<i64> = STATE.place_x4;
+        rc_place_ours: Volatile<i64> = STATE.place_ours;
+        rc_place_none: Volatile<i64> = STATE.place_none;
+        rc_place_helper: Volatile<i64> = STATE.place_helper;
         rc_vpl_count: Option<extern "C" fn() -> c_uint> = STATE.vpl_count;
         rc_vpl_target: Option<extern "C" fn(c_uint) -> u64> = STATE.vpl_target;
         rc_vpl_external: Option<extern "C" fn(c_uint) -> c_int> = STATE.vpl_external;
@@ -679,6 +719,7 @@ x4::c_api! {
             traffic_keep::answer(native, best, enabled != 0);
         fn rc_passes_idle() -> c_int = flag(passes_check::passes_idle());
         fn rc_lt_prepare() = load_traffic::prepare();
+        fn rc_place_prepare() = script_place_resolve::prepare();
         fn rc_lt_begin() = load_traffic::begin();
         fn rc_lt_finish() -> c_int = flag(load_traffic::finish());
         fn rc_manager_camera() -> *mut Volatile<*mut c_void> = slot_c(slots_locate::manager_camera());
@@ -765,6 +806,72 @@ x4::c_api! {
             Opaque::of_value(
                 repair_box_resolve::repair_box(address(part), Address::new(out as usize), address(ship), flag).value(),
             );
+        #[hook] fn rc_place0(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(0, thing, out, space, flag);
+        #[hook] fn rc_place1(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(1, thing, out, space, flag);
+        #[hook] fn rc_place2(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(2, thing, out, space, flag);
+        #[hook] fn rc_place3(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(3, thing, out, space, flag);
+        #[hook] fn rc_place4(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(4, thing, out, space, flag);
+        #[hook] fn rc_place5(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(5, thing, out, space, flag);
+        #[hook] fn rc_place6(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(6, thing, out, space, flag);
+        #[hook] fn rc_place7(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(7, thing, out, space, flag);
+        #[hook] fn rc_place8(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(8, thing, out, space, flag);
+        #[hook] fn rc_place9(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(9, thing, out, space, flag);
+        #[hook] fn rc_place10(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(10, thing, out, space, flag);
+        #[hook] fn rc_place11(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(11, thing, out, space, flag);
+        #[hook] fn rc_place12(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(12, thing, out, space, flag);
+        #[hook] fn rc_place13(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(13, thing, out, space, flag);
+        #[hook] fn rc_place14(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(14, thing, out, space, flag);
+        #[hook] fn rc_place15(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(15, thing, out, space, flag);
+        #[hook] fn rc_place16(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(16, thing, out, space, flag);
+        #[hook] fn rc_place17(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(17, thing, out, space, flag);
+        #[hook] fn rc_place18(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(18, thing, out, space, flag);
+        #[hook] fn rc_place19(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(19, thing, out, space, flag);
+        #[hook] fn rc_place20(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(20, thing, out, space, flag);
+        #[hook] fn rc_place21(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(21, thing, out, space, flag);
+        #[hook] fn rc_place22(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(22, thing, out, space, flag);
+        #[hook] fn rc_place23(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(23, thing, out, space, flag);
+        #[hook] fn rc_place24(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(24, thing, out, space, flag);
+        #[hook] fn rc_place25(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(25, thing, out, space, flag);
+        #[hook] fn rc_place26(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(26, thing, out, space, flag);
+        #[hook] fn rc_place27(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(27, thing, out, space, flag);
+        #[hook] fn rc_place28(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(28, thing, out, space, flag);
+        #[hook] fn rc_place29(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(29, thing, out, space, flag);
+        #[hook] fn rc_place30(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(30, thing, out, space, flag);
+        #[hook] fn rc_place31(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(31, thing, out, space, flag);
+        #[hook] fn rc_place32(thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque =
+            place(32, thing, out, space, flag);
         #[hook] fn rc_activate_pass(traffic: Opaque) = traffic_activation_log::activate(0, address(traffic));
         #[hook] fn rc_activate_update_a(traffic: Opaque) = traffic_activation_log::activate(1, address(traffic));
         #[hook] fn rc_activate_update_b(traffic: Opaque) = traffic_activation_log::activate(2, address(traffic));
@@ -1412,6 +1519,9 @@ x4::c_api! {
         #[c_define] RC_MT_WP_FILTER_CALL = call::MT_WP_FILTER;
         #[c_define] RC_MT_WP_EMPLACE_CALL = call::MT_WP_EMPLACE;
         #[c_define] RC_REPAIR_BOX_CALL = call::REPAIR_BOX;
+        #[c_define] RC_PLACE_CALL = call::PLACE;
+        #[c_define] RC_PLACE_CALLS = call::PLACES;
+        #[c_define] RC_PLACE_KINDS = RC_PLACE_KINDS;
         #[c_define] RC_MT_WP_TREE_ALLOC = x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_ALLOC.rva;
         #[c_define] RC_MT_WP_TREE_CONSTRUCT = x4::data::mass_traffic::proposed::function::WAYPOINT_TREE_CONSTRUCT.rva;
         #[c_define] RC_MT_RBTREE_REBALANCE = x4::data::mass_traffic::proposed::pin::RBTREE_REBALANCE.rva;
@@ -1798,6 +1908,14 @@ pub fn call_native_traffic_rel(stub: u32, a: Address, out: Address, b: Address, 
         .unwrap_or_else(|| call_target(stub).as_c_fn().expect("rc_calls[RC_TRAFFIC_REL_CALL..]"));
     let answer = native(Opaque::of_value(a.value()), out.as_c().cast(), Opaque::of_value(b.value()), flag);
     address(answer)
+}
+
+/// One of the 33 calls of script_place_resolve.rs, with C's types.
+fn place(index: u32, thing: Opaque, out: *mut f32, space: Opaque, flag: u8) -> Opaque {
+    let out = Address::new(out as usize);
+    Opaque::of_value(
+        script_place_resolve::script_place(index, address(thing), out, address(space), flag).value(),
+    )
 }
 
 /// X4's BuildLanes 0x8b04f0 waypoint filter behind stub `stub` (the test's stand-in first; calls 91..95).

@@ -167,6 +167,18 @@ pub struct State {
     pub repair_x4: AtomicI64,
     /// The sum over ours, the same on every PC (C's rc_repair_ours).
     pub repair_ours: AtomicI64,
+    /// Places scripts asked about, for each kind (Interlocked; C's rc_place_asked).
+    pub place_asked: [AtomicI64; RC_PLACE_KINDS],
+    /// Of these, X4's answer more than 1 cm from ours (Interlocked; C's rc_place_apart).
+    pub place_apart: [AtomicI64; RC_PLACE_KINDS],
+    /// The sum over X4's own answers: another one on another PC is the fault (C's rc_place_x4).
+    pub place_x4: AtomicI64,
+    /// The sum over ours (C's rc_place_ours).
+    pub place_ours: AtomicI64,
+    /// Questions without a parent both share: X4's own answer went out, and into both sums (C's rc_place_none).
+    pub place_none: AtomicI64,
+    /// Questions of another thread than the steps': X4's own answer, in no sum (C's rc_place_helper).
+    pub place_helper: AtomicI64,
     /// Tests only: 0x8b04f0 in place of X4's at BuildLanes waypoint filter sites (C's rc_mt_wp_filter_native).
     pub mt_wp_filter_native: Cell<Option<MtWpFilterFn>>,
     /// Tests only: 0x966d90 in place of X4's at BuildLanes 0x8b38b0 emplace sites (C's rc_mt_wp_emplace_native).
@@ -466,6 +478,12 @@ pub static STATE: State = State {
     repair_apart: AtomicI64::new(0),
     repair_x4: AtomicI64::new(0),
     repair_ours: AtomicI64::new(0),
+    place_asked: [const { AtomicI64::new(0) }; RC_PLACE_KINDS],
+    place_apart: [const { AtomicI64::new(0) }; RC_PLACE_KINDS],
+    place_x4: AtomicI64::new(0),
+    place_ours: AtomicI64::new(0),
+    place_none: AtomicI64::new(0),
+    place_helper: AtomicI64::new(0),
     mt_wp_filter_native: Cell::new(None),
     mt_wp_emplace_native: Cell::new(None),
     mt_wp_alloc_native: Cell::new(None),
@@ -610,6 +628,8 @@ pub const RC_PROBE_SITES: usize = PROBE_SITES;
 pub const RC_SITES: usize = SITES;
 /// C's RC_CALLS by its C name (an array length).
 pub const RC_CALLS: usize = CALLS as usize;
+/// C's RC_PLACE_KINDS by its C name (an array length): the kinds of questions where a place lies.
+pub const RC_PLACE_KINDS: usize = 8;
 /// C's RC_JUMPS by its C name (an array length).
 pub const RC_JUMPS: usize = JUMPS as usize;
 /// C's RC_PICK_ROWS by its C name (an array length).
@@ -724,6 +744,8 @@ pub struct Parts {
     pub failures: AtomicI64,
     /// Seen by C as `rc_stage`.
     pub stage: Cell<CText>,
+    /// Seen by C as `rc_place_on`: scripts get the simulation's places (latched by the policy arm).
+    pub place_on: Cell<c_int>,
     /// Seen by C as `rc_lt_prepared`: X4MP_LOAD_TRAFFIC_ONCE latched by the policy arm, taken by the load request.
     pub lt_prepared: Cell<c_int>,
     /// Seen by C as `rc_lt_patched`: the switch-on pass's exit word is ours (UI thread).
@@ -793,6 +815,7 @@ pub static PARTS: Parts = Parts {
     context_native: Cell::new(None),
     failures: AtomicI64::new(0),
     stage: Cell::new(CText::of(c"idle")),
+    place_on: Cell::new(0),
     lt_prepared: Cell::new(0),
     lt_patched: Cell::new(0),
     lt_patches: Cell::new(0),

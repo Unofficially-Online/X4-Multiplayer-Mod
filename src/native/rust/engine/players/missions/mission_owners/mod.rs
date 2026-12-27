@@ -24,6 +24,7 @@ mod offers_set;
 mod order_apply;
 mod owners_arm;
 mod owners_find;
+mod pay_apply;
 mod place_latch;
 mod place_resolve;
 mod roots_latch;

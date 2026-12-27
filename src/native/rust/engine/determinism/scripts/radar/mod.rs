@@ -14,3 +14,4 @@ pub mod gravidar_wide;
 #[allow(clippy::module_inception)] // the C module determinism/scripts/radar/radar
 pub mod radar;
 pub mod radar_walk;
+pub(crate) mod target_asks;

@@ -30,6 +30,8 @@ function construct  0x3a92c0  pin=0  status=proposed  -- makes the build task of
 function construct_3aa1d0  0x3aa1d0  pin=0  status=proposed  -- U::BuildTask's constructor per the source (the atlas names it ConstructionPlan::SetCurrentBookmark) (UICONS_BUILD_TASK); pinned, 0x200 bytes
 slot delete  0  status=verified  -- vtable slot 0 (deleting destructor) called with 1 when X4 kept no task
 field id  0x8  status=verified  -- the task's ID
+field sequence  0x48  status=audited  -- its construction sequence, a vector of pointers to entries
+global vtable  0x2aa88b8  status=audited  -- U::BuildTask vtable
 field valid_count  0x10  status=verified  -- BuildTask field read for the validity test (uint32) (line 474)
 field valid_first  0x18  status=verified  -- BuildTask field read for the validity test
 field valid_second  0x20  status=verified  -- BuildTask field read for the validity test

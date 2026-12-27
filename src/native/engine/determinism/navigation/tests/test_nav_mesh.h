@@ -536,7 +536,7 @@ static void test_nav_mesh(void) {
     assert(nmesh_join_with(test_nmesh_cache, 23, 11.5, 2000) && test_nmesh_built_count == 7 &&
            nmesh_gone == 3 && nmesh_receipt_builds == 4 && nmesh_frame_text(text, sizeof(text)) &&
            strcmp(text, first));
-    /* An object that ends while its mesh is made (26 Dec 2026, a players' game: a dock area; the dead object had left
+    /* An object that ends while its mesh is made (26 Dec 2026, players' game bd1e6f: a dock area; the dead object had left
      * X4's map on one PC when the mesh came out, not on the other, and the receipts alone parted): it folds as it was at
      * the take, so the client whose map let it go has the receipt of the one whose map did not. */
     {

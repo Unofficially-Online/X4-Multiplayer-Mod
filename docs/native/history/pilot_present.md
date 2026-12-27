@@ -52,6 +52,13 @@ to the player's cockpit room, in the scope: then a real connection, local to thi
 that a 'camera' session does not show comes from this connection. An early version reissued it every tick (571
 moves); `hud=mode/moves` should now say 0.
 
+26 Dec: it did not say 0 in players' games (6,301 moves in 6,920 steps, 14,119 in another), one a step for as long as
+player 2 looked at the ship from outside (F2; a cutscene does the same). X4 hangs the anchor in the camera's scene
+before any room, and that scene hangs on the camera's anchor: the player in the cockpit, the ship from outside. The
+check knew only the player and the room, so X4's `0x8e8450` ran again every step and connected the anchor to the place
+it already had, with all of the HUD's parts behind it, on that client alone. The camera's scene now counts as the right
+place wherever it hangs. Any count above 5 is a fault.
+
 PILOT_PRESENT_DIFF (once at the start, gate.pilot_present_diff): the words where slot 1's ship and room differ from
 slot k's in a way that matters (one zero, or small numbers): what a player's presence set on them.
 

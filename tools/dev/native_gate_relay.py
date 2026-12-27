@@ -963,7 +963,7 @@ class Barrier:
         # The dynamic step rate (--tick-dynamic, enable_tick_dynamic; native_gate_tick_rate.py): None = the fixed rate.
         # tick_hz then follows the rate of the newest released step; tick_hz_base is the session's start rate.
         self.tick_hz_base = tick_hz
-        self.rate = self.rate_policy = None
+        self.rate = self.rate_policy = self.rate_test = None
         self.rate_meta = {}        # permit -> the rate epoch it was issued under (its field, the same on every resend)
         self.rate_marks = []       # (time, released) of the policy's last looks: the session's release rate
         self.rate_changes = []
@@ -1011,6 +1011,7 @@ class Barrier:
             policy['rate_60hz'] = self.rate_60hz
         self.rate = tick_rate.RateSchedule(self.tick_hz_base)
         self.rate_policy = tick_rate.RatePolicy(lo, hi, **policy)
+        self.rate_test = tick_rate.rate_test(lo, hi)   # tests only: a list of rates in place of the policy
 
     def rate_at(self, tick):
         return self.rate.rate_at(tick) if self.rate else self.tick_hz_base
@@ -1145,6 +1146,8 @@ class Barrier:
                                          blocked=self.rate_blocked())
         if self.rate_policy.next_at != before:
             self.rate_marks.append((now, self.released))
+        if self.rate_test:
+            target = None if self.rate_blocked() else tick_rate.rate_test_at(self.rate_test, self.released)
         if target is None or target == hz:
             return []
         start = self.permitted()+1+tick_rate.LEAD

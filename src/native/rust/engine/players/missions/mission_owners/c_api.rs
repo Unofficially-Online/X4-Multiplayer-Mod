@@ -21,10 +21,10 @@ use super::types::{
     ShownRec, TREE_WATCH,
 };
 use super::{
-    active_apply, active_set, ai_frames_resolve, calls_apply, claims_set, course_apply, faction_apply, frames_resolve,
-    hooks_install, hooks_restore, lua_export, notice_rows_write, notices_resolve, offers_set, owners_find,
-    place_latch, place_resolve, roots_latch, scripts_find, slot1_active_apply, status_write, story_latch,
-    switch_rows_write, table_decode, table_encode,
+    active_apply, active_set, ai_frames_resolve, calls_apply, claims_set, course_apply, faction_apply,
+    frames_resolve, hooks_install, hooks_restore, lua_export, notice_rows_write, notices_resolve, offers_set,
+    owners_find, pay_apply, place_latch, place_resolve, roots_latch, scripts_find, slot1_active_apply,
+    status_write, story_latch, switch_rows_write, table_decode, table_encode,
 };
 
 /// ui_missions' UIMIS_MISSION_SIZE: one entry of the mission manager's missions vector (compared with C).
@@ -226,6 +226,10 @@ x4::c_api! {
         mpp_remove_notify_held: Volatile<i64> = STATE.counts.remove_notify_held;
         mpp_faction_expr_installed: c_int = STATE.faction_expr_installed;
         mpp_faction_const_installed: c_int = STATE.faction_const_installed;
+        mpp_pay_installed: c_int = STATE.pay_installed;
+        mpp_pays: Volatile<i64> = STATE.counts.pays;
+        mpp_pay_in: Volatile<i64> = STATE.counts.pay_in;
+        mpp_pay_out: Volatile<i64> = STATE.counts.pay_out;
         mpp_faction_of: Option<extern "C" fn(c_uint) -> Opaque> = STATE.faction_of;
         mpp_faction_saved: Opaque = STATE.faction_saved;
         mpp_faction_put: Opaque = STATE.faction_put;
@@ -250,6 +254,7 @@ x4::c_api! {
         mpp_ai_conflicts: Volatile<i64> = STATE.counts.ai_conflicts;
         mpp_ai_refused: Volatile<i64> = STATE.counts.ai_refused;
         mpp_ai_aboard: Volatile<i64> = STATE.counts.ai_aboard;
+        mpp_ai_scrapped: Volatile<i64> = STATE.counts.ai_scrapped;
         mpp_ai_show_frames: Volatile<i64> = STATE.counts.ai_show_frames;
         mpp_ai_show1_frames: Volatile<i64> = STATE.counts.ai_show1_frames;
         mpp_active: [u64; 9] = STATE.active;
@@ -335,6 +340,12 @@ x4::c_api! {
         fn mpp_faction_enter(k: c_uint) -> c_int = flag(faction_apply::faction_enter(k));
         fn mpp_faction_leave(k: c_uint) = faction_apply::faction_leave(k);
         fn mpp_faction_literal(value: usize) -> usize = faction_apply::faction_literal(value);
+        fn mpp_pay_named(action: *const u8, named: *mut u8) -> c_int = flag(
+            pay_apply::named(at(action))
+                .inspect(|copy| copy.copy_to(slice_mut(named, types::PAY_ACTION_BYTES)))
+                .is_some(),
+        );
+        fn mpp_pay_note(before: i64, after: i64) = pay_apply::note(before, after);
         fn mpp_show_slot() -> c_uint = frames_resolve::show_slot();
         fn mpp_cmd_reset() = commands::reset();
         fn mpp_cmd_note(slot: c_uint, runtime: u64) = commands::note(slot, runtime);
@@ -434,6 +445,10 @@ x4::c_api! {
         fn slot_length(k: c_uint) -> c_uint = "(unsigned)pslots[k].length";
         fn slot_seated(k: c_uint) -> c_int = "pslots[k].seated != 0";
         fn slot_walking(k: c_uint) -> c_int = "pslots[k].walking != 0";
+        fn slot_place(k: c_uint) -> Address = "pslot_at(&pslots[k])";
+        fn ship_from(at: Address) -> Address = "pveh_ship_from(at)";
+        fn scrap_order(context: Address) -> c_int =
+            "({ char name[96]; ai_script_with(script_rng_read, (void *)context, name) && !strcmp(name, \"order.build.recycle\"); })";
         fn slot_p1() -> Address = "(unsigned char *)pslot_p1";
         fn pilot_resolved(i: c_uint) -> c_int = "pilot_slots[i].resolved != 0";
         fn pilot_runtime(i: c_uint) -> u64 = "pilot_slots[i].runtime";

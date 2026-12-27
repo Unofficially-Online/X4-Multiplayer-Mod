@@ -117,6 +117,118 @@ class Window(unittest.TestCase):
         self.assertEqual((text, info['whole']), ('boot\nrow tick=1\nrow tick=2\n', True))
 
 
+def record_log(path, first=2000, steps=2200, dumps=30000):
+    """An X4 log of a parting as the probe writes it (26 Dec 2026, a game of three hours): at the step its word came
+    the record of the steps before it, then the rings with their old steps, then a few rows for each step behind it."""
+    row = '[=ERROR=] 100.00 [X4LAN] NATIVE_GATE '
+    with open(path, 'w', encoding='utf-8', newline='\n') as out:
+        out.write('[General] boot\n' + 'boot row\n' * 200)
+        for tick in range(0, first + 20, 20):
+            out.write(f'{row}STATUS tick={tick} {"x" * 900}\n')
+        out.write(f'{row}DESYNC_RECORD first={first} at={first + 23} parts=600 from={first - 577} to={first + 23}\n')
+        for tick in range(first - 577, first + 24):
+            out.write(f'[X4LAN] NATIVE_GATE DIGEST_PARTS tick={tick} motion={tick:016x}\n')
+        out.write(f'{row}DESYNC_MOTION first={first} from={first - 2} to={first + 23}\n')
+        for tick in range(first - 1, first + 3):
+            for ship in range(240):
+                out.write(f'[X4LAN] NATIVE_GATE MOTION_SHIP tick={tick} key={ship:x} {"0" * 200}\n')
+        for n in range(dumps // 20):
+            out.write(f'[X4LAN] NATIVE_GATE WARP_RNG_ROW index={n} tick={n % 900} {"w" * 60}\n')
+        for n in range(dumps):
+            out.write(f'[X4LAN] NATIVE_GATE UI_LAZY_ROW index={n} tick={n % 900} chain={"c" * 60}\n')
+        for tick in range(first + 24, steps):
+            out.write(f'{row}DESYNC_MOTION first={first} from={tick} to={tick}\n')
+    return Path(path)
+
+
+class PartingWindow(unittest.TestCase):
+    """26 Dec 2026: both players' reports of one parting lacked the rows that name its ship: the search by steps walked
+    past the old rows dumped behind them, to the log's end."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.log = record_log(Path(self.tmp.name) / 'x4ls-c1.log')
+
+    def window(self, tick=2000, **changed):
+        return report.log_window(self.log, tick, **{'budget': 2 * report.MIB, 'head': 4096, 'block': 16 * 1024, **changed})
+
+    def test_the_partings_own_rows_are_in_the_window(self):
+        text, info = self.window()
+        self.assertEqual(text.count('MOTION_SHIP tick=2000 '), 240)
+        self.assertEqual(text.count('DIGEST_PARTS '), 601)
+        self.assertIn('DESYNC_MOTION first=2000 from=2199 to=2199', text)   # the last step behind it too
+        self.assertEqual(info['left_out'], {'UI_LAZY_ROW': 30000})
+        self.assertNotIn('UI_LAZY_ROW index=', text)
+        self.assertIn('WARP_RNG_ROW index=', text)                            # a ring with room stays
+        self.assertIn('without 30000 UI_LAZY_ROW ...]', text)
+        self.assertEqual(info['end'], self.log.stat().st_size)
+        self.assertLess(len(text), 2 * report.MIB + 8192)
+
+    def test_the_search_by_steps_alone_loses_them(self):                      # the bug: what the record's line cures
+        with self.log.open('rb') as handle:
+            size = self.log.stat().st_size
+            record = report.offset_of_record(handle, size, 2000)
+            self.assertGreater(report.offset_of_tick(handle, size, 2000, 16 * 1024), record + 2 * report.MIB)
+
+    def test_room_for_all_leaves_nothing_out(self):
+        log = record_log(Path(self.tmp.name) / 'x4ls-c2.log', dumps=3000)
+        text, info = report.log_window(log, 2000, budget=log.stat().st_size - 40 * 1024, head=4096, block=16 * 1024)
+        self.assertNotIn('left_out', info)
+        self.assertFalse(info.get('whole'))
+        self.assertEqual(text.count('UI_LAZY_ROW index='), 3000)
+
+    def test_a_window_too_small_for_the_rest_ends_early(self):
+        text, info = self.window(budget=300 * 1024)
+        self.assertLess(info['end'], self.log.stat().st_size)
+        self.assertIn('MOTION_SHIP tick=2000 ', text)
+        self.assertTrue(text.endswith('bytes after this left out ...]\n'))
+        self.assertLess(len(text), 300 * 1024 + 8192)
+
+    def test_only_this_partings_record_counts(self):
+        size = self.log.stat().st_size
+        line = self.log.read_bytes().index(b'[=ERROR=] 100.00 [X4LAN] NATIVE_GATE DESYNC_RECORD')
+        with self.log.open('rb') as handle:
+            self.assertEqual(report.offset_of_record(handle, size, 2000), line)
+            self.assertIsNone(report.offset_of_record(handle, size, 1000))              # another step's
+            self.assertIsNone(report.offset_of_record(handle, size, 2000, low=line + 200))   # an earlier session's
+            for end in range(line + 64, line + 400, 7):                                  # on the edge of two blocks
+                self.assertEqual(report.offset_of_record(handle, end, 2000, block=128), line)
+
+    def test_a_step_cut_by_a_blocks_edge_is_not_another_step(self):   # 'first=20' of a later record's first=20000
+        log = record_log(Path(self.tmp.name) / 'x4ls-c2.log', steps=2024, dumps=0)
+        size = log.stat().st_size
+        with log.open('ab') as out:
+            out.write(b'[X4LAN] NATIVE_GATE DESYNC_RECORD first=20000 at=20023 parts=600\n' + b'row\n' * 100)
+        line = log.read_bytes().index(b'[=ERROR=] 100.00 [X4LAN] NATIVE_GATE DESYNC_RECORD')
+        with log.open('rb') as handle:
+            for cut in range(size + 34, size + 50):   # the edge walks over the later record's number
+                self.assertEqual(report.offset_of_record(handle, cut + 512, 2000, block=512), line)
+
+    def test_the_search_ends_at_an_earlier_steps_record(self):   # part 2 asks for a step far behind the parting's
+        with self.log.open('ab') as out:                          # no row tells of 9000: the record of 2000 ends it
+            out.write(b'row\n' * 100)
+
+        class Counted:
+            def __init__(self, handle):
+                self.handle, self.bytes = handle, 0
+
+            def seek(self, at):
+                self.handle.seek(at)
+
+            def read(self, count):
+                data = self.handle.read(count)
+                self.bytes += len(data)
+                return data
+
+        size = self.log.stat().st_size
+        line = self.log.read_bytes().index(b'DESYNC_RECORD')
+        with self.log.open('rb') as handle:
+            counted = Counted(handle)
+            self.assertIsNone(report.offset_of_record(counted, size, 9000, block=16 * 1024))
+        self.assertLess(counted.bytes, (size - line) * 1.1)       # the log in front of the record is not read
+
+
 def names(zip_path):
     with zipfile.ZipFile(zip_path) as z:
         return set(z.namelist())

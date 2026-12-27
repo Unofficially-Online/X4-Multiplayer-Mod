@@ -2,7 +2,7 @@
 <!-- A dead slot's ship comes back (config native_gate_pilot_respawn, default off; driven only by
      native_gate_probe.lua; report LOCKSTEP-VIRTUAL-PLAYERS-RE-20261029 section 16.17). Every client
      raises the same events at the same gated tick, MD runs them in the next gated frame. Note: at the
-     window start the slot ship's macro, sector and owner. Respawn: a ship of that macro at the start
+     window start the slot ship's macro and sector and the slot's company. Respawn: a ship of that macro at the start
      pose the probe kept, from a fixed seed, without a safe-position search (it draws randomness). Slot 1
      without a pilot: the player takes the seat. Slots 2..N with an AI pilot in the seat and a default Wait
      order, as the saved ships they replace (their seat is then occupied, as it was; the slot's
@@ -33,12 +33,29 @@
     <do_if value="@$ship.isclass.spacesuit and @$a.$home.isoperational">
      <set_value name="$ship" exact="$a.$home"/>
     </do_if>
+    <!-- What comes back belongs to the player's own company ($company, the probe's), whatever became of the ship: sold or
+         given away under its player it is another faction's, and the next new ship was made for them. Without a company:
+         the ship's owner. -->
+    <set_value name="$own" exact="null"/>
+    <do_if value="@$a.$company">
+     <do_all exact="lookup.faction.count" counter="$i">
+      <do_if value="lookup.faction.{$i}.id == $a.$company">
+       <set_value name="$own" exact="lookup.faction.{$i}"/>
+      </do_if>
+     </do_all>
+    </do_if>
     <do_if value="@$ship.isclass.spacesuit and typeof @State.$slots.{'$s' + $a.$slotname} == datatype.table">
-     <debug_text text="'[X4LAN] PILOT_RESPAWN_NOTE slot=%s kept=suit macro=%s time=%s'.[$a.$slotname, @State.$slots.{'$s' + $a.$slotname}.$macro.id, player.age]"/>
+     <do_if value="typeof $own == datatype.faction">
+      <set_value name="State.$slots.{'$s' + $a.$slotname}.$owner" exact="$own"/>
+     </do_if>
+     <debug_text text="'[X4LAN] PILOT_RESPAWN_NOTE slot=%s kept=suit macro=%s owner=%s time=%s'.[$a.$slotname, @State.$slots.{'$s' + $a.$slotname}.$macro.id, @State.$slots.{'$s' + $a.$slotname}.$owner.id, player.age]"/>
     </do_if>
     <do_elseif value="@$ship.isoperational and $ship.isclass.ship">
-     <set_value name="State.$slots.{'$s' + $a.$slotname}" exact="table[$macro=$ship.macro, $sector=$ship.sector, $owner=$ship.owner]"/>
-     <debug_text text="'[X4LAN] PILOT_RESPAWN_NOTE slot=%s macro=%s sector=%s owner=%s time=%s'.[$a.$slotname, $ship.macro.id, $ship.sector.macro.id, $ship.owner.id, player.age]"/>
+     <do_if value="typeof $own != datatype.faction">
+      <set_value name="$own" exact="$ship.owner"/>
+     </do_if>
+     <set_value name="State.$slots.{'$s' + $a.$slotname}" exact="table[$macro=$ship.macro, $sector=$ship.sector, $owner=$own]"/>
+     <debug_text text="'[X4LAN] PILOT_RESPAWN_NOTE slot=%s macro=%s sector=%s owner=%s time=%s ship_owner=%s'.[$a.$slotname, $ship.macro.id, $ship.sector.macro.id, $own.id, player.age, $ship.owner.id]"/>
     </do_elseif>
     <do_else>
      <debug_text text="'[X4LAN] PILOT_RESPAWN_NOTE slot=%s refused=ship_missing'.[$a.$slotname]"/>

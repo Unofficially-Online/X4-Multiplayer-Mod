@@ -540,6 +540,13 @@ static int lua_join_viewm(lua_State *L) {
     p_lua_pushnumber(L, 1);
     return 1;
 }
+/* gate.join_plans(on): the places of the stations' planned modules ride the package (PLANS) and the joiner takes them
+ * (default on). */
+static int lua_join_plans(lua_State *L) {
+    join_plans_on = p_lua_tonumber(L, 1) != 0.0;
+    p_lua_pushnumber(L, 1);
+    return 1;
+}
 /* gate.join_sjob(n): SJOB, the session's published steering path jobs at T
  * (session/join/join_world/avoidance.h): 0 off, 1 busy (a save at a T with a pending job declined), 2 release
  * after T (default); 1, -1 refused. */

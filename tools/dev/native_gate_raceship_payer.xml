@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ship the Timelines epilogue sells goes to the player who paid for it (a session default: this patch ships with
+     md/setup.xml's player groups, tools/dev/native_gate_player_groups.xml, which name the players).
+
+     The talk takes the money in the name of whoever talks, and since the pay action's cure (players/missions/mission_owners.h
+     pay.h) a player 2..N with a company of their own pays with their own money. The ship is made by a step the talk starts
+     with a plain signal: it runs in nobody's name, so as player 1's, and player 1 got the ship and its blueprints.
+     Now a player 2..N's talk starts that step within its own frame, so the ship, its blueprints and the station it waits at
+     are the payer's. Player 1's talk, and a game without the gate, signal as X4 does.
+     Our own lines only; the stock script is patched in memory by X4's own diff loading, never on disk. -->
+<diff>
+ <replace sel="/mdscript/cues/cue[@name='Start']/cues/cue[@name='Ch2_MitsunoSystem_Investigation']/cues/cue[@name='Ch2_GanteliosConversation']/actions/do_else/do_elseif[@value=&quot;event.param =='timelines_buy_raceship'&quot;]/signal_cue">
+  <do_all exact="1">
+   <do_if value="global.$X4LAN_Players? and player.entity != global.$X4LAN_Players.{1}">
+    <signal_cue_instantly cue="RaceShip_Handover"/>
+   </do_if>
+   <do_else>
+    <signal_cue cue="RaceShip_Handover"/>
+   </do_else>
+  </do_all>
+ </replace>
+</diff>

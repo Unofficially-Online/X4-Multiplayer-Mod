@@ -726,7 +726,8 @@ static void test_pilot_foot(void) {
             pfoot_posts = p0;
             pfoot_post_leaves = leaves + 2;
             /* A save made there starts there; one made at a post of a ship no player flies (or a dead slot's) starts
-             * walking, as it is taken while playing; nobody starts so at a pilot's seat. */
+             * walking, as it is taken while playing. A pilot's position in that ship without a controller is a script's
+             * move into one of its rooms, saved there; with a controller somebody is at a helm: no such start. */
             for (unsigned flown = 0; flown < 2; flown++) {
                 const LONG64 w0 = pfoot_walking_starts;
                 pilot_slot_count = 8;
@@ -739,7 +740,16 @@ static void test_pilot_foot(void) {
                        pfoot_state == (flown ? PFOOT_POST : PFOOT_WALKING) &&
                        pfoot_posts_other == other_posts + flown && pfoot_walking_starts == w0 + !flown);
                 memcpy(player + PFOOT_POSITION, &pilot, 4);
-                assert(!pfoot_post_start(86, NULL, pnat_ship) && !pfoot_walking_start(86, NULL, pnat_ship));
+                {
+                    const LONG64 moved = pfoot_moved_outs;
+                    pfoot_state = PFOOT_SEATED;
+                    assert(!pfoot_script_seat && !pfoot_post_start(86, NULL, pnat_ship) &&
+                           !pfoot_walking_start(86, controller, pnat_ship) && pfoot_state == PFOOT_SEATED);
+                    assert(pfoot_walking_start(86, NULL, pnat_ship) == 1 && pfoot_state == PFOOT_DOCKED &&
+                           pfoot_script_seat && pfoot_moved_outs == moved + 1 && pfoot_walking_starts == w0 + !flown);
+                    pfoot_script_seat = 0;
+                    pfoot_moved_outs = moved;
+                }
                 memcpy(player + PFOOT_POSITION, &gunner, 4);
                 pilot_slots[k - 1] = was;
                 pilot_slot_count = count;
@@ -754,6 +764,94 @@ static void test_pilot_foot(void) {
         assert(pfoot_check(90, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 && pfoot_state == PFOOT_POST);
         assert(pfoot_check(100, controller, &pnat_controller, pnat_ship, 0, 0) == 0 &&
                pfoot_state == PFOOT_SEATED && pnat_controller == controller && pfoot_adopted == adopted + 1);
+        /* The ship they sit in is sold (26 Dec: both games stopped with 155 in the step of the sale): X4 takes its player's
+         * PlayerController and stands them up inside that ship, without a GET_UP. Walking from here. In the pilot's seat
+         * of that ship without a controller is no such thing: the caller's stop as before. */
+        {
+            unsigned char *(*const around_was)(const unsigned char *) = pveh_around_test;
+            unsigned char *const around_ship_was = test_pfoot_around_ship;
+            const LONG64 outs = pfoot_put_outs, adopted_was = pfoot_adopted;
+            pveh_around_test = test_pfoot_around;
+            test_pfoot_around_ship = pnat_ship;
+            pfoot_ship_docks_test = test_pfoot_ship_free;
+            memcpy(player + PFOOT_POSITION, &pilot, 4);
+            assert(pfoot_check(101, NULL, &pnat_controller, pnat_ship, 0, 0) == 0 &&
+                   pfoot_state == PFOOT_SEATED && pnat_controller == controller);
+            memcpy(player + PFOOT_POSITION, &none, 4);
+            assert(pfoot_check(102, controller, &pnat_controller, pnat_ship, 0, 0) == 0 &&
+                   pfoot_state == PFOOT_SEATED); /* still flies it */
+            assert(pfoot_check(103, NULL, &pnat_controller, pnat_ship, 1, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && !pnat_controller && pfoot_put_outs == outs + 1 &&
+                   pfoot_walking() && pfoot_transition_tick == 103 && !strcmp(pfoot_stage, "walking"));
+            assert(pfoot_check(103 + PFOOT_GRACE, NULL, &pnat_controller, pnat_ship, 1, 0) == 1);
+            assert(pfoot_check(104 + PFOOT_GRACE, NULL, &pnat_controller, pnat_ship, 1, 0) < 0 &&
+                   !strcmp(pfoot_why, "foot_flight_drift"));
+            pfoot_failed = 0;
+            pfoot_why = "-";
+            assert(pfoot_check(105 + PFOOT_GRACE, controller, &pnat_controller, pnat_ship, 0, 0) == 0 &&
+                   pfoot_state == PFOOT_SEATED && pnat_controller == controller); /* sat down again */
+            pfoot_ship_docks_test = NULL;
+            pveh_around_test = around_was;
+            test_pfoot_around_ship = around_ship_was;
+            pfoot_put_outs = outs;
+            pfoot_adopted = adopted_was;
+        }
+        /* A story puts its player from the pilot's seat into another ship's room (26 Dec: both games stopped with 155 two
+         * seconds into the Oberth's second chapter). X4 stands nobody up on that way: the position still says pilot. */
+        {
+            unsigned char *(*const around_was)(const unsigned char *) = pveh_around_test;
+            unsigned char *const around_ship_was = test_pfoot_around_ship;
+            const LONG64 moved = pfoot_moved_outs, outs = pfoot_put_outs, adopted_was = pfoot_adopted,
+                         docks_was = pfoot_docks;
+            unsigned char *nowhere = NULL, *room = NULL;
+            memcpy(&room, player + 0x70, 8);
+            pveh_around_test = test_pfoot_around;
+            pfoot_ship_docks_test = test_pfoot_ship_free;
+            pfoot_state = PFOOT_SEATED;
+            pnat_controller = controller;
+            memcpy(player + PFOOT_POSITION, &pilot, 4);
+            test_pfoot_around_ship = other;
+            memcpy(player + 0x70, &nowhere, 8); /* in no room at all: the caller's stop as before */
+            assert(pfoot_check(201, NULL, &pnat_controller, pnat_ship, 0, 0) == 0 &&
+                   pfoot_state == PFOOT_SEATED && pnat_controller == controller && pfoot_moved_outs == moved);
+            memcpy(player + 0x70, &room, 8);
+            assert(pfoot_check(202, NULL, &pnat_controller, pnat_ship, 1, 0) == 1 &&
+                   pfoot_state == PFOOT_DOCKED && !pnat_controller && pfoot_moved_outs == moved + 1 &&
+                   pfoot_script_seat && pfoot_transition_tick == 202 && !strcmp(pfoot_stage, "docked"));
+            assert(pfoot_stands()); /* a save has them on foot there, not as that ship's pilot */
+            { /* a game continued from it: X4 loads the position as it was; at the own ship's helm it is no such start */
+                pfoot_state = PFOOT_SEATED;
+                pfoot_script_seat = 0;
+                assert(!pfoot_docked_start(36, NULL, pnat_ship) && !pfoot_walking_start(36, controller, pnat_ship));
+                test_pfoot_around_ship = pnat_ship;
+                assert(!pfoot_walking_start(36, NULL, pnat_ship) && !pfoot_stands());
+                test_pfoot_around_ship = other;
+                assert(pfoot_walking_start(36, NULL, pnat_ship) && pfoot_state == PFOOT_DOCKED && pfoot_script_seat &&
+                       pfoot_moved_outs == moved + 2 && pfoot_transition_tick == 36 && pfoot_stands());
+                pfoot_moved_outs = moved + 1;
+            }
+            pfoot_ship_docks_test = test_pfoot_ship_docks; /* that ship docks: its seat is nobody's to adopt */
+            assert(pfoot_check(203, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_DOCKED && pfoot_script_seat && pfoot_docks == docks_was);
+            pfoot_ship_docks_test = test_pfoot_ship_free;
+            memcpy(player + PFOOT_POSITION, &none, 4); /* the get-up key: X4's stand-up clears the position */
+            assert(pfoot_check(204, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && !pfoot_script_seat && pfoot_stands());
+            assert(pfoot_check(205, controller, &pnat_controller, pnat_ship, 0, 0) == 0 &&
+                   pfoot_state == PFOOT_SEATED && pnat_controller == controller); /* home again */
+            /* Stood up by the script first (leave_control_position), then moved: on foot at once. A station's room. */
+            test_pfoot_around_ship = NULL;
+            assert(pfoot_check(206, NULL, &pnat_controller, pnat_ship, 0, 0) == 1 &&
+                   pfoot_state == PFOOT_WALKING && !pfoot_script_seat && pfoot_moved_outs == moved + 2 &&
+                   pfoot_put_outs == outs);
+            assert(pfoot_check(207, controller, &pnat_controller, pnat_ship, 0, 0) == 0);
+            pfoot_ship_docks_test = NULL;
+            pveh_around_test = around_was;
+            test_pfoot_around_ship = around_ship_was;
+            pfoot_moved_outs = moved;
+            pfoot_adopted = adopted_was;
+            pfoot_docks = docks_was;
+        }
         /* A save made docked in the pilot's seat (7 Dec: stop 155 at take+1): the start is docked; a
          * PlayerController, a ship that does not dock, another ship, a post or standing: not this. Undocked: adopted. */
         {
@@ -1048,7 +1146,15 @@ static void test_pilot_foot(void) {
             memcpy(player + PFOOT_POSITION, &none, 4);
             assert(!pfoot_walking_start(36, controller, pnat_ship) && pfoot_state == PFOOT_SEATED);
             memcpy(player + PFOOT_POSITION, &pilot, 4);
-            assert(!pfoot_walking_start(36, NULL, pnat_ship));
+            {
+                unsigned char *(*const around_was)(const unsigned char *) = pveh_around_test;
+                unsigned char *const around_ship_was = test_pfoot_around_ship;
+                pveh_around_test = test_pfoot_around; /* at the helm of the ship around them */
+                test_pfoot_around_ship = pnat_ship;
+                assert(!pfoot_walking_start(36, NULL, pnat_ship));
+                pveh_around_test = around_was;
+                test_pfoot_around_ship = around_ship_was;
+            }
             memcpy(player + PFOOT_POSITION, &gunner, 4);
             assert(!pfoot_walking_start(36, NULL, pnat_ship));
             memcpy(player + PFOOT_POSITION, &none, 4);

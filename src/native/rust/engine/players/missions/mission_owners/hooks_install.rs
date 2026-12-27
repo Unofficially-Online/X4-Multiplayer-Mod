@@ -14,6 +14,7 @@ use super::c_api::{self, image_base};
 use super::faction_apply;
 use super::frames_resolve;
 use super::hooks_restore;
+use super::pay_apply;
 use super::roots_latch::{CreateFn, create_hook};
 use super::state::{STATE, count};
 use super::types::{
@@ -335,6 +336,7 @@ pub fn hook_install() -> bool {
     }
     remove_notify_install();
     faction_literal_install();
+    pay_apply::install();
     true
 }
 

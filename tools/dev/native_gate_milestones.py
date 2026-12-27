@@ -420,6 +420,8 @@ def check_continue(block):
         throttle = slot.get('throttle')   # how far it was open at the save (X4's save has its own player's only)
         if throttle is not None and not (type(throttle) in (int, float) and abs(throttle) <= 1):
             raise MilestoneError(f'continue: slot {k}: throttle')
+        if slot.get('travel') is not None and (slot['travel'] is not True or throttle is None or slot.get('foot') or slot.get('suit') is not None):
+            raise MilestoneError(f'continue: slot {k}: travel')   # in travel mode at the helm of the ship it flew
         foot = slot.get('foot')   # saved on foot: the room's saved ID and the place in it (players/slots/pilot_start.h)
         if foot is not None and not (isinstance(foot, dict) and set(foot) - {'post'} == {'room', *FOOT_KEYS} and SAVED_ID.fullmatch(str(foot['room']))
                                      and (foot.get('post') is None or (isinstance(foot['post'], str) and POST.fullmatch(foot['post']))) and all(
@@ -497,6 +499,8 @@ def continue_lines(session):
             fields.append(f"post='{slot['post']}'")
         if slot.get('throttle') is not None:
             fields.append(f"throttle={float(slot['throttle'])!r}")
+        if slot.get('travel'):
+            fields.append('travel=true')
         if slot.get('foot'):
             foot = slot['foot']
             fields.append(f"foot={{room='{foot['room']}'," + ','.join(f'{key}={float(foot[key])!r}' for key in FOOT_KEYS)

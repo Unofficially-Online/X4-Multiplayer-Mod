@@ -381,6 +381,10 @@ site create_temp_zone_post_now  0x787660  status=audited  -- the temp-zone creat
 const create_temp_zone_solver_init_site  0x7876d2  status=proposed  -- the solver init's allocation site inside CreateTempZone (comment): the pin stops before it
 global vtable  0x2b1ea48  status=audited  -- U::Sector vtable
 global spatial_query_event_vtable  0x2ba5cd8  status=verified  -- the event the area body posts (comment)
+pin free_place_into_zone_block  0x7870e6  len=0x12  status=proposed  -- 0x12 bytes around the call 0x7870f3: a place tried in the search for a free one, from its sector into its zone (group policy)
+site free_place_into_zone_site  0x7870f3  kind=call  target=0x3dde10  status=proposed  -- call 104: e8 call of 0x3dde10: a place tried in the search for a free one, from its sector into its zone, group policy
+pin free_place_out_of_zone_block  0x78720f  len=0x1d  status=proposed  -- 0x1d bytes around the call 0x78721c: the free place found, from its zone back into the sector (group policy)
+site free_place_out_of_zone_site  0x78721c  kind=call  target=0x3dde10  status=proposed  -- call 105: e8 call of 0x3dde10: the free place found, from its zone back into the sector, group policy
 
 class sector_gravidar_fields_octree_builder
 site exact_reciprocal_window_1097e16_site  0x1097e16  status=proposed  -- rsqrtss->sqrtss + rcpss chain end in AI::SectorGravidarFieldsOctreeBuilder::vfunc1 +0x726
@@ -603,6 +607,10 @@ global reference_lock  0x3949be8  status=verified  -- g_ZoneRegistryLock critica
 global temp_pending_flag  0x3d72b88  status=audited  -- LONG, process-wide: a new temporary zone waits (one at a time)
 global temp_pending_zone  0x3d72c40  status=audited  -- the waiting zone, held with a reference
 global temp_pending_lock  0x3d72c48  status=audited  -- CRITICAL_SECTION over the flag and the zone
+pin drop_place_one_thing_block  0x835cc0  len=0xd  status=proposed  -- 0xd bytes around the call 0x835cc8: the search for a free place in a zone, the picture's form (a drop, a pod, a wreck): the one thing to keep clear of (group policy)
+site drop_place_one_thing_site  0x835cc8  kind=call  target=0x3dde10  status=proposed  -- call 135: e8 call of 0x3dde10: the search for a free place in a zone, the picture's form (a drop, a pod, a wreck): the one thing to keep clear of, group policy
+pin drop_place_each_thing_block  0x83696e  len=0xd  status=proposed  -- 0xd bytes around the call 0x836976: the search for a free place in a zone, the picture's form: each thing beside it (group policy)
+site drop_place_each_thing_site  0x836976  kind=call  target=0x3dde10  status=proposed  -- call 136: e8 call of 0x3dde10: the search for a free place in a zone, the picture's form: each thing beside it, group policy
 
 class zone_reference_node
 field count  0x28  status=proposed  -- key +0x20, count +0x28, time +0x30

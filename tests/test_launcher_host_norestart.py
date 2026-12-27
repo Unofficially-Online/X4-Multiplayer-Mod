@@ -541,6 +541,7 @@ class SameX4Capture(unittest.TestCase):
         logs = []
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop(netlobby.mods.ENV, None)
+            netlobby.mods.no_game()
             with mock.patch.object(netlobby.mods, 'chosen', return_value=['cool_mod']), \
                     mock.patch.object(netlobby.mods, 'default_cache', return_value=netlobby.mods.HashCache(self.folder.path / 'cache.json')):
                 rec = netlobby.activate_chosen_mods(install, logs.append)

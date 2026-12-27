@@ -185,26 +185,34 @@ static int rradar_enter(void) {
         unsigned at = z;
         rdisp_xf mx = mz; /* the entry the model is about, and its pose as the refill left it */
         int whole = 0;
-        if (refill) { /* hung in the ship: the camera in the ship is X4's, by the rotation or the heading */
+        /* Hung in the ship: the camera in the ship is X4's, by the rotation or the heading. That holds while the
+         * map hangs unturned in its cockpit. One hung there with the turn of the ship before it (26 Dec: a
+         * respawn out of a suit) turns the camera with it, and only the camera in the map, entry 1, is X4's. */
+        for (unsigned e = refill ? z - 1 : 0; e && !model; e = e > 1 ? 1 : 0) {
             double by_whole, by_yaw = 1e30;
+            if (e != z - 1) {
+                rdisp_entry_pose(orig, e, f);
+                rdisp_xf_from(f, &ms);
+            }
             predict_mul(o.r, base.r, pred);
             by_whole = rradar_diff(pred, ms.r);
             if (headings) {
                 predict_mul(o.r, yb, pred);
                 by_yaw = rradar_diff(pred, ms.r);
             }
-            residual = by_whole < by_yaw ? by_whole : by_yaw;
+            residual = fmin(residual, fmin(by_whole, by_yaw));
             const int w = by_whole <= RRADAR_MODEL_TOL, y = by_yaw <= RRADAR_MODEL_TOL;
             if (w || y) {
                 if (w != y) {
                     rradar_whole = w;
                 }
                 model = RRADAR_MODEL_HUNG;
-                at = z - 1;
+                at = e;
                 mx = ms;
                 whole = w && (!y || rradar_whole);
                 memcpy(fs, whole ? base.r : yb, sizeof(fs));
                 memcpy(fd, whole ? d.r : yd, sizeof(fd));
+                rradar_map_turned += e != z - 1;
             }
         }
         if (headings && !model) {

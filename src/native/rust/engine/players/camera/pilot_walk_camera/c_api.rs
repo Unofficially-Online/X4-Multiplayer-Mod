@@ -53,6 +53,7 @@ x4::c_api! {
         pwcam_seat_asked: c_int = STATE.seat_asked;
         pwcam_vtables: [Address; 3] = STATE.vtables;
         pwcam_open: c_int = STATE.open;
+        pwcam_saved: Address = STATE.saved;
         pwcam_scopes: Volatile<i64> = STATE.scopes;
         pwcam_other: Volatile<i64> = STATE.other;
         pwcam_lost: Volatile<i64> = STATE.lost;

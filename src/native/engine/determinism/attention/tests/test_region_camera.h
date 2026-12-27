@@ -1670,6 +1670,81 @@ static void test_region_camera(void) {
             memcpy(v, incoming, sizeof(v));
             assert(rc_repair_box(test_rcp_zone_b, v, test_rcp_zone_b, 0) == v && !memcmp(v, incoming, sizeof(v)) &&
                    test_rcp_native_calls == 4 && rc_repair_boxes == 1);
+            /* A script's place (calls 104..136), through every stub: by the nearest parent both share, here the space
+             * itself (one transform: +5 along the turned axis from 1000,10) or the thing (its way back). X4's is asked
+             * once beside it and found elsewhere. */
+            static const unsigned char place_kinds[RC_PLACE_CALLS] = {0, 0, 0, 1, 2, 2, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 7, 7};
+            static const float place_down[16] = {1000, 15, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0};
+            const DWORD place_main = main_thread, place_ui = ui_thread;
+            main_thread = GetCurrentThreadId() + 8; /* X4's main loop is another thread than the MoveWorker */
+            ui_thread = GetCurrentThreadId();
+            assert(SetEnvironmentVariableA("X4MP_SCRIPT_PLACE", NULL));
+            rc_place_prepare();
+            for (unsigned idx = 0; idx < RC_PLACE_CALLS; idx++) {
+                const LONG64 calls = rc_stub_calls[RC_PLACE_CALL + idx], asked = rc_place_asked[place_kinds[idx]],
+                             apart = rc_place_apart[place_kinds[idx]], sum = rc_place_ours, x4_sum = rc_place_x4;
+                const unsigned native = test_rcp_native_calls;
+                void *(*const stub)(void *, float *, void *, unsigned char) =
+                        (void *(*)(void *, float *, void *, unsigned char))(void *)rc_stub(RC_PLACE_CALL + idx);
+                memcpy(v, incoming, sizeof(v));
+                assert(stub(test_rcp_ship_b, v, test_rcp_zone_b, (unsigned char)(idx & 1u)) == v);
+                assert(!memcmp(v, place_down, sizeof(v)) && test_rcp_native_calls == native + 1);
+                assert(stub(test_rcp_zone_b, v, test_rcp_ship_b, 0) == v && v[0] == 5 && v[1] == 0 && v[2] == 0);
+#ifndef X4MP_RUST_REGION_CAMERA
+                const rc_place_kept *const kept = &rc_places_kept[(uint64_t)(rc_places_seen - 1) % RC_PLACES_KEPT];
+                assert(kept->index == idx && kept->asked[1] == 15 && kept->ours[0] == 5 && kept->x4[0] == -9 &&
+                       !kept->owner && !strcmp(kept->script, "-"));
+#endif
+                assert(rc_stub_calls[RC_PLACE_CALL + idx] == calls + 2 && rc_place_ours != sum && rc_place_x4 != x4_sum &&
+                       rc_place_asked[place_kinds[idx]] == asked + 2 && rc_place_apart[place_kinds[idx]] == apart + 2);
+            }
+            /* No parent in common or no space: X4's own answer, counted and in both sums. Another thread than the steps':
+             * X4's own, counted, in no sum. The policy off: X4's own and nothing counted. */
+            {
+                const LONG64 asked = rc_place_asked[0], none = rc_place_none, helper = rc_place_helper;
+                LONG64 ours = rc_place_ours, theirs = rc_place_x4;
+                const unsigned native = test_rcp_native_calls;
+                memcpy(v, incoming, sizeof(v));
+                assert(rc_place0(test_rcp_ship_b, v, orphan, 0) == v && v[0] == -9);
+                const LONG64 one = rc_place_ours - ours;
+                assert(one && rc_place_x4 - theirs == one);
+                memcpy(v, incoming, sizeof(v));
+                assert(rc_place0(test_rcp_ship_b, v, NULL, 0) == v && v[0] == -9);
+                assert(rc_place_none == none + 2 && rc_place_ours - ours == 2 * one && rc_place_x4 - theirs == 2 * one);
+                ours = rc_place_ours;
+                theirs = rc_place_x4;
+                ui_thread = GetCurrentThreadId() + 4;
+                memcpy(v, incoming, sizeof(v));
+                assert(rc_place0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == -9);
+                assert(rc_place0(test_rcp_ship_b, v, orphan, 0) == v && v[0] == -9);
+                assert(rc_place_helper == helper + 2);
+                ui_thread = GetCurrentThreadId();
+                rc_policy = 0;
+                assert(rc_place0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == -9);
+                rc_policy = 1;
+                assert(test_rcp_native_calls == native + 5 && rc_place_asked[0] == asked && rc_place_none == none + 2 &&
+                       rc_place_helper == helper + 2 && rc_place_ours == ours && rc_place_x4 == theirs);
+                /* X4MP_SCRIPT_PLACE=0: X4's own answer, counted; unset or 1: ours. While the walk of the ships is
+                 * spread over cores nobody is the MoveWorker: ours too. */
+                const LONG64 apart = rc_place_apart[0];
+                assert(SetEnvironmentVariableA("X4MP_SCRIPT_PLACE", "0"));
+                rc_place_prepare();
+                memcpy(v, incoming, sizeof(v));
+                assert(rc_place0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == -9);
+                assert(rc_place_asked[0] == asked + 1 && rc_place_apart[0] == apart + 1);
+                assert(SetEnvironmentVariableA("X4MP_SCRIPT_PLACE", "1"));
+                rc_place_prepare();
+                memcpy(v, incoming, sizeof(v));
+                assert(rc_place0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == 1000 && v[1] == 15);
+                assert(SetEnvironmentVariableA("X4MP_SCRIPT_PLACE", NULL));
+                rc_place_prepare();
+                ui_thread = 0;
+                memcpy(v, incoming, sizeof(v));
+                assert(rc_place0(test_rcp_ship_b, v, test_rcp_zone_b, 0) == v && v[0] == 1000 && v[1] == 15);
+                assert(rc_place_helper == helper + 2);
+                main_thread = place_main;
+                ui_thread = place_ui;
+            }
             rc_traffic_rel_native = NULL;
             rc_gtr_native = NULL;
             rc_zone_test_native = NULL;

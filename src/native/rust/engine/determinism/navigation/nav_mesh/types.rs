@@ -234,8 +234,9 @@ pub const OWN: u8 = 2;
 pub const SNAPSHOT: i32 = 6;
 /// The cache worker can run outside the join.
 pub const BACKGROUND: i32 = 7;
-/// Latest release when no earlier agreement arrives, unless the estimate itself is larger.
-pub const AGREE_CAP: u64 = 900;
+/// Latest release when no earlier agreement arrives, unless the estimate itself is larger; a client that is not done stands
+/// there until it is. Eight minutes at 75 steps a second: at 900 (30 s) one slow disk made everybody stand.
+pub const AGREE_CAP: u64 = 36000;
 
 /// Maximum number of individual boxes retained for one rebuild.
 pub const MEMBERS: u32 = 32;

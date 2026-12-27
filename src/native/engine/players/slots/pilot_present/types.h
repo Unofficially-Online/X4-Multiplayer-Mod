@@ -24,6 +24,7 @@
 #define PRES_DIFF_ROOM 0x400u
 #define PRES_UI_ANCHORS 0x8e8450u       /* Universe: connects the UI anchor to the player's cockpit room */
 #define PRES_UI_ANCHOR 0x470u           /* Universe: the anchor, +0x478 the cutscene one */
+#define PRES_CAMERA_SCENE 0x428u        /* Universe: the camera's own scene, on the camera's anchor */
 #define PRES_PARENT 0x70u               /* Component */
 #define PRES_VECTOR 0x308u              /* Player: controlled-object vector (begin, end, capacity) */
 #define PRES_LAST_SHIP 0x6a30u          /* Player: last controlled ship ID (0xde5925, 0x1e4f2c) */

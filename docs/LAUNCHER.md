@@ -570,7 +570,8 @@ While a game runs, every player's PC tells the others every 20 steps how many ra
 words its scripts have drawn (`native_gate_script_draws`, on by default). A script that
 runs differently on one PC shows there long before anything has moved because of it. The
 first difference is a `SCRIPT_DRAWS_UNLIKE` row in every player's log, with the step and
-the slots. A desync's record says the row again (`DESYNC_SCRIPT_DRAWS`). Nobody
+the slots. A desync's record says the row again (`DESYNC_SCRIPT_DRAWS`). As many words drawn by
+other scripts is a `SCRIPT_DRAWS_WOKEN` row: mostly a menu that was open on one PC. Nobody
 is told in the game and nothing else happens: one PC may run a script once more and stay
 in sync. A test game with `native_gate_script_draws='rings'` also saves the event and
 script records of that moment as `clientK/x4lan-draws-event-ring.txt` and
@@ -578,7 +579,9 @@ script records of that moment as `clientK/x4lan-draws-event-ring.txt` and
 With sector loading the comparison ends when the players part.
 
 On Windows, the first desync also saves the latest 4,096 outer AI script
-executions that used randomness in `clientK/x4lan-script-ring.txt`. The
+executions that used randomness in `clientK/x4lan-script-ring.txt`. The up to
+28,672 before those go into `clientK/x4lan-script-old-ring.txt`, one short row each:
+step, owner, entry instruction, turn in that step, random words drawn, script. The
 gate keeps these records in memory until a split. This uses the existing
 `native_gate_desync_rings` setting. An explicit script trace takes priority
 and writes its usual rows to the log instead.
@@ -783,9 +786,11 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
   lists them in `RUN/saves/saves.jsonl` and keeps the newest `--keep-saves` ticks (3); once the relay names a
   first desync tick, the newest ones before it and the first one after it stay for good, and of the later ones the
   newest `--keep-saves`, as before the desync. A client keeps
-  `--save-keep` (3) files in its own profile (a remote PC's are not collected). X4 refuses a save while a call or
-  cutscene of the simulation runs (`is_saving_possible`, seen 30 s into a cadet start on both clients alike): the
-  save is tried again 300 ticks later, five times. A save has effects on the world that made it; a save only some
+  `--save-keep` (3) files in its own profile (a remote PC's are not collected). X4 refuses a save while a talk, a call or a
+  cutscene of the simulation runs (`is_saving_possible_6`, `7`, `9`; seen 30 s into a cadet start on both clients alike): that
+  autosave is left out (`PERIODIC_SAVE left_out`), and the next one comes at its time. Refused for another reason, the
+  save is tried again 300 ticks later, five times, by every client or by none: refusals travel in the `save` input
+  section, and a save that any client made is not tried again (`PERIODIC_SAVE_RETRY`). A save has effects on the world that made it; a save only some
   clients made is therefore named (`PERIODIC SAVE UNEVEN` on the console, `PERIODIC_SAVE_FAILED` rows in
   `errors.log`). Off by default with `--mixed-platform` (the Linux gate has no such save; its fork save
   `native_gate_fork_save` does not stop the client but is Linux only) and with `--open` (not run with a join yet).
@@ -880,7 +885,8 @@ pilots). Switches: `--window`, `--play-mode`, `--no-pace`, `--long`, `--world-sc
     (`session/periodic_save.h`, no C change). At T-25 a player on foot postpones T by 300 ticks (player 1 until it sits:
     a session starts it in its ship; players 2..N at most 20 times); then one `SAVE_SLOT` row per slot (player and
     ship IDs, on foot, and for 2..N their inventory and research), then the gate's mission owner table into the MD (see
-    below). X4's refusals (a call of the simulation) retry 300 ticks on, 90 times: the first refusal is one ERROR row
+    below). X4's refusals (a call of the simulation) retry 300 ticks on, 90 times, unless another client made the save
+    (`SAVE_AGAIN`): the first refusal is one ERROR row
     (`MILESTONE_SAVE_FAILED`), each retry after it a `WARN MILESTONE_SAVE_RETRY` row, and running out of retries one
     more ERROR row (`MILESTONE_SAVE_GAVE_UP ... tries=90`); the same for a person's save (`PLAYER_SAVE_...`). A
     periodic save within 90 ticks of a

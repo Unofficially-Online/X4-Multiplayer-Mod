@@ -2,7 +2,8 @@
  * X4 gives the camera one head, made for the pilot who sat down last, and every player's seat changes run on
  * every client, so another player's turns, boost and travel drive moved this player's view and map.
  * Here X4 makes a head only for this client's own player and drops only the heads of the controller that ends;
- * each gate tick a head made for another player is swept off. Only this client's player can reset the
+ * each frame a head made for another player, or left by its controller, is swept off, and a head whose
+ * controller is gone is posed without one. Only this client's player can reset the
  * external camera, write speed blur, or run this client's UI and zoom for a live stream or the cinematic
  * camera key, when the corresponding site passes its checks. Display only: what a head draws from the
  * thread's dice is taken back (24 Dec).
@@ -13,9 +14,10 @@
 /* Entry points (the Lua surface is presentation/render/lua/head_own_lua.h).
  *   hown_arm(mode)                gate.head_own(1|2): before the first tick, frame thread
  *   hown_intact()                 core/gate.c, every gate tick: both hooks ours, else stop HOWN_STOP_REASON
- *   hown_frame()                  stock pilot pass on the adopted frame thread, before any scope
+ *   hown_frame()                  stock pilot pass on the adopted frame thread, before any scope: the sweep too
  *   hown_judge_refresh()          refresh the local player outside every player scope
- *   hown_sweep()                  core/gate.c, every gate tick on the frame thread: other slots' heads off
+ *   hown_sweep()                  hown_frame: other slots' heads and dead ones off (core/gate.c asks for it on
+ *                                 the frame thread too, where its tick never runs)
  *   hown_pose_guard(link)         players/camera/fpc_base/c_kept.h, before X4's pose of a head
  *   hown_restore()                core/gate.c, at the stop
  *   hown_status(out, capacity)    gate.head_own_status(): the HEAD_OWN row
@@ -50,7 +52,7 @@ static int hown_installed, hown_mode;
 static const char *hown_why = "-";
 /* Counters of the status row: any thread X4 runs the hooks on, interlocked. */
 static volatile LONG64 hown_asked, hown_made, hown_skipped, hown_dropped, hown_kept, hown_plain, hown_foreign,
-        hown_swept, hown_dice, hown_links, hown_cut, hown_posed, hown_gone;
+        hown_swept, hown_dice, hown_sweeps, hown_links, hown_cut, hown_dead, hown_posed, hown_gone;
 /* X4's functions and globals, set at arming; tests set their own. */
 static hown_make_fn hown_make_original; /* the trampoline (tests: theirs) */
 static hown_unlink_fn hown_unlink; /* X4's 0x9828a0 (tests: theirs) */
@@ -66,26 +68,32 @@ static uintptr_t hown_controller_vtable; /* the PlayerController class's, 0: not
 static unsigned hown_own(void) {
     return hown_own_test ? hown_own_test : pstk_capture_slot ? pstk_capture_slot : 1u;
 }
-/* The slot whose PlayerController this is: 1 X4's own player's (the controller of slot 1's ship), k a slot's,
- * 0 none. */
+/* The slot whose PlayerController this is: k a slot's, 1 X4's own player's (the controller of slot 1's ship),
+ * 0 none. Another player can fly slot 1's ship: its records go first, and this client's own player at that
+ * ship's controls keeps a head whose controller the records do not have yet. */
 static unsigned hown_slot_of(const void *controller) {
     unsigned char *ship = pilot_slot_count >= 1 ? pilot_slots[0].object : NULL, *c1 = NULL;
-    if (!controller) {
+    const unsigned of = controller ? pslot_of(controller) : 0u, own = hown_own();
+    if (!controller || of) {
+        return of;
+    }
+    if (!ship || !read_local(ship + HOWN_SHIP_CONTROLLER, &c1, 8) || c1 != controller) {
         return 0;
     }
-    if (ship && read_local(ship + HOWN_SHIP_CONTROLLER, &c1, 8) && c1 == controller) {
-        return 1;
-    }
-    return pslot_of(controller);
+    return own != 1 && pslot_at_helm(own, ship) ? own : 1u;
 }
-/* Whose head X4 makes now: the frame thread's open slot scope, else the controller's slot, else X4's own
- * player's (1). */
+/* X4's own player is the universe's player: inside slot k's scope somebody lent it to X4 for a call (the camera
+ * hung back to the cockpit, perf/space_guard), and what X4 does then it does for player 1. */
+static int hown_first_player_lent(void) {
+    return pslot_p1 && hown_first_player_in(hown_universe ? *hown_universe : NULL) == (void *)pslot_p1;
+}
+/* Whose head X4 makes now: the controller's slot where it is known, else the frame thread's open scope's, but
+ * player 1's outside every scope and while player 1 is lent to X4. */
 static unsigned hown_maker(const void *controller) {
     const unsigned scope = GetCurrentThreadId() == ui_thread ? pstk_scope_slot : 0u,
                    of = pslot_of(controller);
-    return scope ? scope : of ? of : 1u;
+    return of ? of : !scope || hown_first_player_lent() ? 1u : scope;
 }
-
 /* The head's controller lives, X4's pose may read through it. At its end X4 puts the base class's table in and
  * clears the pathing state, then the memory is anybody's. */
 static int hown_lives(const unsigned char *controller) {
@@ -168,9 +176,29 @@ static int hown_part(unsigned char *link, void *controller) {
     return InterlockedCompareExchangePointer((void *volatile *)(void *)(link + HOWN_OWNER), NULL,
                                              controller) == controller;
 }
+/* The controller's heads on the chain that the walk camera took off for a scope: it puts them back as they are,
+ * so they lose their controller there. The next sweep takes them off. */
+static void hown_part_hidden(void *controller) {
+    unsigned char *link = pwcam_open && hown_head_vtable ? pwcam_saved : NULL;
+    for (unsigned n = 0; link && n < HOWN_LINKS; n++) {
+        uintptr_t vt = 0;
+        unsigned char *next = NULL;
+        if (!read_local(link, &vt, 8) || !read_local(link + PWCAM_NEXT, &next, 8)) {
+            break;
+        }
+        if (vt == hown_head_vtable && hown_part(link, controller)) {
+            InterlockedIncrement64(&hown_dead);
+        }
+        link = next;
+    }
+    if (link) {
+        InterlockedIncrement64(&hown_cut);
+    }
+}
 /* The controller's end: every head of it goes off this camera, wherever it stands; another player's stays. */
 static void hown_drop_ended(unsigned char *camera, void *controller) {
     unsigned char *mine = NULL, *first = NULL;
+    hown_part_hidden(controller);
     hown_heads(camera, controller, &mine, &first);
     if (!mine && first) {
         InterlockedIncrement64(&hown_kept);
@@ -207,7 +235,8 @@ static __attribute__((noinline)) void hown_drop(void) {
 
 /* ---- The sweep ---- */
 
-/* Every gate tick: a head made for another slot's controller goes off this client's camera.
+/* Every frame (hown_frame): a head made for another slot's controller goes off this client's camera, and one
+ * whose controller is gone: X4 makes no new head beside it.
  * Only on the frame thread outside every scope: in a presentation scope the seat cameras hold the chain. */
 static void hown_sweep(void) {
     unsigned char *universe = hown_universe ? *hown_universe : NULL, *camera = NULL, *link = NULL;
@@ -218,23 +247,32 @@ static void hown_sweep(void) {
         !read_local(camera + HOWN_CHAIN, &link, 8)) {
         return;
     }
-    for (unsigned i = 0; link && i < HOWN_LINKS; i++) {
+    InterlockedIncrement64(&hown_sweeps);
+    unsigned i = 0;
+    for (; link && i < HOWN_LINKS; i++) {
         uintptr_t vt = 0;
         unsigned char *owner = NULL, *next = NULL;
         if (!read_local(link, &vt, 8) || !read_local(link + PWCAM_NEXT, &next, 8)) {
-            return;
+            break;
         }
         if (vt == hown_head_vtable && read_local(link + HOWN_OWNER, &owner, 8)) {
             const unsigned k = hown_slot_of(owner);
-            if (k && k != own) {
+            if (!hown_lives(owner)) {
+                (void)hown_part(link, owner);
+                hown_unlink(camera, link);
+                InterlockedIncrement64(&hown_dead);
+            } else if (k && k != own) {
                 hown_unlink(camera, link);
                 InterlockedIncrement64(&hown_swept);
             }
         }
         link = next;
     }
+    hown_longest(i);
+    if (link) {
+        InterlockedIncrement64(&hown_cut);
+    }
 }
-
 /* Before X4's pose of a head, whoever asks and whatever the mode: a head whose controller is gone has none from
  * here on, and X4 sways it with none. X4 reads through the controller unasked; without one it asks first. */
 static void hown_pose_guard(void *head) {
@@ -271,6 +309,7 @@ static int hown_tele_arm(void);
 static void hown_frame(void) {
     if (hown_installed) {
         hown_judge_refresh();
+        hown_sweep();
         /* After every module's arming: pilot_death pins the whole handler then (before the first tick). */
         if (!hown_tele_site.installed && !hown_tele_site.tried && stats.issued) {
             hown_tele_site.tried = 1;
@@ -654,8 +693,10 @@ static int hown_status(char *out, size_t capacity) {
     } else {
         status_text(&row, "blur_now", "-");
     }
+    status_i64(&row, "sweeps", hown_sweeps);
     status_i64(&row, "links", hown_links);
     status_i64(&row, "cut", hown_cut);
+    status_i64(&row, "dead", hown_dead);
     status_i64(&row, "pose", hown_posed);
     status_append_text(&row, "/");
     status_append_i64(&row, hown_gone);

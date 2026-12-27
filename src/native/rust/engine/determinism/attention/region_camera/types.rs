@@ -82,6 +82,10 @@ pub mod call {
     pub const MT_WP_EMPLACE: u32 = 96;
     /// The 0x3dde10 call of the repair drones' behaviour: where on the ship the part to be mended is (C's RC_REPAIR_BOX_CALL).
     pub const REPAIR_BOX: u32 = 103;
+    /// First of the 0x3dde10 calls of X4's scripts: where a place lies in another space (C's RC_PLACE_CALL).
+    pub const PLACE: u32 = 104;
+    /// How many of them there are (C's RC_PLACE_CALLS; script_place_resolve.rs says which is which).
+    pub const PLACES: u32 = 33;
 }
 
 /// Camera mode using the latched views (C's RC_VIEW).
@@ -248,7 +252,7 @@ pub const SHADOW2: usize = 2048;
 /// Second pair of stand-in cameras (RC_CAMERAS2).
 pub const CAMERAS2: usize = 12288;
 /// Call sites checked for ownership (RC_CALLS).
-pub const CALLS: u32 = 104;
+pub const CALLS: u32 = 137;
 /// Jump sites checked for ownership (RC_JUMPS).
 pub const JUMPS: u32 = 12;
 
@@ -272,15 +276,15 @@ pub const INSTALL_WAITS: u64 = 600;
 /// Effect settings shadow on the stand-in page.
 pub const SETTINGS_SHADOW: usize = 0x40;
 /// Policy thunks start here on the stub page.
-pub const THUNKS: usize = 0xd00;
+pub const THUNKS: usize = 0x1120;
 /// Jump thunks follow the policy thunks.
-pub const JUMP_STUBS: usize = 0x1400;
+pub const JUMP_STUBS: usize = 0x1780;
 /// Space per call stub.
 pub const CALL_STRIDE: u32 = 0x20;
 /// Space per jump stub.
 pub const JUMP_STRIDE: u32 = 0x80;
 /// Number of ranges verified by the pin checker.
-pub const PIN_COUNT: usize = 189;
+pub const PIN_COUNT: usize = 222;
 
 /// Size in bytes of the shared data page.
 pub const PAGE_SIZE: usize = 0x16000;

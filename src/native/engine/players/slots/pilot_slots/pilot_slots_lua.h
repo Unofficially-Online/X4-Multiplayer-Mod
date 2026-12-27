@@ -158,8 +158,9 @@ static int lua_pilot_slot_throttle(lua_State *L) {
     p_lua_pushnil(L);
     return 1;
 }
-/* gate.pilot_slot_start_throttle(slot, open): a continued session's slot 2..N had its throttle open so far
- * (pslot_start_throttle); before its first seat; 1 kept. */
+/* gate.pilot_slot_start_throttle(slot, open, travel): a continued session's slot 2..N had its throttle open so
+ * far (pslot_start_throttle), and with travel 1 it flew in travel mode (pilot_start); before its first seat;
+ * 1 kept. */
 static int lua_pilot_slot_start_throttle(lua_State *L) {
     double slot = p_lua_tonumber(L, 1), open = p_lua_tonumber(L, 2);
     const int ok = accept_ui() && isfinite(slot) && floor(slot) == slot && slot >= 2 && slot <= PILOT_SLOTS &&
@@ -167,6 +168,9 @@ static int lua_pilot_slot_start_throttle(lua_State *L) {
     if (ok) {
         pslot_start_throttle[(unsigned)slot] = (float)open;
         pslot_start_throttled[(unsigned)slot] = 1;
+        if (p_lua_tonumber(L, 3) == 1.0 && pdeath_armed && !pstart[(unsigned)slot].kind) {
+            pstart[(unsigned)slot].kind = PSTART_TRAVEL;
+        }
     }
     p_lua_pushnumber(L, ok);
     return 1;

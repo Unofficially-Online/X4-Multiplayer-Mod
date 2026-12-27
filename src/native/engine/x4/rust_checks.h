@@ -727,6 +727,8 @@ int64_t x4pstart_const_PSLOT_POST_NAME_MAX(void);
 int64_t x4pstart_const_PSTART_NONE(void);
 int64_t x4pstart_const_PSTART_FOOT(void);
 int64_t x4pstart_const_PSTART_SUIT(void);
+int64_t x4pstart_const_PSTART_TRAVEL(void);
+int64_t x4pstart_const_PSTART_ACTIVITY(void);
 uint64_t x4pstart_layout_pstart_slot(uint32_t index);
 int64_t x4uikeys_const_PNAT_INPUT(void);
 int64_t x4evrng_const_EVENT_RNG_DOMAIN(void);
@@ -808,7 +810,7 @@ int64_t x4pjoinm5_const_PFOOT_SEATED(void);
 int64_t x4pjoinm5_const_PFOOT_POST(void);
 int64_t x4pjoinm5_const_PFOOT_WALKING(void);
 int64_t x4pjoinm5_const_PFOOT_DOCKED(void);
-int64_t x4pjoinm5_const_PSTART_SUIT(void);
+int64_t x4pjoinm5_const_PSTART_TRAVEL(void);
 int64_t x4pjoinm5_const_PFIRE_GUNS(void);
 int64_t x4pjoinm5_const_PFIRE_CONTROLLER(void);
 int64_t x4pjoinm5_const_UIREP_RING(void);
@@ -824,6 +826,7 @@ int64_t x4pres_const_VPL_BLOCK_MAX(void);
 int64_t x4pres_const_VPL_IMAGE_SPAN(void);
 int64_t x4pres_const_PRES_CHAIN_MAX(void);
 int64_t x4pres_const_PRES_UI_ANCHOR(void);
+int64_t x4pres_const_PRES_CAMERA_SCENE(void);
 int64_t x4pres_const_PRES_CAMERA(void);
 int64_t x4pres_const_PRES_MODE(void);
 int64_t x4pres_const_PRES_UI_MANAGER(void);
@@ -2341,6 +2344,10 @@ int64_t x4ulz_const_UL_NOTE(void);
 int64_t x4ulz_const_UL_NEED(void);
 int64_t x4ulz_const_UL_MONEY(void);
 int64_t x4ulz_const_UL_ORDERS(void);
+int64_t x4ulz_const_UL_MAP(void);
+int64_t x4ulz_const_UL_RESERVED(void);
+int64_t x4ulz_const_UL_RESERVED_ALL(void);
+int64_t x4ulz_const_UL_CARGO_AFTER(void);
 uint64_t x4ulz_layout_ul_row_t(uint32_t index);
 uint64_t x4ulz_layout_ul_caller_t(uint32_t index);
 int64_t x4uxp_const_UX_MAX(void);
@@ -4346,6 +4353,9 @@ int64_t x4rc_const_RC_TRAFFIC_REL_CALL(void);
 int64_t x4rc_const_RC_MT_WP_FILTER_CALL(void);
 int64_t x4rc_const_RC_MT_WP_EMPLACE_CALL(void);
 int64_t x4rc_const_RC_REPAIR_BOX_CALL(void);
+int64_t x4rc_const_RC_PLACE_CALL(void);
+int64_t x4rc_const_RC_PLACE_CALLS(void);
+int64_t x4rc_const_RC_PLACE_KINDS(void);
 int64_t x4rc_const_RC_MT_WP_TREE_ALLOC(void);
 int64_t x4rc_const_RC_MT_WP_TREE_CONSTRUCT(void);
 int64_t x4rc_const_RC_MT_RBTREE_REBALANCE(void);
@@ -13694,6 +13704,16 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4pstart_const_PSTART_TRAVEL() != X4_RUST_CONST_BITS(PSTART_TRAVEL)) {
+        printf("rust shells: players/slots/pilot_start: PSTART_TRAVEL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pstart_const_PSTART_ACTIVITY() != X4_RUST_CONST_BITS(PSTART_ACTIVITY)) {
+        printf("rust shells: players/slots/pilot_start: PSTART_ACTIVITY differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4pstart_layout_pstart_slot(0u) != (uint64_t)(sizeof(pstart_slot))) {
         printf("rust shells: players/slots/pilot_start: pstart_slot: sizeof(pstart_slot) differs\n");
         abort();
@@ -14289,8 +14309,8 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
-    if (x4pjoinm5_const_PSTART_SUIT() != X4_RUST_CONST_BITS(PSTART_SUIT)) {
-        printf("rust shells: players/slots/pilot_join_modules: PSTART_SUIT differs from C's\n");
+    if (x4pjoinm5_const_PSTART_TRAVEL() != X4_RUST_CONST_BITS(PSTART_TRAVEL)) {
+        printf("rust shells: players/slots/pilot_join_modules: PSTART_TRAVEL differs from C's\n");
         abort();
     }
     ++checked;
@@ -14471,6 +14491,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4pres_const_PRES_UI_ANCHOR() != X4_RUST_CONST_BITS(PRES_UI_ANCHOR)) {
         printf("rust shells: players/slots/pilot_present: PRES_UI_ANCHOR differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pres_const_PRES_CAMERA_SCENE() != X4_RUST_CONST_BITS(PRES_CAMERA_SCENE)) {
+        printf("rust shells: players/slots/pilot_present: PRES_CAMERA_SCENE differs from C's\n");
         abort();
     }
     ++checked;
@@ -26798,6 +26823,26 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4ulz_const_UL_ORDERS() != X4_RUST_CONST_BITS(UL_ORDERS)) {
         printf("rust shells: presentation/ui/replay/ui_lazy: UL_ORDERS differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ulz_const_UL_MAP() != X4_RUST_CONST_BITS(UL_MAP)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_MAP differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ulz_const_UL_RESERVED() != X4_RUST_CONST_BITS(UL_RESERVED)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_RESERVED differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ulz_const_UL_RESERVED_ALL() != X4_RUST_CONST_BITS(UL_RESERVED_ALL)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_RESERVED_ALL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ulz_const_UL_CARGO_AFTER() != X4_RUST_CONST_BITS(UL_CARGO_AFTER)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_CARGO_AFTER differs from C's\n");
         abort();
     }
     ++checked;
@@ -43641,6 +43686,21 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4rc_const_RC_REPAIR_BOX_CALL() != X4_RUST_CONST_BITS(RC_REPAIR_BOX_CALL)) {
         printf("rust shells: determinism/attention/region_camera: RC_REPAIR_BOX_CALL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_PLACE_CALL() != X4_RUST_CONST_BITS(RC_PLACE_CALL)) {
+        printf("rust shells: determinism/attention/region_camera: RC_PLACE_CALL differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_PLACE_CALLS() != X4_RUST_CONST_BITS(RC_PLACE_CALLS)) {
+        printf("rust shells: determinism/attention/region_camera: RC_PLACE_CALLS differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4rc_const_RC_PLACE_KINDS() != X4_RUST_CONST_BITS(RC_PLACE_KINDS)) {
+        printf("rust shells: determinism/attention/region_camera: RC_PLACE_KINDS differs from C's\n");
         abort();
     }
     ++checked;

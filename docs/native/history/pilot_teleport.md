@@ -131,3 +131,22 @@ TeleportTo for P_k, whose event this module applies as any walking slot's. Diffe
 filter (`0x993c10`, vtable `0x31bda30`) is not asked, only its class; the other players' ships of the player faction
 are no candidates (in coop X4's list would hold them too, and their menu), so there is never the menu. DOCK_ACTION
 (0xaf) on foot is pilot_death's.
+
+## 26 Dec: a story that moves the player (add_actor_to_room, leave_control_position)
+
+A test game with a story of X4's own (0.29.4) stopped on both PCs at a scene: the story had put the player into another
+ship's room. X4's scripts do that in 50 places, with `add_actor_to_room` for the player: `0xbe9550` calls `0x55b840` at
+`0xbe9ab2`, a bare connect to the room with the place, no teleport event and no question whether the room takes teleports.
+Where the player may sit they say `leave_control_position` first (`0x11336b0`: `0x716d80`, then the stand-up `0x716e20`).
+Player 1's half is in pilot_foot.md. A story owned by slot k runs in slot k's scope, so there both meant P_k: connected by
+X4 (stop 222, or 185 at the scope's end), or stood up behind the seat module's back.
+
+Both are taken over for P_k and only noted (story.h). At the head of the next step, on every client alike and whether slot
+k's PC is there or not: the bodies parked, slot k out of its seat as the get-up key does it, then `0x55b840` itself for P_k,
+in its scope, with the source connection and the guard of the room entry (`ptele_enter_room`). So the room's own events are
+player 1's, and there is no teleport event. In a suit: the board, as a teleport into that room would do it (that one does
+raise the teleport's event, a difference by name). A move that cannot be done yet waits 200 steps; then, and when the room
+is gone, the player stays where they are and the session goes on. Status `story=installed/asked/moved/boarded/left`; the
+rows PILOT_TELEPORT name each with `story:done` or why it was left.
+
+Not covered: a late joiner whose save falls between the note and the move; a native Linux PC (no such hooks there).

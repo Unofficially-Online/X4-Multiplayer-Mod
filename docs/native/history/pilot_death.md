@@ -397,6 +397,12 @@ again after the seat lost the slot's controller: stop 161 controller_lost). `nat
 (default on; false: the arming's suit value 3) keeps the old start. Counted in the status row's `exit=`
 (given/hatches/none), events `hatch:k`, `nohatch:k`.
 
+25 Dec: the suit started beside the slot's own ship, also when its player stood aboard another ship of their company
+(by the map's teleport): MD's place, the start's pose and push, the hatch and the ship given back to a highway all asked
+for the slot's own ship, which can be a sector away. X4's own player leaves the ship they stand in. Now all of them ask
+`pvehk_leaves` (the probe by `gate.pilot_death_leaves`): the first ship up from the walker's place, the own one where
+there is none (a station). The way home stays the own ship.
+
 Not yet: a hot join while a slot is out, a suit that can die, oxygen.
 
 ## 22 Dec: player killed never ends the session (pre-kill evacuation + non-fatal GameOver guard)
@@ -450,6 +456,21 @@ or walking range (`0xd..0x10`), and raw `pstk_walk` would have called the local 
 releases via `pstk_replay_walk`, keeping exact parity with `pstk_frame` and drop releases (`pstk_release_record`) while
 remaining fail-closed against genuinely foreign handlers.
 
+## 26 Dec: the next ship is the player's own company's
+
+At the window's start MD notes for each slot what comes back after a death: the ship's macro, its sector and, until today,
+its owner. A player whose ship had gone over to another faction while they sat in it, and then a Resync or a Continue: the
+note said that faction. The next new ship (a death, /respawn, the minute a Resync gives a player 1 in the spacesuit) was
+made for the stranger. A slot 2..N would have been given the stranger's ship (READING), and a suit made by the same note
+was the stranger's too. (This section named that owner as the cause of the stop 163 `respawn_not_in_control` in
+aw-0294f-seat-p1-b. WRONG, MEASURED: nx-0295a-seat-p1 has this cure, its new ship is the player's, and it stops at the
+same step. The cause is the big ship, next section.)
+
+The probe hands the slot's company to the note now (the identity plan's faction; in one company the player faction), and the
+note keeps that. PILOT_RESPAWN_NOTE says both: `owner=` whose the next ship will be, `ship_owner=` whose the noted one is.
+Without a plan (a test without identities) the ship's owner stands, as before. A note kept from a saved session, whose player
+sits in the suit, has its owner put right too.
+
 ## 26 Dec: player 1's new ship is a big one (stop 163)
 
 MEASURED (nx-0294g-seat-p1, rm-0294g-suit-pic, nx-0295a-seat-p1): player 1 out in the spacesuit, /respawn, the ship that
@@ -474,3 +495,19 @@ road to it was found (a walker's /respawn is refused, and the suit's own telepor
 slot stays dead and waits up to 1,200 steps (event wait:1, once), and only then the old stop. PILOT_DEATH says `live:1`
 alone for a seat, `live:1,foot:1` on foot. All of it is asked of the simulation, the same on every client. Slots 2..N are
 put into the seat by our own code and were never hit.
+
+## 27 Dec: a suited player whose left ship is not known could go into no ship
+
+Since 24 Nov X4's entry of a suited player ran for slot k only when the ship it had left was known and alive. The board could
+then seat a slot nowhere else: it had to sit in that ship first and stand up from there. Since 20 Dec (d332f890eb) the board
+has a way for a slot without a ship: it stands the player in the room X4 names and gives it none. The refusal stayed in front
+of it. Behind a load the ship a suit left is known to nobody (the saved player object of slots 2..N names none, and the
+session's first numbers fit no later save), so every slot saved out in its suit was refused by every ship, its own
+included, while X4 asked again at every step. MEASURED in the Oberth story's last chapter: the suit stood at the pick-up ship,
+its docking granted, enter= counted 900 calls and 900 `no_home`; without the load the same hand was aboard 22 steps later.
+
+Now the entry runs for every slot alive and out in its suit, in its own scope as before, never as X4's own player's. What
+the refusal kept out is kept out by the questions around it, which stay: a dead slot, or one not (or no longer) in its suit,
+returns before it; a suit is never boarded onto itself (the board's note and pass); another slot's ship is no way in.
+`no_home` counts, of the entries X4 ran (`x4`), those without a known ship. A slot that boards so has no ship of its own until
+it sits down in one; what it owns stays its own.

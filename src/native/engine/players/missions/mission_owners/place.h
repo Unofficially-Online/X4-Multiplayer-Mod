@@ -124,6 +124,17 @@ static int mpp_script_denied(const unsigned char *cue) {
     return n > 0 && (size_t)n == strlen(mpp_place_denied_cue) &&
            !memcmp(name, mpp_place_denied_cue, (size_t)n);
 }
+/* The step of ours that stands for its whole story, by its own name. */
+static int mpp_story_step(const unsigned char *cue) {
+    uintptr_t def = 0;
+    char name[CUE_PATH_NAME_MAX];
+    uint64_t size = 0;
+    if (!sample_read(cue + CUE_PATH_DEF, &def, 8) || !def) {
+        def = (uintptr_t)cue;
+    }
+    const int n = cue_string_with(read_local, def + CUE_PATH_NAME, name, sizeof(name), &size);
+    return n > 0 && (size_t)n == strlen(MPP_STORY_STEP) && !memcmp(name, MPP_STORY_STEP, (size_t)n);
+}
 /* 1: the forward does not hand a place event to this cue (its script or its own name above); counted. */
 static int mpp_place_denied(const unsigned char *cue) {
     if (!mpp_script_denied(cue)) {
@@ -236,7 +247,8 @@ static int mpp_tree_enter_watch(const unsigned char *cue) {
     InterlockedIncrement64(&mpp_tree_watched);
     return 1;
 }
-/* ...and ends: fired and still nobody's, it is the tree's slot's until it waits again. */
+/* ...and ends: fired and still nobody's, it is the tree's slot's until it waits again; a story's step gives that
+ * slot the whole story. */
 static void mpp_tree_leave_watch(void) {
     if (!mpp_tree_top) {
         return;
@@ -246,6 +258,12 @@ static void mpp_tree_leave_watch(void) {
     const uint32_t after = mpp_cue_state(cue);
     if ((after != MPP_STATE_ACTIVE && after != MPP_STATE_COMPLETE) ||
         mpp_static_id(cue) != mpp_tree_watch[mpp_tree_top].id || mpp_slot_of(cue)) {
+        return;
+    }
+    if (mpp_story_step(cue)) {
+        if (mpp_claim_story(mpp_tree_watch[mpp_tree_top].slot, cue)) {
+            InterlockedIncrement64(&mpp_story_claimed);
+        }
         return;
     }
     if (!mpp_claim_id(mpp_tree_watch[mpp_tree_top].slot | MPP_SLOT_ONCE, mpp_tree_watch[mpp_tree_top].id)) {

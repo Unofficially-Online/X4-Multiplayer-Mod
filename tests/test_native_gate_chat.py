@@ -886,6 +886,24 @@ class HudTests(unittest.TestCase):
         x.run("X4LAN_CHAT.submit('/help')")
         self.assertIn('/report <what happened>', ' '.join(self.said(x)))
 
+    def test_a_commands_bare_name_is_talk_and_says_how_the_command_is_typed(self):
+        """A chat opened by F11 has an empty line: 'respawn' is talk, and the player reads what the command is."""
+        x = FakeX4(self, slot=2, cfg={'native_gate_tick_hz': 30, 'native_gate_chat': {'hint': False}})
+        said = "(function() local o={} for _,p in ipairs(section.pending) do o[#o+1]=p.kind end return table.concat(o,',') end)()"
+        x.run("X4LAN_CHAT.submit('Respawn')")
+        x.update()
+        self.assertEqual(x.lua.eval(said), 'say')   # talk, never run
+        self.assertIn('The command is /respawn, with the / typed in the chat.', self.said(x)[-1])
+        x.run("X4LAN_CHAT.submit('respawn soon?')")
+        x.update()
+        self.assertEqual(x.lua.eval(said), 'say,say')
+        self.assertEqual(sum('The command is' in line for line in self.said(x)), 1)
+        # every name in the list is a command (one that is none answers 'command')
+        x.run("""unknown={} for word in pairs(X4LAN_CHAT.COMMAND_WORDS) do
+          local ran,_,why=pcall(X4LAN_CHAT.submit,'/'..word)
+          if ran and why=='command' then unknown[#unknown+1]=word end end""")
+        self.assertEqual(x.lua.eval("table.concat(unknown,',')"), '')
+
     def test_respawn_and_suicide_commands_lockstep_and_guards(self):
         """/respawn (alias /suicide) requires being in a spacesuit, sends wire kind 'respawn' so every client
         schedules pilot_death_respawn(slot, tick+1) identically, never re-triggers on hot-join history restore,
@@ -915,6 +933,15 @@ class HudTests(unittest.TestCase):
         self.assertEqual(x.lua.eval("table.concat(respawns,',')"), '2@501')
         self.assertIn('Mira respawned.', x.plain()[-1])
         self.assertTrue(any('CHAT_RESPAWN tick=500 slot=2 ok=true accepted=1' in line for line in x.logs()))
+        # Refused in the step: nobody reads 'respawned', the player who asked reads why (26 Dec: it was said all the same).
+        x.run("gate.pilot_death_respawn=function() return 0 end")
+        x.lines_from(1, 'respawn', 'Bob', '', tick=520)
+        x.update()
+        self.assertNotIn('Bob respawned.', ' '.join(self.said(x)))
+        self.assertNotIn('No other ship', ' '.join(self.said(x)))
+        x.lines_from(2, 'respawn', 'Mira', '', tick=530)
+        x.update()
+        self.assertIn('No other ship: you are out of your spacesuit already', self.said(x)[-1])
         # Restored history entry (hot-joiner) shows in chat but MUST NOT re-trigger pilot_death_respawn.
         x.run("X4LAN_CHAT.on_entry({tick=500,slot=2,kind='respawn',name='Mira',text=''}, true)")
         self.assertEqual(x.lua.eval("table.concat(respawns,',')"), '2@501')
@@ -1228,7 +1255,7 @@ class HudTests(unittest.TestCase):
         self.assertEqual(x.lua.eval('#section.pending'), 1)
         rows = [line for line in x.logs() if 'CHAT_INPUT' in line]
         self.assertEqual([r.split('CHAT_INPUT ')[1].split(' ')[0] + ' ' + r.split('by=')[1] if 'by=' in r else r.split('CHAT_INPUT ')[1]
-                          for r in rows][:3], ['open key', 'send chars=6 ok=true', 'close enter'])
+                          for r in rows][:3], ['open key slash=1', 'send chars=6 ok=true', 'close enter'])
         self.assertEqual(items(x.g.widget_errors), [])
 
     def test_the_key_opens_nothing_with_ctrl_or_alt_or_while_another_box_types(self):
@@ -2399,6 +2426,51 @@ class ChatKeyTests(unittest.TestCase):
         self.assertTrue(x.M.input)
         self.assertTrue(any('keys=0xbf,0xdc,0x7a names=%2F%2C%20%5C%20or%20F11' in line for line in x.logs()))
 
+    def test_the_slash_that_opens_the_chat_stands_in_its_line(self):
+        """26 Dec: /respawn typed straight into the game went out as the talk 'respawn'. A German '/' (Shift+7) is one, too."""
+        said = "(function() local o={} for _,p in ipairs(section.pending) do o[#o+1]=p.kind end return table.concat(o,',') end)()"
+        x = self.x4()
+        x.run("asked={} X4LAN_CHAT.respawn=function(rest) asked[#asked+1]='['..rest..']' return true,'respawn' end")
+        x.update()
+
+        def typed(key, line, enter=True):
+            self.press(x, key)
+            first = x.M.draft
+            x.M.deactivated(first + line, enter, False)
+            return first
+        self.assertEqual(typed(0xbf, 'respawn'), '/')
+        self.assertEqual(typed(0xbf, '/respawn'), '/')      # the key held a little long, or the old habit
+        self.assertEqual(x.lua.eval("table.concat(asked)"), '[][]')
+        self.assertEqual(x.lua.eval(said), '')
+        # the same key for talk: no command, or words the command does not take
+        lines = []
+        x.run("X4LAN_CHAT.say=function(kind,text) lines=(lines or '')..kind..':'..text..';' return true end")
+        typed(0xbf, 'hello all')
+        typed(0xbf, 'help me please')
+        typed(0xbf, 'Respawn soon?')
+        typed(0xbf, 'me waves')
+        self.assertEqual(x.g.lines, 'say:hello all;say:help me please;say:Respawn soon?;me:waves;')
+        # nothing but the '/': nothing is sent; Esc leaves no '/' behind; the other keys open an empty line
+        self.assertEqual((typed(0xbf, ''), typed(0xbf, 'x', enter=False)), ('/', '/'))
+        self.assertEqual((typed(0xdc, ''), typed(0x7a, '')), ('', ''))
+        self.assertEqual(x.g.lines, 'say:hello all;say:help me please;say:Respawn soon?;me:waves;')
+        # a '/' left by a click elsewhere is not in the way of the next key
+        self.press(x, 0xbf)
+        x.M.deactivated('/', True, True)
+        self.assertEqual(typed(0x7a, ''), '')
+        # a line left by a click comes back as it was
+        self.press(x, 0xbf)
+        x.M.deactivated('/res', True, True)
+        self.press(x, 0xbf)
+        self.assertEqual(x.M.draft, '/res')
+        x.M.deactivated('/respawn', True, False)
+        self.assertEqual(x.lua.eval("table.concat(asked)"), '[][][]')
+        # every command the list names is one (one that is none answers 'command')
+        x.run("""unknown={} for word in pairs(X4LAN_CHAT.COMMANDS) do
+          local ran,_,why=pcall(X4LAN_CHAT.submit,'/'..word)
+          if ran and why=='command' then unknown[#unknown+1]=word end end""")
+        self.assertEqual(x.lua.eval("table.concat(unknown,',')"), '')
+
     def test_the_chosen_key_and_the_old_single_key_setting(self):
         x = self.x4({'keys': ['rbracket', 'F7']})
         self.assertEqual(items(x.M.chat_keys), [0xdd, 0x76])
@@ -2519,6 +2591,7 @@ class ChatKeyTests(unittest.TestCase):
                     x = self.typed_x4(layout)
                     self.chord(x, *keys)
                     self.assertTrue(x.M.input, keys)
+                    self.assertEqual(x.M.draft, '/' if keys == slash else '')   # the '/' of this board's own key
                 self.assertEqual(x.M.keys_text(), '/, \\ or F11')     # the hint names the characters on every board
 
     def test_the_character_key_wants_its_own_modifiers(self):

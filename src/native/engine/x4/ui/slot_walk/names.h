@@ -11,6 +11,8 @@
 #define SLOTW_NAME_FRAME 0xb0u
 #define SLOTW_NAME_BYTES 64u
 #define SLOTW_GROUPS_MAX 4096u
+#define SLOTW_MARK_EVERY 128u /* names between two marks of the whole table */
+#define SLOTW_MARKS 16u
 #define SLOTW_STRINGS X4_RVA_CONTROL_POST_POSITION_NAMES
 #define SLOTW_NO_NAME X4_RVA_PLAYER_CONTROL_POSITION_NONE
 /* r13 the tree's header, r14 the group; X4 keeps the group in [rbp-0x28] too. Both builds alike. */
@@ -49,18 +51,11 @@ static int slotw_strings_read(slotw_strings *s) {
     s->count = (ends[1] - ends[0]) / 32;
     return 1;
 }
-/* A group's name; "" for X4's own "no name". 0: unreadable or longer than any name of X4 and its mods. */
-static int slotw_name_read(const slotw_strings *s, uint64_t group, slotw_name *name) {
+/* The name with this number. 0: unreadable or longer than any name of X4 and its mods. */
+static int slotw_string_read(const slotw_strings *s, uint64_t number, slotw_name *name) {
     uint64_t raw[4];
-    memset(name, 0, sizeof(*name));
-    if (!read_local((const void *)(uintptr_t)(group + 0x20), &name->number, 4)) {
-        return 0;
-    }
-    if (name->number == s->none) {
-        return 1;
-    }
-    if (name->number >= s->count ||
-        !read_local((const void *)(uintptr_t)(s->begin + 32ull * name->number), raw, sizeof(raw)) ||
+    if (number >= s->count ||
+        !read_local((const void *)(uintptr_t)(s->begin + 32ull * number), raw, sizeof(raw)) ||
         raw[2] >= SLOTW_NAME_BYTES || raw[3] < raw[2]) {
         return 0;
     }
@@ -70,6 +65,17 @@ static int slotw_name_read(const slotw_strings *s, uint64_t group, slotw_name *n
     }
     memcpy(name->text, raw, (size_t)raw[2]);
     return 1;
+}
+/* A group's name; "" for X4's own "no name". */
+static int slotw_name_read(const slotw_strings *s, uint64_t group, slotw_name *name) {
+    memset(name, 0, sizeof(*name));
+    if (!read_local((const void *)(uintptr_t)(group + 0x20), &name->number, 4)) {
+        return 0;
+    }
+    if (name->number == s->none) {
+        return 1;
+    }
+    return slotw_string_read(s, name->number, name);
 }
 /* By the bytes, then the length; the number only so that no group can be lost. */
 static int slotw_name_compare(const slotw_name *a, const slotw_name *b) {
@@ -143,6 +149,51 @@ static uint64_t slotw_next_by_name(uint64_t header, uint64_t group) {
         slotw_note_begin(moved, order);
     }
     return found;
+}
+
+/* ---- The whole table, for the row ---- */
+
+/* The names seen so far, their sum in the order of their numbers, and that sum behind every 128th name: two
+ * PCs whose marks are alike up to one have the same names under the same numbers up to there. UI thread. */
+typedef struct {
+    uint64_t count, sum;
+    uint32_t marks[SLOTW_MARKS];
+} slotw_table;
+static slotw_table slotw_names;
+
+/* X4 only adds names. A table that moved while it was read counts from the next row on. */
+static void slotw_names_look(void) {
+    slotw_strings s, after;
+    slotw_table to = slotw_names;
+    if (!slotw_strings_read(&s) || s.count < to.count) {
+        return;
+    }
+    while (to.count < s.count) {
+        slotw_name name;
+        memset(&name, 0, sizeof(name));
+        slotw_string_read(&s, to.count, &name); /* one that cannot be read counts as empty */
+        to.sum = lockstep_mix(to.sum ^ slotw_fnv(name.text) ^ name.size);
+        to.count++;
+        if (!(to.count % SLOTW_MARK_EVERY) && to.count / SLOTW_MARK_EVERY <= SLOTW_MARKS) {
+            to.marks[to.count / SLOTW_MARK_EVERY - 1] = (uint32_t)to.sum;
+        }
+    }
+    if (slotw_strings_read(&after) && after.begin == s.begin) {
+        slotw_names = to;
+    }
+}
+/* names=COUNT/SUM:MARK,MARK,...; the sum also speaks for the names behind the last mark. */
+static int slotw_names_status(char *out, size_t cap) {
+    slotw_names_look();
+    int n = snprintf(out, cap, " names=%llu/%016llx", (unsigned long long)slotw_names.count,
+                     (unsigned long long)slotw_names.sum);
+    for (unsigned i = 0; n > 0 && (size_t)n < cap && i < SLOTW_MARKS; i++) {
+        if ((i + 1ull) * SLOTW_MARK_EVERY > slotw_names.count) {
+            break;
+        }
+        n += snprintf(out + n, cap - (size_t)n, "%c%08x", i ? ',' : ':', slotw_names.marks[i]);
+    }
+    return n > 0 && (size_t)n < cap ? n : 0;
 }
 
 /* ---- The two places ---- */

@@ -299,6 +299,79 @@ static void test_pfslot_giveback(pslot_slot *s) {
     memcpy(test_pslot_c2 + X4_OFF_PLAYER_CONTROLLER_CONTROLLED, &s->ship, 8);
     memcpy(s->ship + X4_OFF_POSITIONAL_MOVEMENT_CONTROLLER, &c, 8);
 }
+#ifndef X4MP_RUST_PILOT_FOOT_SLOTS
+/* ---- A ship that changes hands under its seated player (pilot_foot_slots/owner.h) ---- */
+
+static void *test_pfslot_owner_pilot, *test_pfslot_owner_vt[PFSLOT_PILOT_SLOT + 1u];
+static unsigned test_pfslot_owner_x4; /* times X4's own answer was asked */
+static int test_pfslot_owner_mine, test_pfslot_owner_other; /* two factions */
+static uint64_t test_pfslot_owner_original(void *ship, void *owner) {
+    assert(ship);
+    (void)owner;
+    ++test_pfslot_owner_x4;
+    return 1;
+}
+static void *test_pfslot_owner_pilot_of(void *ship, void **out) {
+    assert(ship);
+    *out = test_pfslot_owner_pilot;
+    return out;
+}
+static void *test_pfslot_owner_company(unsigned k) {
+    return k == 2 ? (void *)&test_pfslot_owner_mine : NULL;
+}
+/* Slot 2 sits at its ship's controls: who is asked, who keeps their owner; it leaves one stand-up due. */
+static void test_pfslot_owner_changes(pslot_slot *s) {
+    unsigned char stranger[16] = {0};
+    void *const vt_was = *(void **)s->ship, *vt = test_pfslot_owner_vt;
+    void *const other = &test_pfslot_owner_other;
+    assert(s->seated && !s->walking && s->controller);
+    test_pfslot_owner_vt[PFSLOT_PILOT_SLOT] = (void *)test_pfslot_owner_pilot_of;
+    memcpy(s->ship, &vt, 8);
+    memcpy(stranger, &vt, 8);
+    pfslot_owner_original = test_pfslot_owner_original;
+    pfslot_owner_company_test = test_pfslot_owner_company;
+    pfslot_owner_on = 1;
+    test_pfslot_owner_x4 = 0;
+    test_pfslot_owner_pilot = s->player;
+    /* its own company, no owner, somebody else's ship: X4's answer, nobody stands up */
+    assert(pfslot_owner_question(s->ship, &test_pfslot_owner_mine) == 1 && pfslot_owner_question(s->ship, NULL) == 1 &&
+           pfslot_owner_question(stranger, other) == 1 && test_pfslot_owner_x4 == 3 && !pfslot_owner_asked);
+    /* at a post aboard, on foot, dead: X4's answer */
+    s->aboard = s->ship;
+    assert(pfslot_owner_question(s->ship, other) == 1);
+    s->aboard = NULL;
+    s->walking = 1;
+    assert(pfslot_owner_question(s->ship, other) == 1);
+    s->walking = 0;
+    pilot_slots[1].dead = 1;
+    assert(pfslot_owner_question(s->ship, other) == 1 && test_pfslot_owner_x4 == 6 && !pfslot_owner_asked);
+    pilot_slots[1].dead = 0;
+    /* an NPC flies it: that one goes over, the player stands up; it had left the seat by then: nothing */
+    test_pfslot_owner_pilot = stranger;
+    assert(pfslot_owner_question(s->ship, other) == 1 && test_pfslot_owner_x4 == 7 && pfslot_owner_asked == 1);
+    s->walking = 1;
+    assert(!pfslot_owner_take(2) && !pfslot_owner_take(2) && pfslot_owner_left == 1);
+    s->walking = 0;
+    /* it sits in another ship by then (dead and begun anew): the mark is that ship's alone, and it is gone */
+    assert(pfslot_owner_question(s->ship, other) == 1 && pfslot_owner_due[2] == (void *)s->ship);
+    pfslot_owner_due[2] = stranger;
+    assert(!pfslot_owner_take(2) && !pfslot_owner_due[2] && pfslot_owner_left == 2 && s->seated && !s->walking);
+    /* nobody at the controls (docked) and the player itself: the ship alone changes hands */
+    test_pfslot_owner_pilot = NULL;
+    assert(!pfslot_owner_question(s->ship, other) && pfslot_owner_take(2) && !pfslot_owner_take(2));
+    test_pfslot_owner_pilot = s->player;
+    assert(!pfslot_owner_question(s->ship, other) && test_pfslot_owner_x4 == 8 && pfslot_owner_asked == 4);
+    memcpy(s->ship, &vt_was, 8);
+}
+static void test_pfslot_owner_after(const pslot_slot *s) {
+    char row[1024];
+    assert(s->walking && pfslot_owner_stood == 1 && pfslot_status(row, sizeof(row)) && strstr(row, " owner=4/1/2"));
+    pfslot_owner_on = 0;
+    pfslot_owner_original = NULL;
+    pfslot_owner_company_test = NULL;
+    pfslot_owner_asked = pfslot_owner_stood = pfslot_owner_left = 0;
+}
+#endif
 static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *input, unsigned char *p1,
                                         unsigned char *p2) {
     unsigned char *agent = test_pslot_agent2, *room = test_pslot_room, *null = NULL;
@@ -1143,12 +1216,29 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         test_pfslot_ship_found = 1;
         test_pfslot_record_tagged = 1;
         pstk_slot_frames[1].r.events[0].value = 0; /* the key: up again */
-        assert(pfslot_getup_due(tick));
+        assert(pfslot_getup_due(tick) && !pfslot_getup_due(tick + 1));
+#ifndef X4MP_RUST_PILOT_FOOT_SLOTS
+        test_pfslot_owner_changes(s); /* its ship changed hands: that comes before the records, its PC there or not */
+        assert(pfslot_getup_due(tick + 1)); /* no key in that step: the bodies leave the tree for it all the same */
+#endif
         {
             const unsigned places = test_pfslot_places;
+            const LONG64 keys = pfslot_walk_keys;
             test_pfslot_tagged_places = 0;
+#ifndef X4MP_RUST_PILOT_FOOT_SLOTS
+            assert(pfslot_owner_pass() && pfslot_owner_pass() && f->walking && pfslot_owner_stood == 1);
+            assert(!pfslot_getup_due(tick + 1));
+#endif
             assert(pslot_replay(tick) && f->walking && f->stood == 2 && f->placed == 2 && f->tagged == 1 &&
                    f->fpc == test_pfslot_fpc && !s->controller);
+#ifndef X4MP_RUST_PILOT_FOOT_SLOTS
+            assert(pfslot_walk_keys == keys + 1 && !pfslot_owner_due[2]);
+            test_pfslot_owner_after(s);
+            pfslot_walk_keys = keys; /* the rows below count the player's own keys */
+            --f->ignored;
+#else
+            (void)keys;
+#endif
             float x;
             memcpy(&x, test_pfslot_fpc + 0x100, 4);
             assert(test_pfslot_tagged_places == 1 && test_pfslot_places == places && x == 7.0f);
@@ -1211,8 +1301,25 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
         memcpy(&docked_ship, s->ship + 8, 8);
         test_pfslot_offs = 0;
         pvehk_event_test = test_pfslot_post;
-        assert(pslot_replay(tick) && f->walking && s->walking && !s->docked && !s->controller &&
-               f->stood == stood + 1 && pfslot_dock_getups == 1 && s->vector[s->post] == NULL);
+#ifndef X4MP_RUST_PILOT_FOOT_SLOTS
+        { /* a story's word gets it up, before the records: the key finds it on foot */
+            const LONG64 keys = pfslot_walk_keys, others = pfslot_owner_stood;
+            assert(!pfslot_getup_due(tick + 1) && pfslot_owner_pass() && !f->walking);
+            pfslot_story_due[2] = p1; /* said in another ship: it has left that seat */
+            assert(pfslot_getup_due(tick + 1) && pfslot_owner_pass() && !f->walking && !pfslot_story_due[2]);
+            pfslot_story_due[2] = s->ship;
+            assert(pfslot_getup_due(tick + 1) && pfslot_owner_pass() && f->walking && !s->docked);
+            assert(!pfslot_getup_due(tick + 1) && pfslot_story_stood == 1 && pfslot_owner_stood == others);
+            assert(pslot_replay(tick) && pfslot_walk_keys == keys + 1);
+            pfslot_walk_keys = keys;
+            --f->ignored;
+            pfslot_story_stood = 0;
+        }
+#else
+        assert(pslot_replay(tick));
+#endif
+        assert(f->walking && s->walking && !s->docked && !s->controller && f->stood == stood + 1 &&
+               pfslot_dock_getups == 1 && s->vector[s->post] == NULL);
         pvehk_event_test = NULL;
         assert(docked_ship && test_pfslot_offs == 1 && test_pfslot_off_ship == docked_ship);
         assert(test_pslot_count('R') == releases);

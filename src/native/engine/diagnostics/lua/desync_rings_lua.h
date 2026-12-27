@@ -1,6 +1,6 @@
 /* gate.event_rows_ring(): the event order's rows in ring mode (diagnostics/desync_rings.h);
- * gate.rows_dump(kind, path): kind 'event' | 'view' | 'script' | 'timer', the newest rows into path: a summary
- * row, or nil and why. */
+ * gate.rows_dump(kind, path): kind 'event' | 'view' | 'script' | 'script-old' | 'timer', the newest rows into path:
+ * a summary row, or nil and why. */
 static int lua_event_rows_ring(lua_State *L) {
     p_lua_pushnumber(L, event_order_rows_ring());
     return 1;

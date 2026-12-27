@@ -182,7 +182,7 @@ same on every client, and a later build has a later T.
   released at A when every slot covers T or does not play at those blobs' proposal tick (the same silent slots as the
   nav octrees). The join of A releases it; a playing client's build is done by then, so no join waits for it. A silent
   client's build may be late: its join waits (a stall).
-- Cap: a build not agreed by T + max(K, 900) is released there (the model's rule then: the join waits for a late
+- Cap: a build not agreed by T + max(K, 900) (36,000 since 26 Dec, below) is released there (the model's rule then: the join waits for a late
   build), so a build no other client takes, or a report lost for good, never holds the meshes back longer than that.
 The hot join's window releases a waiting build at T as before; a joiner starts with no report and no build waiting.
 The section's receipt is the constant NMA_1: the agreement only moves R, and the NMESH_A1 receipt folds each join's
@@ -237,3 +237,12 @@ So the object's key, its class and whether it is in the map are now asked at the
 alive on every client, or X4's build finds none on every client. The created identities had the same fault: a dead object's
 key goes with it. `ended=` counts builds whose object this PC's map had let go by the release (they fold); it may differ
 between the PCs.
+
+## 2026-12-26: a mesh that takes minutes on one PC
+In a players' game one mesh took 192.9 s on one PC, by the look of the other files of that minute because of its disk (usual:
+under a second). At T + 900 every client released it, the slow one stood in its join for 148 s, and the relay dropped that
+player after 120 s, 28 s before the mesh was done. The cap is 36,000 steps now (eight minutes at 75 steps a second): the game
+goes on without that mesh, on every client alike, and it comes at the step the last client is done. X4's cache makes one mesh
+at a time, so the meshes asked for behind it wait as well. The status row shows it while it lasts (`waiting=` the take) and
+afterwards (`agreed=` count, sum and longest wait in steps; `stalls=` and `capped=` stay 0). A hot join still releases a mesh
+in the making at its save, and there a slow client stands as before.

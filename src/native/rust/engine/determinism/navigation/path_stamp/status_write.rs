@@ -58,4 +58,5 @@ pub fn status(row: &mut Row<'_>) {
     crate::perf::pipe_path::inputs_probe::status(row);
     crate::perf::v3_scripts::compared(row);
     crate::determinism::scripts::ai_timers::fields(row);
+    crate::perf::bank_writer::chain::fields(row);
 }

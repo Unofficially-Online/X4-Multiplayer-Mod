@@ -97,6 +97,13 @@ static int ptele_arm(int entry) {
         }
         ptele_use_image();
         ptele_room_entry = entry;
+#ifdef PTELE_STORY
+        if (!ptele_story_pinned()) {
+            snprintf(pstk_arm_why, sizeof(pstk_arm_why), "pins_story:%x", pin_failed_rva);
+            return 0;
+        }
+        ptele_story_arm();
+#endif
     }
     return ptele_arm_using();
 }

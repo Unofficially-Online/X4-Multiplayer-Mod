@@ -135,6 +135,11 @@ MD_FILES = ('md/native_gate_battle.xml', 'md/native_gate_player_identity.xml', '
 # that player's relay (native_gate_company_upkeep.xml); and two stock AI scripts answer a company ship's halt by the police
 # or pirates and an attack on it by its company's standing orders, as the player faction's ships answer
 # (native_gate_company_halt.xml, native_gate_company_attacked.xml; the companies listed by native_gate_player_identity.xml).
+# And md/story_timelines_epilogue.xml hands the ship it sells to the player who paid for it (native_gate_raceship_payer.xml).
+# And md/story_hq_discovery.xml, the Terran cadet's way to the headquarters (one per game, no offer to accept), is the player's
+# who was given it and brings it on, not always player 1's (native_gate_hq_story_players.xml, with the approach relays).
+# And md/x4ep1_mentor_subscription.xml, X4's usual headquarters script, goes on behind that story with the player who flew it
+# (native_gate_hq_usual_way.xml).
 MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml',
               'md/notifications.xml': 'native_gate_quiet_notifications.xml',
               'md/tutorial_global.xml': 'native_gate_hint_timeout.xml',
@@ -164,7 +169,10 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'md/upkeep_management.xml': 'native_gate_company_upkeep.xml',
               'aiscripts/lib.respond.inspected.xml': 'native_gate_company_halt.xml',
               'aiscripts/interrupt.attacked.xml': 'native_gate_company_attacked.xml',
-              'extensions/ego_dlc_mini_01/md/story_hyperion.xml': 'native_gate_hyperion_quiet.xml'}
+              'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml': 'native_gate_raceship_payer.xml',
+              'extensions/ego_dlc_mini_01/md/story_hyperion.xml': 'native_gate_hyperion_quiet.xml',
+              'extensions/ego_dlc_terran/md/story_hq_discovery.xml': 'native_gate_hq_story_players.xml',
+              'md/x4ep1_mentor_subscription.xml': 'native_gate_hq_usual_way.xml'}
 
 # Per-slot MD scripts of the cover (players/slots/cover_slots.h, native_gate_cover_slots): X4LAN_CoverP<k> for slots 2..8, each
 # slot k's own by its name (the probe names it with gate.mpp_first(name, k) before the first tick), so its frames run in

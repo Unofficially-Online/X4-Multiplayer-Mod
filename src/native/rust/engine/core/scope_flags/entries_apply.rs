@@ -47,7 +47,10 @@ pub fn cache(args: c::CacheArgs) -> u64 {
     let (bank, time) = (args.bank(), args.time());
     within(CACHE, || {
         if depth == 0 {
-            crate::perf::bank_writer::outer(bank, time, || args.call(next.expect("cache original")))
+            let built =
+                crate::perf::bank_writer::outer(bank, time, || args.call(next.expect("cache original")));
+            crate::perf::bank_writer::chain::built(bank, time);
+            built
         } else {
             args.call(next.expect("cache original"))
         }

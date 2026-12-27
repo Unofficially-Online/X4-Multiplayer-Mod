@@ -202,6 +202,7 @@ static int join_admit_world(void) {
     }
     if (s->version >= 13) {
         join_admit_gravb(s, &mine); /* the radar's mapped bounds */
+        join_admit_plans(s, &mine); /* where the planned modules of the stations stand */
     }
     if (s->version >= 13) {
         join_admit_viewl(s, &mine); /* the live and player view flags (opt-in) */

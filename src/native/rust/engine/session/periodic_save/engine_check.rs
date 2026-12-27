@@ -18,8 +18,8 @@ pub fn checks(why: &mut [u8]) -> i32 {
         Row::begin(why).append_text("engine_save_pending");
         return 0;
     }
-    // 8 = an animation camera on X4's player (a sit-down or stand-up still playing), 5 no player, 6/7 another
-    // save or load running, 9 a cutscene, 10 a conversation
+    // 5 no player, 6 somebody is in X4's one conversation, 7 one is about to begin, 8 an animation camera on X4's player
+    // (a sit-down or stand-up still playing), 9 a cutscene; never 10, a question on this PC's monitor (save_question)
     let possible = c_api::is_saving_possible();
     if possible != SAVING_POSSIBLE {
         Row::begin(why).append_text("is_saving_possible_").append_uint(possible);

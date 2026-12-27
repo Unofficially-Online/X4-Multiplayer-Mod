@@ -138,6 +138,47 @@ static void test_slotw_name_edges(test_slotw_pc *a) {
     slotw.unnamed = 0;
 }
 
+/* The marks of the whole table: 300 names, two PCs with the names 200 and 201 exchanged, then 90 more. */
+static void test_slotw_marks(void) {
+    static uint64_t entries[400][4];
+    static uint64_t table[16];
+    char first[256], other[256];
+    const uint64_t at = (uint64_t)(uintptr_t)table;
+    for (unsigned i = 0; i < 400; i++) {
+        memset(entries[i], 0, sizeof(entries[i]));
+        entries[i][2] = (uint64_t)snprintf((char *)entries[i], 16, "name_%u", i);
+        entries[i][3] = 15;
+    }
+    table[8] = (uint64_t)(uintptr_t)entries;
+    table[9] = (uint64_t)(uintptr_t)entries[300];
+    memcpy(X4P(SLOTW_STRINGS), &at, 8);
+    memset(X4P(SLOTW_NO_NAME), 0, 4);
+    memset(&slotw_names, 0, sizeof(slotw_names));
+    assert(slotw_names_status(first, sizeof(first)) == 45 && !strncmp(first, " names=300/", 11));
+    const slotw_table whole = slotw_names;
+    assert(slotw_names_status(other, sizeof(other)) && !strcmp(first, other)); /* nothing counted twice */
+    memset(&slotw_names, 0, sizeof(slotw_names));
+    table[9] = (uint64_t)(uintptr_t)entries[77]; /* read in two pieces: the same marks */
+    assert(slotw_names_status(other, sizeof(other)) && !strncmp(other, " names=77/", 10) && !strchr(other, ':'));
+    table[9] = (uint64_t)(uintptr_t)entries[300];
+    assert(slotw_names_status(other, sizeof(other)) && !strcmp(first, other));
+    memset(&slotw_names, 0, sizeof(slotw_names));
+    const uint64_t swapped = entries[200][0];
+    entries[200][0] = entries[201][0];
+    entries[201][0] = swapped;
+    slotw_names_look();
+    assert(slotw_names.marks[0] == whole.marks[0] && slotw_names.marks[1] != whole.marks[1]);
+    assert(slotw_names.sum != whole.sum && slotw_names.count == whole.count);
+    table[9] = (uint64_t)(uintptr_t)entries[390];
+    slotw_names_look();
+    assert(slotw_names.count == 390 && slotw_names.marks[2] && !slotw_names.marks[3]);
+    assert(!slotw_names_status(other, 40)); /* no room: no row */
+    memset(X4P(SLOTW_STRINGS), 0, 8);
+    slotw_names_look();
+    assert(slotw_names.count == 390);
+    memset(&slotw_names, 0, sizeof(slotw_names));
+    assert(slotw_names_status(other, sizeof(other)) && !strcmp(other, " names=0/0000000000000000"));
+}
 /* The stub as X4 runs it: r13 the header, r14 the group, rbp the frame, all volatile registers full. */
 __asm__(".text\n"
         "test_slotw_enter:\n" /* rcx the stub, rdx the header, r8 the group, r9 uint64_t out[20] */
@@ -193,6 +234,7 @@ static void test_slotw_by_name(void) {
     slotw.named = slotw.moved = slotw.unnamed = slotw.numbers = 0;
     test_slotw_two_tables(&a, &b);
     test_slotw_name_edges(&a);
+    test_slotw_marks();
     test_slotw_stub_runs(&a);
     slotw.named = slotw.moved = slotw.unnamed = slotw.numbers = 0;
     slotw.page = page;

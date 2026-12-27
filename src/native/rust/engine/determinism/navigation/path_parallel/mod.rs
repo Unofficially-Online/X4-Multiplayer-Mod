@@ -18,6 +18,7 @@ mod keys_stage;
 pub(crate) mod late_commands;
 mod leavers;
 mod lists_walk;
+mod long_job;
 mod lua_export;
 mod map_find;
 mod pass_drive;

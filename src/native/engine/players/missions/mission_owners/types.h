@@ -55,6 +55,9 @@ typedef struct {
 /* The scripts of one player space or per-client state: the generic missions manager, the client's own
  * guidance, and the two managers of the player's sector. */
 #define MPP_PLACE_DENIED_SCRIPTS 4u
+/* The step our patches add to a stock story nobody owns: fired in a slot's approach tree, the whole story is that
+ * slot's. */
+#define MPP_STORY_STEP "X4LAN_StoryTake"
 
 /* ---- Place trees: what a place event starts, and the scripts shown to a slot ---- */
 
@@ -103,6 +106,12 @@ typedef void (*mpp_remove_notify_fn)(void *mission, uint32_t kind, void *text, u
 #define MPP_FACTION_CONST_SITE 0xcc5fcfu /* call 0xccd540 after mov rcx, r8 (49 8b c8) */
 #define MPP_FACTION_CONST_TARGET 0xccd540u /* Scripts::Value::Copy(out, src) */
 #define MPP_FACTION_CONST_STUB 320u /* on mpp_page, after MPP_FACTION_EXPR_STUB (224 + 96) */
+/* Scripts::TransferMoneyAction (9.00 RVAs): Execute's place in its table, X4's own, and the action's parts */
+#define MPP_PAY_ENTRY 0x2c0bd58u
+#define MPP_PAY_EXECUTE 0xc024d0u
+#define MPP_PAY_ACTION_BYTES 0x78u /* payer, receiver, sum (16 bytes each), result (32) end here */
+#define MPP_PAY_PAYER 0x28u        /* a value: its tag, at +8 what it holds */
+#define MPP_PAY_RECEIVER 0x38u
 typedef void (*mpp_value_copy_fn)(void *out, void *src);
 
 /* ---- The frame rule: codes, offers of player 1, whose screen, a start's story ---- */

@@ -301,6 +301,35 @@ static void join_section(join_buf *b, uint32_t kind, uint32_t count, const void 
         join_put(b, payload, (size_t)bytes);
     }
 }
+/* RECORDS IN THE TEXT PART. A lobby server reads every package that goes over it and refuses one with a section it does not
+ * know (0.29.4.1 and before), but hands every line of the text part on. So what a package has gained since goes there: one
+ * line 'name=' and the records in hex; the reader takes the line out again (join_text_take). Without records no line. */
+static void join_text_put(join_buf *b, uint32_t *lines, const char *name, const void *data, size_t bytes) {
+    static const char digits[] = "0123456789abcdef";
+    const unsigned char *p = data;
+    if (!bytes) {
+        return;
+    }
+    join_put(b, name, strlen(name));
+    join_put(b, "=", 1);
+    for (size_t i = 0; i < bytes; i++) {
+        const char two[2] = {digits[p[i] >> 4], digits[p[i] & 15u]};
+        join_put(b, two, 2);
+    }
+    join_put(b, "\n", 1);
+    ++*lines;
+}
+static void join_text_section(join_buf *b, const join_tables *t) {
+    join_buf text = {0};
+    uint32_t lines = t->nlua;
+    if (t->lua_len) {
+        join_put(&text, t->lua, t->lua_len);
+    }
+    join_text_put(&text, &lines, JOIN_TEXT_PLANS, t->plans, (size_t)t->nplans * sizeof(*t->plans));
+    b->failed |= text.failed;
+    join_section(b, JOIN_SEC_LUA, lines, text.data, text.size);
+    free(text.data);
+}
 /* Byte for byte native_gate_join.py write_package; the portable digest goes into the GATE record first. */
 static int join_package_build(join_tables *t, join_buf *b) {
     if (!join_portable(t, t->gate.portable)) {
@@ -333,7 +362,7 @@ static int join_package_build(join_tables *t, join_buf *b) {
     join_section(b, JOIN_SEC_MDHEAP, t->nmd, t->md, (uint64_t)t->nmd * sizeof(*t->md));
     join_section(b, JOIN_SEC_MODULES, t->nmodules, t->modules, t->modules_len);
     join_section(b, JOIN_SEC_CTX, t->nctx, t->ctx, (uint64_t)t->nctx * sizeof(*t->ctx));
-    join_section(b, JOIN_SEC_LUA, t->nlua, t->lua, t->lua_len);
+    join_text_section(b, t);
     join_section(b, JOIN_SEC_HEALTH, t->nhealth, t->health, (uint64_t)t->nhealth * sizeof(*t->health));
     join_section(b, JOIN_SEC_POSE, t->npose, t->pose, (uint64_t)t->npose * sizeof(*t->pose));
     join_section(b, JOIN_SEC_SHIELD, t->nshield, t->shield, (uint64_t)t->nshield * sizeof(*t->shield));

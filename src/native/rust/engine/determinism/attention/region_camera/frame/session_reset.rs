@@ -47,6 +47,13 @@ fn diagnostics() {
     STATE.repair_apart.store(0, Ordering::Relaxed);
     STATE.repair_x4.store(0, Ordering::Relaxed);
     STATE.repair_ours.store(0, Ordering::Relaxed);
+    for count in STATE.place_asked.iter().chain(&STATE.place_apart) {
+        count.store(0, Ordering::Relaxed);
+    }
+    STATE.place_x4.store(0, Ordering::Relaxed);
+    STATE.place_ours.store(0, Ordering::Relaxed);
+    STATE.place_none.store(0, Ordering::Relaxed);
+    STATE.place_helper.store(0, Ordering::Relaxed);
     STATE.xs_players.store(0, Ordering::Relaxed);
     STATE.xs_targets.store(0, Ordering::Relaxed);
     STATE.xs_far.store(0, Ordering::Relaxed);

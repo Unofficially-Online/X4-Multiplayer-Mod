@@ -200,15 +200,20 @@ function M.on_entry(e,restored)
   if e.kind=='respawn' and M.gate and type(M.gate.pilot_death_respawn)=='function' and type(e.tick)=='number' then
    local ok,res=pcall(M.gate.pilot_death_respawn,e.slot,e.tick+1)
    log('CHAT_RESPAWN tick='..tostring(e.tick)..' slot='..tostring(e.slot)..' ok='..tostring(ok)..' accepted='..tostring(res))
+   if not (ok and res==1) then   -- refused in the step, the same on every client: nobody 'respawned'
+    if e.slot==M.slot then M.notice('No other ship: you are out of your spacesuit already, or your new ship is on its way.') end
+    return
+   end
   end
  end
  add(line_of(e))
 end
 -- A system line of this client only (not in the history: it is not the same on every client). show_s: shown this long
 -- (then FADE_S of fade) instead of SHOW_S (the timed save's notices: a widget frame costs while it shows).
-function M.notice(text,color,kind,show_s)
+-- logged: the row's words where the line on the screen names a player
+function M.notice(text,color,kind,show_s,logged)
  if not M.started then return end
- log('CHAT_LOCAL kind='..(kind or 'notice')..' text='..K.pct(text))
+ log('CHAT_LOCAL kind='..(kind or 'notice')..' text='..K.pct(logged or text))
  add({segments={{text,color or 'text_lowlight'}},color=color or 'text_lowlight',kind=kind or 'notice',show_s=tonumber(show_s)})
 end
 -- NO BANNERS (owner 19 Dec 2026 12:10): the mod shows nothing of its own on the screen; ONLY what a player must know at
@@ -217,15 +222,15 @@ end
 -- and the resync lines keep their own chat lines (the probe's mp_menu / resync paths). Returns true when shown.
 M.URGENT_GAP_S=60
 M.urgent_at={}
-function M.urgent(kind,text,color)
+function M.urgent(kind,text,color,logged)
  kind=tostring(kind or 'urgent')
  local now=tonumber(M.now()) or 0
  local last=M.urgent_at[kind]
  local due=M.started==true and (last==nil or now-last>=M.URGENT_GAP_S)
- log('CHAT_URGENT kind='..kind..' shown='..(due and 1 or 0)..' text='..(K and K.pct(text) or tostring(text)))
+ log('CHAT_URGENT kind='..kind..' shown='..(due and 1 or 0)..' text='..(K and K.pct(logged or text) or tostring(logged or text)))
  if not due then return false end
  M.urgent_at[kind]=now
- M.notice(text,color or 'text_warning',kind)
+ M.notice(text,color or 'text_warning',kind,nil,logged)
  return true
 end
 local function name_of(k) return M.section and M.section.name_of(k) or K.default_name(k) end
@@ -636,13 +641,41 @@ function M.nametags(which)
  end
  return true,'nametags'
 end
--- What the edit box sends: a line, or a command.
-function M.submit(text)
+-- The '/' that opens the chat stands in its line (open_input), so /respawn typed straight into the game is the command. The
+-- same key opens the chat for talk, too: behind that '/' a line that is no command, or has words a command does not take
+-- ('/hello all', '/help me please'), goes out as talk without it. Each command: the words it takes (false: none).
+M.COMMANDS={me='.',name='.',nick='.',report='.',chatkey='.',chatkeys='.',flight='^[no][el][wd]$',ahead='^o[nf]f?$',
+ nametags='^[om][nfa][fp]?$',nametag='^[om][nfa][fp]?$',resync='^earlier$',restart='^%-%d+$',unstuck=false,respawn=false,
+ suicide=false,talk=false,transporter=false,help=false,['?']=false}
+function M.is_command(command,rest)
+ local words=M.COMMANDS[command]
+ if (command=='testmission' or command=='tm') and X4LAN_TEST_MISSIONS then words='.' end
+ return words~=nil and (rest=='' or words and rest:lower():match(words)~=nil)
+end
+-- Another key opens an empty line. One that is only a command's name still goes out as talk (a word is never run as a
+-- command), and its player reads how the command is typed.
+M.COMMAND_WORDS={respawn=true,resync=true,unstuck=true,restart=true,report=true,transporter=true,nametags=true,chatkey=true,help=true}
+function M.say_line(text)
+ local ok,why=M.say('say',text)
+ local word=text:lower()
+ if ok and M.COMMAND_WORDS[word] then
+  M.notice('That went out as an ordinary line. The command is /'..word..', with the / typed in the chat.')
+ end
+ return ok,why
+end
+-- What the edit box sends: a line, or a command. slashed: the line began with the '/' that opened the chat; held down a
+-- little long, that key types a second one.
+function M.submit(text,slashed)
  text=K.clean(text)
  if text=='' then return false,'empty' end
- local command,rest=text:match('^/(%S*)%s*(.*)$')
- if not command then return M.say('say',text) end
+ local command,rest=text:match(slashed and '^/+(%S*)%s*(.*)$' or '^/(%S*)%s*(.*)$')
+ if not command then return M.say_line(text) end
  command=command:lower()
+ if slashed and not M.is_command(command,rest) then
+  text=K.clean((text:gsub('^/+','')))
+  if text=='' then return false,'empty' end
+  return M.say('say',text)
+ end
  if command=='me' then return M.say('me',rest) end
  if command=='name' or command=='nick' then return M.set_name(rest) end
  if command=='chatkey' or command=='chatkeys' then return M.chat_key_command(rest) end
@@ -1094,11 +1127,14 @@ end
 -- ---------------------------------------------------------------------------------------------------------------------
 -- The edit box
 
-function M.open_input(by)
+-- slash: by the key that types '/' on this keyboard. Its '/' stands in the empty line, the caret behind it (X4 puts the
+-- caret at the end of the text a box opens with); a line a click left unfinished comes back as it was.
+function M.open_input(by,slash)
  if not M.started or M.input then return false end
  M.input=true
  M.opened_by=by
- log('CHAT_INPUT open by='..tostring(by))
+ if (M.draft or '')=='' or M.draft=='/' then M.draft,M.slashed=slash and '/' or '',slash and true or nil end
+ log('CHAT_INPUT open by='..tostring(by)..(slash and ' slash=1' or ''))
  M.changed=true
  return true
 end
@@ -1106,7 +1142,7 @@ function M.close_input(why)
  if not M.input then return end
  M.input=false
  log('CHAT_INPUT close by='..tostring(why))
- if why~='click' then M.draft='' end
+ if why~='click' then M.draft,M.slashed='',nil end
  M.changed=true
 end
 -- X4 ends the box: Enter (confirmed), Esc (not confirmed), a click elsewhere (confirmed by the click).
@@ -1116,7 +1152,7 @@ function M.deactivated(text,confirmed,by_click)
   local typed=M.draft or ''
   M.draft=''
   if K.clean(typed)~='' then
-   local ok,why=M.submit(typed)
+   local ok,why=M.submit(typed,M.slashed)
    log('CHAT_INPUT send chars='..#K.codepoints(K.clean(typed))..' ok='..tostring(ok)..(why and ' why='..tostring(why) or ''))
   end
   M.close_input('enter')
@@ -1452,14 +1488,14 @@ function M.poll_key()
  if not (M.keys or M.key_api=='gate' or focused()) then return false end   -- the gate's read is the foreground's only
  local function held(vk) local v=key_state(vk);return v<0 or (v%65536)>=32768 end
  local mods=(held(M.VK_SHIFT) and 1 or 0)+(held(M.VK_CONTROL) and 2 or 0)+(held(M.VK_MENU) and 4 or 0)
- local match=false
- for _,key in ipairs(pressed) do match=match or M.key_match(key,mods) end
+ local match
+ for _,key in ipairs(pressed) do match=match or M.key_match(key,mods) and key end
  if not match then return false end
  if M.typing_elsewhere then
   if a_menu_open() then return false end
   M.typing_elsewhere=nil
  end
- return M.open_input('key')
+ return M.open_input('key',M.key_name(match)=='/')
 end
 
 -- The test op chat_char: the key of code point cp on this layout (M.char_key, the real gate's answer), pressed with

@@ -11,6 +11,7 @@ use x4::{Address, Ordering, gate, os, tls};
 use super::state::STATE;
 use super::types::{ACTOR_CAPACITY, DeathFn, EVENTS, EventCells, FIXTURE_DOMAIN, PHASE_ADMITTED};
 use super::{c_api, rows_note, seed_mix};
+use crate::determinism::scripts::radar::target_asks::died;
 
 /// X4's own kill listener of a ship.
 pub fn x4_listener() -> DeathFn {
@@ -39,8 +40,17 @@ fn failure_count() {
     STATE.failures.store(STATE.failures.load(Ordering::Relaxed).wrapping_add(1), Ordering::Relaxed);
 }
 
-/// Slot 8 of every ship class's vtable: X4's kill listener of ship `this`, keyed where it can be.
+/// Slot 8 of every ship class's vtable: X4's kill listener of ship `this`, keyed where it can be; what is left
+/// of a large one goes into a row (`target_asks`).
 pub fn listener(this: Opaque, source: Opaque, time: f64, reason: u32, killer: Opaque) {
+    let ship = Address::new(this.value());
+    let asked = if source == this { died::before(ship) } else { None };
+    keyed_listener(this, source, time, reason, killer);
+    died::after(ship, asked, reason);
+}
+
+/// X4's kill listener, keyed where it can be.
+fn keyed_listener(this: Opaque, source: Opaque, time: f64, reason: u32, killer: Opaque) {
     c_api::cause_note(this, source, reason, killer);
     let original = x4_listener();
     let object = Address::new(this.value());

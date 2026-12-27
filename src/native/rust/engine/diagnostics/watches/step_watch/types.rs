@@ -36,8 +36,8 @@ pub const EXTRA: usize = 3;
 pub const KERNEL_PCT: u64 = 10;
 /// The threads in a STEP_HANG_THREADS line's cpu list (SWATCH_CPU_LIST).
 pub const CPU_LIST: usize = 8;
-/// X4's asset loader threads the watch follows (SWATCH_LOADERS).
-pub const LOADERS: usize = 2;
+/// X4's asset loader threads and its file thread, which the watch follows (SWATCH_LOADERS).
+pub const LOADERS: usize = 3;
 /// TEARDOWN_SAMPLE lines after a world teardown at most, one per poll: 20 s (SWATCH_TEARDOWN_SAMPLES).
 pub const TEARDOWN_SAMPLES: u32 = 80;
 

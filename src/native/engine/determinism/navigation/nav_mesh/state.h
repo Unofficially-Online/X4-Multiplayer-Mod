@@ -53,7 +53,10 @@ static HANDLE nmesh_open; /* manual reset; signaled = builds may run */
  * this client's report (the take of the latest build that reached its release wait here) and every slot's
  * latest report. */
 #define NMESH_AGREE_BYTES 4u
-#define NMESH_AGREE_CAP 900u /* ticks: a build not agreed by T + max(K, cap) is released there */
+/* Ticks: a build not agreed by T + max(K, cap) is released there, and a client that is not done stands until it is.
+ * Eight minutes at 75 steps a second: at 900 (30 s) one slow disk made everybody stand, and the relay dropped that
+ * player. */
+#define NMESH_AGREE_CAP 36000u
 static int nmesh_agreed; /* set before arming */
 static uint64_t nmesh_ag_take, nmesh_ready_take, nmesh_slot_ready[GATE_CLIENTS_MAX];
 static uint8_t nmesh_slot_seen[GATE_CLIENTS_MAX];

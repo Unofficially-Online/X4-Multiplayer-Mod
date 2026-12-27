@@ -1425,6 +1425,19 @@ static void test_pilot_death_foot_block(unsigned char *region, unsigned char *in
         assert(d2->out == 1);
         assert(d2->suit_tick == 141 + PDEATH_SUIT_LAG);
         assert(test_pdf_events("out:2"));
+        /* It stands aboard another ship than its own: that is the one it leaves, for the suit's place and start and for
+         * the highway's hand-over. */
+        {
+            static __attribute__((aligned(16))) unsigned char other[0x90], other_room[0x90];
+            unsigned char *const place = s->walk_room;
+            test_pdf_vt[0x11e8 / 8] = (void *)test_pdf_isa;
+            test_pdf_component(other, test_pdf_vt, 0x2007, NULL, 1);
+            test_pdf_component(other_room, test_pdf_vt, 0x2008, other, 0);
+            s->walk_room = other_room;
+            assert(pvehk_leaves(2) == other);
+            s->walk_room = place;
+            assert(pvehk_leaves(2) == s->ship);
+        }
         assert(pdeath_pass(142, controller));
         assert(d2->out == 1);
         assert(f->walking);
@@ -2529,6 +2542,8 @@ static void test_pdeath_lua_causes(void) {
  * refused; nothing is asked off the UI thread. */
 static void test_pdeath_lua_calls(void) {
     assert(test_pdlua_is(lua_pilot_death_home, 1, 0, NULL, 1, "nil;"));
+    assert(test_pdlua_is(lua_pilot_death_leaves, 1, 0, NULL, 1, "nil;"));
+    assert(test_pdlua_is(lua_pilot_death_leaves, 9, 0, NULL, 1, "nil;"));
     assert(test_pdlua_is(lua_pilot_death_range, 1, 5, NULL, 1, "n0;"));
     assert(test_pdlua_is(lua_pilot_death_out, 9, 0, NULL, 1, "n0;"));
     const unsigned was_dead = pilot_slots[1].dead;

@@ -12,6 +12,11 @@ pub fn dot(a: &[f32; 3], b: &[f32; 3]) -> f32 {
     a[0] * b[0] + (a[1] * b[1] + a[2] * b[2])
 }
 
+/// `values` added to a sum that depends on their order (FNV-1a over their bits).
+fn sum(before: u64, values: &[f32]) -> u64 {
+    values.iter().fold(before, |sum, value| (sum ^ u64::from(value.to_bits())).wrapping_mul(0x0100_0000_01b3))
+}
+
 /// The cone test of point `q` for `target` and `gun` in frame `space` (paim_cone): Some(cosine) when the inputs
 /// were readable (the cosine clamped to [-1, 1], a NaN to -1), None (counted) otherwise.
 /// Uses the slot's deterministic ship transform rather than the player entity P_k, whose FirstPersonController base
@@ -43,6 +48,9 @@ pub fn cone_cosine(slot: u32, q: &[f32; 3], target: Address, gun: Address, space
     if STATE.quiet.get() == 0 {
         STATE.last_origin.set([o[0], o[1], o[2]]);
         STATE.last_at.set(at);
+        let spot = point.read::<[f32; 3]>().unwrap_or([f32::NAN; 3]);
+        let [ship_sum, target_sum, spot_sum] = STATE.cone_parts.get();
+        STATE.cone_parts.set([sum(ship_sum, &o), sum(target_sum, &t), sum(spot_sum, &spot)]);
     }
     // Exact roots where X4 uses rsqrtss, which differs between processors.
     let na = 1.0f32 / sqrtf(dot(&a, &a) + EPSILON);

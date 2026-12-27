@@ -169,6 +169,7 @@ extern uint32_t x4perf_satt_mode(void); /* sector loading: 2 on */
 #else
 static uint32_t x4perf_satt_mode(void);
 #endif
+static int pfslot_rise(unsigned k, double now);
 /* Slot k's replayed GET_UP in its scope. While it walks the key does nothing, as for X4's own player; a seat
  * click (value) sits it down. Seated, X4's own checks, then the release and the stand-up. */
 static int pfslot_get_up(unsigned k, double now, uint32_t value) {
@@ -228,6 +229,14 @@ static int pfslot_get_up(unsigned k, double now, uint32_t value) {
         InterlockedIncrement64(&f->kept);
         return 1;
     }
+    return pfslot_rise(k, now);
+}
+/* The seated slot k out of its seat, in its scope, nothing asked: its key (pfslot_get_up), or its ship changed hands
+ * (owner.h). */
+static int pfslot_rise(unsigned k, double now) {
+    pslot_slot *s = &pslots[k];
+    pfslot_slot *f = &pfslots[k];
+    int fault = 0;
     /* The seat's controller released in this scope, as pslot_release does at stop+1. A docked seat has
      * none. */
     const int from_dock = s->docked && !s->controller;

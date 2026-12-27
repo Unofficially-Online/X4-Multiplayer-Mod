@@ -6,11 +6,11 @@ use x4::{Address, image};
 
 use super::super::agent_state::{AGENT_MODEL, AGENT_SOLVER, PSLOT_VTABLE, SPLINE_VTABLE, nav_agent};
 use super::super::c_api::{self, Tables, poke};
+use super::super::capture::flight_models::FLIGHT_NOMODEL;
 use super::super::events_capture::{
     EVQ_COUNT, EVQ_LEFT, EVQT_KILLCHECK, TURRET_OFF_EVENT, TURRET_OFF_TURRET, evq_next, evqt_is_rebuilt,
     evqt_source_is_object,
 };
-use super::super::capture::flight_models::FLIGHT_NOMODEL;
 use super::super::flight_read::AGENT_WAYPOINT;
 use super::super::health_read::read_in_place;
 use super::super::poses_restore::KEEP_LIVE_PARENT;

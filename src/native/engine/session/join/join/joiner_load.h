@@ -169,6 +169,7 @@ static int join_load(const char *path, const char *sha_hex, int mode) {
     }
     join_sref_load_begin(
             &join_rx.t); /* the load's script positions and rotations take the session's bits (SREF) */
+    x4own_join_arm(join_rx.t.gate.flags); /* what it loads keeps the save's numbers */
     join_rx.loaded = 1;
     return 1;
 }

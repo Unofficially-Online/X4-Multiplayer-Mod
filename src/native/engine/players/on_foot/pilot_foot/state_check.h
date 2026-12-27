@@ -22,14 +22,27 @@ static int pfoot_check(uint64_t tick, unsigned char *controller, unsigned char *
                 return 0;
             }
         }
-        /* Its ship docks: X4 replaced the PlayerController the pass held with its docking controller. */
-        if (controller || !*pnat_controller_io || !pfoot_ship_docks(pnat_ship_now)) {
+        if (controller || !*pnat_controller_io) {
             return 0;
         }
-        pfoot_state = PFOOT_DOCKED;
+        if (pfoot_ship_docks(pnat_ship_now)) {
+            /* Its ship docks: X4 replaced the PlayerController the pass held with its docking controller. */
+            pfoot_state = PFOOT_DOCKED;
+            InterlockedIncrement64(&pfoot_docks);
+        } else if (pfoot_put_out(pfoot_post_player(), pnat_ship_now)) {
+            /* X4 stood its player up itself, as it does when the ship the player sits in is sold. */
+            pfoot_state = PFOOT_WALKING;
+            InterlockedIncrement64(&pfoot_put_outs);
+        } else if (pfoot_moved_out(pfoot_post_player(), pnat_ship_now)) {
+            /* An X4 script put its player into another room: in a seat without a controller until they get up. */
+            pfoot_script_seat = pfoot_in_pilot_seat(pfoot_post_player());
+            pfoot_state = pfoot_script_seat ? PFOOT_DOCKED : PFOOT_WALKING;
+            InterlockedIncrement64(&pfoot_moved_outs);
+        } else {
+            return 0;
+        }
         pfoot_transition_tick = tick;
         *pnat_controller_io = NULL;
-        InterlockedIncrement64(&pfoot_docks);
     }
     if (pfoot_state == PFOOT_LEAVING) {
         if (controller && controller == *pnat_controller_io) {
@@ -61,8 +74,12 @@ static int pfoot_check(uint64_t tick, unsigned char *controller, unsigned char *
          * SAVE_SLOT saves it, and undocking later sees ship == pnat_ship_now. Out of that seat without a
          * GET_UP (a teleport): walking. Simulation state. */
         const unsigned char *player = pfoot_post_player();
+        if (pfoot_left_pilot_seat(player)) {
+            pfoot_script_seat = 0;
+        }
         if (pfoot_state == PFOOT_WALKING || pfoot_state == PFOOT_POST || pfoot_state == PFOOT_DOCKED) {
-            unsigned char *seat_ship = pfoot_in_pilot_seat(player) ? pveh_ship_around(player) : NULL;
+            unsigned char *seat_ship =
+                    pfoot_in_pilot_seat(player) && !pfoot_script_seat ? pveh_ship_around(player) : NULL;
             if (seat_ship && seat_ship != pnat_ship_now) {
                 if (pfoot_ship_docked_seat(seat_ship) && pveh_adopt_docked(seat_ship)) {
                     pfoot_state = PFOOT_DOCKED;
@@ -97,6 +114,7 @@ static int pfoot_check(uint64_t tick, unsigned char *controller, unsigned char *
         return 1;
     }
     /* A PlayerController again: sat down (adopted), another vehicle where one is expected (2), else stop. */
+    pfoot_script_seat = 0;
     if (!read_local(controller + 0x28, &ship, 8) || !ship) {
         pfoot_fail("foot_controller");
         return -1;

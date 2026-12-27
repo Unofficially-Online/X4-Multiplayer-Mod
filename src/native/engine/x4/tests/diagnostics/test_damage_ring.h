@@ -312,6 +312,13 @@ static void test_dring_report(const char *file, LONG64 claimed, LONG64 areas, LO
         assert(test_dring_rows(text, "S 9") == HITN_SHOTS_KEPT && shot && !strncmp(shot, "\nS 9000003 ", 11) &&
                strstr(shot, " 00000001,00000002,00000003 00000004,00000005,00000006/00000007,00000008,00000009\nS 9000004 "));
 #endif
+#ifndef X4MP_RUST_REGION_CAMERA
+        /* the places scripts asked about: the newest first, X4's answer only where it was another one */
+        assert(test_dring_rows(text, "P ") == 2 &&
+               strstr(text, "\nP 71 3 0000000000000009 move.generic r7 r8 40a00000,00000000,00000000 "
+                            "447a0000,41700000,00000000 c1100000,00000000,00000000\n"
+                            "P 70 0 0000000000000000 - r7 r8 40a00000,00000000,00000000 40a00000,00000000,00000000 =\n"));
+#endif
         assert(test_dring_rows(text, "D seq=") == DRING_ENTRIES &&
                test_dring_rows(text, "A seq=") == DRING_AREAS &&
                test_dring_rows(text, "K seq=") == KRING_ENTRIES && strstr(text, "\nEND rows=") &&
@@ -355,8 +362,16 @@ static void test_dring_wrap(const char *file, LONG64 kills, unsigned char *victi
     hitn_shots_seen = HITN_SHOTS_KEPT + 3u;
     shots = HITN_SHOTS_KEPT;
 #endif
+    unsigned places = 0;
+#ifndef X4MP_RUST_REGION_CAMERA
+    const LONG64 places_seen = rc_places_seen;
+    rc_places_kept[0] = (rc_place_kept){70, 0, 7, 8, 0, {5, 0, 0}, {5, 0, 0}, {5, 0, 0}, "-"};
+    rc_places_kept[1] = (rc_place_kept){71, 9, 7, 8, 3, {5, 0, 0}, {-9, 0, 0}, {1000, 15, 0}, "move.generic"};
+    rc_places_seen = 2;
+    places = 2;
+#endif
     assert(dring_write(NULL, 7, &rows, &torn) && torn == 0 &&
-           rows == DRING_ENTRIES + DRING_AREAS + KRING_ENTRIES + shots);
+           rows == DRING_ENTRIES + DRING_AREAS + KRING_ENTRIES + shots + places);
     char status[1024];
     assert(dring_status(status, sizeof(status)) > 0 &&
            strstr(status, "installed=1 intact=1 stage=armed sites=13 ") && strstr(status, ",area:") &&
@@ -365,6 +380,9 @@ static void test_dring_wrap(const char *file, LONG64 kills, unsigned char *victi
     assert(dring_dump(out, sizeof(out)) && strstr(out, "ok=1 ") && dring_dumps == 1);
 #ifndef X4MP_RUST_HIT_NATIVE
     hitn_shots_seen = 0;
+#endif
+#ifndef X4MP_RUST_REGION_CAMERA
+    rc_places_seen = places_seen;
 #endif
     test_dring_report(file, claimed, areas, kills);
 }

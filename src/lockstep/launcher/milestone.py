@@ -99,7 +99,9 @@ PLAYER_MOVEMENT = re.compile(rb'^\s*<movement\b[^>]*\bclass="player"[^>]*?(/?)>'
 #   - <boost start="T"/> (boost running since T) becomes <boost/>; <sound travel="1"/> loses travel;
 #   - X4's own player's <autopilot target="..."/> (the ship computer's autopilot): the target is left out.
 # How far the throttle is open stays, so the ship picks up speed again by itself: for X4's own player from the movement
-# line, for players 2..N from the session's slots (gate.pilot_slot_start_throttle). Orders in a ship's queue stay, since
+# line, for players 2..N from the session's slots (gate.pilot_slot_start_throttle). And who flew in travel mode does so
+# again from the start: X4's own player by its line in the save (activity="travel"), players 2..N by the same word of
+# theirs, two steps behind the take of their seat and only while they are there. Orders in a ship's queue stay, since
 # X4's AI scripts refer to them by ID; a player's ship runs them only on the autopilot, which is off.
 REST_ELEMENTS = (b'velocity', b'acceleration')
 TRAVEL = re.compile(rb'^\s*<travel\b[^>]*/>\s*$')
@@ -352,7 +354,7 @@ def _saved(text):
 
 def player_state(lines):
     """A saved player component's own inventory, blueprints and research (its direct children; not those of the
-    components below it)."""
+    components below it), and whether it flew in travel mode (X4 writes that into every player's own line)."""
     element = ET.fromstring(b''.join(lines))
     inventory, blueprints, research = [], [], []
     for child in element:
@@ -369,7 +371,8 @@ def player_state(lines):
     for item in inventory:
         merged[item['ware']] = merged.get(item['ware'], 0) + item['amount']
     return {'inventory': [{'ware': w, 'amount': n} for w, n in sorted(merged.items())],
-            'blueprints': sorted(set(blueprints)), 'research': sorted(set(research))}
+            'blueprints': sorted(set(blueprints)), 'research': sorted(set(research)),
+            **({'travel': True} if element.get('activity') == 'travel' else {})}
 
 
 def _ending(line):
@@ -1385,7 +1388,8 @@ def slot_state(k, sidecar, removed, mode, slots=()):
     inventory = row.get('inventory') if row.get('inventory') is not None else saved.get('inventory') or before.get('inventory') or []
     state = {'inventory': sorted(inventory, key=lambda i: i['ware']), 'walking': bool(row.get('walking')),
              'player_saved': bool(saved), 'active': row.get('active') or before.get('active'), 'post': row.get('post') or before.get('post'),
-             'throttle': row.get('throttle'), **({'inventory_unread': True} if unread else {})}
+             'throttle': row.get('throttle'), **({'inventory_unread': True} if unread else {}),
+             **({'travel': True} if saved.get('travel') else {})}
     if mode == 'factions':   # coop: the one shared library is X4's player's, kept in the save
         state['research'] = saved.get('research') or [w for w in row.get('research') or []] or list(before.get('research') or [])
         state['blueprints'], state['blueprints_as'] = saved.get('blueprints'), 'saved'
@@ -1870,12 +1874,15 @@ def continue_session(sidecar, first, save, header, removed, components, places=N
         if k in fresh:   # its start's kit is given at a handover (the probe's join_money, kit_inventory): it never had one
             slot['kit'] = (first['slots'][key] or {}).get('kit')
         slots_state[key] = state
+    for state in slots_state.values():   # travel mode only at the helm of the ship it flew: not in a new one, nor another of theirs
+        if state.get('throttle') is None or 'suit' in state or any(state.get(part) for part in ('walking', 'foot', 'post')):
+            state.pop('travel', None)
     block = {'format': milestones.CONTINUE_FORMAT, 'name': sidecar['name'], 'kind': sidecar.get('kind', 'milestone'),
              'story': sidecar.get('story'), 'milestone': sidecar.get('milestone'), 'slot': sidecar.get('slot'),
              'title': sidecar.get('title'), 'tick': sidecar['tick'],
              'from': {'file': Path(sidecar.get('file') or '').name, 'sha256': sidecar['sha256']},
-             'slots': {k: {**{part: v[part] for part in ('inventory', 'blueprints', 'research', 'active', 'post', 'throttle', 'foot', 'put_back')
-                              if v.get(part) is not None},
+             'slots': {k: {**{part: v[part] for part in ('inventory', 'blueprints', 'research', 'active', 'post', 'throttle', 'travel', 'foot',
+                                                               'put_back') if v.get(part) is not None},
                            **({'suit': v['home']} if 'suit' in v else {})}
                        for k, v in slots_state.items()}}
     keep_late = set(still_late) | set(replaced_late)
@@ -2662,6 +2669,8 @@ def prepare(o, log=print):
     log(stage_row(scanned - began, copied - scanned, tools_refs().spans_on(), runs_on(), tally))
     if o.keep_flight:
         log('flight: kept as saved (--keep-flight)')
+        for saved in removed.values():
+            saved.pop('travel', None)   # their drives run on as saved: a second start would end them
     else:
         log(f"flight: {len(flight['ships'])} player ship(s) at rest (speeds and paths emptied {flight['still']}, travel drives off "
             f"{flight['travel']}, travel effects {flight['effects']}, boosts {flight['boost']}, autopilot targets {flight['autopilot']})")

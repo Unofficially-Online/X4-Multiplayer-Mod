@@ -47,10 +47,14 @@ volatile int64_t *x4hown_state_hown_swept(void);
 #define hown_swept (*x4hown_state_hown_swept())
 volatile int64_t *x4hown_state_hown_dice(void);
 #define hown_dice (*x4hown_state_hown_dice())
+volatile int64_t *x4hown_state_hown_sweeps(void);
+#define hown_sweeps (*x4hown_state_hown_sweeps())
 volatile int64_t *x4hown_state_hown_links(void);
 #define hown_links (*x4hown_state_hown_links())
 volatile int64_t *x4hown_state_hown_cut(void);
 #define hown_cut (*x4hown_state_hown_cut())
+volatile int64_t *x4hown_state_hown_dead(void);
+#define hown_dead (*x4hown_state_hown_dead())
 volatile int64_t *x4hown_state_hown_posed(void);
 #define hown_posed (*x4hown_state_hown_posed())
 volatile int64_t *x4hown_state_hown_gone(void);

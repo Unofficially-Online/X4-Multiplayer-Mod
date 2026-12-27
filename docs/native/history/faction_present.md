@@ -178,3 +178,27 @@ The two entries keep one job: opening the scope for calls made outside it; they 
 owner. Those fields are simulation state: fpres_tick, at every step's start (C step.h, Rust steps_run), counts and
 puts back a moved field found there (tick_moved= must stay 0). Status: left= moves= restored= kept= tick_moved=.
 Slot 1 and coop: nothing moves (fpres_enter returns before).
+
+
+## A player who joins a running session sees what the others know (26 Dec 2026, X4MP_JOIN_VISION)
+
+Read in half-0295n-latejoin (player 2 joins at 3,195, apart at 10,800): a trader of the players' company found one seller
+more on one PC (`tradesknownto`). The company's remembered offers (`known=` of the COMPANY_ACCOUNTS rows) had been apart from
+step 3,471 on. The entries, worked back out of the sums, were things that had left the radar's sight, remembered on one PC
+alone, now on the one, now on the other. In 66 games whose players began together that sum was alike to the last step.
+
+The two tables of company vision are in the process and in no save. X4 asks our source test at an owner update, and for what
+a save brings in it does that by the event UpdateGravidarAccess, which every radar posts when it is made. A PC that joins
+throws the events of its own load away for the session's. Rows of that game at the join: sources 64 and 24 on the host, 4 and 2
+on the joining PC; things seen 1,497 and 562 against 35 and 0. They stayed that far apart. A thing that enters X4's live view
+is then credited to the company whose radar saw it on the one PC, on the other to whoever has a known source in that sector,
+or to nobody; "known to" differs, and a container that leaves the live view is remembered only if the player knows it.
+
+Now, right behind the save's step, every PC that plays empties both tables and fills them from X4's radars (`vision_even`),
+and the joining PC does the same at its admission. Nothing more has to be carried: the join hands over each radar with its
+contacts (GRAV), and the owners are in the save. What the tables alone knew is forgotten on all PCs alike: that a thing was
+seen in the last three seconds and is not now, and which finds were made long ago. The next step makes everything known
+once more that a company's radars see; X4 adds a faction to the set only when it is not there.
+
+The row JOIN_VISION stands behind the save's step on every PC: `state` is to be 1, the rest alike on all PCs, and from then
+on `sources`, `seen` and `credited` of the COMPANY_VISION rows are alike, too.

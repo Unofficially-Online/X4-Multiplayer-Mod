@@ -577,7 +577,7 @@ class ScriptDrawsTests(unittest.TestCase):
             g = lua.globals()
             # each client's words begin elsewhere (one joined later): only what was drawn since the last time counts
             self.assertEqual((g.D.sent, g.D.compared, g.D.unlike, list(g.rings.values())), (29, 58, 0, [0]))
-            self.assertEqual(list(g.logs.values()), ['SCRIPT_DRAWS tick=600 sent=28 compared=56 unlike=0 first=-'])
+            self.assertEqual(list(g.logs.values()), ['SCRIPT_DRAWS tick=600 sent=28 compared=56 unlike=0 first=- woken=0'])
 
     def test_the_first_unlike_step_is_named_alike_everywhere_and_the_rings_are_written_once(self):
         clients = [self.client(k) for k in (1, 2, 3)]
@@ -594,11 +594,24 @@ class ScriptDrawsTests(unittest.TestCase):
             self.assertEqual(list(g.rings.values()), [0, 60])
             self.assertEqual(g.D.first_row, g.logs[1])
 
-    def test_other_scripts_with_as_many_words_are_unlike_too(self):
+    def test_other_scripts_with_as_many_words_are_counted_for_themselves(self):
+        # a menu open on player 2's PC alone woke its listeners in the step before 40 (a real game did so at 2,578)
         clients = [self.client(k) for k in (1, 2)]
-        clients[1].globals().sum = '00000001000000ab'
-        self.play(clients, 45)
-        self.assertIn('words=140|140 sum=000000aa|000000ab unlike=1', clients[0].globals().logs[1])
+
+        def a_menu_then_a_word_more(step):
+            clients[1].globals().sum = '00000001000000ab' if step == 40 else '00000000000000aa'
+            if step == 70:
+                clients[1].globals().words += 1
+        self.play(clients, 45, a_menu_then_a_word_more)
+        woken = 'SCRIPT_DRAWS_WOKEN step=40 from=20 heard=41 slots=1,2 words=140|140 sum=000000aa|000000ab woken=1 first=40'
+        for lua in clients:
+            g = lua.globals()
+            self.assertEqual((list(g.logs.values()), g.D.unlike, g.D.woken, g.D.first, g.D.first_row), ([woken], 0, 1, None, woken))
+        self.play(clients, 90, a_menu_then_a_word_more, start=45)
+        unlike = 'SCRIPT_DRAWS_UNLIKE step=80 from=60 heard=81 slots=1,2 words=140|141 sum=000000aa|000000aa unlike=1 first=80'
+        for lua in clients:
+            g = lua.globals()
+            self.assertEqual((list(g.logs.values()), list(g.rings.values()), g.D.first_row), ([woken, unlike], [0, 40, 80], unlike))
 
     def test_a_chat_line_goes_first_and_the_chat_hears_nothing_of_the_parts(self):
         clients = [self.client(k) for k in (1, 2)]

@@ -60,6 +60,30 @@ static int pfoot_left_pilot_seat(const unsigned char *player) {
 static int pfoot_post_aboard(const unsigned char *player, const unsigned char *ship) {
     return pfoot_aboard_at(player, ship, 0);
 }
+/* X4's player off the pilot's seat, but still inside `ship`: X4 stood it up without a GET_UP. X4 does so with its own
+ * player when their ship changes hands (the owner change 0x44cb00 calls the stand-up 0x716e20): the sale of the ship
+ * they sit in. Simulation state, the same on every client. */
+static volatile LONG64 pfoot_put_outs;
+static int pfoot_put_out(const unsigned char *player, const unsigned char *ship) {
+    return ship && pfoot_left_pilot_seat(player) && pveh_ship_around(player) == ship;
+}
+/* X4's player in something else than `ship`, though nobody stood it up: an X4 script put it there (add_actor_to_room
+ * 0xbe9550, for a player a bare connect 0x55b840). Only the stand-up 0x716e20 clears the control position, so a player
+ * moved out of the pilot's seat still counts as in it, in a room of another ship: pfoot_script_seat until it changes,
+ * that ship's seat is nobody's to adopt. Simulation state, the same on every client. */
+static volatile LONG64 pfoot_moved_outs;
+static int pfoot_script_seat;
+static int pfoot_moved_out(const unsigned char *player, const unsigned char *ship) {
+    const unsigned char *up = NULL;
+    int position = 0, pilot = 0;
+    return ship && pfoot_position_read(player, &position, &pilot) && read_local(player + 0x70, &up, 8) && up &&
+           pveh_ship_around(player) != ship;
+}
+/* Player 1 as a save has them: on foot too where a script put them, though X4 still counts them as in the seat. A load
+ * that takes them for the pilot of the ship around them would give them that ship. */
+static int pfoot_stands(void) {
+    return pfoot_armed && (pfoot_state == PFOOT_WALKING || (pfoot_state == PFOOT_DOCKED && pfoot_script_seat));
+}
 static const unsigned char *pfoot_post_player(void) {
     return pfoot_post_player_test ? pfoot_post_player_test() : pnat_player();
 }
@@ -150,11 +174,21 @@ static int pfoot_docked_start(uint64_t tick, const unsigned char *controller, co
 static void pfoot_canonicalize_bank(unsigned char active);
 /* take+1: a save made on foot starts walking. X4 loads its player walking, with its FirstPersonController and
  * no PlayerController, the same on every PC. 1 = PFOOT_WALKING taken. So starts one who sits at a post of a ship
- * that no player flies, as while playing (pfoot_at_post). */
+ * that no player flies, as while playing (pfoot_at_post). A save made where a script had put the player into another ship's
+ * room still has the pilot's position, and X4 loads it: the state that move left (pfoot_moved_out). */
 static volatile LONG64 pfoot_walking_starts;
 static int pfoot_walking_start(uint64_t tick, const unsigned char *controller, const unsigned char *ship) {
     int position = 0, none = 0;
     const unsigned char *player = pfoot_post_player(), *room = NULL;
+    if (pfoot_armed && !controller && player && pnat_base && pfoot_in_pilot_seat(player) &&
+        pfoot_moved_out(player, ship)) {
+        pfoot_state = PFOOT_DOCKED;
+        pfoot_script_seat = 1;
+        pfoot_transition_tick = tick;
+        pfoot_stage = "moved";
+        InterlockedIncrement64(&pfoot_moved_outs);
+        return 1;
+    }
     if (!pfoot_armed || controller || !ship || !player || !pnat_base ||
         !read_local(player + PFOOT_POSITION, &position, 4) ||
         !read_local(X4B(pnat_base, PFOOT_POSITION_NONE), &none, 4) ||

@@ -114,9 +114,30 @@ class HostFormSlotsTest(Env):
         base = hoststarts.find(ROWS, BASE)
         self.assertEqual(hoststarts.slot_starts(ROWS, base, '2:host,3:eod_lostfish'), {3: 'eod_lostfish'})
         self.assertEqual(hoststarts.slot_starts(ROWS, base, '2:host', others_named=True), {2: BASE})
+        self.assertEqual(hoststarts.slot_starts(ROWS, base, f'2:{BASE},3:eod_lostfish'), {3: 'eod_lostfish'})
+        self.assertEqual(hoststarts.slot_starts(ROWS, base, f'2:{BASE}', others_named=True), {2: BASE})
         for bad in ('2:eod_host_only', '2:eod_far', '9:eod_lostfish', '2:nope'):
             with self.assertRaises(ValueError):
                 hoststarts.slot_starts(ROWS, base, bad)
+
+    def test_the_hosts_own_start_by_its_name_keeps_the_players_story(self):
+        # an entry leaves the slot out of new-session's --story: that player had the ship and no story of its own
+        from lockstep.launcher import hoststarts, netplay
+        story = [{**row, 'story': row['id'] == BASE} for row in ROWS]
+        flow = netplay.Flow.__new__(netplay.Flow)
+        flow.host_starts = SimpleNamespace(wait=lambda t=0: story, refused={})
+        flow.log = lambda line: None
+        flow.default_start = lambda: BASE
+        made = {}
+        for text in ('', '2:host', f'2:{BASE}'):
+            start, own = flow.host_start(BASE, '', text)
+            command = netkit.new_session_command(SimpleNamespace(gate_dll='gate.dll'), 2, 'factions', start, self.tmp.name,
+                                                 story=own)
+            self.assertEqual(command[command.index('--story') + 1], '2', text)
+            made[text] = (command, netkit.host_session_key(SimpleNamespace(gate_dll=None), 2, 'factions', start))
+        self.assertEqual(made[f'2:{BASE}'], made[''])
+        self.assertEqual(made['2:host'], made[''])
+        self.assertTrue(hoststarts.find(story, BASE)['story'])
 
     def test_the_hosts_slots_are_made_and_kept_apart(self):
         from lockstep.launcher import netplay

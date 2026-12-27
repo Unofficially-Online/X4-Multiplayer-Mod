@@ -218,6 +218,8 @@ typedef struct {
     uint32_t nviewm;
     join_adapt_rec *adapt;
     uint32_t nadapt;
+    join_plan_rec *plans;
+    uint32_t nplans;
     unsigned char save_sha[32];
     uint64_t save_bytes;
     uint32_t flags, version;

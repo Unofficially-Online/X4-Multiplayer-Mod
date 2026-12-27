@@ -4255,6 +4255,104 @@ class SnapshotProbeTests(unittest.TestCase):
         self.lua.execute("providers.periodic_save.restore('2400|1500|1:7000|600|1830|2|1200')")
         self.assertEqual(self.lua.eval('providers.periodic_save.save()'), '2400|1500|1:7000|600|1830|2|1200')
 
+    def _autosave_reports(self, own, reports, to=3700):
+        """One client of two whose gate answers the saves as own says ({tick: result words}, else made), and the reports of
+        both clients applied at ticks ({tick: (client 1's, client 2's)}): what this client armed."""
+        self.setUp()
+        self.lua.execute('''
+          X4LAN_CONFIG.native_gate_save_every=3000;X4LAN_CONFIG.native_gate_save_adapt=true;X4LAN_CONFIG.native_gate_clients=2
+          local gate=package.loadlib('gate')();calls={};own={};last='idle|0|0|-|0|-'
+          gate.save_arm=function(tick) calls[#calls+1]=tick;last=own[tick] or 'saved|'..tick..'|0|-|200|-';return 1 end
+          gate.save_result=function(T) if T then return 'done|'..T..'|5|'..string.rep('ab',32)..'|200|-' end return last end
+          gate.wire=function(version,clients) return (version==3 and clients==2) and 1 or 0 end
+          blobs={};gate.propose=function(tick,blob) if blob~='' then blobs[#blobs+1]=tick..':'..blob end return 1 end
+          gate.report=function(tick) reports=reports+1;state.report_tick=tick;return 1 end
+        ''')
+        for tick, words in own.items():
+            self.lua.execute(f"own[{tick}]='failed|{tick}|0|-|0|{words}'")
+        self.lua.execute("providers={};X4LAN_JOIN_CORE={provide=function(name,save,restore) providers[name]={save=save,restore=restore} end}")
+        self.lua.execute(MUX);self.lua.execute(SOURCE)
+        self.lua.execute("save=X4LAN_NATIVE_INPUTS.sections.save.adapter")
+        self.lua.execute('update();update();update()')
+        self.lua.execute("state.boot_phase=3;state.issued=1;is_menu=false;state.wire_version=3;state.clients=2;state.inputs={'',''}")
+        at = 2960
+        for tick in sorted(reports):
+            self.lua.execute(f'for t={at},{tick} do state.issued=t;update() end')
+            one, two = reports[tick]
+            self.lua.execute(f"save.apply({tick},{{'{one}','{two}'}},2,1)")
+            at = tick + 1
+        self.lua.execute(f'for t={at},{to} do state.issued=t;update() end')
+        return list(self.lua.globals().calls.values())
+
+    @staticmethod
+    def _save_report(tick, number):
+        return '01' + tick.to_bytes(4, 'little').hex() + number.to_bytes(4, 'little').hex()
+
+    def test_a_refused_autosave_is_tried_again_by_every_client_or_by_none(self):
+        """26 Dec: X4 refused one client's autosave alone, that client alone prepared a second try 270 ticks on, and the
+        worlds were unlike from there. The second try follows from the reports, which every client applies alike (synthetic:
+        a stand-in gate, the probe's multiplexer adapter called directly)."""
+        refused, made = (lambda T, code=3: self._save_report(T, 0xff000000 + code)), (lambda T: self._save_report(T, 200))
+        nobody = {3000: 'is_saving_possible_3'}
+        logs = lambda text: [line for line in self.lua.globals().logs.values() if text in line]
+        # The other client has the save: the refused one does not try again, whichever report comes first.
+        for reports in ({3006: (refused(3000), made(3000))}, {3006: (refused(3000), ''), 3040: ('', made(3000))},
+                        {3006: ('', made(3000)), 3040: (refused(3000), '')}):
+            self.assertEqual(self._autosave_reports(nobody, reports), [3000], reports)
+            self.assertEqual(self.lua.eval('providers.periodic_save.save()').split('|')[4:6], ['-', '0'], reports)
+            self.assertTrue(logs('PERIODIC_SAVE_RETRY tick=3000 to=0 for=made '), reports)
+            self.assertEqual(self._autosave_reports({}, reports), [3000], reports)   # the client that made it
+        # Its own refusal goes out once, with X4's code (3000 = 0xbb8, 3).
+        self._autosave_reports(nobody, {})
+        self.assertEqual([b.split(':')[1] for b in self.lua.globals().blobs.values()], ['4d01' + '5609' + refused(3000)])
+        self.assertEqual(refused(3000), '01' + 'b80b0000' + '030000ff')
+        self.assertTrue(logs('PERIODIC_SAVE_FAILED tick=3000 state=failed why=is_saving_possible_3 retry=asked at=3001'))
+        # Without a report nobody tries again.
+        self.assertEqual(self._autosave_reports(nobody, {}), [3000])
+        # Refused by all, for reasons of their own: all try again at one tick. So does a client that could not write at all.
+        for own in ('is_saving_possible_9', 'is_saving_possible_3', 'engine_save_pending', 'disk_full'):
+            both = {3006: (refused(3000, 255), refused(3000, 3))}
+            self.assertEqual(self._autosave_reports({3000: own}, both), [3000, 3300], own)
+            self.assertTrue(logs('PERIODIC_SAVE_RETRY tick=3000 to=3300 slot=2 why=is_saving_possible_3 tries=0 at=3006'), own)
+            self.assertTrue(logs('PERIODIC_SAVE_RETRY tick=3000 to=0 for=no_use slot=1 why=failed '), own)
+        # No use for anybody: none.
+        self.assertEqual(self._autosave_reports({3000: 'disk_full'}, {3006: (refused(3000, 255), refused(3000, 255))}), [3000])
+        # A report applied when the second try could be under way changes nothing any more.
+        self.assertEqual(self._autosave_reports(nobody, {3006: (refused(3000), ''), 3241: ('', made(3000))}), [3000, 3300])
+        self.assertEqual(self._autosave_reports(nobody, {3241: (refused(3000), '')}), [3000])
+
+    def test_an_autosave_in_a_talk_or_a_scene_is_left_out_by_every_client(self):
+        """26 Dec: whichever report comes first and whatever the other client says of the same save: no second try for anybody, one
+        row, and the next one at its time."""
+        word, logs = self._save_report, lambda text: [line for line in self.lua.globals().logs.values() if text in line]
+        for code in (6, 7, 9, 10):
+            busy, disk = word(3000, 0xff000000 + code), word(3000, 0xff000000 + 251)
+            own = {3000: f'is_saving_possible_{code}'}
+            for reports in ({3006: (busy, busy)}, {3006: (busy, disk)}, {3006: (disk, busy)}, {3006: (disk, ''), 3040: ('', busy)},
+                            {3006: (busy, ''), 3040: ('', disk)}):
+                for mine in (own, {3000: 'engine_save_pending'}):
+                    with self.subTest(code=code, reports=reports, mine=mine):
+                        self.assertEqual(self._autosave_reports(mine, reports, to=6010), [3000, 6000])
+                        self.assertEqual(len(logs('PERIODIC_SAVE left_out')), 1)
+                        self.assertTrue(logs('PERIODIC_SAVE left_out tick=3000 for=' + ('talk' if code < 8 else 'scene') + ' count=1 '))
+                        self.assertEqual(self.lua.eval('X4LAN_TALK.state()'), 'v2|6000|0|0|3000|1|-')
+            # Somebody has it: it is not left out behind that, and the row behind an earlier one says so.
+            self.assertEqual(self._autosave_reports(own, {3006: ('', word(3000, 200)), 3040: (busy, '')}), [3000])
+            self.assertEqual(logs('PERIODIC_SAVE left_out'), [])
+            self.assertEqual(self._autosave_reports(own, {3006: (busy, ''), 3040: ('', word(3000, 200))}), [3000])
+            self.assertTrue(logs('PERIODIC_SAVE_RETRY tick=3000 to=0 for=made slot=2 '))
+
+    def test_the_tries_of_a_refused_autosave_count_alike(self):
+        """Six saves in all for a refusal that no talk and no scene explains: counted where every client prepares the save, so a
+        joiner's package says the same from any client."""
+        for code, tries in ((3, 5), (8, 5)):
+            ticks = [3000 + 300 * i for i in range(9)]
+            reports = {T + 6: (self._save_report(T, 0xff000000 + code),) * 2 for T in ticks}
+            calls = self._autosave_reports({T: f'is_saving_possible_{code}' for T in ticks}, reports, to=5450)
+            self.assertEqual(calls, ticks[:tries + 1], code)
+            again, count = self.lua.eval('providers.periodic_save.save()').split('|')[4:6]
+            self.assertEqual((again, count), ('-', '5'), code)
+
     def test_periodic_save_passes_the_deflate_level(self):
         """native_gate_save_level (a session default, 1): gate.save_arm's fifth argument, X4's deflate level for that save;
         absent or not 1-9: 0, X4's own level; raw stays the fourth argument (synthetic: a stand-in gate)."""
@@ -4377,21 +4475,24 @@ class SnapshotProbeTests(unittest.TestCase):
         self.lua.execute("save_text='failed|18000|0|-|0|is_saving_possible';state.issued=18001;update();state.issued=18275;update()")
         self.lua.execute("save_text='failed|18300|0|-|0|engine_save';state.issued=18301;update();state.issued=18580;update()")
         self.assertEqual(list(self.lua.globals().calls.values()),[18000,18300])
-        # A cutscene or a conversation (X4's codes 9 and 10) is waited out past five tries (7 Dec: a story's comm video).
-        self.setUp()
-        self.lua.execute('''
-          X4LAN_CONFIG.native_gate_save_every=18000
-          local gate=package.loadlib('gate')();calls={};save_text='idle|0|0|-|0|-'
-          gate.save_arm=function(tick,folder,drop) calls[#calls+1]=tick;return 1 end
-          gate.save_result=function() return save_text end
-        ''')
-        self.lua.execute(SOURCE);self.lua.execute('update();update();update()')
-        self.lua.execute('state.boot_phase=3;state.issued=1;is_menu=false')
-        self.lua.execute(SOURCE);self.lua.execute('update();state.issued=17980;update()')
-        for i in range(8):
-            T = 18000 + 300 * i
-            self.lua.execute(f"save_text='failed|{T}|0|-|0|is_saving_possible_9';state.issued={T + 1};update();state.issued={T + 275};update()")
-        self.assertEqual(list(self.lua.globals().calls.values()), [18000 + 300 * i for i in range(9)])
+        # A talk or a call (X4's codes 6 and 7) or a scene (9 and 10) leaves this one out: no second try. Any other reason: five.
+        for code, tries in ((9, 1), (10, 1), (6, 1), (7, 1), (8, 6)):
+            with self.subTest(code=code):
+                self.setUp()
+                self.lua.execute('''
+                  X4LAN_CONFIG.native_gate_save_every=18000
+                  local gate=package.loadlib('gate')();calls={};save_text='idle|0|0|-|0|-'
+                  gate.save_arm=function(tick,folder,drop) calls[#calls+1]=tick;return 1 end
+                  gate.save_result=function() return save_text end
+                ''')
+                self.lua.execute(SOURCE);self.lua.execute('update();update();update()')
+                self.lua.execute('state.boot_phase=3;state.issued=1;is_menu=false')
+                self.lua.execute(SOURCE);self.lua.execute('update();state.issued=17980;update()')
+                for i in range(13):
+                    T = 18000 + 300 * i
+                    self.lua.execute(f"save_text='failed|{T}|0|-|0|is_saving_possible_{code}';state.issued={T + 1};update();"
+                                     f"state.issued={T + 275};update()")
+                self.assertEqual(list(self.lua.globals().calls.values()), [18000 + 300 * i for i in range(tries)])
         # An arming the gate refuses is tried again each tick and named once.
         self.setUp()
         self.lua.execute('''

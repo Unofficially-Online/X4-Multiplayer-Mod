@@ -4,6 +4,7 @@ No X4 and no real gate DLL are needed; the kit is not installed or run here."""
 import hashlib
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -253,6 +254,7 @@ class PrivateRules(unittest.TestCase):
             self.assertFalse([path for path in kept if set(path.split('/')[:-1]) & set(skip)])
             self.assertEqual(len(kept), len(private) - 4)
 
+@unittest.skipUnless(shutil.which('git'), 'git is not on this PC: the kit is made from git archive HEAD')
 class RealKit(unittest.TestCase):
     """One build from this checkout (git archive HEAD), with --master and --python-embed."""
     @classmethod

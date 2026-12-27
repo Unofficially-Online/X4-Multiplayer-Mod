@@ -46,10 +46,11 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import extension, game, hoststarts, instance, loadguard, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, steam, timelines
+from . import dlcs, extension, game, hoststarts, instance, loadguard, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, steam, timelines
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
+NEVER_BEGAN_S, NEVER_BEGAN_CODES, NEVER_BEGAN_PAUSE_S = 20, (225, 1), 2   # LobbyGame.start_again
 LATE_OFFER_WAIT_S = 780   # a drop-in joiner: the files go from the saver's PC to the master first (as lobby.join_running)
 # The X4 log rows of the extension's first UI state: the page file ran with the page's config (READY), or with the
 # session's (SESSION_FILES: that state has no page). play_session waits for one before it writes the session's config.
@@ -247,11 +248,12 @@ def copy_table(found):
 
 
 def starts_table(install, mode, log=print, environ=None, load=None):
-    """hoststarts.load's table for this X4 folder and mode with the mods active now, read once in this launcher."""
+    """hoststarts.load's table for this X4 folder and mode with the mods active now and without the DLC packs turned off
+    (dlcs.py), read once in this launcher."""
     load = hoststarts.load if load is None else load
     if (os.environ if environ is None else environ).get(STARTS_ONCE_SWITCH, '1').strip() == '0':
         return load(install, mode=mode, log=log)
-    key = (str(install), str(mode), mods.key(environ))
+    key = (str(install), str(mode), mods.key(environ), dlcs.key(environ))
     with STARTS_LOCK:
         lock = STARTS_LOCKS.setdefault(key, threading.Lock())
     with lock:
@@ -679,6 +681,19 @@ class LobbyGame:
             return ()
         return tuple(sorted(set(game.installed_dlcs(install)) - set(loaded)))
 
+    def other_dlcs(self):
+        """Why a new game made by the running X4 would have other DLCs than it should (this PC's without the ones the
+        host turned off, dlcs.py), or None."""
+        here, wanted = set(self.dlcs_left_out()), set(dlcs.off())
+        install = getattr(self, 'install', None)
+        if isinstance(install, (str, os.PathLike)):
+            wanted &= set(game.installed_dlcs(install))
+        if here - wanted:
+            return f'this X4 runs without {game.dlc_names(sorted(here - wanted))}'
+        if wanted - here and self.view_dlcs() is not None:
+            return f'this X4 runs with {game.dlc_names(sorted(wanted - here))}'
+        return None
+
     def _recipe_dlcs(self, overlay):
         if overlay is None:
             return None
@@ -694,6 +709,8 @@ class LobbyGame:
         snapshot is absent, e.g. early hot-join) was made without (game.leave_out_for / game.leave_out_used). A save
         that uses a DLC this PC does not run still leaves out any extra installed DLCs not in that save."""
         say = lambda text: self.log(f'lobby: {text}')
+        if not form.snapshot and form.overlay is None:   # the page alone: as the next new game here (dlcs.py)
+            return dlcs.left_out(game.installed_dlcs(self.install))
         try:
             if form.snapshot:
                 leave = game.leave_out_for(form.snapshot, self.install, say)
@@ -885,8 +902,8 @@ class LobbyGame:
                 return f'the capture could not be read ({type(error).__name__}: {error})'
             if why is None and mods.key() != self.mods_key:
                 why = 'the game\'s mods are not the ones this X4 started with'
-            if why is None and self.dlcs_left_out():   # a new game has every DLC of this PC
-                why = f'this X4 runs without {game.dlc_names(self.dlcs_left_out())}'
+            if why is None:
+                why = self.other_dlcs()   # a new game has every DLC of this PC but the ones the host turned off
             return why
 
     def capture_install(self, overlay, gamestart, seed, tail='', import_start=None):
@@ -1045,10 +1062,9 @@ class LobbyGame:
                 self.foreign = False
                 self.ids_spent = False
                 self.requests_from = None
+                self.tried_again = False
                 self.proc = self.launch(form)
-                self.record['pids'].append(self.proc.pid)
-                lobby.stamp_pid(self.record, self.proc.pid)
-                self.save_record()
+                self.note_process()
                 self.note_start(form)
                 self.form = form
                 self.generation += 1
@@ -1058,7 +1074,8 @@ class LobbyGame:
             except BaseException:
                 self.busy = False
                 raise
-        self.wait_start_menu()
+        if self.wait_start_menu() is False:
+            return   # closed here on purpose (hold, another start): whoever closed it says what comes next
         menu_ms = (time.monotonic() - spawn_t0) * 1000.0
         perflog.record('launch', 'x4_spawn_to_start_menu', menu_ms, restart=was_open)
         if getattr(self.o, 'rejoin', None):
@@ -1091,7 +1108,10 @@ class LobbyGame:
                                  'session on this PC: start this lobby on another lane (--lane)')
             game.remove_view(self.view)
         self.leave = self.leave_out(form)
-        game.create_view(self.install, self.view, leave_out=self.leave)
+        listed = dlcs.shown_off(self.leave)   # off by the host's choice: X4's Extensions page still lists them
+        game.create_view(self.install, self.view, leave_out=self.leave, **({'turned_off': listed} if listed else {}))
+        if listed:
+            self.log(f'lobby: X4 starts without {game.dlc_names(listed)}; its Extensions page lists them as off')
         self.mods_key = mods.key()
         if self.mods_key:
             self.log('lobby: X4 starts with the game\'s mods: ' + ', '.join(m['folder'] for m in mods.active_record()))
@@ -1115,7 +1135,11 @@ class LobbyGame:
         # the extensions this X4 loads (its view's: the DLCs, ours, the game's mods; nothing else of the X4 folder): a
         # report's summary compares this row between the players (reportsummary GAME_EXTENSIONS_ROW), not the X4 folder's
         self.log_extensions()
-        preview =bool(getattr(self.o, 'page_preview', None))
+        return self.spawn(form)
+
+    def spawn(self, form):
+        """X4 started in the view and with the profile that launch() has made ready: its process."""
+        preview = bool(getattr(self.o, 'page_preview', None))
         # as before a play client's start: another session's launcher client may hold X4's instance mutex (one started
         # a moment ago, or one whose launcher keeps it), and X4 would then say "Game is already running" and quit (3 Dec:
         # a page preview beside other sessions' clients)
@@ -1123,6 +1147,7 @@ class LobbyGame:
         proc = subprocess.Popen(session.client_command(self.view, self.profile_id, self.lane, form.seed()),
                                 cwd=self.view, env=steam.client_environment(),
                                 startupinfo=session.no_activate_startup() if preview else None)
+        self.spawned_at = time.monotonic()
         session.full_speed(proc)
         if getattr(self.o, 'display', None) or preview:
             place_window(proc, self.o, keep_focus_away=preview)
@@ -1138,8 +1163,48 @@ class LobbyGame:
             self.log(f'lobby: WARNING unexpected extension(s) in view (not part of active game mods): {", ".join(unexpected)}')
 
     def wait_start_menu(self):
-        session.wait_for_log(self.log_path, 'Entering startmenu', self.proc, getattr(self, 'start_wait', START_MENU_WAIT_S))
-        self.log(f'lobby: released {instance.freed(self.proc.pid)} instance mutex handle(s)')
+        """Until X4 stands in its start menu. False: this launcher itself closed that X4 before (a host whose new game began
+        the moment X4 had started: 'X4 exited before its start menu' ended the launcher and the game, 26 Dec)."""
+        proc = self.proc
+        while True:
+            try:
+                session.wait_for_log(self.log_path, 'Entering startmenu', proc, getattr(self, 'start_wait', START_MENU_WAIT_S))
+                break
+            except SystemExit:
+                second = self.start_again(proc) if getattr(self, 'closed_here', None) is not proc else None
+                if second is None and getattr(self, 'closed_here', None) is not proc:
+                    raise
+                if second is None:
+                    self.log(f'lobby: X4 pid {proc.pid} was closed here before its start menu')
+                    return False
+                proc = second
+        self.log(f'lobby: released {instance.freed(proc.pid)} instance mutex handle(s)')
+        return True
+
+    def note_process(self):
+        """The X4 of this launcher in its record: whoever clears up behind it finds it."""
+        self.record['pids'].append(self.proc.pid)
+        lobby.stamp_pid(self.record, self.proc.pid)
+        self.save_record()
+
+    def start_again(self, proc):
+        """Under Proton a start now and then ends after two to five seconds, with code 225 or 1 and before X4 has opened its
+        log: Wine's services come up, X4 never begins, and nobody says why (five in some 3,500 starts of test games). Such a
+        start is made once more, once: the new process; None when it was another end, the second one, or X4 was closed here."""
+        code, log = proc.poll(), self.log_path
+        if (sys.platform == 'win32' or self.tried_again or code not in NEVER_BEGAN_CODES or
+                time.monotonic() - self.spawned_at > NEVER_BEGAN_S or log.is_file() and log.stat().st_size):
+            return None
+        time.sleep(NEVER_BEGAN_PAUSE_S)   # as between two X4 of one lane (end_process)
+        with self.lock:
+            if self.proc is not proc:
+                return None
+            self.tried_again = True
+            self.proc = self.spawn(self.form)
+            self.note_process()
+            self.log(f'lobby: X4 pid {proc.pid} ended ({code}) before it began: started once more, pid {self.proc.pid}')
+            progress.event('x4_started', pid=self.proc.pid)
+            return self.proc
 
     def stage(self, snapshot):
         profile.stage(self.profile_id, snapshot, game=self.view)
@@ -1151,6 +1216,7 @@ class LobbyGame:
             return
         if self.proc.poll() is None:
             self.log(f'{netkit.RESTART_MARK}: lobby X4 pid {self.proc.pid} closes: {why or "it starts again"}')
+        self.closed_here = self.proc   # a start that still waits for this X4's menu ends in silence (wait_start_menu)
         self.end_process()
 
     def end_process(self):
@@ -1432,11 +1498,6 @@ class LobbyBackend(netplay.Backend):
             kw['open_slots'] = ahead_open
         if pack_dir is not None:
             kw['pack_dir'] = pack_dir
-            if not ahead_open and isinstance(info, dict):
-                from . import nethost
-                base_cand = nethost._delta_base_for(info, self.kit)
-                if base_cand is not None:
-                    kw['base_save'] = base_cand
         return netkit.prepare_ahead(self.kit, saved['save'], ahead_players, self.log, **kw)
 
     def installed_dlcs(self):
@@ -1457,6 +1518,9 @@ class LobbyBackend(netplay.Backend):
 
     def x4_install(self):
         return Path(self.game.install)
+
+    def x4_page(self):
+        return getattr(self.game, 'profile_id', None) if dlcs.counts(lobby.own_settings(getattr(self.game, 'o', None))) else None
 
     def default_form(self):
         """What this X4 starts with before a game is chosen: the kit's own session (a playtest kit), else a host session
@@ -1489,6 +1553,8 @@ class LobbyBackend(netplay.Backend):
         found.sort(key=lambda files: ((files.recipe.get('session') or {}).get('base_start') != start,
                                       files.recipe.get('mode') != mode, bool(files.recipe.get('open')), files.players))
         usable = found + joined + continued
+        if dlcs.off():   # the host turned packs off: an X4 waiting with them would start again at Host
+            usable = [files for files in usable if not netkit.dlc_differs(files.snapshot, self.game.install)]
         last = self.last_form()
         if last is not None:
             same = [files for files in usable if Path(files.overlay).parent.name == last.get('folder')]
@@ -1622,9 +1688,9 @@ class LobbyBackend(netplay.Backend):
                            same_x4=same is not None, beside=bool(beside))
             return files
         notice = None
-        left_out = game.dlc_names(getattr(self.game, 'dlcs_left_out', tuple)())
-        if left_out and self.game.open():   # 25 Dec: a host turned two DLCs on again, and every new game was made without them
-            self.log(f'lobby: this X4 runs without {left_out}: another one makes the new game, with every DLC of this PC')
+        other = getattr(self.game, 'other_dlcs', lambda: None)()
+        if other and self.game.open():   # 25 Dec: a host turned two DLCs on again, and every new game was made without them
+            self.log(f'lobby: {other}: another one makes the new game, with the DLCs chosen for it')
         elif self.game.open() and same_x4_on() and getattr(self.game, 'target', None) is not None:
             self.log(f'lobby: no session for {players} players{opened} yet: this X4 makes it itself (no second X4)')
             job = self.flow.job if self.flow is not None else None
@@ -1651,8 +1717,8 @@ class LobbyBackend(netplay.Backend):
                     from . import nethost
                     what = nethost.counts_text(players, tuple(sorted(open_slots)))
                     job.show('preparing', netkit.second_x4_text(f'a new game for {what}'),
-                             'It closes itself when the game is saved; this X4 stays here and hosts it then.' if not left_out else
-                             f'The new game has {left_out} too: this X4, which runs without, starts again with them then.',
+                             'It closes itself when the game is saved; this X4 stays here and hosts it then.' if not other else
+                             'The new game has other DLC packs than this X4, which starts again with them then.',
                              'Cancel stops it.', netkit.miss_text(self.kit), progress={'what': 'session', 'done': 0.0})
                 try:
                     return make(beside=True)
@@ -1904,6 +1970,15 @@ class Pump:
         except Exception as error:   # noqa: BLE001 - the page goes on without them
             self.log(f'lobby: background preparation view: {type(error).__name__}: {error}')
 
+    def watch_x4_page(self):
+        """A press on X4's own Extensions page reaches the Host form (netplay.Flow.watch_x4_page)."""
+        watch = getattr(self.flow, 'watch_x4_page', None)
+        try:
+            if callable(watch):
+                watch()
+        except Exception as error:   # noqa: BLE001 - the page goes on without it
+            self.log(f"lobby: X4's Extensions page: {type(error).__name__}: {error}")
+
     def run(self):
         reader = None
         generation = None
@@ -1914,6 +1989,7 @@ class Pump:
             rounds += 1
             if rounds % 5 == 1:   # once a second
                 self.background()
+                self.watch_x4_page()
             target = self.game.target
             # The log of an X4 this launcher started (generation 1 on), from that start on. Not before: the target is
             # set inside launch(), before the profile is wiped and X4 starts, and the log there then is another X4's
@@ -2412,9 +2488,24 @@ def activate_chosen_mods(install, log=print):
         return []
     if missing or not entries:
         return []
-    record = mods.activate(entries)
+    record = mods.activate_ticked(entries)
+    if record is None:   # a game was asked for meanwhile, and has its own
+        return mods.active_record()
     log('lobby: pre-activated chosen mods at boot: ' + ', '.join(m['folder'] for m in record))
     return record
+
+
+def activate_chosen_dlcs(flow, log=print):
+    """The page's X4 starts without the DLC packs the host turned off (dlcs.py), so that the new game is made and hosted
+    in it without another start of X4."""
+    activate = getattr(flow, 'activate_host_dlcs', None)
+    if not callable(activate):
+        return ()
+    try:
+        return activate(beside=True)
+    except (OSError, SystemExit, ValueError) as error:
+        log(f'lobby: the DLC packs turned off were not read at boot ({error})')
+        return ()
 
 
 def wait_for_start(o, flow, lobby_game, backend, log, pump=None):
@@ -2437,6 +2528,7 @@ def wait_for_start(o, flow, lobby_game, backend, log, pump=None):
                           or getattr(o, 'page_first', False)):
         if first_request is None:
             activate_chosen_mods(getattr(lobby_game, 'install', None), log)
+            activate_chosen_dlcs(flow, log)
         lobby_game.start(backend.default_form())
     if first:
         hold_for_page_picks(o, flow, lobby_game, log)

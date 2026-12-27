@@ -4,6 +4,7 @@
 /* ---- The pass ---- */
 
 static int pstart_pass(unsigned k, uint64_t tick); /* players/slots/pilot_start.h */
+static void ptrv_first(uint64_t tick);              /* players/slots/pilot_travel.h */
 /* The spacesuit X4's controller flies (X4's eject made it for its own player), or NULL. */
 static unsigned char *pdeath_flown_suit(unsigned char *controller) {
     void *vtable = NULL;
@@ -223,6 +224,9 @@ static int pdeath_pass(uint64_t tick, unsigned char *controller) {
                 pdeath_event("suit1", 1);
                 pvehk_watch_start(1, pnat_ship, tick);
             }
+        }
+        if (k == 1) {
+            ptrv_first(tick);
         }
         if (k >= 2 && pstart[k].kind && !pstart_pass(k, tick)) {
             return 0;

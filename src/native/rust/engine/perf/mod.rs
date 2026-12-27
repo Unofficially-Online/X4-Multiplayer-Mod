@@ -21,13 +21,13 @@ pub(crate) mod own_trim;
 pub(crate) mod own_ui;
 pub mod picture;
 pub(crate) mod pipe_anim;
-pub(crate) mod pipe_far;
-pub(crate) mod pipe_path;
-pub(crate) mod pipe_copy;
 pub(crate) mod pipe_checks;
+pub(crate) mod pipe_copy;
 pub mod pipe_events;
+pub(crate) mod pipe_far;
 pub(crate) mod pipe_hud;
 pub(crate) mod pipe_line;
+pub(crate) mod pipe_path;
 pub(crate) mod pipe_sound;
 pub(crate) mod pipe_walk;
 pub mod pose_guard;
@@ -37,11 +37,11 @@ pub(crate) mod space_guard;
 pub(crate) mod stations;
 pub(crate) mod step_breakdown;
 pub(crate) mod switches;
+pub(crate) mod v3_cuts;
 pub(crate) mod v3_faction_picture;
+pub(crate) mod v3_probe;
 pub(crate) mod v3_register;
 pub(crate) mod v3_scripts;
-pub(crate) mod v3_cuts;
-pub(crate) mod v3_probe;
 pub(crate) mod walk_root;
 
 /// Advance per-step performance bypasses (`m2_bypasses`, `m3_bypasses`, `oos_stride`, `bubble_remerge`)
@@ -64,8 +64,14 @@ pub(crate) fn step_begin(tick: u64) {
     fight_guns::step_begin();
     v3_register::step_begin();
     crate::determinism::random::wake_spot::step_begin();
-    crate::determinism::navigation::observe_speed::step_begin();
+    crate::determinism::scripts::offer_order::step_begin();
     crate::determinism::creation::own_numbers::step_begin();
+    bank_writer::chain::step_begin(tick);
+    crate::players::factions::company_accounts::search_watch::step_begin();
+    crate::determinism::navigation::copy_counts::step_begin();
+    crate::determinism::navigation::observe_speed::step_begin();
+    crate::determinism::navigation::left_leader::step_begin(); // after v3_register: they share X4's order calls
+    crate::determinism::scripts::radar::target_asks::step_begin();
     crate::determinism::scripts::ai_timers::step_begin(tick);
     if m2_bypasses::requested() {
         let _ = m2_bypasses::ensure_installed();
@@ -109,8 +115,13 @@ pub(crate) fn restore() -> bool {
     ok &= pipe_walk::restore();
     ok &= v3_register::restore();
     ok &= crate::determinism::random::wake_spot::restore();
-    ok &= crate::determinism::navigation::observe_speed::restore();
+    ok &= crate::determinism::scripts::offer_order::restore();
     ok &= crate::determinism::creation::own_numbers::restore();
+    ok &= crate::players::factions::company_accounts::search_watch::restore();
+    ok &= crate::determinism::navigation::copy_counts::restore();
+    ok &= crate::determinism::navigation::observe_speed::restore();
+    ok &= crate::determinism::navigation::left_leader::restore();
+    ok &= crate::determinism::scripts::radar::target_asks::restore();
     pipe_far::lists::restore();
     ok &= m2_bypasses::restore();
     ok &= m3_bypasses::restore();

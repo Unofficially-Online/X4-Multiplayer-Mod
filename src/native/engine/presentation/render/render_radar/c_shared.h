@@ -33,7 +33,8 @@ static uint64_t rradar_calls, rradar_idle, rradar_found, rradar_no_focus, rradar
 static uint64_t rradar_yaw, rradar_full_model, rradar_miss, rradar_rehung, rradar_written, rradar_restores,
         rradar_eye, rradar_foreign;
 static uint64_t rradar_cached, rradar_full, rradar_nested, rradar_lag, rradar_refill, rradar_other,
-        rradar_big, rradar_hung, rradar_hung_whole;
+        rradar_big, rradar_hung, rradar_hung_whole,
+        rradar_map_turned; /* of rradar_hung: fitted by the camera in the map, which hangs turned in its cockpit */
 static int rradar_whole = 1; /* a hung radar last turned by the whole rotation, not the heading alone */
 static double rradar_lag_max, rradar_other_max, rradar_big_max;
 static double rradar_residual_last, rradar_residual_max, rradar_centre_err_max, rradar_d_last, rradar_d_max;

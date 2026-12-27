@@ -759,6 +759,9 @@ if cfg.native_gate_join then
  if cfg.native_gate_join_viewm==false then   -- the view blocks' published motion stays out of the package (an A/B switch; default on)
   assert(gate.join_viewm and gate.join_viewm(0)==1,'join viewm refused')
  end
+ if cfg.native_gate_join_plans==false then   -- the planned modules' places stay out of the package (an A/B switch; default on)
+  assert(gate.join_plans and gate.join_plans(0)==1,'join plans refused')
+ end
  if cfg.native_gate_join_avdc==false then   -- the avoidance caches stay as each client has them at T+1 (an A/B switch; default on)
   assert(gate.join_avdc and gate.join_avdc(0)==1,'join avdc refused')
  end
@@ -1015,6 +1018,7 @@ if cfg.native_gate_join then
   -- Every client of the session, at the same record (players/slots/pilot_join.h): the cockpit bodies leave their rooms around
   -- the save at T, so X4's save holds one player (W1b). Without armed pilot modules there is nothing to take off.
   save_at=function(k,t,mask)
+   if X4LAN_TALK then X4LAN_TALK.finish(t,'join-t'..t,'join') end
    X4LAN_STREAM.save,X4LAN_STREAM.next=t,nil   -- the streamer's client closes its live stream before T (X4 saves none during one)
    if X4LAN_MAP_FRESH then X4LAN_MAP_FRESH.hold(t) end   -- every client: no map refresh half published in the save
    -- Every client of the session keeps mass traffic off around the save (determinism/physics/mass_traffic.h mt_quiet_at): no traffic members
@@ -1709,6 +1713,99 @@ function ticklog.notice(text)
  if D then D.notice(text)
  else DebugError('[X4LAN] NATIVE_GATE NOTICE_LOG text='..tostring(text)) end
 end
+-- A save that must be made ends the open conversation, on every client at the same step (the UI replay's end_talk): X4 saves
+-- none during one, and a talk left open held a resync, a late join and the autosaves for as long as it stood.
+-- WHEN is planned from the save's own step, which is the same on every client, never from how a save went: that differs
+-- (a slow disk still writes the save before: engine_save_pending there alone), and a talk ended on one client only parts
+-- the worlds. now (a resync, the save of a session that ends): where the save is prepared, and TIMES times AGAIN steps
+-- apart, saved or not. A save a player asks for: a talk open where the save is prepared that has
+-- stood without a break PATIENCE seconds later (counted in steps of the length they have at the save's step, the same on every
+-- client: 900 steps were 45 s at 20 a second and 11 s at 80), counted anew at every answer its player gives (said: a click runs
+-- at the same step everywhere; when a voice has finished is not known to), MOST times PATIENCE at the longest: no talk somebody
+-- has is cut in the middle for them. A late join ends it at the relay's save step (join_client's save_at).
+-- AN AUTOSAVE ends no talk somebody has: it is left out that once (refusal_heard: X4's own refusal, heard by every client at one
+-- step), and the next one comes at its time. A talk that stood open at one autosave and still does at the next, with no click of
+-- its player in between, has nobody in front of it any more: that second autosave ends it (stands; ended: the tries behind it are
+-- an ordinary refusal's). (30 seconds after the autosave's step, no answer counted, before: a long line of a partner's, then four
+-- seconds to read the choices, and the talk was gone, 26 Dec.) out, count: the last autosave left out and how many were.
+-- All of it rides with a joiner (provider 'open_talk').
+-- save: its row's name; file: its kind, for the words; age: the request's game time (M.join_cut).
+X4LAN_TALK={PATIENCE=90,MOST=2,AGAIN=60,TIMES=6,plan={},multiple=0,out=0,count=0,NOW={desync=true,hostleft=true,long=true}}
+function X4LAN_TALK.due(at,file,save,age)
+ local plan=X4LAN_TALK.plan
+ plan[#plan+1]={at=at,file=file,save=save,age=age or 0,left=X4LAN_TALK.NOW[file] and X4LAN_TALK.TIMES or 0}
+end
+function X4LAN_TALK.words(file)
+ return file=='desync' and X4LAN_RESYNC_WORD=='1' and 'a resync' or file=='autosave' and 'the autosave' or file=='join' and 'a player who joins'
+  or 'a save of the game'
+end
+function X4LAN_TALK.open()
+ local S=X4LAN_TALK.replay
+ return S and S.talk_open and S.talk_open() or false
+end
+-- The step an autosave is prepared at, the same on every client (ticklog.periodic_save).
+function X4LAN_TALK.autosave(tick,save)
+ local open=X4LAN_TALK.open()
+ X4LAN_TALK.ended=X4LAN_TALK.stands and open
+ X4LAN_TALK.stands=open
+ if X4LAN_TALK.ended then X4LAN_TALK.finish(tick,save,'autosave') end
+end
+-- Every step, after the saves' own frames. Several entries end a talk once a step: their order (the step each was heard at)
+-- changes nothing.
+function X4LAN_TALK.frame(tick)
+ local plan=X4LAN_TALK.plan
+ if not plan[1] and not X4LAN_TALK.stands then return end
+ local open=X4LAN_TALK.open()
+ if not open then X4LAN_TALK.stands=false end
+ local ended,i=false,1
+ while plan[i] do
+  local e,over,ends=plan[i],false,false
+  if tick>=e.at then
+   if e.left>0 then ends=open;e.at=e.at+X4LAN_TALK.AGAIN;e.left=e.left-1;over=e.left==0
+   elseif not e.till then e.wait=math.ceil(X4LAN_TALK.PATIENCE*(ticklog.hz()));e.till=e.at+e.wait;over=not open
+   else ends=open and tick>=e.till;over=ends or not open end
+  end
+  if ends and not ended then ended=true;X4LAN_TALK.finish(tick,e.save,e.file) end
+  if over then table.remove(plan,i) else i=i+1 end
+ end
+end
+-- The replay core, where a click of the talk's own player runs (every client, the same step).
+function X4LAN_TALK.said(tick)
+ X4LAN_TALK.stands,X4LAN_TALK.ended=false,false
+ for _,e in ipairs(X4LAN_TALK.plan) do
+  if e.till then e.till=math.max(e.till,math.min(tick+e.wait,e.at+X4LAN_TALK.MOST*e.wait)) end
+ end
+end
+function X4LAN_TALK.state()
+ local list={}
+ for _,e in ipairs(X4LAN_TALK.plan) do list[#list+1]=table.concat({e.at,e.till or 0,e.wait or 0,e.left,e.file,e.save,string.format('%.17g',e.age)},':') end
+ return string.format('v2|%.0f|%d|%d|%.0f|%d|',X4LAN_TALK.multiple,X4LAN_TALK.stands and 1 or 0,X4LAN_TALK.ended and 1 or 0,X4LAN_TALK.out,
+  X4LAN_TALK.count)..(list[1] and table.concat(list,',') or '-')
+end
+function X4LAN_TALK.restore(text)
+ local multiple,stands,ended,out,count,list=tostring(text):match('^v2|(%d+)|([01])|([01])|(%d+)|(%d+)|(.+)$')
+ assert(multiple,'open talk: join state '..tostring(text):sub(1,120))
+ X4LAN_TALK.multiple,X4LAN_TALK.plan=tonumber(multiple),{}
+ X4LAN_TALK.stands,X4LAN_TALK.ended,X4LAN_TALK.out,X4LAN_TALK.count=stands=='1',ended=='1',tonumber(out),tonumber(count)
+ for at,till,wait,left,file,save,age in list:gmatch('(%d+):(%d+):(%d+):(%d+):([^:,]+):([^:,]+):([^:,]+)') do
+  X4LAN_TALK.plan[#X4LAN_TALK.plan+1]={at=tonumber(at),till=till~='0' and tonumber(till) or nil,wait=wait~='0' and tonumber(wait) or nil,left=tonumber(left),
+   file=file,save=save,age=tonumber(age)}
+ end
+end
+-- ending: X4 took it (a conversation X4 does not let its player leave goes on, and the save says what it waits for: M.retry)
+function X4LAN_TALK.finish(tick,save,file)
+ local S=X4LAN_TALK.replay
+ X4LAN_TALK.ending=false
+ if not (S and S.end_talk) then return end
+ local slot,taken,own=S.end_talk()
+ if not slot then return end
+ X4LAN_TALK.ending=taken
+ ticklog.write('CONVERSATION_ENDED tick='..tick..' slot='..slot..' save='..save..' taken='..(taken and 1 or 0))
+ if taken and own then   -- (one chat line a minute at most)
+  ticklog.urgent('talk_ended','Your conversation was ended for '..X4LAN_TALK.words(file)..': X4 cannot save during one.')
+ end
+end
+if X4LAN_JOIN_CORE then X4LAN_JOIN_CORE.provide('open_talk',X4LAN_TALK.state,X4LAN_TALK.restore) end
 function ticklog.urgent(kind,text)
  ticklog.notice(text)
  local chat=X4LAN_CHAT
@@ -2140,11 +2237,28 @@ end
 -- At the first desync (ticklog.desync_record) and on each step until .after: the gate ring's rows (MOTION_STEP, MOTION_HASHES of
 -- every row for the steps first-1..first+1 and of the near rows for the others, MOTION_SHIP raw for first-1..first+2), which
 -- tools/dev/desync_explain.py reads to name the ship, its field, the first step and how many steps one PC is ahead.
+-- The part holds a far ship in one step of 64 only. So of the look 64 steps before the first differing one, where such a ship
+-- stood alike, and of the two looks behind it every row goes out, too, hashes and raw: where it came from, at what speed, under
+-- which controller, and whether it goes on apart. (Two players' games of 0.29.3.1 parted in one far ship each, and no row said
+-- what it had been doing.)
+ticklog.MOTION_LOOKS={-64,64,128}   -- in steps from the first differing one; 64: diagnostics/motion_digest.h MDG_PERIOD
 function ticklog.motion_rows(from,to,first)
  if not (ticklog.motion_armed and gate.motion_digest_rows) or to<from then return {} end
- local text=gate.motion_digest_rows(from,to,first-1,first+1,first-1,first+2)
  local out={'DESYNC_MOTION first='..first..' from='..from..' to='..to}
- if text then for line in text:gmatch('[^\n]+') do out[#out+1]=line end end
+ local function ask(a,b,all_from,all_to,raw_from,raw_to)
+  local text=a<=b and gate.motion_digest_rows(a,b,all_from,all_to,raw_from,raw_to)
+  if text then for line in text:gmatch('[^\n]+') do out[#out+1]=line end end
+ end
+ local at=from
+ for _,look in ipairs(ticklog.MOTION_LOOKS) do
+  local t=first+look
+  if t>=at and t<=to then
+   ask(at,t-1,first-1,first+1,first-1,first+2)
+   ask(t,t,t,t,t,t)
+   at=t+1
+  end
+ end
+ ask(at,to,first-1,first+1,first-1,first+2)
  ticklog.motion_cursor=to
  return out
 end
@@ -2331,9 +2445,29 @@ function ticklog.rid_rows_after()
   ticklog.write('RUNTIME_IDS_ROW '..row);ticklog.rid_cursor=ticklog.rid_cursor+1
  end
 end
+-- What the scripts were told of their targets (scripts/radar/target_asks): the counts, and the answers from 90 steps before the
+-- first unlike step to 5 behind it, the newest first and 600 at most. Before them those of the 35 steps after that, as far as
+-- this PC had come when it was told: the 200 nearest to that step (a ship can turn off because of what had parted before).
+function ticklog.desync_asks(first,rows)
+ if not (cfg.native_gate_created_identities and gate.created_identities_status) then return end
+ local ok,st=pcall(gate.created_identities_status,3)
+ if not (ok and type(st)=='string') then return end
+ rows[#rows+1]='DESYNC_TARGET_ASKS first='..first..' '..st
+ local n,asked,behind=tonumber(st:match('ta_rows=(%d+)')) or 0,{},{}
+ while n>0 and #asked<600 do
+  local row=gate.created_identities_status(3,n)
+  local tick=row and tonumber(row:match('tick=(%d+)'))
+  if not tick or tick<first-90 then break end
+  if tick<=first+5 then asked[#asked+1]=row elseif tick<=first+40 then behind[#behind+1]=row end
+  n=n-1
+ end
+ for i=math.max(1,#behind-199),#behind do rows[#rows+1]='DESYNC_TARGET_ASK '..behind[i] end
+ for _,row in ipairs(asked) do rows[#rows+1]='DESYNC_TARGET_ASK '..row end
+end
 function ticklog.desync_record(first)
  if not cfg.native_gate_desync_record or ticklog.desync_first or type(first)~='number' then return end
- ticklog.desync_first,ticklog.desync_after=first,(ticklog.last or first)+ticklog.DESYNC.after
+ ticklog.desync_first=first
+ ticklog.desync_after=math.max((ticklog.last or first)+ticklog.DESYNC.after,first+ticklog.MOTION_LOOKS[#ticklog.MOTION_LOOKS])
  local rows,kept={},{}
  for _,e in pairs(ticklog.parts_ring or {}) do kept[#kept+1]=e end
  table.sort(kept,function(a,b) return a.tick<b.tick end)
@@ -2350,8 +2484,11 @@ function ticklog.desync_record(first)
   local ok,st=pcall(gate.render_frames_status)
   if ok and st then rows[#rows+1]='DESYNC_RENDER first='..first..' '..tostring(st) end
  end
- -- The newest event, view and AI execution records beside the log, and the scripts' timers as they stand.
+ if ticklog.desync_asks then ticklog.desync_asks(first,rows) end
+ -- The newest event, view and AI execution records beside the log (the older executions in short rows: a script that
+ -- ran differently does so hundreds of steps before anything has moved), and the scripts' timers as they stand.
  for _,ring in ipairs({{ticklog.event_ring,'event'},{ticklog.view_ring,'view'},{ticklog.script_ring,'script'},
+  {ticklog.script_ring,'script-old'},
   {cfg.native_gate_desync_rings and gate.rows_dump and not (gate.platform and gate.platform()=='linux'),'timer'}}) do
   if ring[1] then
    local ok,row,why=pcall(gate.rows_dump,ring[2],savepath:gsub('/save$','')..'/x4lan-'..ring[2]..'-ring.txt')
@@ -2371,7 +2508,10 @@ function ticklog.desync_record(first)
  ticklog.emit(rows)
  if ticklog.motion_on then
   local now=math.max(ticklog.last or 0,ticklog.motion_tick or 0,first)   -- the newest step the gate's ring holds
-  ticklog.emit(ticklog.motion_rows(math.max(1,first-2,now-250),now,first))
+  local before,held=first+ticklog.MOTION_LOOKS[1],math.max(1,now-250)
+  if before>=held then ticklog.emit(ticklog.motion_rows(before,before,first))
+  elseif before>=1 then ticklog.emit({'DESYNC_LOOK_GONE first='..first..' look='..before..' ring_from='..held}) end   -- heard too late: not 'no such ship on this PC'
+  ticklog.emit(ticklog.motion_rows(math.max(first-2,held),now,first))
  end
  -- A split at an early step (a continue's loads apart, 11 Dec): the census of tick 1 whole on this PC (x4lan-census-f.txt), so two
  -- PCs' files name the object one load made and the other did not (session/world_hash.h world_record_first_whole).
@@ -2497,7 +2637,7 @@ end
 -- A BODY_POSE_ROW: the greeting sites' rows (site=greet, site=npc; determinism/physics/body_pose.h: every call within 10 m) on
 -- every tick, so a split's call can be compared between the clients; the others with their tick's lines.
 function ticklog.pose_row(row)
- if row:find(' site=greet',1,true) or row:find(' site=npc',1,true) then ticklog.write('BODY_POSE_ROW '..row) else log('BODY_POSE_ROW '..row) end
+ if row:find(' site=greet',1,true) or row:find(' site=npc',1,true) or row:find(' site=dodge_',1,true) then ticklog.write('BODY_POSE_ROW '..row) else log('BODY_POSE_ROW '..row) end
 end
 -- A row of the 300-tick tables. Phased: kept apart and written in chunks when the tick closes, without the tick's
 -- held lines (a written tick of their own cost nearly a status tick; one call per row cost more); else as log().
@@ -3222,8 +3362,11 @@ end
 -- saves back. Armed up to 30 ticks ahead from the tick alone, so every client saves at the same boundaries. One
 -- PERIODIC_SAVE row per save, always written (x4ls play collects the files by it); a save that failed is an ERROR row.
 -- X4 refuses a save while its own conditions say so (IsSavingPossible: a call or cutscene of the simulation, seen 30 s
--- into a cadet start on both clients alike): the save is then tried again 300 ticks later, up to five times. A save only
--- some clients made is a difference between them (a save has effects on the world that made it); the rows name it.
+-- into a cadet start on both clients alike): the save is then tried again 300 ticks later, up to five times, by every
+-- client or by none: X4 can refuse ONE client's save alone (a scene, a question on its monitor), and a second try prepares
+-- the save in the world (save_prepare: a step's difference 26 Dec, the worlds unlike from there). So a refusal is reported
+-- like a made save, in the 'save' section, and the retry follows from the reports, which every client applies at one tick:
+-- a save that any client made is not tried again, one that nobody made is, by all. Rows PERIODIC_SAVE_RETRY.
 -- The Linux gate has no such save (one PERIODIC_SAVE unavailable row): a session of Windows and Linux PCs must not set
 -- the key, only some of its clients would save. On ticklog as the fork save is.
 -- native_gate_save_level (a session default, 1): this save, the milestone saves and a person's saves are compressed by X4
@@ -3348,19 +3491,41 @@ do
  assert(adapt==nil or adapt==true or adapt==false or (type(adapt)=='table' and type(share)=='number' and share>0 and share<=0.5 and
   type(most)=='number' and most%1==0 and most>=1 and most<=48),'native_gate_save_adapt: true, false or {share=0..0.5, most=1..48}')
  local adapt_hz=tonumber(cfg.native_gate_tick_hz) or 60
+ -- The second try behind a refusal. RETRY: ticks behind the save; SETTLED: a report applied later than this behind the save
+ -- changes nothing any more (the retry's preparation begins 30 ticks before it). The report's second number is X4's save call
+ -- in ms, or one of these with a code in its low byte (49 days of saving would be the first ms to meet them): a refused
+ -- periodic save, and the milestones' and players' saves (their own queue below), refused and made.
+ local RETRY,SETTLED=300,240
+ local REFUSED,Q_REFUSED,Q_MADE=0xff000000,0xfe000000,0xfd000000
+ -- X4's word for a refusal as that byte: N of is_saving_possible_N (0 without a number); 255: no second try helps
+ local function refusal_code(why)
+  local w=tostring(why)
+  if w=='engine_save_pending' then return 251 elseif w=='arm' then return 252 end
+  if w:sub(1,18)=='is_saving_possible' then return math.min(tonumber(w:match('^is_saving_possible_(%d+)$')) or 0,250) end
+  return 255
+ end
+ local function refusal_word(code)
+  if code==251 then return 'engine_save_pending' elseif code==252 then return 'arm' elseif code==255 then return 'failed' end
+  return code==0 and 'is_saving_possible' or 'is_saving_possible_'..code
+ end
  local next_ok=0             -- no periodic save is armed before this tick (every client alike)
  local holds={T=nil}         -- the reports of the newest save: holds[k]=ms, holds.T its tick
  local reports={}            -- this client's reports waiting for its blob: {T, ms}
  local deferred              -- the multiple last named in a deferred row
  -- A report of slot k (ms of X4's save call for the save of tick T), applied at tick on every client alike.
  local function adapt_heard(k,T,ms,tick)
-  if not adapt_on then return end
   ticklog.write('PERIODIC_SAVE_HOLD tick='..T..' slot='..k..' ms='..ms..' at='..tick)
   if holds.T~=T then
    if holds.T and T<holds.T then return end   -- a report of an older save: the newer one decides
    holds={T=T}
   end
   holds[k]=math.max(holds[k] or 0,ms)
+  -- Somebody has this save: nobody tries it again.
+  if (again==T+RETRY or X4LAN_TALK.out==T) and tick<=T+SETTLED then
+   if again==T+RETRY then again,tries=nil,0 end
+   ticklog.write('PERIODIC_SAVE_RETRY tick='..T..' to=0 for=made slot='..k..' at='..tick)
+  end
+  if not adapt_on then return end
   local hold=0
   for slot,v in pairs(holds) do if slot~='T' and v>hold then hold=v end end
   local n=every or 0
@@ -3374,6 +3539,28 @@ do
    ticklog.write('PERIODIC_SAVE_NEXT tick='..T..' hold_ms='..hold..' interval='..interval..' next='..next_ok..' every='..tostring(every or 'off')..
     ' share='..share..' at='..tick)
   end
+ end
+ -- Slot k could not make the save of tick T (code: refusal_code), applied at tick on every client alike: again RETRY ticks on,
+ -- unless somebody made it. Five times at most. A talk or a call (X4's codes 6 and 7) or a scene (9; 10 is a question on
+ -- one's own monitor) leaves this autosave out, for good and for everybody, whatever another client says of it: the next one
+ -- comes at its time (main, 26 Dec). Row PERIODIC_SAVE left_out, once. Behind a talk that this autosave has ended itself
+ -- (X4LAN_TALK.ended) 6 and 7 are refusals like any other: its last words are still spoken.
+ -- Which reports come first is no matter: any of them can start the retry, and tries moves only when a save is prepared.
+ local function refusal_heard(k,T,code,tick)
+  local busy=(code==6 or code==7) and not X4LAN_TALK.ended and 'talk' or (code==9 or code==10) and 'scene' or nil
+  local why=code==255 and 'no_use' or holds.T and holds.T>=T and 'made' or tick>T+SETTLED and 'late' or X4LAN_TALK.out==T and 'left_out' or
+   not busy and tries>=5 and 'tries' or nil
+  if busy and not why then
+   if again==T+RETRY then again,tries=nil,0 end   -- (another client's own refusal, heard first)
+   X4LAN_TALK.out,X4LAN_TALK.count=T,X4LAN_TALK.count+1
+   ticklog.write('PERIODIC_SAVE left_out tick='..T..' for='..busy..' count='..X4LAN_TALK.count..' slot='..k..' why='..refusal_word(code)..' at='..tick)
+   return
+  end
+  if why=='left_out' and busy then return end
+  -- (a retry that has just been, heard of at once without the input wire, is none that comes; one behind a join comes sooner)
+  if not why and (not again or again<=tick+1 or again>T+RETRY) then again=T+RETRY end
+  ticklog.write('PERIODIC_SAVE_RETRY tick='..T..' to='..(why and 0 or again)..(why and ' for='..why or '')..' slot='..k..
+   ' why='..refusal_word(code)..' tries='..tries..' at='..tick)
  end
  local function u32le(v) return string.format('%02x%02x%02x%02x',v%256,math.floor(v/256)%256,math.floor(v/65536)%256,math.floor(v/16777216)%256) end
  local function u32at(hex,i) local b=function(j) return tonumber(hex:sub(2*j-1,2*j),16) end;return b(i)+256*b(i+1)+65536*b(i+2)+16777216*b(i+3) end
@@ -3391,14 +3578,26 @@ do
   every,again,tries,ticklog.save_multiple=tonumber(now),tonumber(retry),tonumber(count),tonumber(multiple)
   for k,v in list:gmatch('(%d+):(%d+)') do holds[tonumber(k)]=tonumber(v) end
  end
- -- This client's own report once X4's save of T is made (ms: the arming's, the same call on every client's clock).
- local function adapt_report(T,ms,tick)
-  if not adapt_on then return end
-  ms=math.max(0,math.min(4294967295,math.floor(tonumber(ms) or 0)))
-  if wire3 and X4LAN_NATIVE_INPUTS and X4LAN_NATIVE_INPUTS.sections and X4LAN_NATIVE_INPUTS.sections.save then reports[#reports+1]={T=T,ms=ms}
-  else adapt_heard(1,T,ms,tick) end
+ -- A report of slot k, whatever it says, applied at tick on every client alike.
+ local function report_heard(k,T,ms,tick)
+  local code=ms%256
+  if ms<Q_MADE then adapt_heard(k,T,ms,tick)
+  elseif ms>=REFUSED then refusal_heard(k,T,code,tick)
+  elseif ticklog.queue_save_heard then ticklog.queue_save_heard(k,T,ms<Q_REFUSED,ms<Q_REFUSED and '-' or refusal_word(code),tick) end
  end
- if adapt_on and wire3 then
+ -- This client's own report about the save of T: in its next blob; without the input wire it counts at once. True: it waits.
+ local function report(T,ms,tick)
+  if wire3 and X4LAN_NATIVE_INPUTS and X4LAN_NATIVE_INPUTS.sections and X4LAN_NATIVE_INPUTS.sections.save then reports[#reports+1]={T=T,ms=ms};return true end
+  report_heard(1,T,ms,tick)
+  return false
+ end
+ -- Once X4's save of T is made (ms: the arming's, the same call on every client's clock).
+ local function adapt_report(T,ms,tick) report(T,math.max(0,math.min(Q_MADE-1,math.floor(tonumber(ms) or 0))),tick) end
+ -- The milestones' and players' saves (their queue below): made, or not and why.
+ function ticklog.queue_save_report(T,made,why,tick) return report(T,made and Q_MADE or Q_REFUSED+refusal_code(why),tick) end
+ -- In every session that can save (the autosave's interval can come later: a player's choice, with the milestones' saves).
+ local saves=type(cfg.native_gate_milestones)=='table' and cfg.native_gate_milestones.save==true
+ if wire3 and (adapt_on or every or saves) then
   input_section('save','periodic_save',{
    apply=function(tick,inputs)
     local out={}
@@ -3407,7 +3606,7 @@ do
      if hex~='' then
       local T,ms=u32at(hex,2),u32at(hex,6)
       out[#out+1]=k..':'..T..':'..ms
-      adapt_heard(k,T,ms,tick)
+      report_heard(k,T,ms,tick)
      end
     end
     return #out>0 and table.concat(out,',') or nil
@@ -3457,25 +3656,33 @@ do
    return
   end
   if hashing[1] then ticklog.save_hash_poll(tick) end
+  -- The autosave's own step for an open conversation (X4LAN_TALK): the multiple alone, not what this client's saves are at.
+  if every then
+   local clock,hz,base=ticklog.save_clock(tick)
+   local multiple=(math.floor((clock+1)/every)+1)*every
+   local T=tick+math.ceil((multiple-clock)*hz/base-1e-6)
+   if T-tick<=30 and multiple~=X4LAN_TALK.multiple then
+    X4LAN_TALK.multiple=multiple
+    if not (adapt_on and T<next_ok) then X4LAN_TALK.autosave(tick,'periodic-t'..T) end
+   end
+  end
   if armed and tick>armed then
    local state,t,bytes,sha,ms,why=tostring(gate.save_result()):match('^(%a+)|(%d+)|(%d+)|([^|]*)|(%d+)|(.*)$')
    if (state=='done' or state=='saved') and tonumber(t)==armed then
-    made[#made+1]=armed;again,tries=nil,0
+    made[#made+1]=armed
     if ticklog.save_after then ticklog.save_after(armed,'periodic-t'..armed,tick) end   -- the inventories again, right after it
     adapt_report(armed,ms,tick)
     save_notice(string.format('Autosaved in %.1f s.',(tonumber(ms) or 0)/1000),4)
     if state=='done' then periodic_row(t,bytes,sha,ms,tick)   -- a gate that hashes on the step
     else local T=armed;ticklog.save_made(T,periodic_row,function(state,why,at) periodic_failed(T,state,why,at) end,tick) end
    else
-    -- X4's own refusal: again 300 ticks on (every client that was refused alike arms the same tick), five times at most;
-    -- a cutscene or a conversation (X4's codes 9 and 10: a story's comm video runs a minute and more, the hand test of
-    -- 7 Dec: all five tries inside one monologue) is waited out, up to 60 tries (10 minutes at 30 Hz)
-    tries=tries+1
-    local w=tostring(why)
-    local cap=(w=='is_saving_possible_9' or w=='is_saving_possible_10') and 60 or 5
-    again=(w:sub(1,18)=='is_saving_possible' or why=='engine_save_pending') and tries<=cap and armed+300 or nil
-    if not again then tries=0 end
-    ticklog.loud('PERIODIC_SAVE_FAILED','tick='..armed..' state='..tostring(state)..' why='..tostring(why)..' retry='..(again or 0)..' at='..tick,false)
+    -- X4's own refusal: every client hears of it and decides alike (refusal_heard)
+    local T=armed
+    local code=refusal_code(why)
+    local waits=report(T,REFUSED+code,tick)
+    -- (a talk or a scene is nobody's fault: one row, left_out, no error)
+    if not (code==6 or code==7 or code==9) then ticklog.loud('PERIODIC_SAVE_FAILED','tick='..T..' state='..tostring(state)..' why='..tostring(why)..
+     ' retry='..(waits and 'asked' or again==T+RETRY and again or 0)..' at='..tick,false) end
    end
    armed=nil
   end
@@ -3489,9 +3696,13 @@ do
   -- The notice, NOTICE_S seconds before (not for a retry, nor a save the adaptive interval leaves out)
   if warned~=multiple and not again and not (adapt_on and T<next_ok) then
    local left=(multiple-clock)/base
-   if left<=NOTICE_S and left>0.5 then warned=multiple;save_notice(string.format('Autosaving in %d s.',math.ceil(left-1e-6)),left) end
+   -- (none in a talk: this save is left out)
+   if left<=NOTICE_S and left>0.5 and not X4LAN_TALK.open() then warned=multiple;save_notice(string.format('Autosaving in %d s.',math.ceil(left-1e-6)),left) end
   end
-  if again and again<=tick+1 then again=nil;tries=0 end
+  if again and again<=tick+1 then   -- it has been (its reports say how it went, its tries stay) or could not be prepared
+   if prepared~=again then tries=0 end
+   again=nil
+  end
   if again and again<T then T,multiple=again,nil end
   if T-tick>30 then return end
   -- Before the next allowed tick (native_gate_save_adapt) the multiple is left out, the same way on every client.
@@ -3510,7 +3721,7 @@ do
   -- and armed like any other, on every client of the session; the joiner has that tick from its package and makes it too.
   local J=ticklog.join_due(tick)
   if J and T>=J-2 then
-   ticklog.save_multiple=multiple or ticklog.save_multiple;again=J+32
+   ticklog.save_multiple=multiple or ticklog.save_multiple;tries=again==T and tries or 0;again=J+32
    ticklog.write('PERIODIC_SAVE moved tick='..T..' to='..again..' for=join at='..tick)
    return
   end
@@ -3538,7 +3749,10 @@ do
   suit_told=nil
   -- As before a milestone's save: the slots' rows and the mission owners into the MD, so this save can be continued with
   -- every player kept (x4ls continue --save); once per tick, the same tick on every client (the first one T-30 or later).
-  if ticklog.save_prepare and prepared~=T then prepared=T;ticklog.save_prepare(T,'periodic-t'..T,tick) end
+  if prepared~=T then
+   prepared=T;tries=again==T and tries+1 or 0   -- (here, not at the arming: this client's gate could refuse that one alone)
+   if ticklog.save_prepare then ticklog.save_prepare(T,'periodic-t'..T,tick) end
+  end
   local drop=made[#made-keep+1] or 0   -- with this one, K files stay
   foot_told=nil
   if gate.save_arm(T,savepath,drop,ticklog.save_raw(),ticklog.save_level())==1 then
@@ -5553,7 +5767,14 @@ local function death_note(slot)
  death.poses[slot]={x=p.x,y=p.y,z=p.z,yaw=math.deg(p.yaw),pitch=math.deg(p.pitch),roll=math.deg(p.roll)}
  -- a slot that starts out in its suit (a continued session): its respawn is the ship it left, not a suit
  local home=slot>=2 and gate.pilot_death_home and gate.pilot_death_home(slot) or nil
- AddUITriggeredEvent('X4LAN_PilotRespawn','Note',{slotname=tostring(slot),object=ConvertStringToLuaID(tostring(runtime)),
+ -- whose the next ship is: the slot's company by the session's plan (one company: X4's player faction), not the owner of the
+ -- ship it sits in, which it may have sold or given away
+ local plan,company=cfg.native_gate_player_identity_plan,nil
+ if type(plan)=='table' then
+  if plan.mode~='factions' then company='player'
+  elseif type(plan.slots)=='table' and type(plan.slots[slot])=='table' then company=plan.slots[slot].faction end
+ end
+ AddUITriggeredEvent('X4LAN_PilotRespawn','Note',{slotname=tostring(slot),object=ConvertStringToLuaID(tostring(runtime)),company=company,
   home=home and ConvertStringToLuaID(string.format('%.0f',home)) or nil})
 end
 -- A slot in its suit: the 1% hull floor and suit registration (native_gate_pilot_respawn.xml SuitOne for slot 1's own
@@ -5604,7 +5825,8 @@ local function death_frame(tick)
   for kind,slot in events:gmatch('(%a+):(%d+)') do
    slot=tonumber(slot)
    if kind=='suit' then death_suit(slot)
-   elseif kind=='out' then death_suit(slot,gate.pilot_ship(slot))   -- through the airlock (players/slots/pilot_death.h pvehk_*): a suit at its ship
+   elseif kind=='out' then   -- through the airlock (players/slots/pilot_death.h pvehk_*): a suit at the ship the player stands in, not always their own
+    death_suit(slot,gate.pilot_death_leaves and gate.pilot_death_leaves(slot) or gate.pilot_ship(slot))
    elseif kind=='suited' or kind=='home' or kind=='board' or (kind=='stay' and slot>=2) then   -- board: out of its suit on foot in a ship (players/slots/pilot_teleport.h)
     if kind=='suited' or kind=='stay' then   -- stay: a dead slot 2..N lives on in its death suit
      death_air(slot,tick) death.air[slot]=tick+DEATH_AIR_AGAIN
@@ -5613,6 +5835,8 @@ local function death_frame(tick)
    elseif kind=='stood' then ticklog.put_row(slot,'stood','-',tick)   -- on foot where the save has it (players/slots/pilot_start.h)
    elseif kind=='nostart' then ticklog.put_row(slot,'own_seat',death.put_why or '-',tick) death.put_why=nil
    elseif kind=='seathome' then ticklog.put_row(slot,'own_seat','asked',tick)
+   elseif kind=='travel' or kind=='notravel' then   -- it flew in travel mode at the save (the same file): on=0, its ship could not
+    ticklog.write('CONTINUE_TRAVEL slot='..slot..' on='..(kind=='travel' and 1 or 0)..' at='..tick)
    elseif kind=='noseat' then ticklog.put_row(slot,'none','asked',tick)
    elseif kind=='die' then
     death.air[slot]=nil
@@ -7426,6 +7650,8 @@ function pilot_view.arm_ui_replay(slot,window)
   S.station_chat(X4LAN_CHAT,tools)
  end
  pilot_view.ui_replay=S
+ X4LAN_TALK.replay=S
+ S.talk_said=X4LAN_TALK.said
  -- Hot join: the company a slot keeps after its ship was sold is in no save (K.companies in the replay core).
  if X4LAN_JOIN_CORE then X4LAN_JOIN_CORE.provide('slot_company',S.companies.state,S.companies.restore) end
  ticklog.ui_replay=S
@@ -7576,7 +7802,9 @@ end
 -- save's routine (session/periodic_save.h); a periodic save within 90 ticks of another is left out, and no two arm at
 -- once. Rows MILESTONE_SAVE saved / PLAYER_SAVE saved (x4ls play collects RUN/saves/milestones/<name>.xml.gz and
 -- RUN/saves/player/<name>-t<T>.xml.gz by them); after X4's own refusal (is_saving_possible: a call of the simulation;
--- engine_save_pending) or a refused arming T + 300, 90 times at most, an ERROR row each.
+-- engine_save_pending) or a refused arming T + 300, 90 times at most, an ERROR row each. The second try is every client's or
+-- nobody's, as the periodic save's (ticklog.queue_save_report: SAVE_AGAIN rows; M.asides, M.heard_save); only the save after a
+-- desync (file 'desync': the worlds are unlike already, or a Resync loads the host's) is each client's own.
 -- A person's save: one at a time (a request while one is on its way is said and left out); the person who asked sees
 -- that it is on its way and that the game is saved, on their own screen. save=false (a session with a Linux client or
 -- open slots: the periodic save's rule) keeps the milestone rows, saves nothing and tells a person who asks.
@@ -7592,13 +7820,15 @@ end
 -- One local for the whole block (M) and one for its numbers (K): the main chunk is near LuaJIT's 200 locals.
 do
  local M={spec=cfg.native_gate_milestones,cont=cfg.native_gate_continue,hz=tonumber(cfg.native_gate_tick_hz) or 60,
-  watch={},queue={},made={},heard={},owners={},asks={},matched={},requests={},settings={},later={},own=tonumber(tostring(cfg.slot or ''):match('^p(%d)$')) or 1}
+  watch={},queue={},made={},asides={},heard={},owners={},asks={},matched={},requests={},settings={},later={},own=tonumber(tostring(cfg.slot or ''):match('^p(%d)$')) or 1}
  -- AGAIN_DESYNC/TRIES_DESYNC: the save after a desync (file 'desync') is the restart's: every step out of sync is play that
  -- is lost, and X4 refuses a save while any cutscene runs (9: a story's comm video, line after line for minutes; 10 a
  -- conversation). Every 300 steps it met a spoken line each time (9 Dec: nine tries, 2,700 steps, 133 s; the gaps between
  -- the lines were missed), so it is tried again every AGAIN_DESYNC steps, as long as the launcher waits for it.
  local K={OFFER_ASKS=1000,OFFERS_MAX=4096,DELAY=5,DELAY_PLAYER=2,LEAD=60,GAP=90,AGAIN=300,TRIES=90,WALK_TRIES=20,PREPARE=25,ASK_GAP=300,JOIN_LAG=10,
-  AGAIN_DESYNC=20,TRIES_DESYNC=400,STREAM_TRIES=5,
+  SETTLED=240,   -- a report applied later than this behind its save changes nothing (the retry is prepared from AGAIN-PREPARE on)
+  AGAIN_DESYNC=20,TRIES_DESYNC=400,STREAM_TRIES=5,ENDS=15,
+  END_LEAD=3,END_CALLS=3,END_SCENES=15,END_ALL=60,   -- M.end_scenes
   SUIT_LOOKS=8,   -- a resync's save, player 1 in its suit with no ship to go back to: that many looks (5 s), then a new ship (/respawn)
   SUIT_NET=90,    -- the same with a ship there, or not known: that many looks (60 s), then a new ship: a resync always comes
   LOCAL_FILE='save_010',   -- the connection-lost save's X4 file in the session profile (collected away at once)
@@ -7639,6 +7869,8 @@ do
    -- how far its throttle was open (its SAVE_SLOT_AFTER row throttle=)
    assert(slot.throttle==nil or (type(slot.throttle)=='number' and slot.throttle>=-1 and slot.throttle<=1),
     'native_gate_continue: the throttle of slot '..k)
+   -- it flew in travel mode there (its own line in the save): again, as X4's own player does (players/slots/pilot_start.h)
+   assert(slot.travel==nil or (slot.travel==true and slot.throttle~=nil),'native_gate_continue: the travel mode of slot '..k)
    -- saved on foot (its room and place there) or out in its spacesuit (its hull is the suit; the ship it left, '' none):
    -- it starts there (players/slots/pilot_start.h; handed to the gate at the first tick, M.continue_frame)
    local function saved_id(v) return type(v)=='string' and #v==16 and v:match('^%x+$')~=nil end
@@ -7689,7 +7921,7 @@ do
  end
  function M.slots_n() return tonumber(cfg.native_gate_clients) or 2 end
  function M.near(T)
-  for _,q in ipairs(M.queue) do if math.abs(q.T-T)<K.GAP then return true end end
+  for _,list in ipairs({M.queue,M.asides}) do for _,q in ipairs(list) do if math.abs(q.T-T)<K.GAP then return true end end end
   for _,t in ipairs(M.made) do if math.abs(t-T)<K.GAP then return true end end
   return false
  end
@@ -7703,18 +7935,88 @@ do
   table.sort(queue,function(a,b) if a.T~=b.T then return a.T<b.T end return a.seq<b.seq end)
   for i=2,#queue do if queue[i].T<queue[i-1].T+K.GAP then queue[i].T=queue[i-1].T+K.GAP end end
  end
+ -- X4's refusals in a player's words (the launcher's: rejoin.py save_refusal); 9 is also the 3D view of a menu's own page
+ M.REFUSED_WORDS={is_saving_possible_6='a conversation was open',is_saving_possible_7='a conversation was about to begin',
+  is_saving_possible_9="a cutscene or a menu's 3D view was open",is_saving_possible_10='a question was on your monitor'}
+ function M.take(list,q) for i,x in ipairs(list) do if x==q then return table.remove(list,i) end end end
+ -- A save whose step is over stands aside on every client until the reports say how it went (M.heard_save): what its own
+ -- client knows of it already decides nothing that the others must decide alike (the queue, M.made).
+ function M.aside(q) if M.take(M.queue,q) then M.asides[#M.asides+1]=q end end
+ -- Client k's report about the save of tick T (ticklog.queue_save_report), applied at tick on every client alike: made by
+ -- anybody, it is made and not tried again; refused, all try it again AGAIN steps on, until somebody has it.
+ function M.heard_save(k,T,made,why,tick)
+  local q,back
+  for _,x in ipairs(M.asides) do if x.T==T then q=x end end
+  for _,x in ipairs(M.queue) do if x.tried==T then q,back=x,true end end
+  local to,said=0,nil
+  if made then
+   if q and (not back or tick<=T+K.SETTLED) then
+    M.take(back and M.queue or M.asides,q);M.made[#M.made+1]=T
+    said='made'
+   end
+  elseif q and not back and why~='failed' and q.tries<K.TRIES and tick<=T+K.SETTLED then
+   M.take(M.asides,q)
+   q.tried,q.tries,q.armed,q.ready=T,q.tries+1,false,false
+   q.T=T+K.AGAIN;M.queue[#M.queue+1]=q;M.order()
+   to,said=q.T,'refused'
+  end
+  if not said then return end
+  local name=q.kind=='player' and q.label or q.name
+  ticklog.write('SAVE_AGAIN name='..name..' tick='..T..' to='..to..' for='..said..' slot='..k..' why='..why..' tries='..q.tries..' at='..tick)
+  if not (made and q.unmade==T and q.kind=='player') then return end
+  -- This PC could not make it and nobody tries it again: the save after the host left has come to its end here as well, and
+  -- the person who asked for one is told.
+  if q.file=='hostleft' then ticklog.host_left_saved={failed=q.unmade_why}
+  elseif q.slot==M.own and not M.AUTO_SAVES[q.file] then
+   ticklog.urgent('save_failed','Your PC could not save the game ('..(M.REFUSED_WORDS[q.unmade_why] or 'X4 did not allow it')..
+    '). The other players have this save. Save once more to have one yourself.')
+   if M.mine and M.mine.label==q.label then M.mine.state='failed' end
+   M.asked=nil
+  end
+ end
+ function ticklog.queue_save_heard(k,T,made,why,tick) if M.spec then M.heard_save(k,T,made,why,tick) end end
+ -- Aside for so long that no report can start a retry any more: refused by all without use, or no client's to report.
+ function M.asides_frame(tick)
+  for i=#M.asides,1,-1 do if tick>M.asides[i].T+K.SETTLED then table.remove(M.asides,i) end end
+ end
+ -- A Resync always comes, and X4 saves nothing while a call or a scene is listed (its reason 9): a player's calls followed
+ -- each other for 152 s, each try met one, and the save was given up. So the save after a desync ends them, END_LEAD steps
+ -- before its next try (X4 clears its list in between): the calls from the END_CALLS-th refused try on, the full-screen
+ -- scenes a player could end from the END_SCENES-th, every other one from the END_ALL-th, and then a call that asks its
+ -- player something too (X4 takes its end for no answer; its own time is 10 to 20 s). Their stories go on. The worlds
+ -- are unlike already, or every PC loads the host's right after: what a PC ends, it ends for itself.
+ function M.end_scenes(q,tick)
+  if not q.scene or tick~=q.T-K.END_LEAD or type(gate.md_media_frame)~='function' then return end
+  local how=q.tries>=K.END_ALL and 3 or q.tries>=K.END_SCENES and 2 or q.tries>=K.END_CALLS and 1 or 0
+  if how==0 then return end
+  local _,ended=gate.md_media_frame(how)
+  ticklog.write('SAVE_ENDS_SCENES name='..M.name_of(q)..' tick='..q.T..' how='..how..' ended='..tostring(ended or '-')..' tries='..q.tries..' at='..tick)
+ end
  function M.retry(q,why,tick,state)
-  q.armed,q.ready=false,false
   local desync=q.kind=='player' and q.file=='desync'
+  q.scene=desync and why=='is_saving_possible_9'
   local again=q.tries<(desync and K.TRIES_DESYNC or K.TRIES) and (tostring(why):sub(1,18)=='is_saving_possible' or why=='engine_save_pending' or why=='arm')
   local T,name=q.T,M.name_of(q)
-  -- (a desync save's retry is armed at once: its T-PREPARE lies behind, the arming runs from the next frame on)
-  if again then q.tries=q.tries+1;q.T=q.T+(desync and K.AGAIN_DESYNC or K.AGAIN);M.order()
-  else for i,x in ipairs(M.queue) do if x==q then table.remove(M.queue,i);break end end end
+  local to,tries=0,q.tries
+  if desync or state=='late' or q.kept then   -- this client's own to decide (late: every client's alike; kept: its file, after the save)
+   q.armed,q.ready=false,false
+   -- (a desync save's retry is armed at once: its T-PREPARE lies behind, the arming runs from the next frame on)
+   if again then q.tries=q.tries+1;q.T=q.T+(desync and K.AGAIN_DESYNC or K.AGAIN);M.order();to,tries=q.T,q.tries
+   else M.take(M.queue,q) end
+  else   -- the reports decide; the rows say what this client asks for (a retry that others' saves call off has its own row)
+   q.unmade,q.unmade_why=T,tostring(why)
+   M.aside(q)
+   if ticklog.queue_save_report(T,false,why,tick) then if again then to,tries=T+K.AGAIN,tries+1 end
+   elseif q.tried==T then to,tries=q.T,q.tries
+   else again=false;M.take(M.asides,q) end
+  end
   -- One ERROR row a save: its first refusal (overnight 25 Nov: 90 rows of one milestone X4 would not save in a fight).
   -- Each retry after it is a WARN row, and running out of retries is said once more (ERROR ..._GAVE_UP).
   local kind=q.kind=='player' and 'PLAYER_SAVE' or 'MILESTONE_SAVE'
-  local row='name='..name..' tick='..T..' state='..tostring(state)..' why='..tostring(why)..' retry='..(again and q.T or 0)..' tries='..q.tries..' at='..tick
+  -- X4 saves only while nobody is in its one conversation (6) or about to be (7): whose it is stands in the row
+  local talk=(why=='is_saving_possible_6' or why=='is_saving_possible_7') and M.talker() or nil
+  local row='name='..name..' tick='..T..' state='..tostring(state)..' why='..tostring(why)..' retry='..to..' tries='..tries..' at='..tick
+   ..(talk and talk>0 and ' talk='..(talk==M.own and 'own' or talk) or '')
   if not q.failed then q.failed=true;ticklog.loud(kind..'_FAILED',row,false)
   elseif again then ticklog.write('WARN '..kind..'_RETRY '..row)
   else ticklog.loud(kind..'_GAVE_UP',row,false) end
@@ -7722,10 +8024,28 @@ do
   -- X4 refuses every client's save while any cutscene is in its list (reason 9), another player's scene too (shown on that
   -- player's client alone): the person who asked is told once whose scene the save waits for.
   -- A desync save: every client whose X4 refuses says so to its player at once (the host's is the one the restart waits for),
-  -- with what it waits for: a call or cutscene (9), a conversation (10).
+  -- with what it waits for: a call or cutscene (9), a question on its own monitor (10: only from a gate that does not hold
+  -- it back, session/save_question).
   -- A live stream is closed for a save the others wait for (X4LAN_STREAM): asked again at each try, said only when it stays.
   if again and why=='is_saving_possible_9' and q.kind=='player' and M.AUTO_SAVES[q.file] and X4LAN_STREAM.close(q.file,T,tick)>0
    and q.tries<=K.STREAM_TRIES then return end
+  -- (a desync save has just ended it: its last words take a second or two, nothing for anybody to do before ENDS tries)
+  if again and q.kind=='player' and (q.slot==M.own or desync) and talk and q.talk_said~=talk and not (X4LAN_TALK.ending and q.tries<K.ENDS) then
+   q.talk_said=talk
+   local own=talk==M.own
+   ticklog.write('PLAYER_SAVE_WAITS name='..name..' why='..why..' talk='..(own and 'own' or talk)..' at='..tick)
+   -- one chat line for the player who asked for the save and for the one who talks; the log's words name no player
+   local function words(who)
+    return (desync and X4LAN_RESYNC_WORD=='1' and 'Resync: the save waits for ' or 'The save of the game waits for ')
+     ..(own and 'your conversation' or talk>0 and (who.."'s conversation") or 'a conversation')..' to end: X4 cannot save during one.'
+     ..(own and ' End your conversation to go on.' or ' It goes on by itself then.')
+   end
+   local plain=words('player '..talk)
+   ticklog.notice(plain)
+   if (own or q.slot==M.own) and type(X4LAN_CHAT)=='table' and type(X4LAN_CHAT.urgent)=='function' then
+    pcall(X4LAN_CHAT.urgent,'save_talk',words(M.who(talk)),nil,plain)
+   end
+  end
   if again and q.kind=='player' and (q.slot==M.own or desync) and (why=='is_saving_possible_9' or (desync and why=='is_saving_possible_10')) and not q.scene_said then
    q.scene_said=true
    local k=type(gate.md_fullscreen_owner)=='function' and tonumber(gate.md_fullscreen_owner()) or 0
@@ -7733,11 +8053,10 @@ do
    if who=='-' and k and k>0 and k~=M.own then who='player '..k end
    ticklog.write('PLAYER_SAVE_WAITS name='..name..' scene_slot='..tostring(k or 0)..' why='..tostring(why)..' at='..tick)
    if desync then
-    local what=why=='is_saving_possible_10' and 'the conversation' or k==M.own and 'your cutscene' or who~='-' and (who.."'s cutscene") or 'the call or cutscene playing'
+    local what=why=='is_saving_possible_10' and 'the question on your monitor' or k==M.own and 'your cutscene' or who~='-' and (who.."'s cutscene") or 'the call or cutscene playing'
     -- (a restart under way: the relay's word '1', mp_menu.resync_watch; else the save of the split, nothing restarts yet)
     -- what the player who holds it can do (the host's resync waits for it: main 17 Dec, 'say what the host must do')
-    local act=why=='is_saving_possible_10' and ' Leave the conversation to go on.' or k==M.own and ' End or skip your call to go on.'
-     or who~='-' and (' '..who..' can end or skip it.') or ''
+    local act=why=='is_saving_possible_10' and ' Answer it or let it pass to go on.' or ' It is ended in a few seconds.'
     if X4LAN_RESYNC_WORD=='1' then
      ticklog.notice('Resync: the restart save waits for '..what..' to end (X4 cannot save during one); tried again every second.'..act..' Play from now on is not kept.')
     else
@@ -7829,6 +8148,11 @@ do
  function M.who(k)
   local ok,name=pcall(function() return X4LAN_CHAT.section.name_of(k) end)
   return ok and type(name)=='string' and name~='' and name or ('Player '..tostring(k))
+ end
+ -- Whose conversation it is that X4 is in: the slot, 0 = nobody's or not known (presentation/ui/replay/conversation_owner.h).
+ function M.talker()
+  local ok,status=pcall(function() return gate.conversation_owner_status() end)
+  return ok and type(status)=='string' and tonumber(status:match(' owner=(%d+)')) or 0
  end
  -- The saves the game makes by itself (a person's save path, with their own notices): the split's, the host left, the long game's.
  M.AUTO_SAVES={desync=true,hostleft=true,long=true}
@@ -8068,8 +8392,11 @@ do
   -- (a row that cannot be read costs its row, never the save: a new UI has no parts of the old one, mp_menu.end_resume)
   ticklog.try(M.slot_rows,name,tick,tick)
   return function()
-   local possible=type(IsSavingPossible)~='function' or IsSavingPossible(false)
+   local function ask() return type(IsSavingPossible)~='function' or IsSavingPossible(false) end
+   local possible=ask()
    local ok,why,ready=false,'not_possible',nil
+   -- a question on this monitor (X4's reason 10) is no reason to lose the game: save_ready takes it out of X4's word
+   if not possible and gate.save_ready then pcall(gate.save_ready);possible=ask() end
    if possible then
     ticklog.try(M.slot_after,name,tick,tick)   -- the inventories at the save itself (the rows above were read when the gate stopped)
     -- X4 writes this save by itself some frames later: first what the session's own saves do (a number that is none ends X4)
@@ -8160,11 +8487,14 @@ do
    else
     local c=M.step_at(h.age,h.kind=='player' and K.DELAY_PLAYER or K.DELAY)
     local T=c+K.LEAD
+    -- (by the request's own step, before anything this client's queue decides: X4LAN_TALK)
+    if h.kind=='player' and spec.save then X4LAN_TALK.due(T-K.PREPARE,h.file,h.label..'-t'..T,h.age) end
     local busy=false
     for _,q in ipairs(queue) do
      if T<q.T+K.GAP then T=q.T+K.GAP end
      busy=busy or q.kind=='player'
     end
+    for _,q in ipairs(M.asides) do if T<q.T+K.GAP then T=q.T+K.GAP end end
     if made[#made] and T<made[#made]+K.GAP then T=made[#made]+K.GAP end
     local row=h.kind=='player' and 'PLAYER_SAVE reached name='..name..' slot='..h.slot..' file='..h.file or 'MILESTONE reached name='..name
     ticklog.write(row..' age='..string.format('%.17g',h.age)..' due='..c..' save='..(spec.save and T or 'off')..' at='..tick)
@@ -8178,7 +8508,7 @@ do
      ticklog.loud('MILESTONE_LATE','name='..name..' due='..c..' tick='..T..' at='..tick,'a save was heard too late to make it on every client (see the log)')
     else
      queue[#queue+1]={kind=h.kind,age=h.age,w=h.w,name=h.kind=='milestone' and name or nil,label=h.label,file=h.file,
-      slot=h.kind=='player' and h.slot or h.w.slot,T=T,tries=0,walks=0,walk_max=h.kind=='player' and 0 or K.WALK_TRIES,seq=#made+#queue+1}
+      slot=h.kind=='player' and h.slot or h.w.slot,T=T,tries=0,walks=0,walk_max=h.kind=='player' and 0 or K.WALK_TRIES,seq=#made+#M.asides+#queue+1}
      M.order()
     end
    end
@@ -8221,6 +8551,10 @@ do
     if cut then table.remove(list,i);M.join_dropped(r,cut,tick) end
    end
   end
+  for i=#X4LAN_TALK.plan,1,-1 do   -- (a cut request ends no conversation either)
+   local e=X4LAN_TALK.plan[i]
+   if e.age>0 and M.join_cut(e.age) then table.remove(X4LAN_TALK.plan,i) end
+  end
   local to,moved=J+2+K.PREPARE,false
   for _,q in ipairs(M.queue) do
    if not q.armed and q.T>=J-2 and q.T<to then
@@ -8235,9 +8569,11 @@ do
   local function ref(r) return string.format('%.0f:%.17g:%.17g',r.tick,r.time,r.hz or 0) end
   local refs,queue,settings={ref(M.ref),ref(M.last or M.ref)},{},{}
   for i=math.max(1,#M.refs-199),#M.refs do refs[#refs+1]=ref(M.refs[i]) end
-  for _,q in ipairs(M.queue) do
-   queue[#queue+1]=table.concat({q.kind,q.kind=='player' and q.label or q.name,q.file or '-',q.slot,q.T,q.tries,q.walks,q.walk_max,q.seq,
-    q.suits or 0,q.failed and 1 or 0},':')
+  for i,from in ipairs({M.queue,M.asides}) do
+   for _,q in ipairs(from) do   -- (the last two: the tick whose refusal it is tried again for, and 1 for a save whose reports are due)
+    queue[#queue+1]=table.concat({q.kind,q.kind=='player' and q.label or q.name,q.file or '-',q.slot,q.T,q.tries,q.walks,q.walk_max,q.seq,
+     q.suits or 0,q.failed and 1 or 0,q.tried or 0,i-1},':')
+   end
   end
   for _,s in ipairs(M.settings) do settings[#settings+1]=table.concat({s.T,s.ticks or '-',s.label,s.slot},':') end
   local function list(t) return t[1] and table.concat(t,',') or '-' end
@@ -8251,15 +8587,17 @@ do
   for tick,time,hz in refs:gmatch('(%d+):([^:,]+):([^:,]+)') do read[#read+1]={tick=tonumber(tick),time=tonumber(time),hz=tonumber(hz)} end
   M.ref,M.last,M.refs=read[1],{tick=read[2].tick,time=read[2].time},{}
   for i=3,#read do M.refs[#M.refs+1]=read[i] end
-  M.made,M.queue,M.settings={},{},{}
+  M.made,M.queue,M.asides,M.settings={},{},{},{}
   for T in made:gmatch('%d+') do M.made[#M.made+1]=tonumber(T) end
   for item in queue:gmatch('[^,]+') do
-   local kind,name,file,slot,T,tries,walks,most,seq,suits,failed=
-    item:match('^(%a+):([^:]+):([^:]+):(%d+):(%d+):(%d+):(%d+):(%d+):(%d+):(%d+):(%d+)$')
+   local kind,name,file,slot,T,tries,walks,most,seq,suits,failed,tried,aside=
+    item:match('^(%a+):([^:]+):([^:]+):(%d+):(%d+):(%d+):(%d+):(%d+):(%d+):(%d+):(%d+):(%d+):([01])$')
    if kind then
     local player=kind=='player'
-    M.queue[#M.queue+1]={kind=kind,name=not player and name or nil,label=player and name or nil,file=player and file or nil,slot=tonumber(slot),
-     T=tonumber(T),tries=tonumber(tries),walks=tonumber(walks),walk_max=tonumber(most),seq=tonumber(seq),suits=tonumber(suits),failed=failed=='1' or nil}
+    local list=aside=='1' and M.asides or M.queue
+    list[#list+1]={kind=kind,name=not player and name or nil,label=player and name or nil,file=player and file or nil,slot=tonumber(slot),
+     T=tonumber(T),tries=tonumber(tries),walks=tonumber(walks),walk_max=tonumber(most),seq=tonumber(seq),suits=tonumber(suits),failed=failed=='1' or nil,
+     tried=tried~='0' and tonumber(tried) or nil}
    else assert(item=='-','saves due: join state '..item) end
   end
   for T,ticks,label,slot in settings:gmatch('(%d+):([%d%-]+):([%w_%-]+):(%d+)') do
@@ -8316,17 +8654,22 @@ do
   M.hear(tick)
   M.join_frame(tick)
   M.autosave_frame(tick)
+  M.asides_frame(tick)
   local q=M.queue[1]
   if not q or tick<q.T-K.PREPARE then return end
+  M.end_scenes(q,tick)
   if q.armed then
    if tick<=q.T then return end
    local state,t,bytes,sha,ms,why=tostring(gate.save_result()):match('^(%a+)|(%d+)|(%d+)|([^|]*)|(%d+)|(.*)$')
    if (state=='done' or state=='saved') and tonumber(t)==q.T then
     M.slot_after(M.name_of(q),q.T,tick)   -- the inventories again, right after the save (before its row: the sidecar has them)
-    table.remove(M.queue,1);M.made[#M.made+1]=q.T
-    if state=='done' then M.saved(q,t,bytes,sha,ms,tick)   -- a gate that hashes on the step
+    local kept={kept=true}   -- the save as it was made: another client's refusal can move the queue's own entry
+    for key,value in pairs(q) do kept[key]=value end
+    if q.kind=='player' and q.file=='desync' then table.remove(M.queue,1);M.made[#M.made+1]=q.T
+    else M.aside(q);ticklog.queue_save_report(q.T,true,nil,tick) end
+    if state=='done' then M.saved(kept,t,bytes,sha,ms,tick)   -- a gate that hashes on the step
     else   -- the row once the hash on the gate's job thread is done (ticklog.save_made)
-     ticklog.save_made(q.T,function(t2,b2,s2,m2,at) M.saved(q,t2,b2,s2,m2,at) end,function(st,w,at) M.retry(q,w,at,st) end,tick)
+     ticklog.save_made(kept.T,function(t2,b2,s2,m2,at) M.saved(kept,t2,b2,s2,m2,at) end,function(st,w,at) M.retry(kept,w,at,st) end,tick)
     end
    else
     M.retry(q,why,tick,state)
@@ -8419,7 +8762,10 @@ do
    local name=M.name_of(q)
    M.slot_rows(name,q.T,tick);M.snapshot(name,q.T,tick);q.ready=true
   end
-  if tick>q.T-2 then M.retry(q,'arm',tick,'refused');return end
+  if tick>q.T-2 then   -- this client's gate took no arming: known to the others once the step is over, as every other outcome
+   if tick>q.T or q.kind=='player' and q.file=='desync' then M.retry(q,'arm',tick,'refused') end
+   return
+  end
   if ticklog.periodic_busy and ticklog.periodic_busy() then return end
   if gate.save_arm(q.T,savepath,0,ticklog.save_raw(),ticklog.save_level())==1 then
    q.armed=true;ticklog.write((q.kind=='player' and 'PLAYER_SAVE' or 'MILESTONE_SAVE')..' armed name='..M.name_of(q)..' tick='..q.T..' at='..tick)
@@ -8753,8 +9099,9 @@ do
      if not ok then ticklog.loud('CONTINUE_POST','refused slot='..k..' post='..slot.post..' at='..tick,false) end
     end
     if slot.throttle and not join_joiner then   -- as far open as at the save, from its seat at the take on
-     local ok=gate.pilot_slot_start_throttle and gate.pilot_slot_start_throttle(k,slot.throttle)==1
-     ticklog.write('CONTINUE_THROTTLE slot='..k..' open='..string.format('%.9g',slot.throttle)..' given='..(ok and 1 or 0)..' at='..tick)
+     local ok=gate.pilot_slot_start_throttle and gate.pilot_slot_start_throttle(k,slot.throttle,slot.travel and 1 or 0)==1
+     ticklog.write('CONTINUE_THROTTLE slot='..k..' open='..string.format('%.9g',slot.throttle)..' given='..(ok and 1 or 0)..
+      (slot.travel and ' travel=1' or '')..' at='..tick)
     end
     if not join_joiner and (slot.foot or slot.suit) then   -- where it was saved: on foot in a room, or in its suit
      local f,ok=slot.foot,nil
@@ -10191,6 +10538,15 @@ end
 -- head on this client's camera for that slot's controller, and its stand-up dropped this client's own; player 1's map
 -- then moved with player 2's flying, scaled by the option Head Movement Intensity (7 Dec). The walk and seat cameras'
 -- pins of 0xd89840 see X4's bytes through its hooks. Called from the frame function (its size: LuaJIT's limits).
+-- Slots 2..N stand up when their ship changes hands (players/on_foot/pilot_foot_slots/owner.h).
+function ticklog.arm_foot_owner()
+ if cfg.native_gate_pfslot_owner then
+  assert(cfg.native_gate_pilot_foot_slots==true and gate.pilot_foot_owner,'pfslot owner refused: needs native_gate_pilot_foot_slots (native Linux has none of it: native_gate_pfslot_owner=false for the session)')
+  local armed,why=gate.pilot_foot_owner()
+  assert(armed==1,'pfslot owner refused: '..tostring(why))
+  log('PFSLOT_OWNER_ARMED')
+ end
+end
 function ticklog.arm_fpc_base()
  if cfg.native_gate_fpc_base then
   assert((cfg.native_gate_fpc_base==true or cfg.native_gate_fpc_base=='observe') and gate.fpc_base and gate.fpc_base_status and
@@ -10600,6 +10956,8 @@ function ticklog.nav_holds(tick)
   if cfg.native_gate_crowd_watch then ticklog.status('CROWD_WATCH',tick,gate.crowd_watch_status,'crowd watch status unavailable') end   -- (a diagnostic; here, not in frame(): its size limit)
   if cfg.native_gate_nav_local_hold and gate.nav_local_hold_status then
    ticklog.status('NAV_LOCAL_HOLD',tick,gate.nav_local_hold_status,'nav local hold status unavailable')
+   -- the questions for a ship's place that ended its bond to another object, by who asked (solver_init/nav_set.h)
+   if cfg.native_gate_solver_init and gate.solver_init_status then ticklog.status('BOND_ENDED',tick,function() return gate.solver_init_status(1) end,'bond status unavailable') end
    -- X4's lists of numbers: orders= and accounts= the same on every client, by_looks=0:0 (creation/own_numbers)
    if cfg.native_gate_created_identities and gate.created_identities_status then ticklog.status('NUMBER_STORE',tick,function() return gate.created_identities_status(1) end,'number store unavailable') end
    local rows=gate.nav_local_hold_rows and gate.nav_local_hold_rows()   -- each new reader the hold kept, with its stack
@@ -13732,6 +14090,9 @@ stages.arm_pilot=function()
     assert(armed==1,'pfslot settle refused: '..tostring(why))
     log('PFSLOT_SETTLE_ARMED slot='..slot)
    end
+   -- A ship that changes hands under a seated slot 2..N (players/on_foot/pilot_foot_slots/owner.h, a default): they stand up,
+   -- as X4 has its own player do, and keep their company. false: they stay seated and go over with the ship.
+   ticklog.arm_foot_owner()
    -- X4's move of a player on foot to its ship's bridge, for slots 2..N (players/slots/pilot_teleport.h, stop reason 222, a
    -- default): X4 puts its own player that stands where no character may stand (a fighter docked inside a carrier) at the
    -- ship's bridge transporter; a slot's player is moved the same way in its own scope on every client, never connected by
@@ -14228,7 +14589,7 @@ stages.step_stop=function(s)
   if cfg.native_gate_region_rng~=nil then drain_region();log('REGION_RNG_STOP '..tostring(gate.region_rng_status())) end
   if cfg.native_gate_gravidar_deadlines then log('GRAVIDAR_DEADLINES_STOP '..tostring(gate.gravidar_deadlines_status())) end
   if cfg.native_gate_spawn_rng~=nil then drain_spawn();log('SPAWN_RNG_STOP '..tostring(gate.spawn_rng_status())) end
-  if cfg.native_gate_created_identities then drain_created_rows();log('CREATED_IDENTITIES_STOP '..tostring(gate.created_identities_status()));log('NUMBER_STORE_STOP '..tostring(gate.created_identities_status(1))) end
+  if cfg.native_gate_created_identities then drain_created_rows();log('CREATED_IDENTITIES_STOP '..tostring(gate.created_identities_status()));log('NUMBER_STORE_STOP '..tostring(gate.created_identities_status(1)));log('TARGET_ASKS_STOP '..tostring(gate.created_identities_status(3))) end
   if cfg.native_gate_economy_watch then
    ticklog.write('ECONOMY_WATCH_STOP '..assert(gate.economy_watch_status(),'economy watch status unavailable'))
   end
@@ -14935,6 +15296,7 @@ stages.step_rows=function(tick)
  if profile then profile.split('m_speech') end
  if ticklog.periodic_on and ticklog.periodic_on() then ticklog.periodic_save(tick) end
  if cfg.native_gate_milestones or cfg.native_gate_continue then ticklog.milestones(tick) end
+ X4LAN_TALK.frame(tick)
  if profile then profile.split('m_period') end
  drain_gravidar_watch()
  if profile then profile.split('m_grav') end
@@ -15598,10 +15960,16 @@ function mp_menu.removed()
  local ok,view=pcall(function() return gate.sync_view and tostring(gate.sync_view() or '') or '' end)
  return ok and view:match('|ee:dead$')~=nil
 end
+-- This PC hosts, and the session ends with its host (docs/NETPLAY.md "When the host leaves"): the others do not play on.
+function mp_menu.hosts()
+ return cfg.native_gate_host_left~=false and mp_menu_slot()==mp_host_slot()
+end
 -- What happened, in plain words (the page's and the info line's); the reason's name and why are in the log.
 local function mp_menu_end_words(cause,reason,detail)
  if cause=='left' then
-  return 'You left the multiplayer session.','The other players play on without you.'
+  return 'You left the multiplayer session.',mp_menu.hosts() and
+   "Without the host the game is saved on the other players' PCs and ends there too: any of them can continue it from the Multiplayer page."
+   or 'The other players play on without you.'
  end
  local w=mp_menu.watch
  if cause=='resync' and mp_menu.restart_text then   -- the host's /restart (X4LAN_RESTART_UI): no save of now
@@ -16923,7 +17291,8 @@ local function mp_menu_rows()
  end
  rows[#rows+1]={id='line'}
  rows[#rows+1]={id='x4lan_mp_leave',name='Leave the session',value='Leave',valuetype='button',
-  mouseOverText='Stop taking part: the others play on without you, this game pauses',
+  mouseOverText=mp_menu.hosts() and "Stop taking part: you host, so the game is saved on the others' PCs and ends for them too"
+   or 'Stop taking part: the others play on without you, this game pauses',
   callback=function()
    mp_menu.leave_asked=true
   end,
@@ -16954,7 +17323,7 @@ local function mp_menu_draw_native(ftable)
  -- No address on this page (0.25.1 had the relay's in the connection's mouse-over): only the sync section's Show, off by
  -- default (mp_menu.address_shown, never saved), and never in the sync view's lines or its HUD box.
  local info={slot=mp_menu_slot(),clients=clients or '?',left=mp_menu.left,lobby=mp_menu.lobby,
-  confirming=mp_menu.confirming,
+  confirming=mp_menu.confirming,hosts=mp_menu.hosts(),
   seta=({all='SETA: all players vote',majority='SETA: a majority votes',host='SETA: the host decides'})   -- the host's rule
    [cfg.native_gate_seta==true and 'all' or cfg.native_gate_seta] or 'SETA off'}
  info.active=function()
@@ -17748,7 +18117,7 @@ function ticklog.step()
    if cfg.native_gate_render_rng_split then ticklog.try(function() log('RENDER_RNG_SPLIT_STOP '..tostring(gate.render_rng_split_status())) end) end
    if cfg.native_gate_spline_join_all and gate.spline_join_all_status then ticklog.try(function() log('SPLINE_JOIN_ALL_STOP '..tostring(gate.spline_join_all_status())) end) end
    if cfg.native_gate_ui_guard then ticklog.try(function() log('UI_GUARD_STOP '..tostring(gate.ui_guard_status())) end) end
-   if cfg.native_gate_created_identities then ticklog.try(function() drain_created_rows();log('CREATED_IDENTITIES_STOP '..tostring(gate.created_identities_status()));log('NUMBER_STORE_STOP '..tostring(gate.created_identities_status(1))) end) end
+   if cfg.native_gate_created_identities then ticklog.try(function() drain_created_rows();log('CREATED_IDENTITIES_STOP '..tostring(gate.created_identities_status()));log('NUMBER_STORE_STOP '..tostring(gate.created_identities_status(1)));log('TARGET_ASKS_STOP '..tostring(gate.created_identities_status(3))) end) end
    if cfg.native_gate_actor_rng_all then ticklog.try(function() log('ACTOR_RNG_ALL_STOP '..tostring(gate.actor_rng_all_status())) end) end
    if cfg.native_gate_actor_rng_ml then ticklog.try(function() log('ACTOR_RNG_ML_STOP '..tostring(gate.actor_rng_ml_status())) end) end
    if cfg.native_gate_bullet_cadence then ticklog.try(function() log('BULLET_CADENCE_STOP '..tostring(gate.bullet_cadence_status())) end) end

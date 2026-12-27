@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+PYTHON = getattr(sys, '_base_executable', sys.executable)   # in a virtual folder sys.executable only starts this one
 sys.path.insert(0, str(ROOT/'src'))
 from lockstep.launcher import hangstacks, profile, session  # noqa: E402
 
@@ -42,7 +43,7 @@ class OptionTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform == 'win32', 'Windows only')
 class TakeTests(unittest.TestCase):
     def test_every_thread_with_a_stack_and_the_spinning_one_twice(self):
-        child = subprocess.Popen([sys.executable, '-c', 'import threading, time\n'
+        child = subprocess.Popen([PYTHON, '-c', 'import threading, time\n'
                                   'def spin():\n    while True: pass\n'
                                   'threading.Thread(target=spin, daemon=True).start()\ntime.sleep(60)'],
                                  creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

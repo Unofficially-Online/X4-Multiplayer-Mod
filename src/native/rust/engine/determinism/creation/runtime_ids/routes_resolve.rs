@@ -52,7 +52,12 @@ const SORTED_INDEX: ([u32; SITE_COUNT], [SiteMeta; SITE_COUNT]) = {
             max_hi = rows[k].hi;
         }
         los[k] = rows[k].lo;
-        metas[k] = SiteMeta { hi: rows[k].hi, prefix_max_hi: max_hi, route: rows[k].route, ui_move: rows[k].ui_move };
+        metas[k] = SiteMeta {
+            hi: rows[k].hi,
+            prefix_max_hi: max_hi,
+            route: rows[k].route,
+            ui_move: rows[k].ui_move,
+        };
         k += 1;
     }
     (los, metas)
@@ -612,7 +617,9 @@ mod tests {
             assert!(!load_ui_call(&[caller + 1]) && !load_ui_call(&[0xb3bb00, caller]), "{caller:#x}");
         }
         assert_eq!(UI_CALLS.1, 32);
-        assert!(![&[][..], &[0x80d42e], &[0xaddb73], &[0xaf0fc0], &[0xb3bb00]].iter().any(|f| load_ui_call(f)));
+        assert!(
+            ![&[][..], &[0x80d42e], &[0xaddb73], &[0xaf0fc0], &[0xb3bb00]].iter().any(|f| load_ui_call(f))
+        );
     }
 
     /// An interval, an unpinned return or a UI target stays on the shared list.
@@ -658,7 +665,11 @@ mod tests {
             let candidates = [site.lo.saturating_sub(1), site.lo, mid, site.hi, site.hi.saturating_add(1)];
             for &f in &candidates {
                 for probe in [false, true] {
-                    assert_eq!(scan_sites(&[f], probe), linear_scan(&[f], probe), "single frame {f:#x} probe={probe}");
+                    assert_eq!(
+                        scan_sites(&[f], probe),
+                        linear_scan(&[f], probe),
+                        "single frame {f:#x} probe={probe}"
+                    );
                     assert_eq!(
                         scan_sites(&[0x100, f, 0xffff_ff00], probe),
                         linear_scan(&[0x100, f, 0xffff_ff00], probe),

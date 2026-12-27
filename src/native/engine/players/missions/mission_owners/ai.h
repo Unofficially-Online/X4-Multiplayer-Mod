@@ -8,7 +8,7 @@
 /* The switch (gate.mpp_ai_frames, before step 1); the counters are interlocked. */
 static int mpp_ai_on;
 static volatile LONG64 mpp_ai_frames, mpp_ai_entered, mpp_ai_inside, mpp_ai_conflicts, mpp_ai_refused,
-        mpp_ai_aboard;
+        mpp_ai_aboard, mpp_ai_scrapped;
 /* The slot (2..N) seated in `ship` (its player flies it), else 0. */
 static unsigned mpp_ai_seat_of(uintptr_t ship) {
     for (unsigned i = 2; ship && i <= PILOT_SLOTS; i++) {
@@ -28,8 +28,33 @@ static uintptr_t mpp_ai_entity(uintptr_t context) {
     }
     return entity;
 }
+/* X4's order that has a ship taken apart (a sold one, at the yard) waits while 'the player' is aboard and puts them off
+ * after two minutes. It asks for one player, X4's own. So the order runs for the first slot 2..N on foot in that ship, one
+ * after the other until none is left: without it the ship is taken apart with them inside. Any other script of a ship a
+ * slot only walks in stays as it was. 0 none. */
+#define MPP_AI_SCRAP_ORDER "order.build.recycle"
+static unsigned mpp_ai_scrap_of(uintptr_t context, uintptr_t entity) {
+    char name[96];
+    unsigned k = 2;
+    while (k <= PILOT_SLOTS && !(pslots[k].player && pslots[k].seated && pslots[k].walking)) {
+        k++;
+    }
+    if (k > PILOT_SLOTS || !ai_script_with(script_rng_read, (void *)context, name) ||
+        strcmp(name, MPP_AI_SCRAP_ORDER) != 0) {
+        return 0;
+    }
+    const unsigned char *const ship = pveh_ship_from((unsigned char *)entity);
+    for (; ship && k <= PILOT_SLOTS; k++) {
+        if (pslots[k].player && pslots[k].seated && pslots[k].walking &&
+            pveh_ship_from(pslot_at(&pslots[k])) == ship) {
+            InterlockedIncrement64(&mpp_ai_scrapped);
+            return k;
+        }
+    }
+    return 0;
+}
 /* The slot (2..N) whose player is this AI script context's entity or that entity's parent, or whose seated ship the
- * entity is aboard; 0 none. */
+ * entity is aboard, or who walks in the ship this order has taken apart; 0 none. */
 static unsigned mpp_ai_slot_of(uintptr_t context) {
     uintptr_t parent = 0;
     unsigned k = 2;
@@ -68,7 +93,7 @@ static unsigned mpp_ai_slot_of(uintptr_t context) {
         }
         parent = up;
     }
-    return 0;
+    return mpp_ai_scrap_of(context, entity);
 }
 /* What a player's own AI scripts show is that player's: slot k's while its scope is open, slot 1's for X4's
  * own player and its children outside every scope. Presentation only; the frame thread. */

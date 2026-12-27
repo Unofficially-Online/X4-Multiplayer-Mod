@@ -53,6 +53,7 @@
  *   players/missions/mission_owners/place.h    place events and place trees
  *   players/missions/mission_owners/hooks.h    root instances and the MD scheduler's calls
  *   players/missions/mission_owners/offers.h   the session's end, a slot's offers, the mission's faction
+ *   players/missions/mission_owners/pay.h      a script's payment in a slot's name
  *   players/missions/mission_owners/frames.h   the frame rule
  *   players/missions/mission_owners/ai.h       AI frames of a slot's own entities
  *   players/missions/mission_owners/active.h   replayed calls and the active mission per slot
@@ -70,6 +71,7 @@
 #include "players/missions/mission_owners/place.h"
 #include "players/missions/mission_owners/hooks.h"
 #include "players/missions/mission_owners/offers.h"
+#include "players/missions/mission_owners/pay.h"
 #include "players/missions/mission_owners/frames.h"
 #include "players/missions/mission_owners/ai.h"
 #include "players/missions/mission_owners/active.h"

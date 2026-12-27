@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+PYTHON = getattr(sys, '_base_executable', sys.executable)   # in a virtual folder sys.executable only starts this one
 sys.path.insert(0, str(ROOT / 'src'))
 from lockstep.launcher import netkit, proctree, session  # noqa: E402
 
@@ -65,7 +66,7 @@ class RealProcesses(unittest.TestCase):
     SLEEP = 'import time; time.sleep(60)'
 
     def spawn(self, code):
-        proc = subprocess.Popen([sys.executable, '-c', code], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True,
+        proc = subprocess.Popen([PYTHON, '-c', code], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True,
                                 creationflags=0x08000000)   # CREATE_NO_WINDOW
         self.addCleanup(lambda: proc.poll() is None and proc.kill())
         return proc
@@ -83,7 +84,7 @@ class RealProcesses(unittest.TestCase):
         from lockstep.launcher import lobby
         bystander = self.spawn(self.SLEEP)
         parent = self.spawn('import subprocess, sys, time\n'
-                            f'c = subprocess.Popen([sys.executable, "-c", {self.SLEEP!r}])\n'
+                            f'c = subprocess.Popen([{PYTHON!r}, "-c", {self.SLEEP!r}])\n'
                             'print(c.pid, flush=True)\n'
                             'time.sleep(60)')
         child = int(parent.stdout.readline())
@@ -99,7 +100,7 @@ class RealProcesses(unittest.TestCase):
         without a record is refused, through every kill path of the launcher."""
         from lockstep.launcher import lobby
         parent = self.spawn('import subprocess, sys, time\n'
-                            f'c = subprocess.Popen([sys.executable, "-c", {self.SLEEP!r}])\n'
+                            f'c = subprocess.Popen([{PYTHON!r}, "-c", {self.SLEEP!r}])\n'
                             'print(c.pid, flush=True)\n'
                             'time.sleep(60)')
         foreign = int(parent.stdout.readline())

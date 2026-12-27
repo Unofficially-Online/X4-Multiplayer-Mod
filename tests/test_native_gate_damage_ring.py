@@ -64,7 +64,7 @@ class DesyncRecordTests(unittest.TestCase):
           cfg = {native_gate_desync_record = true}
           savepath = 'C:/x4/example/save'
           emitted = {}; dumps = {}
-          ticklog = {DESYNC = {parts = 600, after = 120, first_whole = 10}, last = 2000, parts_ring = {},
+          ticklog = {DESYNC = {parts = 600, after = 120, first_whole = 10}, MOTION_LOOKS = {-64, 64, 128}, last = 2000, parts_ring = {},
                      emit = function(rows) for _, r in ipairs(rows) do emitted[#emitted + 1] = r end end,
                      write = function(r) emitted[#emitted + 1] = r end, rid_ring_live = function() return false end}
           gate = {damage_ring_dump = function() dumps[#dumps + 1] = 'damage'; return 'ok=1 rows=3 torn=0 file=x4lan-damage-ring.txt' end,
@@ -79,8 +79,10 @@ class DesyncRecordTests(unittest.TestCase):
     def test_every_armed_ring_is_written_beside_the_log(self):
         rows, dumps = self.lua('ticklog.damage_ring = true; ticklog.event_ring = true; ticklog.view_ring = true; ticklog.script_ring = true')
         self.assertEqual(dumps, ['event|C:/x4/example/x4lan-event-ring.txt', 'view|C:/x4/example/x4lan-view-ring.txt',
-                                 'script|C:/x4/example/x4lan-script-ring.txt', 'damage'])
+                                 'script|C:/x4/example/x4lan-script-ring.txt',
+                                 'script-old|C:/x4/example/x4lan-script-old-ring.txt', 'damage'])
         self.assertIn('DESYNC_RING first=1951 kind=script ok=1 rows=9 evicted=0 cut=0 bytes=900', rows)
+        self.assertIn('DESYNC_RING first=1951 kind=script-old ok=1 rows=9 evicted=0 cut=0 bytes=900', rows)
         self.assertIn('DESYNC_RING first=1951 kind=event ok=1 rows=9 evicted=0 cut=0 bytes=900', rows)
         self.assertIn('DESYNC_RING first=1951 kind=view refused=not_armed', rows)
         self.assertIn('DESYNC_DAMAGE_RING first=1951 ok=1 rows=3 torn=0 file=x4lan-damage-ring.txt', rows)
@@ -93,7 +95,7 @@ class DesyncRecordTests(unittest.TestCase):
         self.assertEqual(dumps, [])
 
     def test_the_report_takes_every_ring_the_probe_writes(self):
-        kinds = re.findall(r"'(event|view|script|timer)'\}", PROBE)
+        kinds = re.findall(r"'(event|view|script|script-old|timer)'\}", PROBE)
         draws = re.search(r'^function ticklog\.draws_rings\(.*?^end$', PROBE, re.S | re.M).group(0)
         first = {f'x4lan-draws-{kind}-ring.txt' for kind in re.findall(r"'(event|script)'\}", draws)}
         self.assertEqual({f'x4lan-{kind}-ring.txt' for kind in kinds} | {'x4lan-damage-ring.txt'} | first, set(report.RING_FILES))
@@ -142,6 +144,36 @@ class DesyncRecordTests(unittest.TestCase):
         self.assertIn('DESYNC_SCRIPT_DRAWS first=1951 sent=97 compared=96 unlike=0', rows)
         rows, _dumps = self.lua('')
         self.assertFalse(any('SCRIPT_DRAWS' in r for r in rows))
+
+    def test_the_answers_to_the_scripts_around_the_first_unlike_step(self):
+        body = re.search(r'^function ticklog\.desync_asks\(.*?^end$', PROBE, re.S | re.M).group(0)
+        lua = LuaRuntime(unpack_returned_tuples=True)
+        lua.execute('''
+          cfg = {native_gate_created_identities = true}; ticklog = {}; rows = {}; steps = {100, 909, 910, 1000, 1005, 1006, 1040, 1041}
+          gate = {created_identities_status = function(what, n)
+            if what ~= 3 then return nil end
+            if not n then return 'ta_armed=1 ta_rows=8 ta_large=' end
+            return steps[n] and 'tick=' .. steps[n] .. ' kind=9'
+          end}
+        ''')
+        lua.execute(body)
+        lua.execute('ticklog.desync_asks(1000, rows)')
+        asked = [f'DESYNC_TARGET_ASK tick={step} kind=9' for step in (1040, 1006, 1005, 1000, 910)]
+        self.assertEqual(list(lua.globals().rows.values()), ['DESYNC_TARGET_ASKS first=1000 ta_armed=1 ta_rows=8 ta_large='] + asked)
+        # as in the thick of a fight: the newest 600; and an older library has no such row
+        lua.execute('''gate.created_identities_status = function(what, n)
+          return n and 'tick=1000 kind=4' or 'ta_rows=9000' end; rows = {}; ticklog.desync_asks(1000, rows)''')
+        self.assertEqual(len(list(lua.globals().rows.values())), 601)
+        # 300 answers behind that window: the 200 nearest to it stand first, also when nothing lies inside it
+        lua.execute('''gate.created_identities_status = function(what, n)
+          return n and (n > 10 and 'tick=1030 n=' .. n or 'tick=1000 n=' .. n) or 'ta_rows=310' end; rows = {}; ticklog.desync_asks(1000, rows)''')
+        got = list(lua.globals().rows.values())
+        self.assertEqual((len(got), got[1], got[200], got[201]), (211, 'DESYNC_TARGET_ASK tick=1030 n=210', 'DESYNC_TARGET_ASK tick=1030 n=11', 'DESYNC_TARGET_ASK tick=1000 n=10'))
+        lua.execute('''gate.created_identities_status = function(what, n)
+          return n and (n > 10 and 'tick=1030 n=' .. n or 'tick=100 n=' .. n) or 'ta_rows=310' end; rows = {}; ticklog.desync_asks(1000, rows)''')
+        self.assertEqual(len(list(lua.globals().rows.values())), 201)
+        lua.execute('gate.created_identities_status = function() return nil end; rows = {}; ticklog.desync_asks(1000, rows)')
+        self.assertEqual(list(lua.globals().rows.values()), [])
 
     def test_rings_not_armed_write_nothing(self):
         rows, dumps = self.lua('')

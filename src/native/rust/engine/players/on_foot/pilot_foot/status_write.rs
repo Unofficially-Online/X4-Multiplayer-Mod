@@ -94,6 +94,8 @@ pub fn status(row: &mut Row<'_>) -> i32 {
         row.append_text("/").append_i64(n(&STATE.posts_other));
         row.i64("docked_starts", n(&STATE.docked_starts));
         row.i64("walking_starts", n(&STATE.walking_starts));
+        row.i64("put_outs", n(&STATE.put_outs));
+        row.i64("moved_outs", n(&STATE.moved_outs));
     }
     if row.fits() && STATE.armed.is_set() && (STATE.state.get() != FootState::SEATED || STATE.on.is_set()) {
         // at the row's end

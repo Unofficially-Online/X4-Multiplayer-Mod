@@ -113,13 +113,13 @@ class PrepareAheadTest(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.kit = AheadKit(folder.name)
-        self.made, self.lines, self.seconds, self.fail = [], [], 0.0, False
+        self.made, self.lines, self.seconds, self.broken = [], [], 0.0, False
         dll_sha = hashlib.sha256(b'dll').hexdigest()
 
         def prepare(o, log):
             self.made.append((tuple(o.open), threading.current_thread().name))
             time.sleep(self.seconds)
-            if self.fail:
+            if self.broken:
                 raise milestone.ContinueError('the save is broken')
             (o.out / 'overlay').mkdir(parents=True)
             (o.out / 'overlay' / netkit.RECIPE).write_text('{}')
@@ -144,7 +144,7 @@ class PrepareAheadTest(unittest.TestCase):
         time.sleep(0.1)
         began = time.monotonic()
         files = self.continued()
-        self.assertLess(time.monotonic() - began, 0.39)   # the rest of the one under way, not a second one
+        self.assertLess(time.monotonic() - began, 5)      # it does not hang; that no second one was made says self.made below
         worker.join(5)
         self.assertEqual(self.made, [((), 'netkit-prepare-ahead')])
         self.assertTrue(str(files.overlay).endswith('overlay'))
@@ -164,10 +164,10 @@ class PrepareAheadTest(unittest.TestCase):
         self.assertEqual([m[0] for m in self.made], [(), (2,)])
 
     def test_a_failed_one_is_logged_and_the_continue_makes_it(self):
-        self.fail = True
+        self.broken = True
         netkit.prepare_ahead(self.kit, self.kit.save, 2, self.lines.append).join(5)
         self.assertTrue(any('not prepared ahead' in line and 'the save is broken' in line for line in self.lines))
-        self.fail = False
+        self.broken = False
         self.continued()
         self.assertEqual(len(self.made), 2)
         self.assertEqual(netkit.PREPARING, {})

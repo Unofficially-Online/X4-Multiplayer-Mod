@@ -21,6 +21,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_vtables), unsigned 
 _Static_assert(_Generic(&(pwcam_vtables), volatile unsigned char *(*)[3]: 1, default: 0) == 0, "c_api.rs state pwcam_vtables: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_open), int), "c_api.rs state pwcam_open: not the C type");
 _Static_assert(_Generic(&(pwcam_open), volatile int *: 1, default: 0) == 0, "c_api.rs state pwcam_open: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_saved), unsigned char *), "c_api.rs state pwcam_saved: not the C type");
+_Static_assert(_Generic(&(pwcam_saved), volatile unsigned char **: 1, default: 0) == 0, "c_api.rs state pwcam_saved: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_scopes), volatile int64_t), "c_api.rs state pwcam_scopes: not the C type");
 _Static_assert(_Generic(&(pwcam_scopes), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state pwcam_scopes: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pwcam_other), volatile int64_t), "c_api.rs state pwcam_other: not the C type");
