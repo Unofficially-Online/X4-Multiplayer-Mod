@@ -20,12 +20,12 @@ class WorldDigestCacheTests(unittest.TestCase):
         source = REPO / 'tests/test_linux_world_digest_cache.c'
         include = REPO / 'src/native/engine/linux'
         compiler = os.environ.get('CC', 'cc')
-        flags = ['-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', '-I', str(include)]
+        flags = ['-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror', '-I', str(include), '-I', str(include.parent)]
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / 'cache-test'
             library_path = Path(directory) / 'cache-test.so'
             subprocess.run([compiler, *flags, str(source), '-o', str(executable)], check=True)
-            subprocess.run([str(executable)], check=True, capture_output=True)
+            subprocess.run([str(executable)], check=True, capture_output=True, timeout=60)
             subprocess.run([compiler, *flags, '-DCACHE_TEST_LIBRARY', '-shared', '-fPIC',
                             str(source), '-o', str(library_path)], check=True)
             library = ctypes.CDLL(str(library_path))
