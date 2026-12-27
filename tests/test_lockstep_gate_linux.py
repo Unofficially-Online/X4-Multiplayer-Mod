@@ -360,9 +360,11 @@ class LiveRunner(unittest.TestCase):
 
 class ProbeLibrary(unittest.TestCase):
     """The probe loads the platform's gate module and names a refused verification stage."""
-    def run_probe(self, separator, stage):
+    def run_probe(self, separator, stage, jit_os=None):
         from lupa.luajit21 import LuaRuntime
         lua = LuaRuntime(unpack_returned_tuples=True)
+        # The production probe consults both the separator and LuaJIT's host OS.
+        lua.globals().jit.os = jit_os or ('Linux' if separator == '/' else 'Windows')
         lua.execute('''
           X4LAN_CONFIG={native_gate_defaults=false,native_gate_test=true,test_profile='45841',slot='p1',native_gate_hash='clock',
             native_gate_snapshot_sha=string.rep('a',64),port=12345,token=string.rep('c',32)}
@@ -388,6 +390,11 @@ class ProbeLibrary(unittest.TestCase):
         paths, logs = self.run_probe('\\\\', False)
         self.assertEqual(paths, ['./extensions/x4_lan_lab/native/x4lan_gate_64.dll'])
         self.assertTrue(logs[-2].endswith('REFUSED code=11'), logs)   # then its NOTICE_LOG row
+
+    def test_linux_jit_also_selects_the_so(self):
+        paths, logs = self.run_probe('\\\\', True, jit_os='Linux')
+        self.assertEqual(paths, ['./extensions/x4_lan_lab/native/libx4lan_gate_64.so'])
+        self.assertTrue(logs[-2].endswith('REFUSED code=11 stage=frame_tick_head'), logs)
 
     def test_linux_loads_the_so_and_names_the_stage(self):
         paths, logs = self.run_probe('/', True)
