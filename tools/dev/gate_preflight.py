@@ -24,6 +24,8 @@ gate=setmetatable({
   report=function(tick) reports=reports+1;state.report_tick=tick;return 1 end,
   stop=function() state.active=0;return 1 end,
   sha256=function(s) return X4LAN_SHA256.digest(s) end,
+  -- Capacity queries, not success flags. Match view_points::POINTS_MAX and pilot_inputs::SLOTS.
+  view_points_max=function() return 8 end, pilot_slots_max=function() return 8 end,
   -- the two whose 1 means another frame than the probe's own step: with it the frame handler returns before the arming
   step_driver=function() return 0 end, ui_frames_extra=function() return 0 end,
 }, {__index=function(_, name)

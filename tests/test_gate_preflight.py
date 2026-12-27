@@ -38,6 +38,29 @@ class Preflight(unittest.TestCase):
                 mock.patch.object(gate_preflight, 'FAKES', gate_preflight.FAKES.replace('step_driver=function() return 0 end,', '')):
             self.assertEqual(self.said(overlay(Path(tmp) / 'o'))[0], 1)
 
+    def test_pilot_and_viewpoint_limits(self):
+        # The soak profile uses two scripted ships and four stand-ins. Exercise
+        # each limit separately so a failure in one cannot mask the other.
+        for pilots, views, refusal in ((2, 4, ''), (8, 8, ''), (9, 4, 'pilot inputs refused'),
+                                       (2, 9, 'viewpoint standins refused'), (2, 1, 'viewpoint standins refused')):
+            with self.subTest(pilots=pilots, views=views), tempfile.TemporaryDirectory() as tmp:
+                slots = ','.join(f"'{k+1:016x}'" for k in range(pilots))
+                config = (
+                    "X4LAN_CONFIG.native_gate_view_points = 'players'\n"
+                    "X4LAN_CONFIG.native_gate_mass_traffic = true\n"
+                    "X4LAN_CONFIG.native_gate_mass_traffic_camera = 'view'\n"
+                    "X4LAN_CONFIG.native_gate_viewpoint_policy = 'sector'\n"
+                    f"X4LAN_CONFIG.native_gate_viewpoint_standins = {views}\n"
+                    "X4LAN_CONFIG.native_gate_serial_pathing = true\n"
+                    "X4LAN_CONFIG.native_gate_world_identities = true\n"
+                    "X4LAN_CONFIG.native_gate_pilot_inputs = true\n"
+                    "X4LAN_CONFIG.native_gate_pilot_source = 'script'\n"
+                    f"X4LAN_CONFIG.native_gate_pilot_slots = {{{slots}}}\n")
+                with mock.patch('builtins.print') as out:
+                    code = gate_preflight.main([str(overlay(Path(tmp) / 'o', config))])
+                self.assertEqual(code, 1 if refusal else 0)
+                self.assertTrue(out.call_args.args[-1].endswith(refusal or 'load requested=True'), out.call_args)
+
     def test_conflicting_keys_are_refused_before_a_launch(self):
         # script_rng 'key' replaces ai_rng: the probe refuses both together.
         with tempfile.TemporaryDirectory() as tmp:
