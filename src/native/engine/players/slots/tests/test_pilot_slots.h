@@ -777,6 +777,12 @@ static unsigned char test_pslot3_is_room(void *self, int cls) {
 /* A slot ship's death: the registry's answer per runtime ID. */
 static uint64_t test_pdeath_ids[3];
 static unsigned char *test_pdeath_objects[3];
+/* The ship slot 1's walking player stands in (pveh_around_test). */
+static unsigned char *test_pdeath_around_ship;
+static unsigned char *test_pdeath_around(const unsigned char *player) {
+    (void)player;
+    return test_pdeath_around_ship;
+}
 /* Distinguish an expired dock window from a lookup that returned the suit itself. */
 static unsigned *test_pdeath_find_count(void) {
     static unsigned calls;
@@ -4865,6 +4871,93 @@ static void test_pilot_slots(void) {
                    pilot_slots[0].dead && !pnat_controller);
             pdeath_failed = 0;
             pdeath_why = "-";
+            /* X4's teleport put the player into the new ship on foot (a big ship's bridge): they live there. Neither
+             * seated nor inside: the slot waits, and only the wait's end is a stop. */
+            {
+                static unsigned char walker[0x100], other[0x800];
+                const pilot_slot slot_before = pilot_slots[0];
+                const pdeath_slot death_before = *d;
+                const unsigned dead_before = pdeath_dead, state_before = (unsigned)pfoot_state;
+                const uint64_t transition_before = pfoot_transition_tick;
+                const int foot_before = pfoot_armed, suit_before = pveh_in_suit;
+                const unsigned flight_before = pstk_flight, known_before = pstk_flight_known;
+                const int capturing_before = pstk_capturing, local_before = pfoot_local_fp;
+                const unsigned capture_before = pstk_capture_slot, count_before = pstk_build.count;
+                const int on_before = pfoot_on;
+                const LONG64 edges_before = pfoot_edges_recorded, recorded_before = pstk_recorded;
+                const LONG64 max_before = pstk_max_events;
+                const unsigned char held_before = pdeath_held[0][0xd];
+                unsigned char *const ship_before = pnat_ship;
+                (void)pdeath_take_events();
+                memset(walker, 0, sizeof(walker));
+                *(uint64_t *)(other + 8) = 0x7777;
+                pveh_player_test = walker;
+                pveh_around_test = test_pdeath_around;
+                test_pdeath_around_ship = other;
+                pfoot_armed = 1;
+                d->state = PDEATH_CREATING;
+                d->seat_tick = 34;
+                /* in another ship, then in a controller that holds something else: waits, says so once */
+                assert(pdeath_arrive_first(34, NULL) && pilot_slots[0].dead && !pdeath_failed);
+                assert(!strcmp(pdeath_take_events(), "wait:1"));
+                assert(pdeath_arrive_first(35, wrong) && pdeath_arrive_first(33 + PDEATH_ARRIVE_WAIT, NULL) &&
+                       pilot_slots[0].dead && !pdeath_failed && !pdeath_take_events());
+                assert(!pdeath_arrive_first(34 + PDEATH_ARRIVE_WAIT, NULL) &&
+                       !strcmp(pdeath_why, "respawn_not_in_control") && pdeath_failed);
+                pdeath_failed = 0;
+                pdeath_why = "-";
+                /* on foot in the new ship: alive, no controller, walking from this tick */
+                test_pdeath_around_ship = test_pnat_ship;
+                pveh_in_suit = 1;
+                pstk_flight = !*PNAT_U8(PNAT_FLIGHT);
+                pstk_capturing = 1;
+                pstk_capture_slot = 1;
+                pfoot_local_fp = 1;
+                pfoot_on = 0;
+                pdeath_held[0][0xd] = 1;
+                assert(pdeath_arrive_first(40, NULL) && !pdeath_failed && !pilot_slots[0].dead &&
+                       pilot_slots[0].runtime == 0x1002 && pilot_slots[0].object == test_pnat_ship);
+                assert(!(pdeath_dead & 1u) && d->state == PDEATH_ALIVE &&
+                       d->respawns == death_before.respawns + 1 && !pveh_in_suit && !pnat_controller &&
+                       pnat_ship == test_pnat_ship && pfoot_state == PFOOT_WALKING && pfoot_transition_tick == 40 &&
+                       pstk_flight == *PNAT_U8(PNAT_FLIGHT) && pstk_flight_known);
+                assert(!strcmp(pdeath_take_events(), "live:1,foot:1"));
+                /* what was held at the death is let go; the walking context's edge, lost to the dead slot, goes again */
+                assert(!pdeath_held[0][0xd] && pstk_build.count == count_before + 1);
+                assert(pstk_build.events[count_before].kind == PSTK_SPACE &&
+                       pstk_build.events[count_before].id == PFOOT_CONTEXT &&
+                       pstk_build.events[count_before].value == 1);
+                assert(pfoot_edges_recorded == edges_before + 1);
+                pfoot_edges_recorded = edges_before;
+                pstk_recorded = recorded_before;
+                pstk_max_events = max_before;
+                pstk_build.count = count_before;
+                pstk_capturing = capturing_before;
+                pstk_capture_slot = capture_before;
+                pfoot_local_fp = local_before;
+                pfoot_on = on_before;
+                pdeath_held[0][0xd] = held_before;
+                /* a walk that is not ours to follow is no arrival */
+                pilot_slots[0] = slot_before;
+                *d = death_before;
+                d->seat_tick = 34;
+                pdeath_dead = dead_before;
+                pfoot_armed = 0;
+                assert(pdeath_arrive_first(40, NULL) && pilot_slots[0].dead && !pdeath_failed);
+                pilot_slots[0] = slot_before;
+                *d = death_before;
+                pdeath_dead = dead_before;
+                pfoot_armed = foot_before;
+                pfoot_state = state_before;
+                pfoot_transition_tick = transition_before;
+                pveh_in_suit = suit_before;
+                pstk_flight = flight_before;
+                pstk_flight_known = known_before;
+                pnat_ship = ship_before;
+                pveh_player_test = NULL;
+                pveh_around_test = NULL;
+                (void)pdeath_take_events();
+            }
             test_pstk_call_count = 0;
             assert(TEST_PDEATH_PASS(35, controller));
             assert(!pdeath_dead && pnat_controller == controller && pnat_ship == test_pnat_ship &&

@@ -87,3 +87,20 @@ wrapper once more without an entity. A yes goes on at X4's own yes (0x73a51e), a
 instruction. A locked trigger goes from 0x73a2f7 to 0x73a8f1 and is not asked about, as before.
 
 INFERENCE until a game shows it: that this alone frees a player in such a booth. `door_nobody=1/asks/held` tells.
+
+## 26 Dec 2026: the door is asked with the simulation's place
+
+A test game parted for one step (MEASURED): player 1 had come back on the bridge of a new battleship, 25 cm inside the
+reach of the bridge's door. One PC opened that door in the step behind the arrival, the other one step later; the two
+listeners of the door's halves took their runtime numbers a step apart, and the step check said so. In the rows the
+second PC has one ask and one 'nobody there' more. Eight other games over the same road were alike.
+
+READING: X4's test takes the place of whoever stands there from 0x3dde10, the picture's copy of the transforms, which X4
+writes once in an update. The test for the walking slots 2..N has asked 0x3db8a0, the simulation, from the start. Now
+X4's test gets that one too for X4's own player (`c_kept_place.h`, one call at 0x739fb4). The arguments differ: 0x3db8a0
+wants the time in the third place and the space in the fourth. The crew keep the copy: their asks were alike in every row
+of nine games, and whether their live place is this step's or the last one's hangs on the order of the room's list.
+
+INFERENCE until a game shows it: that the copy was old on the second PC in that step. The other way to the same look is a
+yes that our wrapper took back because the door's animations were not there. `door_place=` tells the two apart: `far` with
+its step (the two more than a metre apart, and the answer another) for the first, `cold` unlike on two PCs for the second.

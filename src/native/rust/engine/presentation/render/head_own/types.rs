@@ -21,8 +21,9 @@ pub const MAKE_TRAMPOLINE: u32 = 0x20;
 pub const DROP_STUB: u32 = 0x40;
 /// The length of an entry's `jmp rel32` and of X4's bytes it covers.
 pub const PATCH_BYTES: usize = 5;
-/// The walks' bound over a camera's links: a loop guard (HOWN_LINKS).
-pub const LINKS: u32 = 64;
+/// The walks' bound over a camera's links: a guard against a loop and nothing else (HOWN_LINKS). X4's own walks have
+/// none, and the shakes of a long fight stand in front of the head by the hundred.
+pub const LINKS: u32 = 0x1_0000;
 /// The longest pin another module may ask to see through our jumps (HOWN_DROP_SIZE + 0x100).
 pub const PIN_VIEW_BYTES: usize = 0x17f;
 /// The status row's head list's room (`char heads[40]`).

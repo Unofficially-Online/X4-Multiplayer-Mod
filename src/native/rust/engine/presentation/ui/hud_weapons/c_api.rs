@@ -15,10 +15,12 @@ use super::{answer_resolve, hook_arm, lua_export, sites_verify, status_write};
 
 /// One of X4's two tests (weapon) -> active (C: hudw_test_fn).
 pub type TestFn = extern "C" fn(*mut c_void) -> u8;
+/// X4's lazy refill (gun, now) -> may fire (C: hudw_refill_fn).
+pub type RefillFn = extern "C" fn(*mut c_void, f64) -> u8;
 /// A test's occupied ship (C: hudw_ship_test).
 pub type ShipTest = extern "C" fn() -> *mut u8;
 
-/// C's hudw_functions: X4's primary and secondary tests (the pins fill them; C tests fill fakes).
+/// C's hudw_functions: X4's primary and secondary tests and its refill (the pins fill them; C tests fill fakes).
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Functions {
@@ -26,11 +28,13 @@ pub struct Functions {
     pub primary: Option<TestFn>,
     /// The secondary active test.
     pub secondary: Option<TestFn>,
+    /// The lazy refill.
+    pub refill: Option<RefillFn>,
 }
 
 impl Functions {
     /// No tests (before the pins).
-    pub const NONE: Self = Self { primary: None, secondary: None };
+    pub const NONE: Self = Self { primary: None, secondary: None, refill: None };
 }
 
 /// X4's primary test of the weapon (hudw_fn.primary, called unchecked as C).
@@ -43,6 +47,12 @@ pub fn primary_test(weapon_object: Address) -> u8 {
 pub fn secondary_test(weapon_object: Address) -> u8 {
     let test = STATE.functions.get().secondary.expect("hudw_fn.secondary");
     test(weapon_object.as_c().cast())
+}
+
+/// X4's lazy refill of the gun (hudw_fn.refill).
+pub fn x4_refill(weapon_object: Address, now: f64) -> u8 {
+    let refill = STATE.functions.get().refill.expect("hudw_fn.refill");
+    refill(weapon_object.as_c().cast(), now)
 }
 
 /// X4's IsClass byte answer for `object` (the entry the walk read, both reads guarded).
@@ -65,7 +75,7 @@ pub fn capture_slot() -> u32 {
     capture_slot_c()
 }
 
-/// Kept C's install: the page, the trampolines, the eight sites by CAS (hudw_install).
+/// Kept C's install: the page, the trampolines, the nine sites by CAS (hudw_install).
 pub fn install() -> bool {
     install_c() != 0
 }
@@ -90,7 +100,7 @@ pub fn site_rva(site: u32) -> u32 {
     site_rva_c(site)
 }
 
-/// Site `site`'s call of X4's own test, as X4 holds it (kept C's hudw_call).
+/// Site `site`'s call of X4's own function, as X4 holds it (kept C's hudw_call).
 pub fn site_call_to_x4(site: u32) -> [u8; 5] {
     let mut bytes = [0u8; 5];
     site_call_to_x4_c(site, bytes.as_mut_ptr());
@@ -105,7 +115,7 @@ x4::c_api! {
         hudw_why: CText = STATE.why;
         hudw_check_why: CText = STATE.check_why;
         hudw_page: Address = STATE.page;
-        hudw_patched: [[u8; 5]; 8] = STATE.patched;
+        hudw_patched: [[u8; 5]; 9] = STATE.patched;
         hudw_fn: Functions = STATE.functions;
         hudw_ship_test: Option<extern "C" fn() -> *mut u8> = STATE.ship_test;
         hudw_thread_any: c_int = STATE.thread_any;
@@ -117,11 +127,14 @@ x4::c_api! {
         hudw_no_ship: Volatile<i64> = STATE.no_ship;
         hudw_elsewhere: Volatile<i64> = STATE.elsewhere;
         hudw_slots: [Volatile<i64>; 9] = STATE.slots;
+        hudw_refills: Volatile<i64> = STATE.refills;
     }
     functions {
         #[hook] fn hudw_primary(weapon: *mut c_void) -> u8 = answer_resolve::primary(Address::new(weapon as usize));
         #[hook] fn hudw_secondary(weapon: *mut c_void) -> u8 =
             answer_resolve::secondary(Address::new(weapon as usize));
+        #[hook] fn hudw_refill(weapon: *mut c_void, now: f64) -> u8 =
+            answer_resolve::refill(Address::new(weapon as usize), now);
         fn hudw_check() -> c_int = flag(sites_verify::verify());
         fn hudw_arm() -> c_int = flag(hook_arm::arm());
         fn hudw_status(out: *mut c_char, capacity: usize) -> c_int = row(out, capacity, status_write::status);
@@ -149,6 +162,7 @@ x4::c_api! {
         PILOT_SLOTS = PLAYER_SLOTS;
         HUDW_PRIMARY = weapon::proposed::function::IS_PRIMARY_ACTIVE.rva;
         HUDW_SECONDARY = weapon::proposed::function::IS_SECONDARY_ACTIVE.rva;
+        HUDW_REFILL = weapon::proposed::function::REFILL_MAGAZINE.rva;
         HUDW_CONTROLLER = weapon::SHOOT_CONTROLLER;
         HUDW_PLAYER_VTABLE = player_shoot_controller::global::VTABLE.rva;
         HUDW_ID = component::RUNTIME_ID.offset;
@@ -162,7 +176,7 @@ x4::c_api! {
         HUDW_SHIP_CLASS = component::proposed::CLASS_OCCUPIABLE_SHIP;
     }
     layouts {
-        type hudw_functions = Functions { primary: primary, secondary: secondary };
+        type hudw_functions = Functions { primary: primary, secondary: secondary, refill: refill };
     }
     c_includes {
         "presentation/ui/hud_weapons/c_kept_call.h";

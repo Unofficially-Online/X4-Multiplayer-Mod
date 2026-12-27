@@ -11,6 +11,7 @@ use x4::{CText, Needs, Ordering};
 
 use super::attention_compute::{address_of_universe, universe_word};
 use super::c_api;
+use super::kept_end;
 use super::state::STATE;
 use super::types::*;
 
@@ -70,6 +71,7 @@ pub fn module_arm(mode: Mode) -> bool {
     };
     page.zero::<0, { PAGE_SHADOW + SHADOW_SIZE }>();
     page.word::<PAGE_HOOK>().store_code(c_api::attention_hook_code());
+    page.word::<PAGE_ACTIVE>().store_code(c_api::active_hook_code());
     universe_word().store_address(address_of_universe(Universe::live()));
     counts_reset();
     STATE.mode.set(mode);
@@ -94,7 +96,7 @@ fn arm_refusal(mode: Mode) -> Option<&'static core::ffi::CStr> {
     if !pins_verify() {
         return Some(c"pins");
     }
-    if hook_site_state() != SiteState::X4 {
+    if hook_site_state() != SiteState::X4 || active_site_state() != SiteState::X4 {
         return Some(c"site");
     }
     if mode == Mode::PLAYERS && STATE.sites.connect_on.is_set() && connect_site_state() != SiteState::X4 {
@@ -134,14 +136,15 @@ fn counts_reset() {
     STATE.sites.connect_raises.store(0, Ordering::SeqCst);
     STATE.refresh.owed.set(0);
     STATE.refresh_holds.set(0);
+    kept_end::counts_reset();
 }
 
-/// Every site holds our bytes and the page still holds our hook.
+/// Every site holds our bytes and the page still holds our hooks.
 pub fn sites_owned() -> bool {
     if !STATE.arming.patched.is_set() {
         return true;
     }
-    if hook_site_state() != SiteState::Ours {
+    if hook_site_state() != SiteState::Ours || active_site_state() != SiteState::Ours {
         return false;
     }
     if STATE.connect_call.installed() && connect_site_state() != SiteState::Ours {
@@ -150,7 +153,10 @@ pub fn sites_owned() -> bool {
     if (0..LOAD_SITES).any(|index| load_site_state(index) != SiteState::Ours) {
         return false;
     }
-    STATE.page.get().is_some_and(|page| page.word::<PAGE_HOOK>().holds_code(c_api::attention_hook_code()))
+    STATE.page.get().is_some_and(|page| {
+        page.word::<PAGE_HOOK>().holds_code(c_api::attention_hook_code())
+            && page.word::<PAGE_ACTIVE>().holds_code(c_api::active_hook_code())
+    })
 }
 
 /// The gate's check every tick (main thread): any failure stops the gate with reason 97.
@@ -199,6 +205,8 @@ pub fn sites_aim() {
     }
     let hook_word = page.map(OwnPage::word::<PAGE_HOOK>);
     STATE.hook_call.aim_call_through(&component::site::SET_ATTENTION_SLOT_CALL, OWNER, hook_word);
+    let active_word = page.map(OwnPage::word::<PAGE_ACTIVE>);
+    STATE.active_call.aim_call_through(&component::site::SET_ATTENTION_ACTIVE_CALL, OWNER, active_word);
     let stub = STATE.sites.stub.get().map(Stub::code);
     STATE.connect_call.aim_call(&component::site::CONNECT_TO_SET_ATTENTION_CALL, OWNER, stub);
 }
@@ -215,6 +223,12 @@ pub fn hook_site_state() -> SiteState {
     STATE.hook_call.state()
 }
 
+/// The slot 688 call site's state.
+pub fn active_site_state() -> SiteState {
+    sites_aim();
+    STATE.active_call.state()
+}
+
 /// ConnectTo's SetAttention call site's state.
 pub fn connect_site_state() -> SiteState {
     sites_aim();
@@ -224,7 +238,7 @@ pub fn connect_site_state() -> SiteState {
 /// Writes every site; false at the first that does not hold X4's bytes. ConnectTo's in 'players' mode only.
 pub fn patches_write() -> bool {
     sites_aim();
-    if !Set::in_order(&STATE.loads).install() || !STATE.hook_call.install() {
+    if !Set::in_order(&STATE.loads).install() || !STATE.hook_call.install() || !STATE.active_call.install() {
         return false;
     }
     if STATE.mode.get() != Mode::PLAYERS || !STATE.sites.connect_on.is_set() {
@@ -247,6 +261,9 @@ pub fn patches_take_back() -> bool {
     if STATE.connect_call.installed() && !STATE.connect_call.restore() {
         all = false;
     }
+    if STATE.active_call.installed() && !STATE.active_call.restore() {
+        all = false;
+    }
     if STATE.hook_call.installed() && !STATE.hook_call.restore() {
         all = false;
     }
@@ -267,6 +284,7 @@ pub fn page_find() -> Option<OwnPage<PAGE_SIZE>> {
     sites_aim();
     OwnPage::near(&component::function::SET_ATTENTION, |page| {
         STATE.hook_call.reaches(page.word::<PAGE_HOOK>())
+            && STATE.active_call.reaches(page.word::<PAGE_ACTIVE>())
             && STATE.loads.iter().all(|site| site.reaches(page.word::<PAGE_UNIVERSE>()))
     })
 }

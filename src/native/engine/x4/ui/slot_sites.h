@@ -1,4 +1,5 @@
-/* Compare and restore both calls to the same walk. Check both windows, the entry and the draws. */
+/* Compare and restore both calls to the same walk and the two places of its groups (slot_walk/names.h).
+ * Check both windows, the entry and the draws. */
 static void slotw_write_stub(unsigned char *p) {
     static const unsigned char jump[6] = {0xff, 0x25, 0, 0, 0, 0};
     void *to = (void *)slotw_entry;
@@ -25,9 +26,19 @@ static int slotw_site_state(unsigned site) {
     }
     return -1;
 }
+/* The four places: the two calls, then the walk's first and next group. */
+#define SLOTW_PLACES (2u + SLOTW_NAME_PLACES)
+static int slotw_place_state(unsigned i) {
+    return i < 2 ? slotw_site_state(i ? SLOTW_SITE_B : SLOTW_SITE_A) : slotw_name_state(i - 2);
+}
 static int slotw_state(void) {
-    int a = slotw_site_state(SLOTW_SITE_A), b = slotw_site_state(SLOTW_SITE_B);
-    return a == b ? a : -1;
+    const int first = slotw_place_state(0);
+    for (unsigned i = 1; i < SLOTW_PLACES; i++) {
+        if (slotw_place_state(i) != first) {
+            return -1;
+        }
+    }
+    return first;
 }
 static int slotw_window_ok(unsigned site, const char *sha) {
     unsigned char copy[SLOTW_WINDOW];
@@ -70,17 +81,27 @@ static int slotw_cas(unsigned site, int32_t expected, int32_t value) {
     memcpy(v, &value, 4);
     return view_cas_bytes(site + 1, e, v, 4);
 }
+static int slotw_put(unsigned i, int ours) {
+    if (i >= 2) {
+        return slotw_name_put(i - 2, ours);
+    }
+    const unsigned site = i ? SLOTW_SITE_B : SLOTW_SITE_A;
+    const int32_t native = slotw_rel(site, X4P(SLOTW_TARGET)), own = slotw_rel(site, slotw.page);
+    return slotw_cas(site, ours ? native : own, ours ? own : native);
+}
+static void slotw_put_back(void) {
+    for (unsigned i = 0; i < SLOTW_PLACES; i++) {
+        if (slotw_place_state(i) == 1) {
+            slotw_put(i, 0);
+        }
+    }
+}
 static void slotw_restore(void) {
     if (!slotw.installed) {
         return;
     }
-    for (unsigned i = 0; i < 2; i++) {
-        unsigned site = i ? SLOTW_SITE_B : SLOTW_SITE_A;
-        if (slotw_site_state(site) == 1) {
-            slotw_cas(site, slotw_rel(site, slotw.page), slotw_rel(site, X4P(SLOTW_TARGET)));
-        }
-    }
-    if (slotw_site_state(SLOTW_SITE_A) == 0 && slotw_site_state(SLOTW_SITE_B) == 0) {
+    slotw_put_back();
+    if (slotw_state() == 0) {
         slotw.installed = 0;
         slotw.restored = 1;
     }
@@ -117,23 +138,25 @@ static int slotw_arm(void) {
         return 0;
     }
     slotw_write_stub(slotw.page);
+    for (unsigned i = 0; i < SLOTW_NAME_PLACES; i++) {
+        slotw_name_write(slotw_name_stub(i), i);
+    }
     if (!VirtualProtect(slotw.page, 0x1000, PAGE_EXECUTE_READ, &ignored)) {
         slotw.stage = "page";
         return 0;
     }
     FlushInstructionCache(GetCurrentProcess(), slotw.page, 0x1000);
-    slotw.restored = 0;
-    if (!slotw_cas(SLOTW_SITE_A, slotw_rel(SLOTW_SITE_A, X4P(SLOTW_TARGET)),
-                   slotw_rel(SLOTW_SITE_A, slotw.page))) {
-        slotw.stage = "cas";
+    if (!slotw_name_unwind()) {
+        slotw.stage = "unwind";
         return 0;
     }
-    if (!slotw_cas(SLOTW_SITE_B, slotw_rel(SLOTW_SITE_B, X4P(SLOTW_TARGET)),
-                   slotw_rel(SLOTW_SITE_B, slotw.page))) {
-        slotw_cas(SLOTW_SITE_A, slotw_rel(SLOTW_SITE_A, slotw.page),
-                  slotw_rel(SLOTW_SITE_A, X4P(SLOTW_TARGET)));
-        slotw.stage = "cas";
-        return 0;
+    slotw.restored = 0;
+    for (unsigned i = 0; i < SLOTW_PLACES; i++) {
+        if (!slotw_put(i, 1)) {
+            slotw_put_back();
+            slotw.stage = "cas";
+            return 0;
+        }
     }
     slotw.installed = 1;
     slotw.stage = "armed";

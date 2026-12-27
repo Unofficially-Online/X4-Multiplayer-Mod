@@ -24,7 +24,8 @@
  *   native_gate_pilot_foot_bodies   on by default; this part is installed with its room change
  *   No stop reason: a door that cannot be asked about stays as X4 has it.
  *   Status: doors=installed/asks/slot_asks/opened/other_room/far in the bodies' row (pfbody_status); opened
- *   counts a trigger nobody else stood at, held by a slot's player. door_nobody= in the why row. */
+ *   counts a trigger nobody else stood at, held by a slot's player. door_nobody= and door_place= stand in the
+ *   why row. */
 
 #include "players/on_foot/pilot_foot_doors/types.h"
 
@@ -222,6 +223,7 @@ static uint64_t pfdoor_present(void *unused, void *entity, void *component, void
 #include "players/on_foot/pilot_foot_doors/locks.h"
 #include "players/on_foot/pilot_foot_doors/c_kept_lock.h"
 #include "players/on_foot/pilot_foot_doors/c_kept_nobody.h"
+#include "players/on_foot/pilot_foot_doors/c_kept_place.h"
 
 /* ---- Install and restore ---- */
 
@@ -231,6 +233,7 @@ static void pfdoor_install(int on) {
     if (!on) {
         pflock_install(0);
         pfnobody_install(0);
+        pfplace_install(0);
     }
     if (on && !pfdoor_installed) {
         DWORD old, ignored;
@@ -275,6 +278,7 @@ static void pfdoor_install(int on) {
         pfdoor_installed = 1;
         pflock_install(1);
         pfnobody_install(1);
+        pfplace_install(1);
     } else if (!on && pfdoor_installed) {
         if (pview_cas(PFDOOR_PRESENT, pfdoor_patched, pfdoor_head, 5)) {
             pfdoor_installed = 0;

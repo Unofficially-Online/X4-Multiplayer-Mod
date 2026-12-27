@@ -3,8 +3,8 @@
  * same gun after a group change is not; a launcher without a controller in the active secondary group is active as a
  * secondary weapon and not as a primary one; X4's yes stays (a bomb launcher's class), X4's PlayerShootController keeps
  * X4's no; another ship's weapon, no presented ship, a group index out of range or negative, another thread and the module
- * off keep X4's answer; the counters per slot. The eight sites by CAS on a region of the image's shape, the two
- * trampolines called through, the tick check, a site that is not X4's call (refused, nothing left written). */
+ * off keep X4's answer; the counters per slot. The panel's question about the reload fills no clip while the module is
+ * on. The nine sites by CAS on a region of the image's shape, the three trampolines called through, the tick check, a site that is not X4's call (refused, nothing left written). */
 static unsigned char *thudw_presented;
 static unsigned char thudw_x4_answer;
 static unsigned thudw_x4_calls;
@@ -15,6 +15,14 @@ static unsigned char thudw_x4(void *weapon) {
     (void)weapon;
     ++thudw_x4_calls;
     return thudw_x4_answer;
+}
+static unsigned thudw_refills;
+static double thudw_refill_now;
+static unsigned char thudw_refill(void *weapon, double now) {
+    ++thudw_refills;
+    thudw_refill_now = now;
+    memset((unsigned char *)weapon + 0x350, 9, 4); /* X4's writes the gun */
+    return 1;
 }
 typedef struct {
     unsigned char ship[0x700];
@@ -42,12 +50,14 @@ static void test_hud_weapons(void) {
     const unsigned saved_slot = pstk_capture_slot;
     const DWORD saved_ui = ui_thread;
     const hudw_test_fn saved_primary = hudw_fn.primary, saved_secondary = hudw_fn.secondary;
+    const hudw_refill_fn saved_refill = hudw_fn.refill;
     hudw_fn.primary = thudw_x4;
     hudw_fn.secondary = thudw_x4;
+    hudw_fn.refill = thudw_refill;
     hudw_ship_test = thudw_ship;
     hudw_thread_any = 1;
     hudw_installed = 1;
-    hudw_asks = hudw_yes = hudw_own = hudw_unlisted = hudw_no_ship = hudw_elsewhere = 0;
+    hudw_asks = hudw_yes = hudw_own = hudw_unlisted = hudw_no_ship = hudw_elsewhere = hudw_refills = 0;
     memset((void *)hudw_answered, 0, sizeof(hudw_answered));
     memset((void *)hudw_slots, 0, sizeof(hudw_slots));
     /* the controllers: the gate's lease, X4's player class, the missiles' basic one */
@@ -177,6 +187,20 @@ static void test_hud_weapons(void) {
         hudw_installed = 1;
         assert(hudw_primary(weapons[k][0]) == 1);
     }
+    /* the reload percent's refill: on, the gun stays as it is and the question is counted, on any thread; off, X4's own,
+     * with the weapon and the time it was asked with */
+    {
+        unsigned char before[0x400];
+        memcpy(before, weapons[2][0], sizeof(before));
+        thudw_refills = 0;
+        assert(hudw_refill(weapons[2][0], 12.5) == 0 && !thudw_refills && hudw_refills == 1 &&
+               !memcmp(before, weapons[2][0], sizeof(before)));
+        hudw_installed = 0;
+        assert(hudw_refill(weapons[2][0], 12.5) == 1 && thudw_refills == 1 && thudw_refill_now == 12.5 &&
+               hudw_refills == 1 && memcmp(before, weapons[2][0], sizeof(before)));
+        hudw_installed = 1;
+        memcpy(weapons[2][0], before, sizeof(before));
+    }
     /* slot 8 presented: its own gun */
     pstk_capture_slot = 8;
     thudw_presented = ships[8].ship;
@@ -186,14 +210,16 @@ static void test_hud_weapons(void) {
         char status[384];
         assert(hudw_status(status, sizeof(status)) > 0);
         assert(strstr(status, "installed=1 ") && strstr(status, " answered=7/4 ") &&
-               strstr(status, " slots=0/5/5/0/0/0/0/1"));
+               strstr(status, " slots=0/5/5/0/0/0/0/1 refills=1"));
     }
     /* the sites on a region of the image's shape: ours by CAS, the trampolines called through, the tick check, X4's calls
      * back; a site that is not X4's call: refused, nothing left written */
     {
-        unsigned char *const block = VirtualAlloc(NULL, 0x10000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        /* from the refill's caller (0x81dd70) to the last reader */
+        unsigned char *const block =
+                VirtualAlloc(NULL, 0xb16000u - 0x81d000u, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
         assert(block);
-        unsigned char *const region = block - 0xb06000u, *const saved_image = image,
+        unsigned char *const region = block - 0x81d000u, *const saved_image = image,
                              *const saved_page = hudw_page;
         image = region;
         hudw_page = NULL;
@@ -210,14 +236,18 @@ static void test_hud_weapons(void) {
             int32_t rel;
             memcpy(&rel, region + hudw_sites[i].rva + 1, 4);
             unsigned char *const t = region + hudw_sites[i].rva + 5 + rel;
+            const uint32_t target = hudw_sites[i].target;
             assert(region[hudw_sites[i].rva] == 0xe8 &&
-                   t == hudw_page + (hudw_sites[i].target == HUDW_SECONDARY ? 0x20u : 0u));
+                   t == hudw_page + (target == HUDW_REFILL      ? 0x40u
+                                     : target == HUDW_SECONDARY ? 0x20u
+                                                                : 0u));
             static const unsigned char head[6] = {0xff, 0x25, 0, 0, 0, 0};
             void *to = NULL;
             assert(!memcmp(t, head, 6));
             memcpy(&to, t + 6, 8);
-            assert(to ==
-                   (hudw_sites[i].target == HUDW_SECONDARY ? (void *)hudw_secondary : (void *)hudw_primary));
+            assert(to == (target == HUDW_REFILL      ? (void *)hudw_refill
+                          : target == HUDW_SECONDARY ? (void *)hudw_secondary
+                                                     : (void *)hudw_primary));
         }
         /* through the trampolines: slot 3's leased gun as a primary weapon, its launcher as a secondary one */
         pstk_capture_slot = 3;
@@ -225,6 +255,9 @@ static void test_hud_weapons(void) {
         assert(((hudw_test_fn)(void *)hudw_page)(weapons[3][0]) == 1 &&
                ((hudw_test_fn)(void *)(hudw_page + 0x20))(weapons[3][2]) == 1);
         assert(((hudw_test_fn)(void *)hudw_page)(weapons[3][2]) == 0);
+        thudw_refills = 0;
+        assert(((hudw_refill_fn)(void *)(hudw_page + 0x40))(weapons[3][0], 13.0) == 0 && !thudw_refills &&
+               hudw_refills == 2);
         region[hudw_sites[5].rva + 2] ^= 1;
         assert(!hudw_check() && !strcmp(hudw_check_why, "site_lost"));
         region[hudw_sites[5].rva + 2] ^= 1;
@@ -258,9 +291,10 @@ static void test_hud_weapons(void) {
     hudw_thread_any = 0;
     hudw_fn.primary = saved_primary;
     hudw_fn.secondary = saved_secondary;
+    hudw_fn.refill = saved_refill;
     pstk_capture_slot = saved_slot;
     ui_thread = saved_ui;
-    hudw_asks = hudw_yes = hudw_own = hudw_unlisted = hudw_no_ship = hudw_elsewhere = 0;
+    hudw_asks = hudw_yes = hudw_own = hudw_unlisted = hudw_no_ship = hudw_elsewhere = hudw_refills = 0;
     memset((void *)hudw_answered, 0, sizeof(hudw_answered));
     memset((void *)hudw_slots, 0, sizeof(hudw_slots));
     puts("hud weapons tests PASS");
@@ -286,14 +320,15 @@ static void test_hud_weapons_image(const char *path) {
                                     bytes) &&
                hash_ok(bytes, hudw_pins_list[i].size, hudw_pins_list[i].sha));
     }
-    /* each site: E8 to its test, rcx = rbx (the weapon) set before it (mov rcx, rbx within the 16 bytes before) */
+    /* each site: E8 to its function, rcx = the weapon set before it (mov rcx, rbx within the 16 bytes before; the
+     * refill's caller keeps it in rdi and sets xmm1 = the time right before the call) */
     for (unsigned i = 0; i < HUDW_SITES; i++) {
         assert(test_pnat_file_bytes(f, sections, count, hudw_sites[i].rva - 16u, 21u, bytes));
         int32_t r;
         memcpy(&r, bytes + 17, 4);
         assert(bytes[16] == 0xe8 && X4REL(hudw_sites[i].rva + 5u, r) == hudw_sites[i].target);
         int found = 0;
-        static const unsigned char mov[3] = {0x48, 0x8b, 0xcb};
+        const unsigned char mov[3] = {0x48, 0x8b, hudw_sites[i].target == HUDW_REFILL ? 0xcf : 0xcb};
         for (unsigned at = 0; at + 3 <= 16; at++) {
             if (!memcmp(bytes + at, mov, 3)) {
                 found = 1;

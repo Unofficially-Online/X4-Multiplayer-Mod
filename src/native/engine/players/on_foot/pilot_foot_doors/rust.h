@@ -61,5 +61,6 @@ static inline int pfentry_walk(unsigned k, unsigned char *player, void *room, do
 
 #include "players/on_foot/pilot_foot_doors/c_kept_lock.h"
 #include "players/on_foot/pilot_foot_doors/c_kept_nobody.h"
+#include "players/on_foot/pilot_foot_doors/c_kept_place.h"
 #include "players/on_foot/pilot_foot_doors/c_kept_why.h"
 #endif /* X4_RUST_SHELL_PILOT_FOOT_DOORS_H */

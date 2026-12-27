@@ -1,4 +1,4 @@
-//! The answer to one of the panel's tests: X4's own yes, or X4's active-group rule for a no under another
+//! The answers to the panel's questions. Its two tests: X4's own yes, or X4's active-group rule for a no under another
 //! controller than X4's player one (the gate's lease on every client's guns).
 use core::sync::atomic::Ordering;
 
@@ -69,4 +69,15 @@ pub fn primary(weapon_object: Address) -> u8 {
 pub fn secondary(weapon_object: Address) -> u8 {
     let x4 = c_api::secondary_test(weapon_object);
     resolve(weapon_object, true, x4)
+}
+
+/// The refill behind the panel's reload percent: none (C: hudw_refill). X4 fills a clip whose time has come when
+/// anybody asks and writes `now` into the gun; a picture's question comes on one PC alone. The percent is the same
+/// without it, and pilot_fire's receipt fills every player's guns in one step on every PC.
+pub fn refill(weapon_object: Address, now: f64) -> u8 {
+    if STATE.installed.get() == 0 {
+        return c_api::x4_refill(weapon_object, now);
+    }
+    STATE.refills.fetch_add(1, Ordering::SeqCst);
+    0
 }

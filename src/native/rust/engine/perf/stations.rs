@@ -7,6 +7,8 @@ use x4::c::lua_State;
 use x4::lua::Lua;
 use x4::net;
 
+use crate::determinism::creation::own_numbers;
+use crate::determinism::navigation::observe_speed;
 use crate::determinism::physics::zone_pending;
 use crate::determinism::random::wake_spot;
 
@@ -23,7 +25,9 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_PIPE_HUD", c"4"),
     (c"X4MP_PIPE_ANIM", c"2"),
     (c"X4MP_WAKE_SPOT", c"2"),
+    (c"X4MP_LOOK_NUMBERS", c"1"),
     (c"X4MP_SECTOR_SPEEDS", c"2"),
+    (c"X4MP_OBSERVE_SPEED", c"2"),
     (c"X4MP_UNDOCK_LAST", c"2"),
     (c"X4MP_PICTURE_STILL", c"2"),
 ];
@@ -104,6 +108,8 @@ pub(crate) fn unprepared() -> Option<&'static CStr> {
         Some(c"far_sectors")
     } else if !bubble_remerge::prepared() {
         Some(c"apart_ids")
+    } else if !own_numbers::prepared() {
+        Some(c"look_numbers")
     } else {
         None
     }
@@ -128,6 +134,10 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"apart_ids")
     } else if wake_spot::refused() {
         Some(c"wake_spot")
+    } else if observe_speed::refused() {
+        Some(c"observe_speed")
+    } else if own_numbers::refused() {
+        Some(c"look_numbers")
     } else if zone_pending::lost() {
         Some(c"zone_lock")
     } else {

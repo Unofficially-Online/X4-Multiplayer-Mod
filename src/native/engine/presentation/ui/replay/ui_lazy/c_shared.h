@@ -11,4 +11,5 @@ static const struct {
         {0x3ad660u, 5u, 0x31u, "d9d611ac1e07891b1d03dc17ea064cc7f3495cf705ace65045925963fea97690", "note"},
         {0x420aa0u, 5u, 0xa6u, "d9adda9b0ad0720f4a9c52d65d4241f0125234b695247f151a84af4ba288c3b6", "need"},
         {0x425260u, 5u, 0x31u, "b6dc6ff2203e3d0d927ab062bb52b72dd4015bbfea4f7cd8b943675883c6213d", "money"},
+        {0x1080770u, 5u, 0x60u, "d324f38c3082d347c8923095b2c1baf258fdb23c6ce14b74779e7ff090f41318", "orders"},
 };

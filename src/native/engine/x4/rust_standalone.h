@@ -17829,6 +17829,12 @@ void x4hown_c_stats_issued(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_HEAD_OWN
+void x4hown_c_stock_vtable(void);
+void x4hown_c_stock_vtable(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_HEAD_OWN
 void x4hown_c_stream_bytes(void);
 void x4hown_c_stream_bytes(void) {
     __builtin_trap();
@@ -36855,8 +36861,26 @@ void x4nmesh_c_add_failure(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_add_join_class(void);
+void x4nmesh_c_add_join_class(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_add_join_here(void);
+void x4nmesh_c_add_join_here(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
 void x4nmesh_c_add_join_id(void);
 void x4nmesh_c_add_join_id(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_add_join_key(void);
+void x4nmesh_c_add_join_key(void) {
     __builtin_trap();
 }
 #endif
@@ -37131,8 +37155,26 @@ void x4nmesh_c_build_cache_at(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_build_class_at(void);
+void x4nmesh_c_build_class_at(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_build_here_at(void);
+void x4nmesh_c_build_here_at(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
 void x4nmesh_c_build_id_at(void);
 void x4nmesh_c_build_id_at(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_build_key_at(void);
+void x4nmesh_c_build_key_at(void) {
     __builtin_trap();
 }
 #endif
@@ -37281,6 +37323,12 @@ void x4nmesh_c_delete_node(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_ended_at(void);
+void x4nmesh_c_ended_at(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
 void x4nmesh_c_enter(void);
 void x4nmesh_c_enter(void) {
     __builtin_trap();
@@ -37293,8 +37341,8 @@ void x4nmesh_c_estimate_us_at(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
-void x4nmesh_c_exists_at(void);
-void x4nmesh_c_exists_at(void) {
+void x4nmesh_c_exists_now(void);
+void x4nmesh_c_exists_now(void) {
     __builtin_trap();
 }
 #endif
@@ -37527,14 +37575,32 @@ void x4nmesh_c_join_builds_at(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_join_class(void);
+void x4nmesh_c_join_class(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
 void x4nmesh_c_join_count_at(void);
 void x4nmesh_c_join_count_at(void) {
     __builtin_trap();
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_join_here(void);
+void x4nmesh_c_join_here(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
 void x4nmesh_c_join_id(void);
 void x4nmesh_c_join_id(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_NAV_MESH
+void x4nmesh_c_join_key(void);
+void x4nmesh_c_join_key(void) {
     __builtin_trap();
 }
 #endif
@@ -46611,6 +46677,12 @@ void x4pdeath_c_flight_input(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_flight_latch(void);
+void x4pdeath_c_flight_latch(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_flying(void);
 void x4pdeath_c_flying(void) {
     __builtin_trap();
@@ -48117,6 +48189,12 @@ void x4pdeath_c_record_space(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_record_walk(void);
+void x4pdeath_c_record_walk(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_records_clear(void);
 void x4pdeath_c_records_clear(void) {
     __builtin_trap();
@@ -49025,6 +49103,18 @@ void x4pdeath_c_void_leave(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
 void x4pdeath_c_walk_from(void);
 void x4pdeath_c_walk_from(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_walk_local(void);
+void x4pdeath_c_walk_local(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_DEATH
+void x4pdeath_c_walk_replayed(void);
+void x4pdeath_c_walk_replayed(void) {
     __builtin_trap();
 }
 #endif
@@ -50633,6 +50723,12 @@ void x4pfdoor_c_install_locks(void) {
 #ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT_DOORS
 void x4pfdoor_c_install_nobody(void);
 void x4pfdoor_c_install_nobody(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_PILOT_FOOT_DOORS
+void x4pfdoor_c_install_place(void);
+void x4pfdoor_c_install_place(void) {
     __builtin_trap();
 }
 #endif

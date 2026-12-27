@@ -42,6 +42,7 @@ static unsigned char *ul_trampoline(unsigned i) {
 }
 #include "x4/ui_lazy/needs.h"
 #include "x4/ui_lazy/money.h"
+#include "x4/ui_lazy/orders.h"
 static void ul_cargo(void *container, double now, uint64_t force) {
     uint64_t bits, seed = 0;
     memcpy(&bits, &now, 8);
@@ -202,5 +203,15 @@ static int64_t ul_money(void *container) {
     ul_need_simulation(); /* it is worked out against the table of the needs */
     return ((ul_money_fn)(void *)ul_trampoline(UL_MONEY))(container);
 }
+/* X4's pruning of a ship's orders: the order behind one whose trade, buyer or seller is gone leaves the queue, the next
+ * may begin, events go out. The money line on top of X4's menus asks for it over all ships of the player: a menu or the
+ * map leaves the orders as they are (its callers pass over a trade that is gone); the simulation prunes. */
+static void ul_orders(void *queue) {
+    if (!ul_orders_trade(queue) ||
+        !ul_ui_query(UL_ORDERS, (unsigned char *)queue - X4_OFF_CONTROLLABLE_ORDERS, 0, 0)) {
+        ((ul_orders_fn)(void *)ul_trampoline(UL_ORDERS))(queue);
+    }
+}
 static void *const ul_entries[UL_TARGETS] = {(void *)ul_cargo, (void *)ul_trade, (void *)ul_units, (void *)ul_build,
-                                             (void *)ul_map,   (void *)ul_note,  (void *)ul_need,  (void *)ul_money};
+                                             (void *)ul_map,   (void *)ul_note,  (void *)ul_need,  (void *)ul_money,
+                                             (void *)ul_orders};

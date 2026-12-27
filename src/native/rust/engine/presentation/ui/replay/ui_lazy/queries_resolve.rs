@@ -8,7 +8,7 @@ use super::callers_count::count_caller;
 use super::state::{STATE, bump};
 use super::types::{
     BOOT_PHASE_FRAMES, CHAIN, FORCE_BYTE, MODE_BLOCK, TARGET_BUILD, TARGET_CARGO, TARGET_MONEY, TARGET_NEED,
-    TARGET_NOTE, TARGET_TRADE,
+    TARGET_NOTE, TARGET_ORDERS, TARGET_TRADE,
 };
 use crate::presentation::ui::replay::ui_replay::ui_scope::{self, Fence};
 
@@ -66,8 +66,8 @@ pub fn resolve_query(target: u32, container: Address, a1: u64, a2: u64) -> bool 
         }
         return false;
     }
-    // A replayed call that forces the update, reaches a container's builds, sets a limit by the table
-    // of its needs, or runs nested inside an admitted replayed step (e.g. Container::UpdateTradeOffers
+    // A replayed call that forces the update, reaches a container's builds or a ship's trade orders,
+    // sets a limit by the table of its needs, or runs nested inside an admitted replayed step (e.g. Container::UpdateTradeOffers
     // calling UpdateProduction/units) is a simulation step.
     if is_replayed_step(target, a1, a2, STATE.replayed_depth.get()) && c_api::replaying() != 0 {
         STATE.replayed.bump();
@@ -92,6 +92,7 @@ fn is_replayed_step(target: u32, a1: u64, a2: u64, depth: u32) -> bool {
     (target == TARGET_CARGO && a2 & FORCE_BYTE != 0)
         || (target == TARGET_TRADE && a1 & FORCE_BYTE != 0)
         || target == TARGET_BUILD
+        || target == TARGET_ORDERS
         || (target == TARGET_NEED && a2 & FORCE_BYTE != 0)
         || (depth > 0
             && (target <= TARGET_BUILD || matches!(target, TARGET_NOTE | TARGET_NEED | TARGET_MONEY)))
@@ -162,6 +163,9 @@ mod capacity_tests {
         // The money for a container's production: only a replayed trade update has it worked out and kept.
         assert!(!is_replayed_step(TARGET_MONEY, 1, 1, 0));
         assert!(is_replayed_step(TARGET_MONEY, 0, 0, 1));
+
+        // A ship's orders: a replayed click prunes them on every client, as X4 does.
+        assert!(is_replayed_step(TARGET_ORDERS, 0, 0, 0));
 
         // Nested inside an admitted replayed step (e.g. UpdateTradeOffers calling unforced cargo/units):
         // cargo, trade, units, and build run; map (4) never does.

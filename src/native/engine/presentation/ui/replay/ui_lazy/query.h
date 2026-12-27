@@ -55,7 +55,7 @@ static int ul_caller_order(const void *a, const void *b) {
     }
     return p->c1 < q->c1 ? -1 : p->c1 > q->c1;
 }
-/* UI_LAZY_CALLERS: one token per call site in a fixed order, 'c|t|u|b|m|n|w|p:caller/above=count'. */
+/* UI_LAZY_CALLERS: one token per call site in a fixed order, 'c|t|u|b|m|n|w|p|o:caller/above=count'. */
 static int ul_callers_text(char *out, size_t cap) {
     static ul_caller_t sorted[UL_CALLERS];
     unsigned n = 0;
@@ -70,7 +70,7 @@ static int ul_callers_text(char *out, size_t cap) {
     status_u64(&row, "full", ul_callers_full);
     for (unsigned i = 0; i < n && status_fits(&row); i++) {
         status_separate(&row);
-        status_append_char(&row, "ctubmnwp"[sorted[i].target < UL_TARGETS ? sorted[i].target : 0]);
+        status_append_char(&row, "ctubmnwpo"[sorted[i].target < UL_TARGETS ? sorted[i].target : 0]);
         status_append_text(&row, ":");
         status_append_hex(&row, sorted[i].c0);
         status_append_text(&row, "/");
@@ -143,11 +143,11 @@ static int ul_ui_query(unsigned target, const void *container, uint64_t a1, uint
         }
         return 0;
     }
-    /* A replayed call that forces the update, reaches a container's builds, sets a limit by the table
-     * of its needs, or runs nested inside an admitted replayed step (e.g. Container::UpdateTradeOffers
+    /* A replayed call that forces the update, reaches a container's builds or a ship's trade orders, sets a
+     * limit by the table of its needs, or runs nested inside an admitted replayed step (e.g. Container::UpdateTradeOffers
      * calling UpdateProduction/units) is a simulation step. */
     if (((target == UL_CARGO && (a2 & 0xff)) || (target == UL_TRADE && (a1 & 0xff)) ||
-         target == UL_BUILD || (target == UL_NEED && (a2 & 0xff)) ||
+         target == UL_BUILD || target == UL_ORDERS || (target == UL_NEED && (a2 & 0xff)) ||
          (ul_replayed_depth > 0 && target != UL_MAP)) &&
         InterlockedCompareExchange(&uirep_replaying, 0, 0)) {
         ++ul_replayed;

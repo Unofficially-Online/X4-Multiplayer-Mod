@@ -47,6 +47,14 @@ volatile int64_t *x4hown_state_hown_swept(void);
 #define hown_swept (*x4hown_state_hown_swept())
 volatile int64_t *x4hown_state_hown_dice(void);
 #define hown_dice (*x4hown_state_hown_dice())
+volatile int64_t *x4hown_state_hown_links(void);
+#define hown_links (*x4hown_state_hown_links())
+volatile int64_t *x4hown_state_hown_cut(void);
+#define hown_cut (*x4hown_state_hown_cut())
+volatile int64_t *x4hown_state_hown_posed(void);
+#define hown_posed (*x4hown_state_hown_posed())
+volatile int64_t *x4hown_state_hown_gone(void);
+#define hown_gone (*x4hown_state_hown_gone())
 uint64_t *(*(*x4hown_state_hown_word_test(void)))(void);
 #define hown_word_test (*x4hown_state_hown_word_test())
 void (*(*x4hown_state_hown_make_original(void)))(void *);
@@ -57,6 +65,8 @@ size_t *x4hown_state_hown_head_vtable(void);
 #define hown_head_vtable (*x4hown_state_hown_head_vtable())
 unsigned *x4hown_state_hown_own_test(void);
 #define hown_own_test (*x4hown_state_hown_own_test())
+size_t *x4hown_state_hown_controller_vtable(void);
+#define hown_controller_vtable (*x4hown_state_hown_controller_vtable())
 
 /* ---- Functions ---- */
 
@@ -83,6 +93,10 @@ static inline void hown_frame(void) {
 void x4hown_hown_sweep(void);
 static inline void hown_sweep(void) {
     x4hown_hown_sweep();
+}
+void x4hown_hown_pose_guard(void *link);
+static inline void hown_pose_guard(void *link) {
+    x4hown_hown_pose_guard(link);
 }
 void x4hown_hown_restore(void);
 static inline void hown_restore(void) {

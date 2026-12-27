@@ -56,6 +56,8 @@ x4_patch_site (*x4view_state_view_loads(void))[VIEW_SITES];
 #define view_loads (*x4view_state_view_loads())
 x4_patch_site *x4view_state_view_slot_call(void);
 #define view_slot_call (*x4view_state_view_slot_call())
+x4_patch_site *x4view_state_view_active_call(void);
+#define view_active_call (*x4view_state_view_active_call())
 x4_patch_site *x4view_state_view_connect_call(void);
 #define view_connect_call (*x4view_state_view_connect_call())
 uint8_t (*x4view_state_view_slots(void))[VIEW_MAX];
@@ -95,6 +97,8 @@ view_points_source_t *x4view_state_view_points_source(void);
 
 int x4view_view_attention(x4_component object);
 #define view_attention x4view_view_attention
+uint8_t x4view_view_active_answer(x4_component object, int level, int picture);
+#define view_active_answer x4view_view_active_answer
 void x4view_view_connect_attention(x4_component object, int level);
 #define view_connect_attention x4view_view_connect_attention
 int x4view_view_arm(int mode);
@@ -124,6 +128,10 @@ static inline int view_site_state(unsigned index) {
 int x4view_view_call_state(void);
 static inline int view_call_state(void) {
     return x4view_view_call_state();
+}
+int x4view_view_active_call_state(void);
+static inline int view_active_call_state(void) {
+    return x4view_view_active_call_state();
 }
 int x4view_view_connect_state(void);
 static inline int view_connect_state(void) {

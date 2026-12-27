@@ -386,6 +386,95 @@ static void test_ul_money(void) {
     ul_mode = UL_BLOCK;
     memset(ul_callers, 0, sizeof(ul_callers));
 }
+/* X4's pruning of a ship's orders (0x1080770), here: the last order goes. */
+static unsigned test_ul_orders_calls;
+static void test_ul_orders_native(void *queue) {
+    ++test_ul_orders_calls;
+    uint64_t *end = (uint64_t *)((unsigned char *)queue + 8);
+    if (*end != *(uint64_t *)queue) {
+        *end -= 8;
+    }
+}
+/* The orders whose trade is gone: a menu's or the map's look leaves them in the queue; the simulation takes them away,
+ * and so does a replayed click, on every client. */
+static void test_ul_orders(void) {
+    static unsigned char ship[0x600], order[3][0x80];
+    static unsigned char *queue[3];
+    char out[1536], text[4096];
+    const uint64_t blocked0 = ul_blocked, replayed0 = ul_replayed, unmapped0 = ul_unmapped;
+    const uint64_t display0 = ul_display_blocked;
+    memset(ship, 0, sizeof(ship));
+    memset(order, 0, sizeof(order));
+    unsigned char **const range = (unsigned char **)(ship + X4_OFF_CONTROLLABLE_ORDERS);
+    for (unsigned i = 0; i < 3; i++) {
+        queue[i] = order[i];
+    }
+    range[0] = (unsigned char *)queue;
+    range[1] = (unsigned char *)(queue + 3);
+    *(uint64_t *)(ship + 8) = 0x92;
+    *(uint64_t *)(ship + X4_OFF_CONTROLLABLE_CURRENT_ORDER_INDEX) = 1;
+#define TEST_UL_LEFT ((unsigned)((range[1] - range[0]) / 8))
+    unsigned char *saved_page = ul_page;
+    ul_page = VirtualAlloc(NULL, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    assert(ul_page);
+    void *to = (void *)test_ul_orders_native;
+    unsigned char *t = ul_trampoline(UL_ORDERS);
+    t[0] = 0xff;
+    t[1] = 0x25;
+    memset(t + 2, 0, 4);
+    memcpy(t + 6, &to, 8);
+    memset(ul_callers, 0, sizeof(ul_callers));
+    test_ul_orders_calls = 0;
+    ul_mode = UL_KEY;
+    test_ul_lua = 1;
+    const LONG64 rows = ul_rows;
+    /* No order with a trade: X4's own look, which finds nothing to do; nobody is asked who they are. */
+    assert(!ul_orders_trade(range));
+    range[1] = range[0];
+    ul_orders(range);
+    assert(test_ul_orders_calls == 1 && !ul_lua[UL_ORDERS] && ul_rows == rows);
+    range[1] = range[0] + 24;
+    /* A menu, and the map. */
+    *(uint64_t *)(order[2] + UL_ORDER_TRADE) = 0x1234;
+    assert(ul_orders_trade(range));
+    ul_orders(range);
+    assert(test_ul_orders_calls == 1 && TEST_UL_LEFT == 3 && ul_lua[UL_ORDERS] == 1 && ul_blocked == blocked0 + 1);
+    assert(ul_row((uint64_t)rows, out, sizeof(out)) > 0 && strstr(out, " target=orders class=none ") &&
+           strstr(out, " lua=1 blocked=1 a1=0 a2=0 state=0000000100000003 "));
+    test_ul_lua = 0;
+    test_ul_stack.deep = 1;
+    ul_orders(range);
+    test_ul_stack.deep = 0;
+    assert(test_ul_orders_calls == 1 && TEST_UL_LEFT == 3 && ul_display_target[UL_ORDERS] == 1);
+    /* The simulation. */
+    ul_orders(range);
+    assert(test_ul_orders_calls == 2 && TEST_UL_LEFT == 2 && ul_sim[UL_ORDERS] == 1);
+    assert(ul_callers_text(text, sizeof(text)) > 0 && !strcmp(text, "sites=1 full=0 o:1000/1001=1"));
+    /* A replayed click. */
+    test_ul_lua = 1;
+    range[1] = range[0] + 24;
+    const LONG replaying = InterlockedExchange(&uirep_replaying, 1);
+    ul_orders(range);
+    InterlockedExchange(&uirep_replaying, replaying);
+    assert(test_ul_orders_calls == 3 && TEST_UL_LEFT == 2 && ul_replayed == replayed0 + 1);
+    boot_phase = 2; /* loading: X4's own work */
+    range[1] = range[0] + 24;
+    ul_orders(range);
+    boot_phase = 3;
+    assert(test_ul_orders_calls == 4 && TEST_UL_LEFT == 2);
+#undef TEST_UL_LEFT
+    assert(ul_status(out, sizeof(out)) > 0 && strstr(out, " orders=1/1/0/1"));
+    VirtualFree(ul_page, 0, MEM_RELEASE);
+    ul_page = saved_page;
+    ul_blocked = blocked0;
+    ul_replayed = replayed0;
+    ul_unmapped = unmapped0;
+    ul_display_blocked = display0;
+    ul_lua[UL_ORDERS] = ul_sim[UL_ORDERS] = ul_display_target[UL_ORDERS] = 0;
+    ul_rows = rows;
+    ul_mode = UL_BLOCK;
+    memset(ul_callers, 0, sizeof(ul_callers));
+}
 /* The menus' own copies: a container the simulation made no tables for yet, or whose tables are not up to date. */
 static struct {
     unsigned char *box[2];
@@ -696,6 +785,7 @@ static void test_ui_lazy(void) {
     test_ul_need();
     test_ul_need_copies();
     test_ul_money();
+    test_ul_orders();
     /* The map's refresh of a shown ship (0xdcaa00): nothing in a session's admitted frames, whoever is on the stack
      * (the map's update is native code); outside them, and in 'observe', X4's routine runs. */
     {

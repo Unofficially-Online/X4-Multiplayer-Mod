@@ -58,7 +58,13 @@ static void pfire_refill_once(unsigned slot_idx, uint64_t runtime, unsigned char
         refilled[(*refilled_count)++] = gun;
     }
     pfire_seen_remember(slot_idx, runtime, gun);
+    uint64_t before = 0, after = 0;
+    const int known = read_local(gun + PFIRE_LAST_SHOT, &before, 8);
     ((pfire_reload_fn)(X4P(PFIRE_RELOAD)))(gun, now);
+    if (known && read_local(gun + PFIRE_LAST_SHOT, &after, 8) && after != before) {
+        ++pfire_filled; /* a fill writes the last shot; the same count on every PC */
+        pfire_filled_tick = stats.issued;
+    }
 }
 static void pfire_refill_ship_groups(unsigned slot_idx, unsigned char *ship, double now,
                                      unsigned char *refilled[PFIRE_SEEN_GUNS], unsigned *refilled_count) {

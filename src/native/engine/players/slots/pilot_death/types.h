@@ -12,6 +12,7 @@
 #define PDEATH_STUB 0x80u /* on the slots' near page, after the presentation's */
 #define PDEATH_PLAYER_KILLED_SLOT 9u
 #define PDEATH_SUIT_LAG 5u /* the MD answer came in MD's own frame in the respawn runs */
+#define PDEATH_ARRIVE_WAIT 1200u /* past the seat tick: slot 1's player not in its new ship by then is a stop */
 #define PDEATH_SUIT_STAY 4 /* the suit rule's stay bit: a dead player lives on in its suit where it died */
 #define PDEATH_KILL_SLOT (0x1548u / 8u) /* component vtable: Kill */
 #define PDEATH_KILL_REMOVED 13u /* what vfunc76 kills the player's old suit with */

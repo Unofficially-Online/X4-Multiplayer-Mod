@@ -1,5 +1,20 @@
 /* native_gate_view_points: per-viewpoint evaluation, observe, nesting, foreign
  * threads, latch and refresh, patch CAS/rollback, checks and the pinned build. */
+/* Slots 688 and 689 as the tests' objects answer them. */
+static uint8_t test_vp_now, test_vp_stored;
+static uint8_t test_vp_active_at(void *object, int level, int picture) {
+    (void)object;
+    assert(level >= 0 && !picture);
+    return test_vp_now;
+}
+static uint8_t test_vp_stored_active(void *object, int level, int picture) {
+    (void)object;
+    assert(level >= 0 && !picture);
+    return test_vp_stored;
+}
+static DWORD WINAPI test_vp_foreign_end(LPVOID object) {
+    return view_active_answer(x4_component_from_pointer(object), 6, 0);
+}
 typedef struct {
     void **vtable;
     uint64_t id;
@@ -107,6 +122,9 @@ static void view_points_test_forget_sites(void) {
     if (view_slot_call.installed) {
         x4_patch_forget(&view_slot_call);
     }
+    if (view_active_call.installed) {
+        x4_patch_forget(&view_active_call);
+    }
 }
 static void test_vp_reset(void) {
     view_mode = VIEW_OFF;
@@ -137,6 +155,13 @@ static void test_vp_reset(void) {
         *(uint64_t *)(view_page + VIEW_PAGE_UNIVERSE) = (uint64_t)(uintptr_t)test_vp_universe;
     }
 }
+/* The page as view_arm fills it: X4's two rewritten calls find our two answers. */
+static void test_vp_page_answers(void) {
+    void *entry = (void *)view_attention;
+    memcpy(view_page + VIEW_PAGE_CALL, &entry, 8);
+    entry = (void *)view_active_answer;
+    memcpy(view_page + VIEW_PAGE_ACTIVE, &entry, 8);
+}
 static void test_vp_write_original_sites(void) {
     for (unsigned i = 0; i < VIEW_SITES; i++) {
         unsigned char *p = X4P(x4_attention_universe_loads[i].rva);
@@ -147,6 +172,7 @@ static void test_vp_write_original_sites(void) {
         memcpy(p + 3, view_loads[i].original + 3, 4);
     }
     memcpy(X4P(X4_RVA_COMPONENT_SET_ATTENTION_SLOT_CALL), x4_component_set_attention_slot_call_original, 6);
+    memcpy(X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL), x4_component_set_attention_active_call_original, 6);
 }
 static void test_view_points(void) {
     uint64_t saved_issued = stats.issued;
@@ -476,6 +502,19 @@ static void test_view_points(void) {
         assert(view_status(text, sizeof(text)) && strstr(text, " follow=1/") && strstr(text, here));
         const size_t base = (size_t)(strstr(text, " follow=") - text);
         assert(view_status(text, base + 2) == (int)base && !text[base]);
+        /* Around the walker the room and the zone would be told anew: their two answers differ. */
+        assert(strstr(text, " owed=") == NULL && view_status(text, sizeof(text)) && strstr(text, " owed=-"));
+        test_vp_vtable[X4_SLOT_COMPONENT_ACTIVE_AT] = (void *)test_vp_active_at;
+        test_vp_vtable[X4_SLOT_COMPONENT_STORED_ACTIVE] = (void *)test_vp_stored_active;
+        ((unsigned char *)&test_vp_guest.room)[0xd1] = 1;
+        *(int *)((unsigned char *)&test_vp_guest.room + 0x1ec) = 11;
+        test_vp_now = 1;
+        test_vp_stored = 0;
+        assert(view_status(text, sizeof(text)) && strstr(text, " owed=2:2:201:11:0:1"));
+        test_vp_stored = 1;
+        assert(view_status(text, sizeof(text)) && strstr(text, " owed=-"));
+        test_vp_vtable[X4_SLOT_COMPONENT_ACTIVE_AT] = test_vp_vtable[X4_SLOT_COMPONENT_STORED_ACTIVE] = NULL;
+        ((unsigned char *)&test_vp_guest.room)[0xd1] = 0;
         test_vp_guest.far_object.parent = &test_vp_zone;
         assert(view_frame(9) && !view_points_latched.followed);
         assert(x4_component_pointer(view_points[1]) == &test_vp_b);
@@ -584,16 +623,24 @@ static void test_view_points(void) {
     for (unsigned i = 0; i < VIEW_SITES; i++) {
         assert(view_site_state(i) == 0);
     }
-    assert(view_call_state() == 0 && view_install_patches());
+    assert(view_call_state() == 0 && view_active_call_state() == 0 && view_install_patches());
     for (unsigned i = 0; i < VIEW_SITES; i++) {
         assert(view_site_state(i) == 1);
     }
     assert(view_call_state() == 1 && X4P(X4_RVA_COMPONENT_SET_ATTENTION_SLOT_CALL)[0] == 0xff &&
            X4P(X4_RVA_COMPONENT_SET_ATTENTION_SLOT_CALL + 1)[0] == 0x15);
-    void *entry = (void *)view_attention;
-    memcpy(view_page + VIEW_PAGE_CALL, &entry, 8);
+    assert(view_active_call_state() == 1 && X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL)[0] == 0xff &&
+           X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL + 1)[0] == 0x15);
+    test_vp_page_answers();
     view_points_arming.patched = 1;
     view_installed = 1;
+    assert(view_owned());
+    memset(view_page + VIEW_PAGE_ACTIVE, 0, 8);
+    assert(!view_owned()); /* the second answer is checked too */
+    test_vp_page_answers();
+    X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL + 5)[0] ^= 1;
+    assert(!view_owned() && view_active_call_state() < 0);
+    X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL + 5)[0] ^= 1;
     assert(view_owned());
     unsigned char saved_byte = X4P(x4_attention_universe_loads[7].rva + 4)[0];
     X4P(x4_attention_universe_loads[7].rva + 4)[0] ^= 0x55;
@@ -605,7 +652,7 @@ static void test_view_points(void) {
     X4P(x4_attention_universe_loads[7].rva + 4)[0] = saved_byte;
     view_restore();
     assert(view_points_arming.restored && !view_installed && !view_points_arming.patched &&
-           view_call_state() == 0);
+           view_call_state() == 0 && view_active_call_state() == 0);
     for (unsigned i = 0; i < VIEW_SITES; i++) {
         assert(view_site_state(i) == 0);
     }
@@ -679,6 +726,7 @@ static void test_view_points(void) {
         memset(X4P(x4_attention_universe_loads[i].rva), 0, 7);
     }
     memset(X4P(X4_RVA_COMPONENT_SET_ATTENTION_SLOT_CALL), 0, 6);
+    memset(X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL), 0, 6);
     *(void **)(X4P(X4_RVA_UNIVERSE_INSTANCE)) = NULL;
     test_vp_reset();
     VirtualFree(view_page, 0, MEM_RELEASE);
@@ -904,10 +952,7 @@ static void test_view_connect(void) {
         assert(view_points_sites.stub_page[0] == 0xff && view_points_sites.stub_page[1] == 0x25 &&
                target == (void *)view_connect_attention);
     }
-    {
-        void *entry = (void *)view_attention;
-        memcpy(view_page + VIEW_PAGE_CALL, &entry, 8);
-    }
+    test_vp_page_answers();
     view_points_arming.patched = view_installed = 1;
     assert(view_owned());
     X4P(X4_RVA_COMPONENT_CONNECT_TO_SET_ATTENTION_CALL + 2)[0] ^= 0x10;
@@ -931,6 +976,7 @@ static void test_view_connect(void) {
         memset(X4P(x4_attention_universe_loads[i].rva), 0, 7);
     }
     memset(X4P(X4_RVA_COMPONENT_SET_ATTENTION_SLOT_CALL), 0, 6);
+    memset(X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL), 0, 6);
     memset(X4P(X4_RVA_COMPONENT_CONNECT_TO_SET_ATTENTION_CALL), 0, 5);
     *(void **)(X4P(X4_RVA_UNIVERSE_INSTANCE)) = NULL;
     test_vp_reset();
@@ -981,7 +1027,7 @@ static void test_view_points_native_image(const char *path) {
     fclose(file);
     unsigned char *saved_page = view_page;
     view_page = NULL;
-    assert(view_pins() && view_call_state() == 0);
+    assert(view_pins() && view_call_state() == 0 && view_active_call_state() == 0);
     for (unsigned i = 0; i < VIEW_SITES; i++) {
         assert(view_site_state(i) == 0); /* every load is mov r64,[g_Universe] */
     }
@@ -1002,6 +1048,12 @@ static void test_view_points_native_image(const char *path) {
     assert(!memcmp(X4P(X4_RVA_COMPONENT_SET_ATTENTION_SLOT_CALL) - 3, "\x48\x8b\x01\xff\x90\xf8\x15\x00\x00",
                    9) &&
            0x15f8 == 703 * 8);
+    /* At an equal level it asks slot 689, then slot 688, and ends when the low bytes agree. */
+    assert(!memcmp(X4P(0x3d56a5), "\xff\x97\x88\x15\x00\x00", 6) &&
+           0x1588 == X4_SLOT_COMPONENT_STORED_ACTIVE * 8 &&
+           !memcmp(X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL),
+                   "\xff\x97\x80\x15\x00\x00\x3a\xd8\x0f\x84", 10) &&
+           0x1580 == X4_SLOT_COMPONENT_ACTIVE_AT * 8);
     /* The loads feed the player object (+0x230) and the camera list (+0x2c0, count +0x3c0, player camera +0x3d0). */
     // clang-format off: tools/dev/x4_build_table.py reads the numbers near these bytes by line
     assert(!memcmp(X4P(0x6d21c0),"\x48\x8d\xa8\x30\x02\x00\x00",7) && !memcmp(X4P(0x6d2313),"\x48\x81\xc7\xc0\x02\x00\x00",7) &&
@@ -1038,7 +1090,7 @@ static void test_view_points_native_image(const char *path) {
     assert(view_arm(VIEW_PLAYERS) && view_installed && view_points_arming.patched && view_active &&
            view_page);
     assert(view_call_state() == 1 && X4P(X4_RVA_COMPONENT_SET_ATTENTION_SLOT_CALL)[0] == 0xff &&
-           X4P(X4_RVA_COMPONENT_SET_ATTENTION_SLOT_CALL + 1)[0] == 0x15);
+           X4P(X4_RVA_COMPONENT_SET_ATTENTION_SLOT_CALL + 1)[0] == 0x15 && view_active_call_state() == 1);
     for (unsigned i = 0; i < VIEW_SITES; i++) {
         assert(view_site_state(i) == 1);
     }
@@ -1048,6 +1100,10 @@ static void test_view_points_native_image(const char *path) {
     void *entry;
     memcpy(&entry, view_page + VIEW_PAGE_CALL, 8);
     assert(entry == (void *)view_attention);
+    memcpy(&d, X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL) + 2, 4);
+    assert(X4P(X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL) + 6 + d == view_page + VIEW_PAGE_ACTIVE);
+    memcpy(&entry, view_page + VIEW_PAGE_ACTIVE, 8);
+    assert(entry == (void *)view_active_answer);
     memcpy(&d, X4P(x4_attention_universe_loads[0].rva) + 3, 4);
     assert(X4P(x4_attention_universe_loads[0].rva) + 7 + d == view_page + VIEW_PAGE_UNIVERSE);
     assert(view_pins() && view_owned() && view_check());
@@ -1515,7 +1571,36 @@ static void test_view_ui(void) {
     InterlockedExchange(&pres_open, 0); /* loading */
     char status[2048];
     assert(view_status(status, sizeof(status)) > 0 &&
-           strstr(status, " ui=block:2/0/0/0/0/1 ui_blocked=2 ui_local=1"));
+           strstr(status, " ui=block:2/0/0/0/0/1 ui_blocked=2 ui_local=1") &&
+           strstr(status, " kept_ends=0/0 owed=-"));
+    /* A kept question ends too: X4's second call gets the stored answer again, once, on the thread that asked. */
+    {
+        const x4_component object = x4_component_from_pointer(shared), other = x4_component_from_pointer(own);
+        vtable[X4_SLOT_COMPONENT_ACTIVE_AT] = (void *)test_vp_active_at;
+        vtable[X4_SLOT_COMPONENT_STORED_ACTIVE] = (void *)test_vp_stored_active;
+        boot_phase = 3;
+        test_vp_now = 1;
+        test_vp_stored = 0;
+        assert(view_attention(object) == 7 && view_active_answer(object, 7, 0) == 1); /* the simulation's */
+        InterlockedExchange(&pres_open, 1);
+        assert(view_attention(object) == 6 && view_active_answer(other, 6, 0) == 1); /* another object */
+        HANDLE thread = CreateThread(NULL, 0, test_vp_foreign_end, shared, 0, NULL);
+        DWORD answer = 9;
+        assert(thread && WaitForSingleObject(thread, 10000) == WAIT_OBJECT_0 &&
+               GetExitCodeThread(thread, &answer) && answer == 1); /* another thread */
+        CloseHandle(thread);
+        assert(view_active_answer(object, 6, 0) == 0 && view_active_answer(object, 6, 0) == 1);
+        assert(view_attention(other) == 7 && view_active_answer(other, 7, 0) == 1); /* the menus' own object */
+        assert(view_status(status, sizeof(status)) > 0 && strstr(status, " kept_ends=1/1@40:10042:6 "));
+        assert(view_attention(object) == 6);
+        InterlockedExchange(&pres_open, 0);
+        assert(view_attention(object) == 7 && view_active_answer(object, 7, 0) == 1); /* a new question */
+        test_vp_stored = 1;
+        InterlockedExchange(&pres_open, 1);
+        assert(view_attention(object) == 6 && view_active_answer(object, 6, 0) == 1); /* nothing was owed */
+        InterlockedExchange(&pres_open, 0);
+        assert(view_status(status, sizeof(status)) > 0 && strstr(status, " kept_ends=2/1@40:10042:6 "));
+    }
     /* The gate's own refresh of a viewpoint chain is never a client-local scope. */
     {
         view_set_attention_fn saved_override = view_set_attention_override;

@@ -5,9 +5,14 @@
  * of that step, so the ship flew off with another throttle on the PC that has such a device.
  * So the throttle is noted as X4 makes the controller. Until the controls are taken every frame puts what a device can
  * write back to X4's own defaults and to the noted throttle, behind X4's reading of the devices and before the update.
+ * The flight keys themselves: X4 switches them on behind the load, before the first step, and step 1 switches them off
+ * again for the pass. Each switch gives player 1's ship a new way. On a PC with a menu open in the load X4 asks for no
+ * flight keys, so neither happened there. The one look of the probe before step 1 (gate.start_stand) makes up for it.
  * Not on a late joiner: its hands come from the host with the package (players/slots/pilot_join_modules/hands.h).
  * 'observe' (native_gate_ctl_setpoint) counts and leaves X4's values.
- * The log's row START_HANDS: the save's throttle, the one found at step 1, the bytes a device had changed.
+ * The log's row START_HANDS: the save's throttle, the one found at step 1, the bytes a device had changed; stand=1: the
+ * look before step 1 was there, on=1: a menu had kept the flight keys off and we switched them on, shut: another player's
+ * hands were in the bank; again: the share was lost and retaken; off=1: step 1 switched them off. On every PC stand=1 off=1.
  * History: docs/native/history/start_hands.md */
 #include "x4/input/controller_made.h"
 #define SHANDS_BANK 0x2f4b720u     /* the bank of controls, 0x278 bytes (players/slots/virtual_players) */
@@ -33,13 +38,23 @@ static const shands_part shands_parts[] = {
 static const uint16_t shands_times[] = {0x58u, 0x90u, 0xa0u, 0xa8u, 0xe0u, 0xe8u, 0xf0u, 0xf8u, 0x100u};
 #define SHANDS_TIMES (sizeof(shands_times) / sizeof(*shands_times))
 #define SHANDS_COVERED 0x108u
+#define SHANDS_ENABLED 0xc0u  /* the player's controls are allowed at all: the save's */
+#define SHANDS_FLIGHT 0x108u  /* the flight keys are on */
+#define SHANDS_MAPPING 0x10u  /* X4's input object: its contexts */
 
 static uint64_t join_tick_base(void); /* session/join/join.h: a late joiner's save step, else 0 */
+static int join_import_active(void);  /* session/join/join/joiner_import.h: a late joiner's load */
 static struct {
     int installed;
     unsigned char *page, patched[CMADE_HEAD];
     cmade_fn original_test;
     unsigned made, differed, later;
+    unsigned stand, on, shut; /* the look before step 1 */
+    unsigned again, off;      /* step 1: the controls off */
+    pilot_refresh_fn refresh_test;
+    void (*off_test)(int context, char active);
+    void (*on_test)(void *mapping, int context);
+    unsigned char *(*controller_test)(void);
     float loaded, seen;
     uint64_t row;     /* the step of the last row */
     unsigned test_slot; /* X4MP_TEST_START_AXIS */
@@ -83,7 +98,8 @@ static unsigned shands_put(int write, int before_first) {
     apart += shands_set(X4P(SHANDS_HOLD), &none, 8, write);
     return apart + shands_set(X4P(SHANDS_TRIGGERS), &released, 4, write);
 }
-/* What the first step finds beside them, equal on every PC by itself: the limits, the bound flag, the flight state. */
+/* What the first step finds beside them, equal on every PC by itself: the limits, the bound flag, the state behind the
+ * flight flag. The flag itself is not: shands_park. */
 static uint32_t shands_rest(void) {
     static const shands_part rest[] = {{0x40u, 0x10u}, {0x64u, 0x01u}, {0x10au, 0x16eu}};
     uint32_t hash = 2166136261u;
@@ -95,13 +111,14 @@ static uint32_t shands_rest(void) {
     return hash;
 }
 static void shands_row(int write, uint32_t rest) {
-    char row[256];
+    char row[320];
     const int n = snprintf(row, sizeof(row),
                            "[X4LAN] NATIVE_GATE START_HANDS tick=%llu mode=%s made=%u loaded=%.6f seen=%.6f "
-                           "differed=%u later=%u flight=%u rest=%08x\r\n",
+                           "differed=%u later=%u flight=%u rest=%08x stand=%u on=%u shut=%u again=%u off=%u\r\n",
                            (unsigned long long)stats.issued, write ? "on" : "observe", shands.made,
                            (double)shands.loaded, (double)shands.seen, shands.differed, shands.later,
-                           (unsigned)X4P(SHANDS_BANK)[0x108], (unsigned)rest);
+                           (unsigned)X4P(SHANDS_BANK)[SHANDS_FLIGHT], (unsigned)rest, shands.stand, shands.on,
+                           shands.shut, shands.again, shands.off);
     if (n > 0 && n < (int)sizeof(row)) {
         crash_note_write(row, n);
     }
@@ -116,6 +133,7 @@ static void *shands_made(void *controller, void *owner, void *save, void *unused
         memcpy(&shands.loaded, X4P(CTLS_SETPOINT), 4);
         shands.seen = shands.loaded;
         shands.differed = shands.later = 0;
+        shands.stand = shands.on = shands.shut = shands.again = shands.off = 0;
         shands.row = 0;
         ++shands.made;
     }
@@ -130,7 +148,69 @@ static int shands_joins_late(void) {
     const uint64_t base = join_tick_base();
     return base && base + 1 + 5 > pilot_start;
 }
-/* Every frame, behind X4's look at its devices and before the controller's update; `write` 0: observe. */
+/* A session of several players whose controls the pass takes. */
+static int shands_ours(void) {
+    return pilot_armed && pilot_suppress && pnat_armed && pnat_mode == PNAT_MODE_STOCK &&
+           (pstk_slot_mask & ~1u);
+}
+/* The one look between the load and step 1, behind X4's keys of the load's own frame (its input update, 0x1250170, runs
+ * behind the ship's move and before the UI). Where no menu was open X4 has switched the flight keys on there. Where one was
+ * they are off, and X4's own switch does the same here: the same frame, the same time, the same world. It keeps the three
+ * requests as active, so X4 switches them off among the keys of step 1, as on the other PCs. 1: they are on. */
+static int shands_stand(void) {
+    static const int asked[] = {8, 0xf, 0x10}; /* SPACE, SHIP, FLIGHT: what 0xd8d9d0 asks for, in X4's order */
+    unsigned char *const bank = X4P(SHANDS_BANK), *input = NULL;
+    void (*const on)(void *, int) =
+            shands.on_test ? shands.on_test
+                           : (void (*)(void *, int))X4P(X4_RVA_INPUT_PROCESS_EVENTS_A_WHOLE);
+    if (!stats.active || !image || stats.issued || !shands.made || !shands_ours() || join_import_active() ||
+        join_tick_base()) {
+        return 0;
+    }
+    ++shands.stand;
+    if (pres_open || pstk_scope_slot) {
+        ++shands.shut;
+        return 0;
+    }
+    if (!bank[SHANDS_FLIGHT] && bank[SHANDS_ENABLED] &&
+        (shands.controller_test ? shands.controller_test() : pilot_player_controller()) &&
+        read_local(X4P(CTLS_INPUT), &input, 8) && input) {
+        for (unsigned i = 0; i < sizeof(asked) / sizeof(*asked); i++) {
+            on(input + SHANDS_MAPPING, asked[i]);
+        }
+        shands.on += bank[SHANDS_FLIGHT];
+    }
+    return bank[SHANDS_FLIGHT];
+}
+/* Our share of X4's controls (pilot_inputs/controls.h), which the pass of step 1 takes: here, before the ship's move of
+ * that step. X4 stops the ship as the flight keys go off, travel mode too, where 'stop ship in menus' is on. That is each
+ * PC's own choice, so the options are player 1's before it, as in the pass. */
+static void shands_park(void) {
+    uint32_t *const counter = (uint32_t *)X4P(X4_RVA_PLAYER_CONTROLLER_CONTROLS_DEACTIVATION_COUNT);
+    unsigned char *const contexts = X4P(X4_RVA_PLAYER_CONTROLLER_INPUT_CONTEXTS_REQUESTED);
+    const pilot_refresh_fn refresh =
+            shands.refresh_test ? shands.refresh_test : (pilot_refresh_fn)X4P(0xd9cc30);
+    uint32_t count = 0;
+    if (!shands_ours() || !read_local(counter, &count, 4)) {
+        return;
+    }
+    pstk_fly_step();
+    pstk_settings_hold(pnat_base);
+    if (pilot_controls_owned && !count) { /* X4 set its count back to none */
+        pilot_controls_owned = 0;
+        ++shands.again;
+    }
+    if (!pilot_controls_owned) {
+        pilot_controls_take(refresh, counter, contexts, 1);
+    }
+    if (pilot_controls_owned && X4P(SHANDS_BANK)[SHANDS_FLIGHT]) {
+        void (*const off)(int, char) =
+                shands.off_test ? shands.off_test : (void (*)(int, char))X4P(PNAT_SPACE_RVA);
+        off(8, 0);
+        ++shands.off;
+    }
+}
+/* Every step, behind X4's look at its devices and before the controller's update; `write` 0: observe. */
 static void shands_frame(int write) {
     const uint64_t step = stats.issued;
     if (!stats.active || !image) {
@@ -159,6 +239,9 @@ static void shands_frame(int write) {
         cmade_axis(shands.test_place);
     }
     if (step <= 1) {
+        if (write && step) {
+            shands_park();
+        }
         const uint32_t rest = shands_rest();
         memcpy(&shands.seen, X4P(CTLS_SETPOINT), 4);
         shands.differed += shands_put(write, 1);

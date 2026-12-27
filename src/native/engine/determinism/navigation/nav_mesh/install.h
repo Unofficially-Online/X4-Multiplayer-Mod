@@ -228,7 +228,7 @@ static void nmesh_reset_counters(void) {
     nmesh_joins = nmesh_join_passes = nmesh_join_us = nmesh_max_join_us = nmesh_build_us =
             nmesh_max_build_us = nmesh_last_pending = nmesh_max_pending = 0;
     nmesh_tls_set = nmesh_tls_inits = nmesh_tls_missing = nmesh_receipt_builds = nmesh_unkeyed = nmesh_gated =
-            nmesh_pre_gate = nmesh_released = nmesh_gone = 0;
+            nmesh_pre_gate = nmesh_released = nmesh_gone = nmesh_ended = 0;
     nmesh_async_builds = nmesh_async_inline = nmesh_stalls = nmesh_stall_us = nmesh_max_stall_us =
             nmesh_gather_total_us = nmesh_max_gather_us = 0;
     nmesh_merged = nmesh_merges = nmesh_tiles_swapped = nmesh_tiles_dropped = nmesh_tiles_skipped =

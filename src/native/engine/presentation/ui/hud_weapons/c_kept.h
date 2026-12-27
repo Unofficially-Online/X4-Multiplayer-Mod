@@ -1,5 +1,5 @@
-/* HUD weapons, kept C part 2: the near page (VirtualAlloc within rel32 reach of the eight sites,
- * VirtualProtect, the trampolines), the eight call sites by CAS and their restore. It stays C until the
+/* HUD weapons, kept C part 2: the near page (VirtualAlloc within rel32 reach of the nine sites,
+ * VirtualProtect, the trampolines), the nine call sites by CAS and their restore. It stays C until the
  * core offers near-page code (RESHAPE CORE-REQUESTS.md, lane ui-b, hud_weapons); the C module includes it
  * at this spot, the Rust module's shell at its end. */
 
@@ -28,7 +28,7 @@ static unsigned char *hudw_alloc_page(void) {
     return NULL;
 }
 static void hudw_uninstall(void);
-/* The trampolines and the eight sites (CAS of each call). 0 refused: nothing left written. */
+/* The trampolines and the nine sites (CAS of each call). 0 refused: nothing left written. */
 static int hudw_install(void) {
     if (hudw_installed) {
         return 1;
@@ -45,7 +45,7 @@ static int hudw_install(void) {
         hudw_why = "page";
         return 0;
     }
-    memset(hudw_page, 0xcc, 0x40);
+    memset(hudw_page, 0xcc, 0x60);
     hudw_write_trampolines(hudw_page);
     if (!VirtualProtect(hudw_page, HUDW_PAGE, PAGE_EXECUTE_READ, &ignored)) {
         hudw_why = "page";

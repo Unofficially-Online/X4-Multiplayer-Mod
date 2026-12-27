@@ -236,6 +236,8 @@ x4::c_api! {
         pfire_script_mask: c_uint = STATE.script_mask;
         pfire_stock_mask: c_uint = STATE.stock_mask;
         pfire_reload_skips: u64 = STATE.counts.reload_skips;
+        pfire_filled: u64 = STATE.counts.filled;
+        pfire_filled_tick: u64 = STATE.counts.filled_tick;
         pfire_missile_starts: u64 = STATE.counts.missile_starts;
         pfire_missile_stops: u64 = STATE.counts.missile_stops;
         pfire_missile_empty: u64 = STATE.counts.missile_empty;

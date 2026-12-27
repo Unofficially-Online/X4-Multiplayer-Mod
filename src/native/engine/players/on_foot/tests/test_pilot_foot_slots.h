@@ -599,9 +599,28 @@ static void test_pilot_foot_slots_block(unsigned char *region, unsigned char *in
             *(int *)(test_pfslot_conversation + 0x1a0) = 2;
             cvo_talk_back(talk, state);
             assert(state == 6 && *(int *)(test_pfslot_conversation + 0x1a0) == 2);
+            /* Sector loading off: player 1's own conversation, and nobody's, still keep player 1 ... */
+            const LONG64 passed = cvo_talks_passed;
             cvo_talk_local_test = 0;
             assert(cvo_talk_aside(&talk) == CVO_IDLE && !talk &&
                    *(int *)(test_pfslot_conversation + 0x1a0) == 2);
+            cvo_owner = 0;
+            assert(cvo_talk_aside(&talk) == CVO_IDLE && !talk &&
+                   *(int *)(test_pfslot_conversation + 0x1a0) == 2);
+            /* ... another player's does not: X4's handler reads idle and sends the event, the conversation goes on. */
+            for (int talking = 2; talking <= 6; talking++) {
+                *(int *)(test_pfslot_conversation + 0x1a0) = talking;
+                cvo_owner = 2;
+                state = cvo_talk_aside(&talk);
+                assert(state == talking && talk && *(int *)(test_pfslot_conversation + 0x1a0) == CVO_IDLE);
+                cvo_talk_back(talk, state);
+                assert(*(int *)(test_pfslot_conversation + 0x1a0) == talking);
+            }
+            assert(cvo_talks_passed == passed + 5);
+            /* Not armed: X4 alone decides, whoever talks. */
+            cvo_armed = 0;
+            assert(cvo_talk_aside(&talk) == CVO_IDLE && !talk && cvo_talks_passed == passed + 5);
+            cvo_armed = 1;
             cvo_armed = armed_was;
             cvo_owner = owner_was;
             cvo_state = state_was;

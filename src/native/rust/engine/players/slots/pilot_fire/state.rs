@@ -57,6 +57,10 @@ pub struct Counts {
     pub missile_no_target: Cell<u64>,
     /// Receipts that could not read the frame's game time (no reload).
     pub reload_skips: Cell<u64>,
+    /// Clips the receipt filled (the same count on every PC).
+    pub filled: Cell<u64>,
+    /// The step of the last one.
+    pub filled_tick: Cell<u64>,
 }
 
 /// The last replacement seen (tick, 1-based slot, gun index, class, local).
@@ -158,6 +162,8 @@ pub static STATE: State = State {
         missile_empty: Cell::new(0),
         missile_no_target: Cell::new(0),
         reload_skips: Cell::new(0),
+        filled: Cell::new(0),
+        filled_tick: Cell::new(0),
     },
     last: Last {
         tick: Cell::new(0),

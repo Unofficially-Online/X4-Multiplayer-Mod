@@ -145,6 +145,15 @@ static uint64_t nmesh_run(unsigned kind, void *cache, uint64_t id, void *params,
         ++nmesh_async_builds;
     }
     LeaveCriticalSection(&nmesh_lock);
+    /* Whose mesh this is, for the receipt, inside the take's join: the object has the same key on every client and is
+     * there on all or on none. At the release it may have ended, and how soon a dead object leaves X4's map (and the
+     * created identities) is each PC's own matter. */
+    nmesh_b.klass = WORLD_KEY_NONE;
+    nmesh_b.here = 1;
+    if (joined) {
+        nmesh_b.key = world_identity_key(id, &nmesh_b.klass);
+        nmesh_b.here = !nmesh_exists || nmesh_exists(id);
+    }
     /* The rebuild's boxes (and 'async': the merge), inside the take's join. */
     if (kind == NMESH_K_REGENERATE && params) {
         if (nmesh_b.async) {
@@ -220,6 +229,9 @@ static uint64_t nmesh_run(unsigned kind, void *cache, uint64_t id, void *params,
                 nmesh_fail("join_full");
             } else {
                 nmesh_join_ids[nmesh_join_count] = id;
+                nmesh_join_keys[nmesh_join_count] = nmesh_b.key;
+                nmesh_join_classes[nmesh_join_count] = (uint8_t)nmesh_b.klass;
+                nmesh_join_here[nmesh_join_count] = nmesh_b.here != 0;
                 nmesh_join_kinds[nmesh_join_count++] = (uint8_t)kind;
             }
         }

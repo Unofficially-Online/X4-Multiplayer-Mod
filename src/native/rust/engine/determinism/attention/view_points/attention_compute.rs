@@ -8,6 +8,7 @@ use x4::{Address, Component, Ordering};
 
 use super::c_api;
 use super::changes_log;
+use super::kept_end;
 use super::objects_filter;
 use super::state::STATE;
 use super::types::*;
@@ -20,6 +21,7 @@ pub fn attention_hook(object: Option<Component>) -> c_int {
     // Read before the lock, as C reads the object's function before it enters.
     let rule =
         object.and_then(Component::compute_attention_fn).expect("compute_attention of the object X4 passed");
+    kept_end::question_start();
     STATE.lock.with(|| {
         if !x4::gate::on_frame_thread() {
             STATE.arming.foreign.fetch_add(1, Ordering::SeqCst);
@@ -59,14 +61,14 @@ pub fn attention_answer(rule: AttentionRule, object: Option<Component>) -> c_int
         }
         let trigger = objects_filter::trigger_find(asked);
         if let Some(kept) = objects_filter::trigger_filter(object, trigger) {
-            return kept;
+            return kept_end::question_kept(object, kept);
         }
     }
     if STATE.ui_mode.get() != FilterMode::OFF
         && !x4::gate::loading()
         && let Some(kept) = objects_filter::ui_filter(object)
     {
-        return kept;
+        return kept_end::question_kept(object, kept);
     }
     let evaluated = attention_compute(rule, object);
     let mut result = evaluated;

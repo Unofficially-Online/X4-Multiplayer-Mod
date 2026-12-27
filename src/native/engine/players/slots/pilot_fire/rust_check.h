@@ -23,6 +23,10 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_stock_mask), unsign
 _Static_assert(_Generic(&(pfire_stock_mask), volatile unsigned *: 1, default: 0) == 0, "c_api.rs state pfire_stock_mask: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_reload_skips), uint64_t), "c_api.rs state pfire_reload_skips: not the C type");
 _Static_assert(_Generic(&(pfire_reload_skips), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pfire_reload_skips: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfire_filled), uint64_t), "c_api.rs state pfire_filled: not the C type");
+_Static_assert(_Generic(&(pfire_filled), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pfire_filled: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pfire_filled_tick), uint64_t), "c_api.rs state pfire_filled_tick: not the C type");
+_Static_assert(_Generic(&(pfire_filled_tick), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pfire_filled_tick: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_missile_starts), uint64_t), "c_api.rs state pfire_missile_starts: not the C type");
 _Static_assert(_Generic(&(pfire_missile_starts), volatile uint64_t *: 1, default: 0) == 0, "c_api.rs state pfire_missile_starts: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pfire_missile_stops), uint64_t), "c_api.rs state pfire_missile_stops: not the C type");

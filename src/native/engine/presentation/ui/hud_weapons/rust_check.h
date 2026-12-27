@@ -11,8 +11,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_check_why), const ch
 _Static_assert(_Generic(&(hudw_check_why), volatile const char **: 1, default: 0) == 0, "c_api.rs state hudw_check_why: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_page), unsigned char *), "c_api.rs state hudw_page: not the C type");
 _Static_assert(_Generic(&(hudw_page), volatile unsigned char **: 1, default: 0) == 0, "c_api.rs state hudw_page: C's volatile is spelled x4::c::Volatile<T> there, and only then");
-_Static_assert(__builtin_types_compatible_p(__typeof__(hudw_patched), uint8_t[8][5]), "c_api.rs state hudw_patched: not the C type");
-_Static_assert(_Generic(&(hudw_patched), volatile uint8_t (*)[8][5]: 1, default: 0) == 0, "c_api.rs state hudw_patched: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hudw_patched), uint8_t[9][5]), "c_api.rs state hudw_patched: not the C type");
+_Static_assert(_Generic(&(hudw_patched), volatile uint8_t (*)[9][5]: 1, default: 0) == 0, "c_api.rs state hudw_patched: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_fn), hudw_functions), "c_api.rs state hudw_fn: not the C type");
 _Static_assert(_Generic(&(hudw_fn), volatile hudw_functions *: 1, default: 0) == 0, "c_api.rs state hudw_fn: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_ship_test), uint8_t *(*)(void)), "c_api.rs state hudw_ship_test: not the C type");
@@ -35,8 +35,11 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_elsewhere), volatile
 _Static_assert(_Generic(&(hudw_elsewhere), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hudw_elsewhere: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_slots), volatile int64_t[9]), "c_api.rs state hudw_slots: not the C type");
 _Static_assert(_Generic(&(hudw_slots), volatile int64_t (*)[9]: 1, default: 0) == 1, "c_api.rs state hudw_slots: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hudw_refills), volatile int64_t), "c_api.rs state hudw_refills: not the C type");
+_Static_assert(_Generic(&(hudw_refills), volatile int64_t *: 1, default: 0) == 1, "c_api.rs state hudw_refills: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_primary), uint8_t (void *weapon)), "c_api.rs function hudw_primary: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_secondary), uint8_t (void *weapon)), "c_api.rs function hudw_secondary: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(hudw_refill), uint8_t (void *weapon, double now)), "c_api.rs function hudw_refill: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_check), int (void)), "c_api.rs function hudw_check: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_arm), int (void)), "c_api.rs function hudw_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(hudw_status), int (char *out, size_t capacity)), "c_api.rs function hudw_status: not the C prototype");

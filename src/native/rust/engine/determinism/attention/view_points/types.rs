@@ -40,6 +40,8 @@ pub const PAGE_SIZE: usize = 0x10000;
 pub const PAGE_HOOK: usize = 0x0;
 /// Offset of the word the rewritten universe loads read.
 pub const PAGE_UNIVERSE: usize = 0x8;
+/// Our page: the second hook's address, read by the rewritten call of slot 688.
+pub const PAGE_ACTIVE: usize = 0x10;
 /// Offset of the shadow universe record.
 pub const PAGE_SHADOW: usize = 0x1000;
 /// Bytes of the shadow universe record.

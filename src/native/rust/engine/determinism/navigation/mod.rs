@@ -12,6 +12,7 @@ pub mod nav_mesh;
 pub mod nav_octree;
 pub mod nav_player;
 pub mod nav_search;
+pub(crate) mod observe_speed;
 pub mod path_budget;
 pub mod path_determinism;
 pub mod path_parallel;

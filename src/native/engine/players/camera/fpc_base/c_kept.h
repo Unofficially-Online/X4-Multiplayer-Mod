@@ -65,7 +65,9 @@ static __attribute__((noinline)) void *fpcb_ui_pose(unsigned which, void *link, 
     InterlockedIncrement64(&fpcb_ui_kept);
     return answer;
 }
+static void hown_pose_guard(void *head); /* presentation/render/head_own */
 static void *fpcb_head_pose(void *link, float *out, double time, unsigned char replace) {
+    hown_pose_guard(link); /* X4 would read through a head's controller that is gone */
     return fpcb_ui_pose(0, link, out, time, replace, (uintptr_t)__builtin_return_address(0));
 }
 static void *fpcb_shake_pose(void *link, float *out, double time, unsigned char replace) {

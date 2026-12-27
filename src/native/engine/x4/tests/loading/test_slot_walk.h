@@ -1,7 +1,7 @@
 /* native_gate_slot_walk: the equipment walk of a built module runs on a keyed word (module
  * key, else its station's key with the macro id, else the macro id; the group kind, the tick,
  * an ordinal), the thread's word put back; planted thread words give the same draws; the
- * stub, both sites' CAS, ownership, restore; the pinned build. */
+ * stub, both sites' CAS, ownership, restore; the pinned build. The groups by name: test_slot_walk_names.h. */
 static uint64_t test_slotw_tls[0x70];
 static uint64_t *test_slotw_word(void) {
     return &test_slotw_tls[0x318 / 8];
@@ -51,8 +51,18 @@ static void test_slotw_macro(unsigned char *macro, const char *id) {
     memcpy(macro + 0x30, &size, 8);
     memcpy(macro + 0x38, &capacity, 8);
 }
+#include "x4/tests/loading/test_slot_walk_names.h"
+/* X4's bytes at the two places of the walk's groups, or zeros. */
+static void test_slotw_plain_places(int there) {
+    for (unsigned i = 0; i < SLOTW_NAME_PLACES; i++) {
+        const slotw_name_place *p = &slotw_name_places[i];
+        static const unsigned char none[8];
+        memcpy(X4P(p->site), there ? p->native : none, 8);
+        memcpy(X4P(p->back), there ? p->behind : none, 3);
+    }
+}
 static void test_slotw_sites(void) {
-    /* Both sites' CAS, ownership, restore on the plain image. */
+    /* The four places' CAS, ownership, restore on the plain image. */
     unsigned char *saved_page = slotw.page;
     slotw.page = slotw_alloc_page();
     assert(slotw.page);
@@ -62,30 +72,41 @@ static void test_slotw_sites(void) {
         int32_t d = slotw_rel(site, X4P(SLOTW_TARGET));
         memcpy(X4P(site) + 1, &d, 4);
     }
+    assert(slotw_state() < 0);
+    test_slotw_plain_places(1);
     assert(slotw_state() == 0);
     DWORD old, ignored;
     assert(VirtualProtect(slotw.page, 0x1000, PAGE_READWRITE, &old));
     slotw_write_stub(slotw.page);
+    for (unsigned i = 0; i < SLOTW_NAME_PLACES; i++) {
+        slotw_name_write(slotw_name_stub(i), i);
+    }
     assert(VirtualProtect(slotw.page, 0x1000, PAGE_EXECUTE_READ, &ignored));
-    assert(slotw_cas(SLOTW_SITE_A, slotw_rel(SLOTW_SITE_A, X4P(SLOTW_TARGET)),
-                     slotw_rel(SLOTW_SITE_A, slotw.page)));
-    assert(slotw_state() < 0);
-    assert(slotw_cas(SLOTW_SITE_B, slotw_rel(SLOTW_SITE_B, X4P(SLOTW_TARGET)),
-                     slotw_rel(SLOTW_SITE_B, slotw.page)) &&
-           slotw_state() == 1);
+    for (unsigned i = 0; i < SLOTW_PLACES; i++) {
+        assert(slotw_put(i, 1) && slotw_place_state(i) == 1);
+        assert(slotw_state() == (i + 1 == SLOTW_PLACES ? 1 : -1));
+    }
     slotw.installed = 1;
     assert(slotw_owned());
     X4P(SLOTW_SITE_B + 2)[0] ^= 1;
     assert(slotw_state() < 0 && !slotw_owned());
     X4P(SLOTW_SITE_B + 2)[0] ^= 1;
+    X4P(slotw_name_places[1].site + 2)[0] ^= 1;
+    assert(slotw_state() < 0 && !slotw_owned());
+    X4P(slotw_name_places[1].site + 2)[0] ^= 1;
+    X4P(slotw_name_places[0].back)[0] ^= 1;
+    assert(slotw_state() < 0 && !slotw_owned());
+    X4P(slotw_name_places[0].back)[0] ^= 1;
     assert(slotw_owned());
     char out_status[512];
     assert(slotw_status(out_status, sizeof(out_status)) > 0 &&
-           strstr(out_status, "installed=1 calls=9 keyed=1 created=0 parent=7 unkeyed=1 threads=0 ui=1 "));
+           strstr(out_status, "installed=1 calls=9 keyed=1 created=0 parent=7 unkeyed=1 threads=0 ui=1 ") &&
+           strstr(out_status, " named=0 moved=0 unnamed=0 numbers=0000000000000000 rows="));
     slotw_restore();
     assert(!slotw.installed && slotw.restored && slotw_state() == 0);
     memset(X4P(SLOTW_SITE_A), 0, 5);
     memset(X4P(SLOTW_SITE_B), 0, 5);
+    test_slotw_plain_places(0);
     VirtualFree(slotw.page, 0, MEM_RELEASE);
     slotw.page = saved_page;
 }
@@ -169,14 +190,15 @@ static void test_slotw_query(test_slotw_component *module, uint64_t owner) {
 }
 static void test_slotw_sequences(test_slotw_component *module, uint64_t *out) {
     /* A module made this frame (no key): its station's key with the macro id; the thread's word
-     * is put back. */
+     * is put back. X4 gives the station first and the module eighth: the module is the owner. */
     stats.issued = 11175;
     test_slotw_draws = 5;
     *test_slotw_word() = 0x1111;
-    slotw_entry((uint64_t)(uintptr_t)module, 2, 3, 4, (uint64_t)(uintptr_t)out, 6, 7, 8, 1, 10, 11, 12, 13,
-                14, 15);
+    slotw_entry((uint64_t)(uintptr_t)module->parent, 2, 3, 4, (uint64_t)(uintptr_t)out, 6, 7,
+                (uint64_t)(uintptr_t)module, 1, 10, 11, 12, 13, 14, 15);
     for (unsigned i = 0; i < 15; i++) {
-        assert(test_slotw_args[i] == (i == 0   ? (uint64_t)(uintptr_t)module
+        assert(test_slotw_args[i] == (i == 0   ? (uint64_t)(uintptr_t)module->parent
+                                      : i == 7 ? (uint64_t)(uintptr_t)module
                                       : i == 4 ? (uint64_t)(uintptr_t)out
                                       : i == 8 ? 1
                                                : i + 1));
@@ -320,6 +342,7 @@ static void test_slot_walk(void) {
     test_slotw_sequences(&module, out);
     test_slotw_other(&module, &orphan);
     test_slotw_order(&station);
+    test_slotw_by_name();
     test_slotw_checks();
     test_slotw_sites();
     slotw.native = NULL;
@@ -342,7 +365,8 @@ static void test_slot_walk(void) {
     stats.active = saved_active;
     boot_mode = saved_boot;
     boot_phase = saved_phase;
-    printf("slot walk keyed word/planted words/owners/walk order/rows/stub/arm/sites tests PASS\n");
+    printf("slot walk keyed word/planted words/owners/walk order/groups by name/rows/stubs/arm/sites "
+           "tests PASS\n");
 }
 /* The pinned build (9.00 or a mapped build): both calls of 0x4fae20 with the group kind in
  * the 9th argument (the stack slot +0x40) and the module in rcx (r12), the walk's TLS word
@@ -392,8 +416,18 @@ static void test_slot_walk_native_image(const char *path) {
     assert(!slotw_pins());
     X4P(SLOTW_DRAWS + 0x200)[0] ^= 1;
     assert(slotw_pins());
+    /* The walk's groups: r13 the tree's header ([r15+0x50]), r14 and [rbp-0x28] the group, at both places. */
+    assert(!memcmp(X4P(slotw_name_places[0].site - 4), "\x4d\x8d\x6f\x50", 4) &&
+           !memcmp(X4P(slotw_name_places[1].site - 4), "\x4d\x8d\x6f\x50", 4) &&
+           !memcmp(X4P(slotw_name_places[1].back - 7), "\x4c\x8b\xf1\x48\x89\x4d\xd8", 7));
+    for (unsigned i = 0; i < SLOTW_NAME_PLACES; i++) {
+        X4P(slotw_name_places[i].site)[0] ^= 1;
+        assert(slotw_state() < 0);
+        X4P(slotw_name_places[i].site)[0] ^= 1;
+    }
+    assert(slotw_state() == 0);
     slotw.page = saved_page;
     assert(VirtualFree(image, 0, MEM_RELEASE));
     image = prior;
-    puts("slot walk call sites, group kinds, TLS draws and pins verified");
+    puts("slot walk call sites, group kinds, group places, TLS draws and pins verified");
 }

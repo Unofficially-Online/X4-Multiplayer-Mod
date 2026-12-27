@@ -5,6 +5,7 @@
 pub mod guidance_local;
 pub mod id_maps;
 pub mod macro_arena;
+pub(crate) mod own_numbers;
 pub mod registry;
 pub mod runtime_ids;
 pub mod world_created;

@@ -24,7 +24,7 @@ const char **x4hudw_state_hudw_check_why(void);
 #define hudw_check_why (*x4hudw_state_hudw_check_why())
 unsigned char **x4hudw_state_hudw_page(void);
 #define hudw_page (*x4hudw_state_hudw_page())
-uint8_t (*x4hudw_state_hudw_patched(void))[8][5];
+uint8_t (*x4hudw_state_hudw_patched(void))[9][5];
 #define hudw_patched (*x4hudw_state_hudw_patched())
 hudw_functions *x4hudw_state_hudw_fn(void);
 #define hudw_fn (*x4hudw_state_hudw_fn())
@@ -48,6 +48,8 @@ volatile int64_t *x4hudw_state_hudw_elsewhere(void);
 #define hudw_elsewhere (*x4hudw_state_hudw_elsewhere())
 volatile int64_t (*x4hudw_state_hudw_slots(void))[9];
 #define hudw_slots (*x4hudw_state_hudw_slots())
+volatile int64_t *x4hudw_state_hudw_refills(void);
+#define hudw_refills (*x4hudw_state_hudw_refills())
 
 /* ---- Functions ---- */
 
@@ -55,6 +57,8 @@ uint8_t x4hudw_hudw_primary(void *weapon);
 #define hudw_primary x4hudw_hudw_primary
 uint8_t x4hudw_hudw_secondary(void *weapon);
 #define hudw_secondary x4hudw_hudw_secondary
+uint8_t x4hudw_hudw_refill(void *weapon, double now);
+#define hudw_refill x4hudw_hudw_refill
 int x4hudw_hudw_check(void);
 static inline int hudw_check(void) {
     return x4hudw_hudw_check();

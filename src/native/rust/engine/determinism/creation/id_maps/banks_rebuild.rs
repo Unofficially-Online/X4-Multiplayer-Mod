@@ -66,10 +66,11 @@ fn link(group: Address, e: u32) -> Word<u64> {
     Word::at(group.offset(e as usize * 8)).expect("free link")
 }
 
-/// Reset one unused entry, leaving both its neighbors' generation bits and every live object untouched.
-fn reset_entry(group: Address, e: u32, previous: u32) {
+/// Reset one unused entry to generation `laid`, leaving both its neighbors' generation bits and every live object
+/// untouched.
+fn reset_entry(group: Address, e: u32, previous: u32, laid: u32) {
     let (word, shift) = generation(group, e);
-    word.set((word.get() & !(0xffff << shift)) | (GENERATION << shift));
+    word.set((word.get() & !(0xffff << shift)) | (laid << shift));
     let flags = field(group, GROUP_FLAGS);
     flags.set(flags.get() & !(0xf << (16 + 4 * e)));
     link(group, e).set(u64::from(previous));
@@ -91,8 +92,11 @@ fn has_live(base: Address, index: u32) -> bool {
     })
 }
 
-/// The caller holds both the bank and the map stable during this pass.
+/// The caller holds both the bank and the map stable during this pass. A map without a live entry becomes what a
+/// process that never used it has: there X4 makes the bank itself, and its places begin at generation zero. With one
+/// more here, the two processes would number the same places differently for as long as that world runs.
 fn rebuild(map: Address, first: Address, report: &mut Report) {
+    let laid = if has_live(first, 0) { GENERATION } else { 0 };
     let mut digest = 0xcbf29ce484222325;
     let mut previous = 0;
     for i in 0..BANK_SLOTS {
@@ -103,7 +107,7 @@ fn rebuild(map: Address, first: Address, report: &mut Report) {
             digest = fold(digest, handle(group, e, slot));
             continue;
         }
-        reset_entry(group, e, previous);
+        reset_entry(group, e, previous, laid);
         if previous == 0 {
             field(map, HEAD).set(slot);
         } else {
@@ -190,11 +194,12 @@ mod tests {
         group[1] = 71;
         group[3] = (1u64 << 52) | (43 << 16);
         let at = Address::new(group.as_mut_ptr() as usize);
-        reset_entry(at, 0, 0);
-        reset_entry(at, 2, 1);
+        reset_entry(at, 0, 0, 0);
+        reset_entry(at, 2, 1, GENERATION);
         assert!(used(at, 1));
         assert_eq!(group[1], 71);
         assert_eq!(handle(at, 1, 2), (43 << SLOT_BITS) | 2);
+        assert_eq!(handle(at, 0, 1), 1);
         assert_eq!(handle(at, 2, 3), (1 << SLOT_BITS) | 3);
         assert_eq!(link(at, 2).get(), 1);
         assert_eq!(capacity(BANKS - 1), BANK_SLOTS - 1);

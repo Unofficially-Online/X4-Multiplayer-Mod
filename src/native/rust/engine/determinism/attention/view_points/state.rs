@@ -254,6 +254,8 @@ pub struct State {
     pub loads: [Site; LOAD_SITES],
     /// SetAttention's compute_attention call (slot 703), through our page's hook word.
     pub hook_call: Site,
+    /// SetAttention's call of slot 688, through our page's second hook word (kept_end.rs).
+    pub active_call: Site,
     /// ConnectTo's SetAttention call, through the stub.
     pub connect_call: Site,
     /// Each latched point's pilot slot.
@@ -351,6 +353,7 @@ pub static STATE: State = State {
     },
     loads: [const { Site::new() }; LOAD_SITES],
     hook_call: Site::new(),
+    active_call: Site::new(),
     connect_call: Site::new(),
     slots: Cell::new([0; POINTS_MAX]),
     point_floors: Cell::new(0),

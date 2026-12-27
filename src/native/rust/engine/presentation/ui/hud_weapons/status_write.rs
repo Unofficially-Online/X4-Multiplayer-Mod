@@ -6,7 +6,7 @@ use x4::Row;
 use super::state::STATE;
 use super::types::PLAYER_SLOTS;
 
-/// installed= why= check= asks= yes= own= answered= unlisted= no_ship= elsewhere= slots= (C: hudw_status).
+/// installed= why= check= asks= yes= own= answered= unlisted= no_ship= elsewhere= slots= refills= (C: hudw_status).
 pub fn status(row: &mut Row) {
     row.int("installed", STATE.installed.get());
     row.ctext("why", STATE.why.get());
@@ -28,4 +28,5 @@ pub fn status(row: &mut Row) {
         row.append_i64(STATE.slots[slot as usize].load(Ordering::SeqCst));
         slot += 1;
     }
+    row.i64("refills", STATE.refills.load(Ordering::SeqCst));
 }

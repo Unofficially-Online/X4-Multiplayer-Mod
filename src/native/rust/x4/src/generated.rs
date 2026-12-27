@@ -3400,6 +3400,10 @@ pub mod component {
         pub const IS_CLASS: Slot = Slot(573);
         /// int (component): its attention level from the viewers
         pub const COMPUTE_ATTENTION: Slot = Slot(703);
+        /// bool (component, level, 0: the simulation's parents / 1: the picture's): whether it is active at that level, worked out from its parents up to the sector
+        pub const ACTIVE_AT: Slot = Slot(688);
+        /// bool (same arguments): the same question, answered by what the nearest ship or zone above stored when its own level was last set
+        pub const STORED_ACTIVE: Slot = Slot(689);
         /// checked: component vtable byte offset 0x11d0 (slot 570): its class id
         pub const CLASS_ID_VSLOT: Slot = Slot(570);
         /// checked: slot 572: the class-bitmap stub
@@ -3495,6 +3499,15 @@ pub mod component {
         pub const SET_ATTENTION_SLOT_CALL: Site = Site::new(
             0x3d567d,
             &[0xff, 0x90, 0xf8, 0x15, 0x00, 0x00],
+            Some(&crate::generated::component::function::SET_ATTENTION),
+            0x0,
+            SiteKind::CallThrough,
+            0x00,
+        );
+        /// call [rdi+0x1580]: at an equal level slot 688's answer is compared with slot 689's; unlike: the object is told anew
+        pub const SET_ATTENTION_ACTIVE_CALL: Site = Site::new(
+            0x3d56b6,
+            &[0xff, 0x97, 0x80, 0x15, 0x00, 0x00],
             Some(&crate::generated::component::function::SET_ATTENTION),
             0x0,
             SiteKind::CallThrough,

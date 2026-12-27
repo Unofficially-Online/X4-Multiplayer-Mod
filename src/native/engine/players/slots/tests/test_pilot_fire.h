@@ -505,7 +505,10 @@ static void test_pilot_fire(void) {
         double now = 200.0, polled_last = 0;
         uint32_t polled_magazine = 0;
         test_pfire_clock = now;
+        uint64_t filled = pfire_filled;
         assert(pfire_frame_text(text, sizeof(text)) && test_pfire_reloads > reloads);
+        assert(pfire_filled > filled && pfire_filled_tick == stats.issued); /* the receipt's fills are counted, */
+        filled = pfire_filled;
         uint64_t unpolled = pfire_receipt;
         memcpy(&polled_last, gun1 + PFIRE_LAST_SHOT, 8);
         memcpy(&polled_magazine, gun1 + PFIRE_MAGAZINE, 4);
@@ -516,6 +519,7 @@ static void test_pilot_fire(void) {
         memcpy(gun1 + PFIRE_MAGAZINE, &magazine, 4);
         test_pfire_reload(gun1, now);
         assert(pfire_frame_text(text, sizeof(text)) && pfire_receipt == unpolled);
+        assert(pfire_filled == filled); /* somebody else's not */
         char guns[256];
         assert(pfire_guns_text(guns, sizeof(guns)) && strstr(guns, ":20:") && strstr(guns, "mindless"));
         /* Inactive-group gun, unchecked gun in Component::children,

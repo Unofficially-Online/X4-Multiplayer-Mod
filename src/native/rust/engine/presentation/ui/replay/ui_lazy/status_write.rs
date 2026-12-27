@@ -5,7 +5,8 @@ use x4::{Ordering, Row, crt};
 use super::c_api;
 use super::state::STATE;
 use super::types::{
-    MODE_NAMES, Site, TARGET_BUILD, TARGET_LETTERS, TARGET_MONEY, TARGET_NEED, TARGET_NOTE, TARGETS,
+    MODE_NAMES, Site, TARGET_BUILD, TARGET_LETTERS, TARGET_MONEY, TARGET_NEED, TARGET_NOTE, TARGET_ORDERS,
+    TARGETS,
 };
 
 /// Read the published count before starting a row, then check this slot's index separately.
@@ -114,6 +115,9 @@ pub fn write_status(row: &mut Row) -> i32 {
     row.append_i64(other(money)).append_text("/").append_u64(STATE.display_target.at(money));
     row.u64("moneylooks", c_api::money_looks());
     row.u64("moneyus", c_api::money_us());
+    let orders = TARGET_ORDERS as usize;
+    row.key("orders").append_u64(lua[orders]).append_text("/").append_u64(sim[orders]).append_text("/");
+    row.append_i64(other(orders)).append_text("/").append_u64(STATE.display_target.at(orders));
     row.end()
 }
 
@@ -128,7 +132,7 @@ fn order(p: &Site, q: &Site) -> i32 {
     if p.c1 < q.c1 { -1 } else { i32::from(p.c1 > q.c1) }
 }
 
-/// UI_LAZY_CALLERS: one token per call site in a fixed order, 'c|t|u|b|m|n|w|p:caller/above=count'.
+/// UI_LAZY_CALLERS: one token per call site in a fixed order, 'c|t|u|b|m|n|w|p|o:caller/above=count'.
 pub fn write_callers(row: &mut Row) -> i32 {
     STATE.sorted.with_mut(|sorted| {
         let mut n = 0usize;

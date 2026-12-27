@@ -205,8 +205,13 @@ static void dump_layouts(void) {
 }
 #endif
 
+/* Player one, in no place: owed= asks where every player is, and without an object of its own it would ask X4,
+ * which is not loaded here. */
+static unsigned char dump_player[4096];
+
 int main(void) {
     dump_layouts();
+    pslot_p1 = dump_player;
     setvbuf(stdout, NULL, _IONBF, 0);
     for (unsigned k = 0; k < 5000; k++) {
         dump_state(k);

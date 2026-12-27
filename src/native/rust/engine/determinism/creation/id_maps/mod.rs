@@ -4,4 +4,4 @@
 mod banks_rebuild;
 mod c_api;
 mod lua_export;
-mod x4_needs;
+pub(crate) mod x4_needs;

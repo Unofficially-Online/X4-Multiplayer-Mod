@@ -32,6 +32,7 @@ component.set_attention	0x3d5660	0x64	8e948a0788bbacca91415cb51e228e73bc416c608d
 component.connect_to	0x3d6e50	0x1be	af2ef64cf720c9b5d9f2220fb3d34052c78e8fa76c5f174cdb51a7fa9d5253f1	0x3d6f70	0a290b7e059878c486039be99be6cc1d8e43d7ed7e7581fa104810fbcf099ac6
 component.has_camera_anchor	0x3e50e0	0xce	c47f943736e0c6a8c1e188bee513ee2757fa2faefed1a6d6f0da199a2a6e4e45	0x3e5200	b5296675046f9c2eefabf820018e3d33239bb1b7674f37492132ed545ace41e9
 component.set_attention_slot_call	0x3d567d	0x0	-	0x3d579d	-
+component.set_attention_active_call	0x3d56b6	0x0	-	0x3d57d6	-
 component.connect_to_set_attention_args	0x3d6fb5	0x0	-	0x3d70d5	-
 component.connect_to_set_attention_call	0x3d6fbd	0x0	-	0x3d70dd	-
 component.set_attention_call_attention_change_handler	0x3d5740	0x0	-	0x3d5860	-

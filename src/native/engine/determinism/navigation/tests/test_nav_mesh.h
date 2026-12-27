@@ -71,8 +71,14 @@ static void test_nmesh_frame_update(void) {
     }
     LeaveCriticalSection(&test_nmesh_mark_lock);
 }
+/* 0x205: a client's own map lets the object go while its mesh is made, its created identity with it. */
+static volatile LONG test_nmesh_ends, test_nmesh_left;
 static void test_nmesh_record(uint64_t id) {
     double t;
+    if (id == 0x205u && InterlockedCompareExchange(&test_nmesh_ends, 0, 0)) {
+        InterlockedExchange(&test_nmesh_left, 1);
+        world_portable_created = 0;
+    }
     memcpy(&t, test_nmesh_tls_block + NMESH_TLS_TIME, 8);
     LONG at = InterlockedIncrement(&test_nmesh_built_count) - 1;
     test_nmesh_built[at % 64] = id;
@@ -80,7 +86,7 @@ static void test_nmesh_record(uint64_t id) {
 }
 /* The objects X4 has (nmesh_exists): every test ID but 0x9f0..0x9ff, the menu's torn-down scene. */
 static int test_nmesh_exists(uint64_t id) {
-    return (id & 0xff0u) != 0x9f0u;
+    return (id & 0xff0u) != 0x9f0u && !(id == 0x205u && InterlockedCompareExchange(&test_nmesh_left, 0, 0));
 }
 static unsigned char test_nmesh_fake_busy(void *cache, uint64_t id) {
     assert(cache == test_nmesh_cache);
@@ -530,6 +536,31 @@ static void test_nav_mesh(void) {
     assert(nmesh_join_with(test_nmesh_cache, 23, 11.5, 2000) && test_nmesh_built_count == 7 &&
            nmesh_gone == 3 && nmesh_receipt_builds == 4 && nmesh_frame_text(text, sizeof(text)) &&
            strcmp(text, first));
+    /* An object that ends while its mesh is made (26 Dec 2026, a players' game: a dock area; the dead object had left
+     * X4's map on one PC when the mesh came out, not on the other, and the receipts alone parted): it folds as it was at
+     * the take, so the client whose map let it go has the receipt of the one whose map did not. */
+    {
+        char stays[64] = "";
+        const LONG armed = created_armed, portable = world_portable_created;
+        created_armed = 1;
+        assert(created_live_add(0x205, CREATED_BIT | 0x205, 1));
+        for (unsigned ends = 0; ends < 2; ends++) {
+            test_nmesh_reset();
+            world_portable_created = 1;
+            InterlockedExchange(&test_nmesh_ends, (LONG)ends);
+            assert(nmesh_join_with(test_nmesh_cache, 30, 12.0, 1000));
+            test_nmesh_request(0x205, 0);
+            assert(nmesh_join_with(test_nmesh_cache, 31, 12.5, 2000) && test_nmesh_built_count == 1);
+            assert(!nmesh_gone && !nmesh_unkeyed && nmesh_ended == ends && nmesh_receipt_builds == 1);
+            assert(nmesh_frame_text(text, sizeof(text)) && (!ends || !strcmp(text, stays)));
+            strcpy(stays, text);
+        }
+        InterlockedExchange(&test_nmesh_ends, 0);
+        InterlockedExchange(&test_nmesh_left, 0);
+        created_live_remove(created_live_count - 1u);
+        created_armed = armed;
+        world_portable_created = portable;
+    }
     nmesh_exists = NULL;
     /* Another join for the same set is another receipt. */
     test_nmesh_reset();

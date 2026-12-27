@@ -1,4 +1,6 @@
-/* Built-module equipment walk. Read the caller, module, macro, parent and output vector. */
+/* Built-module equipment walk. Read the caller, module, macro, parent and output vector.
+ * The walk's arguments: 1 the station (or the ship), 5 the parts made, 8 the module (0: the ship's own hull),
+ * 9 the kind of group (1 shields, 2 turrets). */
 #define SLOTW_STOP_REASON 266u
 #define SLOTW_TARGET 0x4fae20u
 #define SLOTW_SITE_A 0x4fe143u
@@ -38,6 +40,8 @@ typedef struct {
     unsigned char *page;
     volatile LONG64 calls, keyed, created, parent, unkeyed, threads, ui, failures;
     volatile LONG64 draws, keyset, drawset, made;
+    volatile LONG64 named, moved, unnamed, numbers; /* x4/ui/slot_walk/names.h */
+    int menu; /* the walk under way is a menu's */
     const char *stage;
     slotw_fn native;
     uint64_t *(*word_fn)(void);

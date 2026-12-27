@@ -153,12 +153,14 @@ static int view_attention_locked(view_attention_fn native, x4_component object) 
     if (view_trigger_mode && (!boot_mode || boot_phase == 3)) {
         int kept;
         if (view_trigger_apply(object, view_trigger_match(view_row_trigger()), &kept)) {
+            view_kept_object = object;
             return kept;
         }
     }
     if (view_ui_mode && (!boot_mode || boot_phase == 3)) {
         int kept;
         if (view_ui_apply(object, &kept)) {
+            view_kept_object = object;
             return kept;
         }
     }
@@ -192,6 +194,7 @@ static int view_attention_locked(view_attention_fn native, x4_component object) 
 static int view_attention(x4_component object) {
     view_attention_fn native = x4_component_attention_compute(object);
     int result = 0;
+    view_kept_object = x4_component_none();
     EnterCriticalSection(&view_lock);
     __try {
         if (GetCurrentThreadId() != ui_thread) {

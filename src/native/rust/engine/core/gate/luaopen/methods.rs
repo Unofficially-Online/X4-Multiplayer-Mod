@@ -501,6 +501,7 @@ pub(super) static NAMES: &[&CStr] = &[
     c"timed_sweep_row",
     c"ctl_setpoint",
     c"ctl_setpoint_status",
+    c"start_stand",
     c"pilot_ctl_flip",
     c"foot_figure_own",
     c"foot_figure_status",

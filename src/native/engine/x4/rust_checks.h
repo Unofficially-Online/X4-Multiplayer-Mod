@@ -36,6 +36,7 @@ int64_t x4view_const_VIEW_NEEDS(void);
 int64_t x4view_const_VIEW_PAGE_SIZE(void);
 int64_t x4view_const_VIEW_PAGE_CALL(void);
 int64_t x4view_const_VIEW_PAGE_UNIVERSE(void);
+int64_t x4view_const_VIEW_PAGE_ACTIVE(void);
 int64_t x4view_const_VIEW_PAGE_SHADOW(void);
 int64_t x4view_const_VIEW_SHADOW_SIZE(void);
 int64_t x4view_const_VIEW_STUB_SIZE(void);
@@ -1579,6 +1580,8 @@ int64_t x4hown_const_HOWN_UNLINK_SIZE(void);
 int64_t x4hown_const_HOWN_CAMERA(void);
 int64_t x4hown_const_HOWN_CHAIN(void);
 int64_t x4hown_const_HOWN_OWNER(void);
+int64_t x4hown_const_HOWN_CONTROLLER_STATE(void);
+int64_t x4hown_const_HOWN_CONTROLLER_VTABLE(void);
 int64_t x4hown_const_HOWN_ISA_SLOT(void);
 int64_t x4hown_const_HOWN_NEXT_SLOT(void);
 int64_t x4hown_const_HOWN_HEAD_CLASS(void);
@@ -1922,6 +1925,7 @@ int64_t x4hudw_const_HUDW_DEPTH(void);
 int64_t x4hudw_const_PILOT_SLOTS(void);
 int64_t x4hudw_const_HUDW_PRIMARY(void);
 int64_t x4hudw_const_HUDW_SECONDARY(void);
+int64_t x4hudw_const_HUDW_REFILL(void);
 int64_t x4hudw_const_HUDW_CONTROLLER(void);
 int64_t x4hudw_const_HUDW_PLAYER_VTABLE(void);
 int64_t x4hudw_const_HUDW_ID(void);
@@ -2336,6 +2340,7 @@ int64_t x4ulz_const_UL_BUILD(void);
 int64_t x4ulz_const_UL_NOTE(void);
 int64_t x4ulz_const_UL_NEED(void);
 int64_t x4ulz_const_UL_MONEY(void);
+int64_t x4ulz_const_UL_ORDERS(void);
 uint64_t x4ulz_layout_ul_row_t(uint32_t index);
 uint64_t x4ulz_layout_ul_caller_t(uint32_t index);
 int64_t x4uxp_const_UX_MAX(void);
@@ -6000,6 +6005,7 @@ int64_t x4pdeath_const_PDEATH_KILL_SLOT(void);
 int64_t x4pdeath_const_PDEATH_KILL_REMOVED(void);
 int64_t x4pdeath_const_PDEATH_SEAT_LAG(void);
 int64_t x4pdeath_const_PDEATH_SUIT_LAG(void);
+int64_t x4pdeath_const_PDEATH_ARRIVE_WAIT(void);
 int64_t x4pdeath_const_PDEATH_SUIT_STAY(void);
 int64_t x4pdeath_const_PVEH_WINDOW(void);
 int64_t x4pdeath_const_PVEH_SUIT_VTABLE(void);
@@ -7081,6 +7087,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4view_const_VIEW_PAGE_UNIVERSE() != X4_RUST_CONST_BITS(VIEW_PAGE_UNIVERSE)) {
         printf("rust shells: determinism/attention/view_points: VIEW_PAGE_UNIVERSE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4view_const_VIEW_PAGE_ACTIVE() != X4_RUST_CONST_BITS(VIEW_PAGE_ACTIVE)) {
+        printf("rust shells: determinism/attention/view_points: VIEW_PAGE_ACTIVE differs from C's\n");
         abort();
     }
     ++checked;
@@ -20871,6 +20882,16 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4hown_const_HOWN_CONTROLLER_STATE() != X4_RUST_CONST_BITS(HOWN_CONTROLLER_STATE)) {
+        printf("rust shells: presentation/render/head_own: HOWN_CONTROLLER_STATE differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4hown_const_HOWN_CONTROLLER_VTABLE() != X4_RUST_CONST_BITS(HOWN_CONTROLLER_VTABLE)) {
+        printf("rust shells: presentation/render/head_own: HOWN_CONTROLLER_VTABLE differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4hown_const_HOWN_ISA_SLOT() != X4_RUST_CONST_BITS(HOWN_ISA_SLOT)) {
         printf("rust shells: presentation/render/head_own: HOWN_ISA_SLOT differs from C's\n");
         abort();
@@ -23911,6 +23932,11 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
+    if (x4hudw_const_HUDW_REFILL() != X4_RUST_CONST_BITS(HUDW_REFILL)) {
+        printf("rust shells: presentation/ui/hud_weapons: HUDW_REFILL differs from C's\n");
+        abort();
+    }
+    ++checked;
     if (x4hudw_const_HUDW_CONTROLLER() != X4_RUST_CONST_BITS(HUDW_CONTROLLER)) {
         printf("rust shells: presentation/ui/hud_weapons: HUDW_CONTROLLER differs from C's\n");
         abort();
@@ -23978,6 +24004,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4hudw_layout_hudw_functions(2u) != (uint64_t)(offsetof(hudw_functions, secondary))) {
         printf("rust shells: presentation/ui/hud_weapons: hudw_functions: offsetof(hudw_functions, secondary) differs\n");
+        abort();
+    }
+    ++checked;
+    if (x4hudw_layout_hudw_functions(3u) != (uint64_t)(offsetof(hudw_functions, refill))) {
+        printf("rust shells: presentation/ui/hud_weapons: hudw_functions: offsetof(hudw_functions, refill) differs\n");
         abort();
     }
     ++checked;
@@ -26762,6 +26793,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4ulz_const_UL_MONEY() != X4_RUST_CONST_BITS(UL_MONEY)) {
         printf("rust shells: presentation/ui/replay/ui_lazy: UL_MONEY differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4ulz_const_UL_ORDERS() != X4_RUST_CONST_BITS(UL_ORDERS)) {
+        printf("rust shells: presentation/ui/replay/ui_lazy: UL_ORDERS differs from C's\n");
         abort();
     }
     ++checked;
@@ -59338,6 +59374,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4pdeath_const_PDEATH_SUIT_LAG() != X4_RUST_CONST_BITS(PDEATH_SUIT_LAG)) {
         printf("rust shells: players/slots/pilot_death: PDEATH_SUIT_LAG differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4pdeath_const_PDEATH_ARRIVE_WAIT() != X4_RUST_CONST_BITS(PDEATH_ARRIVE_WAIT)) {
+        printf("rust shells: players/slots/pilot_death: PDEATH_ARRIVE_WAIT differs from C's\n");
         abort();
     }
     ++checked;

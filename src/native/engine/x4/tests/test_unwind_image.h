@@ -18,17 +18,26 @@ static void test_unwind_native_image(const char *path) {
     unsigned char *const prior = image, *const prior_pnat = pnat_base, *const prior_thunk = thunk;
     unsigned char *const prior_ll = ll_page, *const prior_oc = oc_page, *const prior_po = po_page,
                          *const prior_patk = patk_page, *const prior_pview = pview_page,
-                         *const prior_mpp = mpp_page, *const prior_pss = pss_page;
+                         *const prior_mpp = mpp_page, *const prior_pss = pss_page,
+                         *const prior_slotw = slotw.page;
     image = test_pmath_map(path);
     pnat_base = image;
     unsigned char *page = test_unwind_near_page(X4P(0x1000000u), 0x4000);
     assert(page);
     const size_t room = 0x4000;
-    /* loadout order's detours, order canon's less stub, pick order's entries, pilot attack's decision */
+    /* loadout order's detours, the equipment walk's groups, order canon's less stub, pick order's entries,
+     * pilot attack's decision */
     memset(page, 0xcc, room);
     ll_page = page;
     ll_write_code();
     assert(ll_unwind());
+    unwind_page_free(page, room);
+    memset(page, 0xcc, room);
+    slotw.page = page;
+    for (unsigned i = 0; i < SLOTW_NAME_PLACES; i++) {
+        slotw_name_write(slotw_name_stub(i), i);
+    }
+    assert(slotw_name_unwind());
     unwind_page_free(page, room);
     memset(page, 0xcc, room);
     oc_page = page;
@@ -104,7 +113,7 @@ static void test_unwind_native_image(const char *path) {
             "loadout_order",         "order_canon",        "pick_order",
             "pilot_attack",          "pilot_attack_boost", "pilot_stock_view",
             "slots page sound stub", "player_settings",    "mission_owners schedule",
-            "npc_deadline",          "npc_ready"};
+            "npc_deadline",          "npc_ready",          "slot_walk names"};
     for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++) {
         if (test_unwind_checked(names[i]) <= 0) {
             printf("unwind: %s not checked\n", names[i]);
@@ -123,6 +132,7 @@ static void test_unwind_native_image(const char *path) {
     pview_page = prior_pview;
     mpp_page = prior_mpp;
     pss_page = prior_pss;
+    slotw.page = prior_slotw;
     puts("unwind native image: loadout, order canon, pick order, pilot attack, player settings, stock view, the sound stubs, mission schedule, NPC "
          "deadline and ready stubs unwind as X4's frames at their sites PASS");
 }

@@ -8,10 +8,13 @@ field in_universe  0xd1  type=u8  -- 1 while the component hangs in the universe
 field attention  0x1ec  type=i32  -- the attention level X4 last set (0..11)
 slot is_class  573  -- bool (component, class id): whether it is of that class
 slot compute_attention  703  -- int (component): its attention level from the viewers
+slot active_at  688  -- bool (component, level, 0: the simulation's parents / 1: the picture's): whether it is active at that level, worked out from its parents up to the sector
+slot stored_active  689  -- bool (same arguments): the same question, answered by what the nearest ship or zone above stored when its own level was last set
 function set_attention  0x3d5660  pin=0x64  end=0x3d5880  -- SetAttention(component, level); end: its body before the parent propagation
 function connect_to  0x3d6e50  -- re-parents a component, then recomputes its attention
 function has_camera_anchor  0x3e50e0  -- whether a camera anchor is among the ancestors
 site set_attention_slot_call  0x3d567d  in=set_attention  kind=call_through  bytes=ff90f8150000  -- call [rax+0x15f8]: the call of slot 703
+site set_attention_active_call  0x3d56b6  in=set_attention  kind=call_through  bytes=ff9780150000  -- call [rdi+0x1580]: at an equal level slot 688's answer is compared with slot 689's; unlike: the object is told anew
 site connect_to_set_attention_args  0x3d6fb5  in=connect_to  bytes=ba01000000488bcf  -- mov edx,1; mov rcx,rdi before the call below
 site connect_to_set_attention_call  0x3d6fbd  in=connect_to  kind=call  target=set_attention  -- call SetAttention(object, 1) for the re-parented object
 

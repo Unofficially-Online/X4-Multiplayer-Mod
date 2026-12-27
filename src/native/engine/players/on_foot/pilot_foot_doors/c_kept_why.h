@@ -24,6 +24,7 @@ static struct {
 
 static int pfentry_on;
 static int pfentry_status(char *out, size_t capacity);
+static int pfplace_status(char *out, size_t capacity); /* c_kept_place.h */
 static void pfwhy_reset(void) {
     memset(pfwhy, 0, sizeof(pfwhy));
     memset(pfwhy_near, 0, sizeof(pfwhy_near));
@@ -141,6 +142,9 @@ static int pfwhy_status(char *out, size_t capacity) {
         status_append_i64(&row, pfnobody_held);
     }
     int n = status_end(&row);
+    if (n > 0 && (size_t)n < capacity) {
+        n += pfplace_status(out + n, capacity - (size_t)n); /* c_kept_place.h */
+    }
     if (pfentry_on && n > 0 && (size_t)n < capacity) {
         n += pfentry_status(out + n, capacity - (size_t)n);
     }

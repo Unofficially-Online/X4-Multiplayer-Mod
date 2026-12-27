@@ -70,6 +70,7 @@ static const struct {
 
 #include "players/slots/pilot_fire/c_shared.h"
 static uint64_t pfire_reload_skips;
+static uint64_t pfire_filled, pfire_filled_tick; /* clips the receipt filled, the last one's step (UI thread) */
 /* The lease per slot: written by the MoveWorker at path_release; read by the receipt and the stop. */
 static pfire_missile_slot pfire_missiles[PILOT_SLOTS];
 static uint64_t pfire_missile_starts, pfire_missile_stops, pfire_missile_empty, pfire_missile_no_target;

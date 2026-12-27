@@ -2,7 +2,7 @@
 //! entries' jumps, each by one 16-byte compare-and-swap.
 use core::ffi::c_int;
 
-use x4::data::{camera, cockpit_head_camera_movement_controller as head, universe};
+use x4::data::{camera, cockpit_head_camera_movement_controller as head, player_controller, universe};
 use x4::patch::{self, CodePage, CodeWriter};
 use x4::{CText, image};
 
@@ -86,6 +86,7 @@ pub fn arm(mode: c_int) -> bool {
         .set(c_api::unlink_at(image::address_in(base, camera::proposed::function::UNLINK_CONTROLLER.rva)));
     c_api::universe_global_set(image::address_in(base, universe::global::INSTANCE.rva));
     STATE.head_vtable.set(image::address_in(base, head::global::VTABLE.rva).value());
+    STATE.controller_vtable.set(image::address_in(base, player_controller::global::VTABLE.rva).value());
     STATE.mode.set(mode);
     let make_head = c_api::make_head();
     if !entry_write(page, MAKE_ENTRY, MAKE_STUB, &make_head, &STATE.make_patched) {

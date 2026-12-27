@@ -192,6 +192,118 @@ static void test_pilot_foot_door_nobody(void) {
     VirtualFree(page, 0, MEM_RELEASE);
     puts("pilot foot doors: a trigger X4 found nobody at is asked once more, for the walking slots PASS");
 }
+/* c_kept_place.h: the stub called from a frame like X4's test (the trigger in r15, the flag 0), the
+ * simulation's place handed on for X4's own player whatever the copy says, and what is counted. */
+static float test_pfplace_old[3], test_pfplace_now[3];
+static int test_pfplace_timed;
+static int test_pfplace_time(double *now) {
+    *now = 2.5;
+    return test_pfplace_timed;
+}
+static void *test_pfplace_copy(void *entity, float *m, void *component, unsigned char flag) {
+    assert(entity && component && !flag && m[4] == 1.0f && m[0] == 0.0f);
+    memcpy(m, test_pfplace_old, sizeof(test_pfplace_old));
+    return m;
+}
+static void test_pfplace_relative(void *entity, float *m, double now, void *component, unsigned char flag) {
+    assert(entity && component && !flag && now == 2.5 && m[4] == 1.0f && m[0] == 0.0f);
+    memcpy(m, test_pfplace_now, sizeof(test_pfplace_now));
+}
+static void test_pilot_foot_door_place(void) {
+    /* push r15; sub rsp,0x20; mov r15,r9; xor r9d,r9d; call [stub]; add rsp,0x20; pop r15; ret */
+    static const unsigned char frame[25] = {0x41, 0x57, 0x48, 0x83, 0xec, 0x20, 0x4d, 0x8b, 0xf9,
+                                            0x45, 0x33, 0xc9, 0xff, 0x15, 0x0e, 0,    0,    0,
+                                            0x48, 0x83, 0xc4, 0x20, 0x41, 0x5f, 0xc3};
+    unsigned char *const page = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE);
+    unsigned char *const stub = page + 0x100;
+    const pftr_relative_fn relative = pftr_relative;
+    int (*const time)(double *) = pnat_fn.time;
+    unsigned char *const p1 = pslot_p1;
+    const uint64_t issued = stats.issued;
+    unsigned char player[8], npc[8];
+    unsigned char door[X4_OFF_POSITIONAL_ANIMATIONS + 8], trigger[X4_OFF_TRIGGER_BOX + 8];
+    const float box[14] = {1.0f, 2.0f, 0.5f, 0, 10.0f, 0.0f, -3.0f, 0, 0, 0, 0, 0, 1.5f, 0.25f};
+    const float inside[3] = {10.5f, 1.0f, -3.2f}, beyond[3] = {12.6f, 0.0f, -3.0f},
+                before[3] = {3010.5f, 4001.0f, -3.2f};
+    const float *box_at = box;
+    uintptr_t parts[2] = {0x1000u, 0x1040u};
+    uintptr_t *parts_at = parts;
+    __attribute__((aligned(16))) float m[16];
+    char row[256];
+    assert(page);
+    memset(door, 0, sizeof(door));
+    memset(trigger, 0, sizeof(trigger));
+    memcpy(door + X4_OFF_POSITIONAL_ANIMATIONS, &parts_at, sizeof(parts_at));
+    memcpy(trigger + X4_OFF_TRIGGER_BOX, &box_at, sizeof(box_at));
+    memcpy(page, frame, sizeof(frame));
+    memcpy(page + 32, &stub, 8);
+    pfplace_stub(stub, (void *)pfplace_ask);
+    FlushInstructionCache(GetCurrentProcess(), page, 4096);
+    void *(*const test)(void *, float *, void *, void *) =
+            (void *(*)(void *, float *, void *, void *))(void *)page;
+    memset(&pfplace, 0, sizeof(pfplace));
+    assert(!pfplace_status(row, sizeof(row)));
+    pfplace.installed = 1;
+    pfplace.copy = test_pfplace_copy;
+    pftr_relative = test_pfplace_relative;
+    pnat_fn.time = test_pfplace_time;
+    pslot_p1 = player;
+    test_pfplace_timed = 1;
+    /* An arrival: X4's copy still has the old place, 5 km away. The new one goes on; the row has the step. */
+    stats.issued = 700;
+    memcpy(test_pfplace_old, before, sizeof(before));
+    memcpy(test_pfplace_now, inside, sizeof(inside));
+    pftr_identity(m);
+    assert(test(player, m, door, trigger) == m && !memcmp(m, inside, sizeof(inside)) && m[4] == 1.0f);
+    const LONG64 once = pfplace.sum;
+    assert(once && pfplace_status(row, sizeof(row)) > 0);
+    assert(strstr(row, " door_place=1/1/1/0/") == row && strstr(row, ":1/1/0:700/5000/1:1/700/5000"));
+    /* The other PC, whose copy was new already: the same place, the same sum, nothing turned. */
+    memcpy(test_pfplace_old, inside, sizeof(inside));
+    pftr_identity(m);
+    test(player, m, door, trigger);
+    assert(!memcmp(m, inside, sizeof(inside)) && pfplace.sum == 2 * once && pfplace.yes == 2);
+    assert(pfplace.turned == 1 && pfplace.apart == 1);
+    /* They walk out of the cylinder, the copy a step behind: turned, not far. */
+    stats.issued = 701;
+    const float edge[3] = {12.4f, 0.0f, -3.0f};
+    memcpy(test_pfplace_old, edge, sizeof(edge));
+    memcpy(test_pfplace_now, beyond, sizeof(beyond));
+    pftr_identity(m);
+    test(player, m, door, trigger);
+    assert(!memcmp(m, beyond, sizeof(beyond)) && pfplace.yes == 2);
+    assert(pfplace.turned == 2 && pfplace.apart == 1 && pfplace.last_step == 700);
+    /* Somebody else keeps the copy. A far one is counted, X4's own player's first one stays in the row. */
+    stats.issued = 702;
+    memcpy(test_pfplace_old, before, sizeof(before));
+    memcpy(test_pfplace_now, inside, sizeof(inside));
+    pftr_identity(m);
+    test(npc, m, door, trigger);
+    assert(!memcmp(m, before, sizeof(before)) && pfplace.yes == 2 && pfplace.turned == 3);
+    assert(pfplace_status(row, sizeof(row)) > 0 && strstr(row, ":3/2/0:702/5000/0:1/700/5000"));
+    /* A yes for a door without its animations is counted beside it (the wrapper takes it back). */
+    parts[1] = parts[0];
+    memcpy(test_pfplace_old, inside, sizeof(inside));
+    pftr_identity(m);
+    test(npc, m, door, trigger);
+    assert(pfplace.yes == 3 && pfplace.cold == 1 && pfplace.turned == 3);
+    /* No time to be had: X4's copy answers as before. */
+    test_pfplace_timed = 0;
+    memcpy(test_pfplace_old, beyond, sizeof(beyond));
+    pftr_identity(m);
+    test(player, m, door, trigger);
+    assert(!memcmp(m, beyond, sizeof(beyond)) && pfplace.faults == 1);
+    assert(pfplace.asks == 6 && pfplace.yes == 3);
+    memset(row, 'x', sizeof(row));
+    assert(!pfplace_status(row, 20) && !row[0]);
+    memset(&pfplace, 0, sizeof(pfplace));
+    pftr_relative = relative;
+    pnat_fn.time = time;
+    pslot_p1 = p1;
+    stats.issued = issued;
+    VirtualFree(page, 0, MEM_RELEASE);
+    puts("pilot foot doors: X4's test gets its own player's place from the simulation PASS");
+}
 static void test_pilot_foot_doors(void) {
     const int was = pfdoor_installed;
     const pfdoor_present_fn native = pfdoor_native;
@@ -303,6 +415,7 @@ static void test_pilot_foot_doors(void) {
         pfnobody_asks = asks;
         pfnobody_held = held;
         test_pilot_foot_door_nobody();
+        test_pilot_foot_door_place();
     }
     /* X4's cylinder: inside the half sizes, within the radius across (outside the box), the height
      * up and down */
@@ -615,6 +728,15 @@ static void test_pilot_foot_doors_native_image(const char *path) {
         assert(PFNOBODY_SITE + sizeof(pfnobody_head) == PFNOBODY_BACK);
         assert(!memcmp(X4B(mapped, PFNOBODY_BACK), back, sizeof(back)));
         assert(!memcmp(X4B(mapped, PFNOBODY_YES), yes, sizeof(yes)));
+    }
+    /* The test's one question for a place (c_kept_place.h): the call, the trigger in r15, the flag 0. */
+    {
+        static const unsigned char held[3] = {0x4d, 0x8b, 0xf9}, flag[3] = {0x45, 0x33, 0xc9};
+        test_pflock_call(mapped, PFPLACE_SITE, PFPLACE_COPY);
+        assert(!memcmp(X4B(mapped, PFPLACE_SITE), pfplace_head, sizeof(pfplace_head)));
+        assert(((PFPLACE_SITE + 4u) & ~15u) == (PFPLACE_SITE & ~15u));
+        assert(!memcmp(X4B(mapped, 0x739e47u), held, sizeof(held)));
+        assert(!memcmp(X4B(mapped, 0x739f95u), flag, sizeof(flag)));
     }
     /* The update refreshes the memory before invoking the door pass. */
     {

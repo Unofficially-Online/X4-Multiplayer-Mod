@@ -381,6 +381,10 @@ class JoinJob(netplay.Job):
         # a drop-in slot: joined while the game runs (hotjoin); a join game's slot taken again while it runs (the master
         # says late: the join resync's player coming back, sync-4)
         game['late'] = game['slot'] in game['open'] or (joined.get('late') is True and bool(files.recipe.get('rejoin')))
+        if game['late'] and joined.get('late') is not True and isinstance(joined.get('manifest'), dict):
+            # The game has not started. Only the slots its lobby was opened with are drop-in slots now; the session's other
+            # open ones were empty at the Start, and its host makes it again for a player who takes one before it runs.
+            game['late'] = game['slot'] in (joined['manifest'].get('open_slots') or ())
         from . import nethost
         game['new_rows'] = nethost.new_slot_rows(files)   # a continued game's new players: their starts (add-player 3)
         self.reach_over_vlan(game, joined.get('vlan'))
@@ -583,7 +587,7 @@ class JoinJob(netplay.Job):
                 if self.rejoining() is not None and attempt > 1:
                     perflog.record('resync', 'rejoin_wait_ms', wait_ms, stage='upload_wait', mode='master')
                 return {'ticket': ticket, 'slot': slot, 'files': files, 'late': (joined or {}).get('late') is True,
-                        'vlan': vlan_of(joined)}
+                        'vlan': vlan_of(joined), 'manifest': joined.get('manifest')}
             self.leave({'master': master, 'game_id': game_id, 'ticket': ticket})
             waited = time.monotonic() - began
             every = self.join_every(began)

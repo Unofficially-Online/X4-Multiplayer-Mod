@@ -20,6 +20,7 @@
  *   view_check()                   every gate tick: patches and X4's code unchanged, else stop 97
  *   view_restore()                 at the stop: X4's bytes back
  *   view_attention(object)         called by X4: the rewritten slot-703 call in SetAttention
+ *   view_active_answer(o, l, p)    called by X4: the rewritten slot-688 call in SetAttention
  *   view_connect_attention(o, l)   called by X4: the rewritten SetAttention call in ConnectTo
  *   view_ui_scope()                other modules: which client-local scope the frame thread is in
  *   view_as_original(...)          players/slots/pilot_room_attention.h: X4's code, our sites read as X4's
@@ -41,6 +42,7 @@
  *   determinism/attention/view_cameras.h          simulation cutscene cameras as viewers (own module)
  *   determinism/attention/view_points/rows.h      diagnostic rows and the callers table
  *   determinism/attention/view_points/filters.h   evaluations kept out: camera triggers and client-local scopes
+ *   determinism/attention/view_points/kept_end.h  how a question that was kept out ends
  *   determinism/attention/view_points/evaluate.h  one object's level over all view points
  *   determinism/attention/view_points/refresh.h   recompute levels up a chain of parents
  *   determinism/attention/view_points/connect.h   a view point's new parent is raised first
@@ -91,6 +93,7 @@ static struct view_points_sites view_points_sites = {.connect_on = 1};
 #ifndef X4MP_RUST_VIEW_POINTS
 #include "determinism/attention/view_points/rows.h"
 #include "determinism/attention/view_points/filters.h"
+#include "determinism/attention/view_points/kept_end.h"
 #include "determinism/attention/view_points/evaluate.h"
 #include "determinism/attention/view_points/refresh.h"
 #include "determinism/attention/view_points/connect.h"

@@ -5,6 +5,7 @@ use x4::{Address, CText, image};
 
 use super::c_api::{self, StockEvent};
 use super::pins_verify::{event, fail};
+use super::vehicle1::{Arrival, arrival};
 use super::{dying, suit_kit, x4_needs};
 
 /// State and range use separate rows of the C input bank.
@@ -196,6 +197,75 @@ fn first_seat(controller: Address) -> bool {
     true
 }
 
+/// Ticks past the seat's that slot 1 waits for X4's player to be in its new ship before the session stops.
+pub const ARRIVE_WAIT: u64 = 1200;
+
+// X4's teleport (0x7143c0) takes the helm for its player only where the ship's control room is a cockpit with a player's
+// seat (S and M ships). On a big ship's bridge it puts them at the bridge's transporter, on foot, whatever is asked: until
+// 26 Dec the session stopped there for everybody (163, respawn_not_in_control).
+/// Slot 1 behind its new ship's teleport: seated, or on foot in it (its walk to the helm is its own); else it waits.
+/// False: refused.
+pub fn arrive_first(tick: u64, controller: Address) -> bool {
+    let new = c_api::respawn_id(1);
+    if new == 0 {
+        return seat(1, controller); // no ship was made: named there
+    }
+    let seat_tick = c_api::seat_tick(1);
+    match arrival(new, controller) {
+        Arrival::Seated => seat(1, controller),
+        Arrival::OnFoot => on_foot(tick, new),
+        Arrival::NotYet if tick < seat_tick.wrapping_add(ARRIVE_WAIT) => {
+            if tick == seat_tick {
+                event(CText::of(c"wait"), 1);
+            }
+            true
+        }
+        Arrival::NotYet => seat(1, controller), // the stop's name
+    }
+}
+
+// X4 turns the walking context on or off at the teleport, on player 1's own PC, and that edge is replayed some steps later:
+// the slot is still dead then, and a dead slot's records are thrown away. So it is sent again, as the seat sends the flight
+// control's edge. Without it a player on the new bridge cannot walk, and one who walked before sits with the walking keys on.
+/// The walking context's edge once more, where the replayed state is not this client's own X4 player's.
+fn walk_again() {
+    let own = c_api::walk_local();
+    if c_api::capturing() != 0
+        && c_api::capture_slot() == 1
+        && c_api::foot_armed() != 0
+        && walk_lost(own, c_api::walk_replayed())
+    {
+        c_api::record_walk(u32::from(own != 0));
+    }
+}
+
+/// `own` (-1: not known) is another state than the `replayed` one.
+fn walk_lost(own: i32, replayed: i32) -> bool {
+    own >= 0 && (own != 0) != (replayed != 0)
+}
+
+/// The new ship is slot 1's, its player walks in it: as after a stand-up.
+fn on_foot(tick: u64, new: u64) -> bool {
+    let slot = c_api::pilot(1);
+    c_api::renew(slot, new);
+    if c_api::resolve(slot) == 0 {
+        c_api::resolve_failed(slot);
+        return fail(CText::of(c"respawn_unresolved"));
+    }
+    c_api::uncontrolled(c_api::pilot_object(slot));
+    c_api::flight_latch(); // the replayed flight state goes on from X4's, as after a seat
+    if !release_held() {
+        event(CText::of(c"held"), 1); // the rest is let go at the next seat behind a death; no reason to stop
+    }
+    c_api::walk_from(tick);
+    c_api::suit_due_clear(1);
+    c_api::vehicle_suit(0);
+    walk_again();
+    lives(1);
+    event(CText::of(c"foot"), 1);
+    true
+}
+
 /// Resolve and seat the new ship before recording the new life.
 pub fn seat(k: u32, controller: Address) -> bool {
     let slot = c_api::pilot(k);
@@ -224,23 +294,36 @@ pub fn seat(k: u32, controller: Address) -> bool {
     if k == 1 {
         c_api::suit_due_clear(1); // its own suit's ask (stay_first): a living slot 1 waits for none
         c_api::vehicle_suit(0); // stay_first sets vehicle_suit(1) right after seat(1) when adopting a suit
+        walk_again();
     }
-    c_api::fire_clear(k);
     if c_api::capturing() != 0 && c_api::capture_slot() == k && c_api::local_active() == 1 {
         c_api::record_space();
     }
+    lives(k);
+    true
+}
+
+/// The new life's record.
+fn lives(k: u32) {
+    c_api::fire_clear(k);
     c_api::dead_set(c_api::dead() & !(1 << (k - 1)));
     c_api::no_stay_set(k, 0);
     c_api::suit_die_clear(k);
     c_api::mark_live(k);
     event(CText::of(c"live"), k);
-    true
 }
 
 #[cfg(test)]
 mod tests {
     use super::dying::SUIT_LAG;
-    use super::{EJECT_WAIT, ask_due};
+    use super::{EJECT_WAIT, ask_due, walk_lost};
+
+    /// Both directions are sent again, an unknown state never.
+    #[test]
+    fn the_walking_edge_is_sent_where_it_was_lost() {
+        assert!(walk_lost(1, 0) && walk_lost(0, 1));
+        assert!(!walk_lost(1, 1) && !walk_lost(0, 0) && !walk_lost(-1, 0) && !walk_lost(-1, 1));
+    }
 
     /// Slot 1 asks once, only after X4's eject had its ticks, and never when X4's eject suit is there.
     #[test]

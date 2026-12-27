@@ -7082,6 +7082,11 @@ X4_API void x4pfdoor_c_install_nobody(int on) {
     (void)on;
     pfnobody_install(on);
 }
+X4_API void x4pfdoor_c_install_place(int on);
+X4_API void x4pfdoor_c_install_place(int on) {
+    (void)on;
+    pfplace_install(on);
+}
 X4_API int x4pfdoor_c_installed(void);
 X4_API int x4pfdoor_c_installed(void) {
     return pfdoor_installed;
@@ -9301,6 +9306,11 @@ X4_API unsigned x4hown_c_slot_of_controller(unsigned char *controller);
 X4_API unsigned x4hown_c_slot_of_controller(unsigned char *controller) {
     (void)controller;
     return pslot_of(controller);
+}
+X4_API size_t x4hown_c_stock_vtable(size_t vtable);
+X4_API size_t x4hown_c_stock_vtable(size_t vtable) {
+    (void)vtable;
+    return pslot_canonical_vtable(vtable);
 }
 X4_API unsigned char *x4hown_c_ending_controller(void);
 X4_API unsigned char *x4hown_c_ending_controller(void) {
@@ -57639,6 +57649,10 @@ X4_API void x4pdeath_c_first_control(unsigned char *controller) {
     (void)controller;
     (void)(pnat_controller = controller, pnat_ship = pilot_slots[0].object, pstk_flight = *PNAT_U8(PNAT_FLIGHT), pstk_flight_known = 1);
 }
+X4_API void x4pdeath_c_flight_latch(void);
+X4_API void x4pdeath_c_flight_latch(void) {
+    (void)(pstk_flight = *PNAT_U8(PNAT_FLIGHT), pstk_flight_known = 1);
+}
 X4_API void x4pdeath_c_renew(pilot_slot *s, uint64_t id);
 X4_API void x4pdeath_c_renew(pilot_slot *s, uint64_t id) {
     (void)s;
@@ -57671,6 +57685,19 @@ X4_API int x4pdeath_c_local_active(void) {
 X4_API void x4pdeath_c_record_space(void);
 X4_API void x4pdeath_c_record_space(void) {
     (void)pstk_record_event(PSTK_SPACE, 8, 1u);
+}
+X4_API int x4pdeath_c_walk_local(void);
+X4_API int x4pdeath_c_walk_local(void) {
+    return pfoot_local_fp;
+}
+X4_API int x4pdeath_c_walk_replayed(void);
+X4_API int x4pdeath_c_walk_replayed(void) {
+    return pfoot_on;
+}
+X4_API void x4pdeath_c_record_walk(unsigned on);
+X4_API void x4pdeath_c_record_walk(unsigned on) {
+    (void)on;
+    (void)(pstk_record_event(PSTK_SPACE, PFOOT_CONTEXT, on) && InterlockedIncrement64(&pfoot_edges_recorded));
 }
 X4_API void x4pdeath_c_mark_live(unsigned k);
 X4_API void x4pdeath_c_mark_live(unsigned k) {
@@ -70713,10 +70740,25 @@ X4_API uint8_t x4nmesh_c_join_kind(unsigned i) {
     (void)i;
     return nmesh_join_kinds[i];
 }
-X4_API int x4nmesh_c_exists_at(unsigned i);
-X4_API int x4nmesh_c_exists_at(unsigned i) {
+X4_API uint64_t x4nmesh_c_join_key(unsigned i);
+X4_API uint64_t x4nmesh_c_join_key(unsigned i) {
     (void)i;
-    return !nmesh_exists || nmesh_exists(nmesh_join_ids[i]);
+    return nmesh_join_keys[i];
+}
+X4_API uint8_t x4nmesh_c_join_class(unsigned i);
+X4_API uint8_t x4nmesh_c_join_class(unsigned i) {
+    (void)i;
+    return nmesh_join_classes[i];
+}
+X4_API uint8_t x4nmesh_c_join_here(unsigned i);
+X4_API uint8_t x4nmesh_c_join_here(unsigned i) {
+    (void)i;
+    return nmesh_join_here[i];
+}
+X4_API int x4nmesh_c_exists_now(uint64_t id);
+X4_API int x4nmesh_c_exists_now(uint64_t id) {
+    (void)id;
+    return !nmesh_exists || nmesh_exists(id);
 }
 X4_API void x4nmesh_c_set_busy(uint8_t (*callback)(void *, uint64_t));
 X4_API void x4nmesh_c_set_busy(uint8_t (*callback)(void *, uint64_t)) {
@@ -70759,6 +70801,21 @@ X4_API void x4nmesh_c_add_join_id(uint64_t id);
 X4_API void x4nmesh_c_add_join_id(uint64_t id) {
     (void)id;
     nmesh_join_ids[nmesh_join_count] = id;
+}
+X4_API void x4nmesh_c_add_join_key(uint64_t key);
+X4_API void x4nmesh_c_add_join_key(uint64_t key) {
+    (void)key;
+    nmesh_join_keys[nmesh_join_count] = key;
+}
+X4_API void x4nmesh_c_add_join_class(unsigned class);
+X4_API void x4nmesh_c_add_join_class(unsigned class) {
+    (void)class;
+    nmesh_join_classes[nmesh_join_count] = (uint8_t)class;
+}
+X4_API void x4nmesh_c_add_join_here(int here);
+X4_API void x4nmesh_c_add_join_here(int here) {
+    (void)here;
+    nmesh_join_here[nmesh_join_count] = here != 0;
 }
 X4_API void x4nmesh_c_add_join_kind(uint8_t kind);
 X4_API void x4nmesh_c_add_join_kind(uint8_t kind) {
@@ -71491,6 +71548,30 @@ X4_API uint64_t *x4nmesh_c_build_id_at(void) {
     (void)typed;
     return (void *)&(nmesh_b.id);
 }
+X4_API uint64_t *x4nmesh_c_build_key_at(void);
+X4_API uint64_t *x4nmesh_c_build_key_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_b.key), __typeof__(*typed)),
+                   "c_api.rs c_vars build_key: not the type of nmesh_b.key");
+    (void)typed;
+    return (void *)&(nmesh_b.key);
+}
+X4_API unsigned *x4nmesh_c_build_class_at(void);
+X4_API unsigned *x4nmesh_c_build_class_at(void) {
+    unsigned *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_b.klass), __typeof__(*typed)),
+                   "c_api.rs c_vars build_class: not the type of nmesh_b.klass");
+    (void)typed;
+    return (void *)&(nmesh_b.klass);
+}
+X4_API int *x4nmesh_c_build_here_at(void);
+X4_API int *x4nmesh_c_build_here_at(void) {
+    int *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_b.here), __typeof__(*typed)),
+                   "c_api.rs c_vars build_here: not the type of nmesh_b.here");
+    (void)typed;
+    return (void *)&(nmesh_b.here);
+}
 X4_API unsigned char **x4nmesh_c_stubs_at(void);
 X4_API unsigned char **x4nmesh_c_stubs_at(void) {
     unsigned char **typed = 0;
@@ -72066,6 +72147,14 @@ X4_API uint64_t *x4nmesh_c_gone_at(void) {
                    "c_api.rs c_vars gone: not the type of nmesh_gone");
     (void)typed;
     return (void *)&(nmesh_gone);
+}
+X4_API uint64_t *x4nmesh_c_ended_at(void);
+X4_API uint64_t *x4nmesh_c_ended_at(void) {
+    uint64_t *typed = 0;
+    _Static_assert(__builtin_types_compatible_p(__typeof__(nmesh_ended), __typeof__(*typed)),
+                   "c_api.rs c_vars ended: not the type of nmesh_ended");
+    (void)typed;
+    return (void *)&(nmesh_ended);
 }
 X4_API uint64_t *x4nmesh_c_slots_quiet_at(void);
 X4_API uint64_t *x4nmesh_c_slots_quiet_at(void) {

@@ -39,6 +39,67 @@ static int pdeath_stay_first(uint64_t tick, unsigned char *controller) {
     pdeath_event("suit1", 1);
     return 1;
 }
+/* Slot 1 behind its new ship's teleport. X4 (0x7143c0) takes the helm for its player only where the ship's control room
+ * is a cockpit with a player's seat (S and M ships); on a big ship's bridge it puts them at the bridge's transporter, on
+ * foot, whatever is asked. Seated or on foot in the new ship: arrived. Neither: it waits. Rust: respawn.rs arrive_first. */
+static int pdeath_arrive_first(uint64_t tick, unsigned char *controller) {
+    pilot_slot *s = &pilot_slots[0];
+    pdeath_slot *d = &pdeath_slots[0];
+    const unsigned char *player = pveh_player_test ? pveh_player_test : pslot_p1 ? pslot_p1 : pnat_player();
+    unsigned char life = 1, *ship = NULL;
+    uint64_t id = 0;
+    void *vtable = NULL;
+    if (d->ship && controller) {
+        if (!read_local(controller + 0x28, &ship, 8) || !ship || !read_local(ship + 8, &id, 8) || id != d->ship) {
+            ship = NULL;
+        }
+        if (!ship && tick < d->seat_tick + PDEATH_ARRIVE_WAIT) {
+            if (tick == d->seat_tick) {
+                pdeath_event("wait", 1);
+            }
+            return 1;
+        }
+    } else if (d->ship) {
+        const int walks = pfoot_armed && player && read_local(player + PDEATH_LIFECYCLE, &life, 1) && !life &&
+                          (ship = pveh_ship_around(player)) != NULL && read_local(ship + 8, &id, 8) &&
+                          id == d->ship && read_local(ship + PDEATH_LIFECYCLE, &life, 1) && !life &&
+                          !(read_local(ship, &vtable, 8) && pnat_base &&
+                            vtable == (void *)(X4B(pnat_base, PVEH_SUIT_VTABLE)));
+        if (walks) {
+            s->runtime = d->ship;
+            s->reversed = 1;
+            s->renewed = 1;
+            s->dead = 0;
+            s->seen = 0;
+            if (!pilot_resolve(s, pdeath_find, pdeath_map, pdeath_player)) {
+                s->dead = 1;
+                return pdeath_fail("respawn_unresolved");
+            }
+            pnat_ship = s->object;
+            pnat_controller = NULL;
+            pstk_flight = *PNAT_U8(PNAT_FLIGHT);
+            pstk_flight_known = 1;
+            if (!pdeath_release_held()) {
+                pdeath_event("held", 1); /* the rest at the next seat behind a death; no reason to stop */
+            }
+            pfoot_state = PFOOT_WALKING;
+            pfoot_transition_tick = tick;
+            d->suit_tick = 0;
+            pveh_in_suit = 0;
+            pdeath_walk_again();
+            pdeath_lives(1);
+            pdeath_event("foot", 1);
+            return 1;
+        }
+        if (tick < d->seat_tick + PDEATH_ARRIVE_WAIT) {
+            if (tick == d->seat_tick) {
+                pdeath_event("wait", 1);
+            }
+            return 1;
+        }
+    }
+    return pdeath_seat(1, controller);
+}
 /* Called from KillRecursive's spare_on_kill hook (0x3e525b) before a component or its children are marked
  * dying: if component is slot 1's U::Player or an ancestor of it, evacuate slot 1 via X4's emergency eject
  * (0x70efd0) and schedule deterministic respawn on the next pass. Returns 1 to spare a direct kill of p1. */
@@ -266,7 +327,8 @@ static int pdeath_pass(uint64_t tick, unsigned char *controller) {
             d->state = PDEATH_CREATING;
             pdeath_event("create", k);
         }
-        if (d->state == PDEATH_CREATING && tick >= d->seat_tick && !pdeath_seat(k, controller)) {
+        if (d->state == PDEATH_CREATING && tick >= d->seat_tick &&
+            !(k == 1 ? pdeath_arrive_first(tick, controller) : pdeath_seat(k, controller))) {
             return 0;
         }
     }

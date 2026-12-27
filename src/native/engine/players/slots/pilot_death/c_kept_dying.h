@@ -301,6 +301,29 @@ static int pdeath_suit_pass(unsigned k, uint64_t tick) {
     }
     return 1;
 }
+/* The new life's record. */
+static void pdeath_lives(unsigned k) {
+    pdeath_slot *d = &pdeath_slots[k - 1];
+    memset(&pfire_slots[k - 1], 0, sizeof(pfire_slots[k - 1]));
+    pdeath_dead &= ~(1u << (k - 1));
+    d->no_stay = 0;
+    d->suit_die_tick = 0;
+    d->suit_die_method = 0;
+    d->suit_die_fast = 0;
+    d->state = PDEATH_ALIVE;
+    ++d->respawns;
+    d->lost = 0; /* a stranded slot has a ship again */
+    pdeath_event("live", k);
+}
+/* The walking context's edge once more, where the replayed state is not this client's own X4 player's: X4 raised it at the
+ * new ship's teleport, and a dead slot's records are thrown away. */
+static void pdeath_walk_again(void) {
+    if (pstk_capturing && pstk_capture_slot == 1 && pfoot_armed && pfoot_local_fp >= 0 &&
+        !pfoot_local_fp != !pfoot_on &&
+        pstk_record_event(PSTK_SPACE, PFOOT_CONTEXT, pfoot_local_fp ? 1u : 0u)) {
+        InterlockedIncrement64(&pfoot_edges_recorded);
+    }
+}
 /* create+lag: the ship MD built is the slot's now. */
 static int pdeath_seat(unsigned k, unsigned char *controller) {
     pilot_slot *s = &pilot_slots[k - 1];
@@ -377,21 +400,13 @@ static int pdeath_seat(unsigned k, unsigned char *controller) {
     if (k == 1) {
         d->suit_tick = 0;
         pveh_in_suit = 0;
+        pdeath_walk_again();
     }
-    memset(&pfire_slots[k - 1], 0, sizeof(pfire_slots[k - 1]));
     /* The local controls stayed active through the death: the edge the new flight control needs. */
     if (pstk_capturing && pstk_capture_slot == k && pstk_local_active == 1) {
         pstk_record_event(PSTK_SPACE, 8, 1u);
     }
-    pdeath_dead &= ~(1u << (k - 1));
-    d->no_stay = 0;
-    d->suit_die_tick = 0;
-    d->suit_die_method = 0;
-    d->suit_die_fast = 0;
-    d->state = PDEATH_ALIVE;
-    ++d->respawns;
-    d->lost = 0; /* a stranded slot has a ship again */
-    pdeath_event("live", k);
+    pdeath_lives(k);
     return 1;
 }
 #endif

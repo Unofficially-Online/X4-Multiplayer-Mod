@@ -10,6 +10,7 @@ use super::session_arm;
 use super::state::STATE;
 use super::status_write;
 use super::types::CREATED_BIT;
+use crate::determinism::creation::own_numbers;
 
 /// The largest integer a double holds exactly (2^53): row indexes and stack minimums stay below it.
 const EXACT_LIMIT: f64 = 9_007_199_254_740_992.0;
@@ -95,8 +96,11 @@ pub fn created_load(lua: &mut Lua) -> i32 {
     1
 }
 
-/// gate.created_identities_status(): the CREATED status row, or nil.
+/// gate.created_identities_status(): the CREATED status row, or nil; with 1 the row of X4's lists of numbers.
 pub fn created_identities_status(lua: &mut Lua) -> i32 {
+    if lua.number(1) == 1.0 {
+        return own_numbers::lua_status(lua);
+    }
     let mut out = [0u8; STATUS_BYTES];
     lua.push_status_row(c"created_identities_status", &mut out, |row| {
         if c_api::accept_ui() != 0 {

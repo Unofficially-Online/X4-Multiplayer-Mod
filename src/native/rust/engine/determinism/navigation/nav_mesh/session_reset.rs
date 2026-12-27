@@ -42,6 +42,7 @@ fn builds() {
     c::joins.set(0);
 
     c::gone.set(0);
+    c::ended.set(0);
     c::released.set(0);
     c::pre_gate.set(0);
     c::gated.set(0);

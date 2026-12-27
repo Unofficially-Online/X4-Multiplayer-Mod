@@ -159,6 +159,7 @@ pub fn status_write(row: &mut Row<'_>) {
             row.u64("satt_would_split", super::viewpoints_latch::satt_would_split());
             row.keep_whole_or_clear(mark, 0);
         }
+        super::kept_end::status_write(row);
     }
 }
 

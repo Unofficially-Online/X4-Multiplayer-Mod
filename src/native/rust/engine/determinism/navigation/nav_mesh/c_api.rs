@@ -656,7 +656,10 @@ x4::c_api! {
         fn frame_time(out: &mut f64) -> c_int = "pnat_time_tls(out)";
         fn join_id(i: c_uint) -> u64 = "nmesh_join_ids[i]";
         fn join_kind(i: c_uint) -> u8 = "nmesh_join_kinds[i]";
-        fn exists_at(i: c_uint) -> c_int = "!nmesh_exists || nmesh_exists(nmesh_join_ids[i])";
+        fn join_key(i: c_uint) -> u64 = "nmesh_join_keys[i]";
+        fn join_class(i: c_uint) -> u8 = "nmesh_join_classes[i]";
+        fn join_here(i: c_uint) -> u8 = "nmesh_join_here[i]";
+        fn exists_now(id: u64) -> c_int = "!nmesh_exists || nmesh_exists(id)";
         fn set_busy(callback: Option<extern "C" fn(Opaque, u64) -> u8>) = "nmesh_held_busy = callback";
         fn set_low(m: c_uint, axis: c_uint, value: f32) = "nmesh_b.lo[m][axis] = value";
         fn set_high(m: c_uint, axis: c_uint, value: f32) = "nmesh_b.hi[m][axis] = value";
@@ -665,6 +668,9 @@ x4::c_api! {
         fn free_tiles() = "free(nmesh_b.tiles_held)";
         fn clear_build() = "memset(&nmesh_b, 0, sizeof(nmesh_b))";
         fn add_join_id(id: u64) = "nmesh_join_ids[nmesh_join_count] = id";
+        fn add_join_key(key: u64) = "nmesh_join_keys[nmesh_join_count] = key";
+        fn add_join_class(class: c_uint) = "nmesh_join_classes[nmesh_join_count] = (uint8_t)class";
+        fn add_join_here(here: c_int) = "nmesh_join_here[nmesh_join_count] = here != 0";
         fn add_join_kind(kind: u8) = "nmesh_join_kinds[nmesh_join_count++] = kind";
         fn add_row() -> i64 = "InterlockedIncrement64(&nmesh_rows)";
         fn writable_row(i: c_uint) -> *mut BuildRow = "&nmesh_ring[i]";
@@ -813,6 +819,9 @@ x4::c_api! {
         held_capacity: c_uint = "nmesh_b.held_cap";
         kept: u64 = "nmesh_b.kept";
         build_id: u64 = "nmesh_b.id";
+        build_key: u64 = "nmesh_b.key";
+        build_class: c_uint = "nmesh_b.klass";
+        build_here: c_int = "nmesh_b.here";
         stubs: Address = "nmesh_stubs";
         requests: *mut Request = "nmesh_req_ring";
         geometries: *mut Geometry = "nmesh_geom_ring";
@@ -885,6 +894,7 @@ x4::c_api! {
         receipt: u64 = "nmesh_receipt";
         unkeyed: u64 = "nmesh_unkeyed";
         gone: u64 = "nmesh_gone";
+        ended: u64 = "nmesh_ended";
         slots_quiet: u64 = "nmesh_slots_quiet";
         released: u64 = "nmesh_released";
         async_builds: u64 = "nmesh_async_builds";

@@ -1,0 +1,78 @@
+# Own numbers: history
+
+What was found, and why the code is the way it is. The module:
+`src/native/rust/engine/determinism/creation/own_numbers`. Newest last.
+
+## 'Exchange wares' moved the numbers of all later orders (26 Dec)
+
+Two players' games of 0.29.3.1 and 0.29.4 went out of sync after 320,000 and 372,000 steps at a station's own trader: on
+one PC it found a seller, on the other none, with the same random numbers. The script (`trade.find.commander`) puts its
+home's buying offers into a table with the offer as key and sorts them by need; wares of equal need stay in the order of
+the keys, and X4 orders keys that are offers by their number (0xcca610).
+
+X4 gives orders, trade offers, building tasks and boardings their numbers from one list (`AutoIDMap`, 0x6cf1750): a queue
+of free places, taken at its head (0x47d050) and given back at its tail (0x47ac00). One number taken and given back on
+one PC alone, and every later object has another number there. As long as the queue has not gone round once a later object
+still has the higher number on both PCs; behind that (some 3,000 steps in a small new game, 17,000 to 40,000 in a busy
+one) the places are mixed and the order of two offers can be another one on each PC. That is why no short test game ever
+parted there.
+
+Who took them, read from both players' whole logs (`IDMAPS`, `orders=.../next=`): the store ran apart nine times, each
+time in the first row behind the page 'Exchange wares' between two own ships, opened on one PC. The page calls
+`GetWareExchangeTradeList` (0x2b0750), and that makes an offer for each ware and direction (0x72e920). When the player
+confirmed, every other PC made the same offers at the apply, and the count was the same again, though not the numbers of
+what was made in between; when the player only looked, it stayed apart for good.
+
+### Own numbers for looks
+
+X4 has eight banks of 32,768 places in a list and never needs more than one or two. The last one is this PC's own: its
+free places are linked among themselves, and around X4's own insert and remove the list's words (count, first, last free)
+are exchanged for those of the own bank, under X4's lock. The number itself says to which it goes back. Whether something
+is a look is the question the menu guard asks: the frame thread in a page, a dispatch, the picture or a view call, or the
+picture's and the HUD's helpers; not an apply and not the gate's own frame. So every other taker is covered as well, such
+as the map while it draws the wares of an inspected trader (0xde2c4f). That one is by far the biggest: in a busy save it
+took 70 to 105 numbers a step for as long as it stood open, and the exchange page 5 to 13 a look.
+
+### Two lists of exchange offers
+
+Own numbers alone would have made it worse. X4 keeps one list for one pair of ships in the player's object (+0x8a5f8, the
+pair at +0x8a610 and +0x8a618). The same pair asked again finds its offers there; another pair ends them first. At a
+confirmed exchange our apply asks that list on every PC: the PC whose page was open found the page's offers, with own
+numbers, and took none, the others took one for each. And a page with another pair ended the offers of the last apply:
+shared numbers given back by a look. So the five words are exchanged around the question when it is not an apply's: the
+applies' list is made by applies only. The order that is queued does not need the list's offer: it gets a deal of its own.
+
+The applies' list stays behind in the player's object and is in no save. After a Resync everybody begins with an empty
+one; somebody who joins a running session does not, and the next exchange of the same pair would take other numbers there.
+A cure for late joiners has to empty it (0x894640) on every PC in the step in which the joiner's save is made.
+
+### At the session's end
+
+The own bank goes out of X4's list: `id_maps` lays the lists anew at the next load and refuses when a number above the
+first bank is in use. The pages' numbers are given back before that, and the bank goes out whoever still has a number of
+it (`own_left`, at the stop): X4's look-up finds nobody by such a number then, and its remove does nothing. The pages'
+offers (some 100 bytes each) and the bank's memory (350 KB) stay behind once a session, because any thread can end a
+session and only the frame thread may end an offer.
+
+### The row
+
+`NUMBER_STORE tick= on= armed= pages= applies= orders=given:used:free:next:last:sum:sum:sum accounts=... own_left=orders:accounts
+own=taken:given:else full= by_looks=taken:given elsewhere= looks=...`, every 60 steps and at the stop. The same on every PC that began with the
+others: `applies`, `orders`, `accounts`. Their three sums are over the next 1,024 free numbers, over the last 1,024, and over all
+that was ever taken and given back, in its order; `next=` alone can be alike again while the order behind it is not.
+`by_looks` is what a look still did to a shared list and has to be 0:0; `looks` names X4's functions on the way there.
+`own` above 0 says that the module worked; its third number is of other takers than the exchange page: when one of them is
+a station that writes its offers anew (0x4079e0), that look has to be stopped, not numbered.
+`elsewhere` counts shared numbers taken on a thread that neither runs the step nor is known to look, and has to be 0.
+`X4MP_LOOK_NUMBERS=0` leaves X4's way and counts all the same.
+
+### Why an unknown taker gets a shared number
+
+Turned round ("a shared number only where a step is known to run") the rule would need a list of everything that runs in a
+step: X4's walk, its scripts and its events have no mark. A place missing there would give a thing of the simulation an own
+number on every PC, and those differ by design, without a word. A look that is missing here moves the shared list on one PC,
+and `orders` is unlike in the next row.
+
+The map draws inside the picture's phase: its two drawing functions (0xdb8580, and 0xdc3a00 called from it) were met on
+the way from GameRender::Move (map_specs.md), and 0xde21b0, which copies an inspected trader's trades, is called from
+those alone.

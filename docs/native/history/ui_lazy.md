@@ -182,3 +182,22 @@ menu or the map gets X4's answer and nothing stays at the container; the simulat
 replayed trade update. X4's menus ask at every redraw: within X4's UI move one answer serves 30 steps.
 Status: `money=<menus>/<simulation>/<other threads>/<map>`, of the questions while it was forgotten;
 `moneylooks` how often it was worked out for a look, `moneyus` their time; in a row `state` is the kept number.
+
+## A ship's orders whose trade is gone (25 Dec)
+
+READING: X4 goes through a ship's order queue (`+0x4b0`) from the back; where an order's trade (`+0x60`) is no longer
+there, or its buyer or seller is gone, it takes the order BEHIND that one away (0x1080770: asked is place i-1, 0x10807a3,
+taken place i, 0x10807f6). The dead trade itself stays, so every look takes one more order, until it stands last. The
+queue's place moves with it, the next order may begin, X4 tells its scripts. Nobody does this by the clock: only who
+looks. The simulation looks when it makes a trade order and when it works out a ship's cargo after its orders. The menus look too: the money line on top of nearly every
+menu ("due from trades", 0x18b830) at most every 5 seconds over ALL ships of the player, the map's trade pages, the
+station pages' reservations. So the client whose player had a menu open took such orders away alone. The queue is saved,
+and the ship's script goes by it.
+
+0x1080770 is the ninth target (`orders`). A menu or the map leaves the queue as it is; each of its callers looks the
+trade up again and passes over a missing one, as X4 does for a trade that goes a moment later. The simulation prunes
+as X4 does, and so does a replayed click, on every client. A queue without a trade order goes to X4 at once: nothing to do there.
+Status: `orders=<menus>/<simulation>/<other threads>/<map>`, of the looks at a queue with a trade order; in a row
+`state` is the number of orders, the current one's place in bit 32.
+A menu that counts orders (the number of trips) counts the dead trade, as in X4, and those behind it until the simulation
+looks.

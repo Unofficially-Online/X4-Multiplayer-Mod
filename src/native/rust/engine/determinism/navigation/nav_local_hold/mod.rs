@@ -29,3 +29,8 @@ pub use state::STATE;
 pub(crate) fn own_phase() -> bool {
     phases_find::phase() != types::Scope::NONE
 }
+
+/// X4 hands a menu's word on, on the frame thread: this client's own also inside the gate's own frame.
+pub(crate) fn dispatches() -> bool {
+    c_api::dispatch_depth() > 0
+}

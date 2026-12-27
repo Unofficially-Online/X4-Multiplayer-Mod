@@ -20,6 +20,7 @@ typedef x4_set_attention_fn view_set_attention_fn;
 #define VIEW_PAGE_SIZE 0x10000u
 #define VIEW_PAGE_CALL 0x0u      /* view_attention's address, read by the rewritten call */
 #define VIEW_PAGE_UNIVERSE 0x8u  /* the universe pointer, read by the rewritten loads */
+#define VIEW_PAGE_ACTIVE 0x10u   /* view_active_answer's address, read by the rewritten call of slot 688 */
 #define VIEW_PAGE_SHADOW 0x1000u /* the stand-in universe record */
 #define VIEW_SHADOW_SIZE X4_UNIVERSE_STANDIN_SIZE
 #define VIEW_STUB_SIZE 0x1000u /* the connect stub's page: executable, a jump to view_connect_attention */

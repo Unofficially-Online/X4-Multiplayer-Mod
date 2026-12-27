@@ -14,17 +14,17 @@ use super::types::{SITES, SLOT_COUNTERS, TESTS};
 pub struct State {
     /// Arming succeeded once.
     pub armed: Cell<c_int>,
-    /// The eight sites call our trampolines (kept C's install and restore write it).
+    /// The nine sites call our trampolines (kept C's install and restore write it).
     pub installed: Cell<c_int>,
     /// Why arming failed, or "armed" ("-" before).
     pub why: Cell<CText>,
     /// Why the tick check failed ("-" while it did not).
     pub check_why: Cell<CText>,
-    /// The near page with the two trampolines (kept C allocates it once and keeps it).
+    /// The near page with the three trampolines (kept C allocates it once and keeps it).
     pub page: Cell<Address>,
     /// Each site's call of our trampoline (kept C's install writes them).
     pub patched: Cell<[[u8; 5]; SITES]>,
-    /// X4's two tests (the pins fill them), or a test's.
+    /// X4's two tests and its refill (the pins fill them), or a test's.
     pub functions: Cell<Functions>,
     /// Tests: the occupied ship in place of the universe's player and its walk.
     pub ship_test: Cell<Option<ShipTest>>,
@@ -46,6 +46,8 @@ pub struct State {
     pub elsewhere: AtomicI64,
     /// Answered yes per capturing slot (0: out of range).
     pub slots: [AtomicI64; SLOT_COUNTERS],
+    /// The panel's questions about the reload: none of them filled a clip.
+    pub refills: AtomicI64,
 }
 
 /// The one state.
@@ -67,4 +69,5 @@ pub static STATE: State = State {
     no_ship: AtomicI64::new(0),
     elsewhere: AtomicI64::new(0),
     slots: [const { AtomicI64::new(0) }; SLOT_COUNTERS],
+    refills: AtomicI64::new(0),
 };

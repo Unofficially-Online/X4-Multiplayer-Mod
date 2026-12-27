@@ -264,8 +264,11 @@ fn dead_turn(k: u32, tick: u64, controller: Address) -> Turn {
         c_api::slot_state_set(k, CREATING);
         event(CText::of(c"create"), k);
     }
-    if c_api::slot_state(k) == CREATING && tick >= c_api::seat_tick(k) && !respawn::seat(k, controller) {
-        return Turn::Refused;
+    if c_api::slot_state(k) == CREATING && tick >= c_api::seat_tick(k) {
+        let ok = if k == 1 { respawn::arrive_first(tick, controller) } else { respawn::seat(k, controller) };
+        if !ok {
+            return Turn::Refused;
+        }
     }
     Turn::Next
 }

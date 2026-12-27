@@ -43,6 +43,8 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(view_loads), x4_patch_sit
 _Static_assert(_Generic(&(view_loads), volatile x4_patch_site (*)[VIEW_SITES]: 1, default: 0) == 0, "c_api.rs state view_loads: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_slot_call), x4_patch_site), "c_api.rs state view_slot_call: not the C type");
 _Static_assert(_Generic(&(view_slot_call), volatile x4_patch_site *: 1, default: 0) == 0, "c_api.rs state view_slot_call: C's volatile is spelled x4::c::Volatile<T> there, and only then");
+_Static_assert(__builtin_types_compatible_p(__typeof__(view_active_call), x4_patch_site), "c_api.rs state view_active_call: not the C type");
+_Static_assert(_Generic(&(view_active_call), volatile x4_patch_site *: 1, default: 0) == 0, "c_api.rs state view_active_call: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_connect_call), x4_patch_site), "c_api.rs state view_connect_call: not the C type");
 _Static_assert(_Generic(&(view_connect_call), volatile x4_patch_site *: 1, default: 0) == 0, "c_api.rs state view_connect_call: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_slots), uint8_t[VIEW_MAX]), "c_api.rs state view_slots: not the C type");
@@ -78,6 +80,7 @@ _Static_assert(_Generic(&(view_points_phantoms), volatile view_points_phantoms_t
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_points_source), view_points_source_t), "c_api.rs state view_points_source: not the C type");
 _Static_assert(_Generic(&(view_points_source), volatile view_points_source_t *: 1, default: 0) == 0, "c_api.rs state view_points_source: C's volatile is spelled x4::c::Volatile<T> there, and only then");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_attention), int (x4_component object)), "c_api.rs function view_attention: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(view_active_answer), uint8_t (x4_component object, int level, int picture)), "c_api.rs function view_active_answer: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_connect_attention), void (x4_component object, int level)), "c_api.rs function view_connect_attention: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_arm), int (int mode)), "c_api.rs function view_arm: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_owned), int (void)), "c_api.rs function view_owned: not the C prototype");
@@ -86,6 +89,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(view_restore), void (void
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_sites_aim), void (void)), "c_api.rs function view_sites_aim: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_site_state), int (unsigned index)), "c_api.rs function view_site_state: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_call_state), int (void)), "c_api.rs function view_call_state: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(view_active_call_state), int (void)), "c_api.rs function view_active_call_state: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_connect_state), int (void)), "c_api.rs function view_connect_state: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_install_patches), int (void)), "c_api.rs function view_install_patches: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(view_remove_patches), int (void)), "c_api.rs function view_remove_patches: not the C prototype");

@@ -101,16 +101,21 @@ pub fn frame(out: &mut [u8]) -> i32 {
     row.end()
 }
 
-/// Resolve identity before checking existence, then remember even a term skipped during catch-up.
+/// Identity and existence as at the take: a dead object leaves X4's map, and the created identities, later on one PC
+/// than on another. Then remember even a term skipped during catch-up.
 fn build_term(index: u32, tick: u64) -> Option<u64> {
-    let mut class = super::types::KEY_NONE;
-    let key = c::world_key(c::join_id(index), &mut class);
+    let class = u32::from(c::join_class(index));
+    let key = c::join_key(index);
     if class == super::types::KEY_NONE {
         c::unkeyed.set(c::unkeyed.get().wrapping_add(1));
     }
-    if c::exists_at(index) == 0 {
+    if c::join_here(index) == 0 {
         c::gone.set(c::gone.get().wrapping_add(1));
         return None;
+    }
+    if c::exists_now(c::join_id(index)) == 0 {
+        // Ended while its mesh was made, and this PC's map let it go already: it folds.
+        c::ended.set(c::ended.get().wrapping_add(1));
     }
     let hash = model_read::fold(0xcbf29ce484222325, key);
     let hash = model_read::fold(hash, u64::from(class));

@@ -22,8 +22,9 @@ static nmesh_model_t nmesh_model = {150000u, 0u, 1000u, 150u, 2u, 1800u, 0u, 1u,
  * admission). */
 static uint64_t nmesh_receipt = 0xcbf29ce484222325ull;
 /* Whether an ID's object exists in X4's component map, the lookup X4's own build makes (NULL: tests and
- * before arming, every build folds). A build of an object X4 no longer has, such as the menu's after the
- * load, is counted (gone=) and left out of the fold and of the hot join's terms. */
+ * before arming, every build folds). A build of an object X4 no longer had at its take, such as the menu's after
+ * the load, is counted (gone=) and left out of the fold and of the hot join's terms. Asked at the take only: an
+ * object that ends while its mesh is made stays in that map for longer on one PC than on another. */
 typedef int (*nmesh_exists_fn)(uint64_t id);
 static nmesh_exists_fn nmesh_exists;
 

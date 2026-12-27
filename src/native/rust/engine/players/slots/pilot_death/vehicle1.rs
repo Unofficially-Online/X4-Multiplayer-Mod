@@ -218,6 +218,40 @@ pub fn aboard(slot: *mut PilotSlot, death: *mut DeathSlot) -> bool {
     true
 }
 
+/// Where X4's player is behind the teleport into its new ship.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrival {
+    /// The controller holds the new ship.
+    Seated,
+    /// No controller, and the player stands inside the new ship.
+    OnFoot,
+    /// Neither.
+    NotYet,
+}
+
+/// `held`: the ship the controller holds, if there is a controller; `around`: the living ship the player stands in.
+fn arrival_of(new: u64, controller: bool, held: Option<u64>, around: Option<u64>) -> Arrival {
+    if controller {
+        if held == Some(new) { Arrival::Seated } else { Arrival::NotYet }
+    } else if around == Some(new) {
+        Arrival::OnFoot
+    } else {
+        Arrival::NotYet
+    }
+}
+
+/// X4's player and the new ship `new` (its runtime ID, not 0), alike on every client: controller, parents and lives are
+/// the simulation's. On foot only where the walking player is ours to follow.
+pub fn arrival(new: u64, controller: Address) -> Arrival {
+    let held = controlled(controller).map(|(_, id)| id);
+    let player = player();
+    let around = (controller.is_null() && c_api::foot_armed() != 0 && live(player))
+        .then(|| around(player))
+        .filter(|&ship| live(ship) && !suited(ship))
+        .and_then(identity);
+    arrival_of(new, !controller.is_null(), held, around)
+}
+
 /// A surviving player who left a suit walks on, possibly already aboard another ship.
 pub fn left(slot: *mut PilotSlot, death: *mut DeathSlot, tick: u64, controller: *const u8) -> bool {
     if c_api::in_suit() == 0
@@ -245,6 +279,17 @@ pub fn left(slot: *mut PilotSlot, death: *mut DeathSlot, tick: u64, controller: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Seated only in the new ship, on foot only inside it and without a controller; everything else waits.
+    #[test]
+    fn an_arrival_is_the_new_ship_held_or_walked_in() {
+        assert_eq!(arrival_of(7, true, Some(7), None), Arrival::Seated);
+        assert_eq!(arrival_of(7, true, Some(5), Some(7)), Arrival::NotYet);
+        assert_eq!(arrival_of(7, true, None, Some(7)), Arrival::NotYet);
+        assert_eq!(arrival_of(7, false, None, Some(7)), Arrival::OnFoot);
+        assert_eq!(arrival_of(7, false, None, Some(5)), Arrival::NotYet);
+        assert_eq!(arrival_of(7, false, None, None), Arrival::NotYet);
+    }
 
     #[test]
     fn ship_inside_walk_detects_container_ancestor_and_bounds_depth() {

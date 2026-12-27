@@ -36,14 +36,15 @@ static int cvo_key_kept(unsigned slot, unsigned id) {
     InterlockedIncrement64(&cvo_keys_kept);
     return 1;
 }
-/* X4's own key handler (0x71bac0: GET_UP, and UNDOCK on foot in 0x71b190) asks this PC's manager too, for player 1.
- * Around that one call the manager reads idle with sector loading on; the state it had comes back unless the call
- * itself changed it. */
+/* X4's own key handler (0x71bac0: GET_UP, and UNDOCK on foot in 0x71b190) asks this PC's manager too, for player 1,
+ * and sends no event while anybody talks. Around that one call the manager reads idle when the conversation is another
+ * player's (the same on every PC), and always with sector loading on, where the presser's PC has decided; the state it
+ * had comes back unless the call itself changed it. Player 1's own conversation, or nobody's, still keeps them. */
 static LONG cvo_talk_aside(LONG volatile **at) {
     unsigned char *manager = NULL;
     LONG state = CVO_IDLE;
     *at = NULL;
-    if (!cvo_talk_local() || !(manager = uimis_manager(UIMIS_CONVERSATION_MANAGER)) ||
+    if ((!cvo_talk_local() && cvo_talk_keeps(1u)) || !(manager = uimis_manager(UIMIS_CONVERSATION_MANAGER)) ||
         !read_local(manager + UIMIS_CONV_STATE, &state, 4) || state == CVO_IDLE) {
         return CVO_IDLE;
     }

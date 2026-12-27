@@ -20,7 +20,7 @@ static int view_arm(int mode) {
         view_points_arming.stage = "pins";
         return 0;
     }
-    if (view_call_state() != 0) {
+    if (view_call_state() != 0 || view_active_call_state() != 0) {
         view_points_arming.stage = "site";
         return 0;
     }
@@ -48,6 +48,8 @@ static int view_arm(int mode) {
     memset(view_page, 0, VIEW_PAGE_SHADOW + VIEW_SHADOW_SIZE);
     void *entry = (void *)view_attention;
     memcpy(view_page + VIEW_PAGE_CALL, &entry, 8);
+    entry = (void *)view_active_answer;
+    memcpy(view_page + VIEW_PAGE_ACTIVE, &entry, 8);
     *view_universe_slot() = x4_universe_get();
     view_tick = UINT64_MAX;
     view_points_counts.calls = 0;
@@ -71,6 +73,7 @@ static int view_arm(int mode) {
     view_points_sites.connect_calls = view_points_sites.connect_raises = 0;
     view_points_refresh.owed = 0;
     view_refresh_holds = 0;
+    memset(&view_kept_ends, 0, sizeof(view_kept_ends));
     view_mode = mode;
     InterlockedExchange(&view_active, 1);
     if (!view_install_patches()) {
@@ -85,12 +88,12 @@ static int view_arm(int mode) {
     return 1;
 }
 
-/* Every site holds our bytes and the page still points at view_attention. */
+/* Every site holds our bytes and the page still points at our two answers. */
 static int view_owned(void) {
     if (!view_points_arming.patched) {
         return 1;
     }
-    if (view_call_state() != 1) {
+    if (view_call_state() != 1 || view_active_call_state() != 1) {
         return 0;
     }
     if (view_connect_call.installed && view_connect_state() != 1) {
@@ -101,9 +104,10 @@ static int view_owned(void) {
             return 0;
         }
     }
-    void *entry = NULL;
+    void *entry = NULL, *active = NULL;
     memcpy(&entry, view_page + VIEW_PAGE_CALL, 8);
-    return entry == (void *)view_attention;
+    memcpy(&active, view_page + VIEW_PAGE_ACTIVE, 8);
+    return entry == (void *)view_attention && active == (void *)view_active_answer;
 }
 /* The gate's tick check, main thread. Any failure stops the gate with reason 97. */
 static int view_check(void) {

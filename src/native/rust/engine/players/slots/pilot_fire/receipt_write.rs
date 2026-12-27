@@ -125,7 +125,13 @@ fn refill_once(
     if slot_idx < PILOT_SLOTS {
         REFILL_SEEN[slot_idx].remember(runtime, gun);
     }
+    let last_shot = || gun.offset(weapon::LAST_SHOT_TIME).read::<u64>();
+    let before = last_shot();
     c_api::refill_magazine(gun, now);
+    if before.is_some() && last_shot().is_some_and(|after| Some(after) != before) {
+        STATE.counts.filled.bump(); // a fill writes the last shot; the same count on every PC
+        STATE.counts.filled_tick.set(c_api::issued());
+    }
 }
 
 /// Refills every U::Weapon listed in any primary weapon group of `ship` (including inactive groups).

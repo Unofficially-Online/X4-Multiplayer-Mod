@@ -64,6 +64,8 @@ pub(crate) fn step_begin(tick: u64) {
     fight_guns::step_begin();
     v3_register::step_begin();
     crate::determinism::random::wake_spot::step_begin();
+    crate::determinism::navigation::observe_speed::step_begin();
+    crate::determinism::creation::own_numbers::step_begin();
     crate::determinism::scripts::ai_timers::step_begin(tick);
     if m2_bypasses::requested() {
         let _ = m2_bypasses::ensure_installed();
@@ -107,6 +109,8 @@ pub(crate) fn restore() -> bool {
     ok &= pipe_walk::restore();
     ok &= v3_register::restore();
     ok &= crate::determinism::random::wake_spot::restore();
+    ok &= crate::determinism::navigation::observe_speed::restore();
+    ok &= crate::determinism::creation::own_numbers::restore();
     pipe_far::lists::restore();
     ok &= m2_bypasses::restore();
     ok &= m3_bypasses::restore();

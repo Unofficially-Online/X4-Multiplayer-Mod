@@ -11,6 +11,9 @@ static LARGE_INTEGER nmesh_join_opened;
 /* The open join's builds (the cache's thread adds them), folded into the receipt when it closes. */
 static uint64_t nmesh_join_ids[NMESH_JOIN_MAX];
 static uint8_t nmesh_join_kinds[NMESH_JOIN_MAX];
+/* Their objects as at the take: portable key, its class, in X4's map. */
+static uint64_t nmesh_join_keys[NMESH_JOIN_MAX];
+static uint8_t nmesh_join_classes[NMESH_JOIN_MAX], nmesh_join_here[NMESH_JOIN_MAX];
 static unsigned nmesh_join_count;
 static int nmesh_win_on;
 static uint64_t nmesh_win_from, nmesh_win_until; /* 'async': a hot join's window */
@@ -23,11 +26,11 @@ typedef struct {
  * the join and the agreement read (take, release, k, snapped, released, active) are under nmesh_lock. */
 typedef struct {
     unsigned char *cache;
-    uint64_t id, take, release, k, est_us, geoms, tiles_est, tiles, kept, skipped, merged, gather_us, prep_us,
+    uint64_t id, key, take, release, k, est_us, geoms, tiles_est, tiles, kept, skipped, merged, gather_us, prep_us,
             work_us, wait_us, stall_us, snap;
     double release_time;
-    unsigned kind, members;
-    int active, async, snapped, released, tiled;
+    unsigned kind, members, klass;
+    int here, active, async, snapped, released, tiled;
     LARGE_INTEGER t0, gather_end;
     float lo[NMESH_MEMBERS][2], hi[NMESH_MEMBERS][2]; /* x, z of each merged box */
     nmesh_tile *tiles_held;

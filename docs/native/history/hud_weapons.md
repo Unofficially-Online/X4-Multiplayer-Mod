@@ -46,3 +46,25 @@ nothing is written; the simulation never asks these readers.
 Pins (they refuse the arming): the two tests, the readers' ship walk in GetWeaponDetails3, the group getters 0x4e4800
 and 0x4e4850, and each site's call as X4 has it. The sites are checked at every gate tick (stop 248, why site_lost);
 the stop puts X4's calls back. The Linux gate has no twin: the panel there stays as before.
+
+## The reload percent writes the gun
+
+GetPrimaryWeapon, GetSecondaryWeapon and GetWeaponDetails, 2 and 3 take the reload percent from 0x81dd70 (they are its
+only callers), and its first deed is the lazy refill 0x81db10(gun, now): a clip whose time has come becomes full and the
+gun's last shot becomes now less the time between two shots. The HUD asks in the picture, on one PC. pilot_fire's receipt
+asks for every player's guns in every step (docs/native/history/pilot_fire.md), so the two agree, but for one step: the
+one in which a player sits down at the helm of a ship nobody held before. X4's player is on the new ship as soon as the
+step is worked out and the HUD of that PC asks right behind it; the receipt holds the ship's guns from the next step on.
+A gun with a clip that was due then has a last shot one step apart, which nobody writes again before it fires, and the
+step check says so in every step.
+
+The ninth site is that call (0x81ddad): hudw_refill writes nothing and says no (0x81dd70 does not look at the answer). The
+percent is the same without the fill: a gun whose time has come gives 0 before it and behind it (a clip partly full goes
+through `(due - now) / reload`, below 0, and is held at 0). The panel's 'reloading' flag (0x81dcf0) may stand one step
+longer. `refills=` in HUD_WEAPONS_STATUS counts the panel's questions, `filled=N/tSTEP` in PILOT_FIRE_STATUS the clips
+the receipt filled and the last one's step: that one is the same on every PC.
+
+X4's refill has four callers more, and they stay as they are: the gun's own step (Weapon's 0x816a90), and three damage
+figures (0x4f1eb0, 0x4f2c10, 0x6b37b0) that ask for it only when they are given a list to write into. The scripts'
+get_attack_strength (0x4f43d0) gives one, in a step on every PC; the menus' (0x159300 and 0x159540, behind
+GetDefensibleDPS and the map's filters) give none, and nothing else calls the three.

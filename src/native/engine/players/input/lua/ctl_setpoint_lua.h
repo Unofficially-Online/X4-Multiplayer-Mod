@@ -1,5 +1,6 @@
 /* gate.ctl_setpoint(1) on, (2) observe: a change of input device (pad / mouse) puts no throttle
  * setpoint into the simulation (players/input/ctl_setpoint.h). gate.ctl_setpoint_status().
+ * gate.start_stand(): the probe's frame while the world stands before step 1 (players/input/start_hands.h).
  * gate.pilot_ctl_flip([value]): test only, X4's own setter of "controller active" on this
  * client (no value: the other one); the new value, or -1. */
 static int lua_ctl_setpoint(lua_State *L) {
@@ -17,6 +18,10 @@ static int lua_ctl_setpoint_status(lua_State *L) {
     } else {
         p_lua_pushnil(L);
     }
+    return 1;
+}
+static int lua_start_stand(lua_State *L) {
+    p_lua_pushnumber(L, accept_ui() && ctls.mode == CTLS_ON && shands_stand());
     return 1;
 }
 static int lua_pilot_ctl_flip(lua_State *L) {

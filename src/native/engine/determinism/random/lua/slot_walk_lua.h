@@ -22,7 +22,7 @@ static int lua_slot_walk_row(lua_State *L) {
     return 2;
 }
 static int lua_slot_walk_status(lua_State *L) {
-    char out[512];
+    char out[768];
     out[0] = 0;
     int n = srow_done("slot_walk_status", out, sizeof(out), accept_ui() ? slotw_status(out, sizeof(out)) : 0);
     if (n) {

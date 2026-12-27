@@ -7,8 +7,8 @@ use x4::data::{
 use x4::{Address, Ordering, os};
 
 use super::c_api;
-use super::heads_find::heads;
-use super::owners_resolve::{maker, own, slot_of};
+use super::heads_find::{Heads, heads};
+use super::owners_resolve::{lives, maker, own, slot_of};
 use super::state::STATE;
 use super::types::{LINKS, MODE_OFF, MODE_ON};
 
@@ -44,7 +44,39 @@ fn camera_of(universe_at: Address) -> Option<Address> {
     universe_at.offset(universe::proposed::PLAYER_CAMERA).read::<Address>().filter(|camera| !camera.is_null())
 }
 
-/// X4's head drop, at its entry: at a controller's end only its own head goes, else X4's own rule, the first
+/// `heads`, with the longest walk kept and one that did not get to the chain's end counted.
+fn heads_seen(camera_at: Address, controller: Option<Address>) -> Heads {
+    let found = heads(camera_at, controller);
+    STATE.links.fetch_max(i64::from(found.links), Ordering::Relaxed);
+    if found.cut {
+        STATE.cut.fetch_add(1, Ordering::SeqCst);
+    }
+    found
+}
+
+/// The head `link` has no controller any more, if it still is `controller`'s: X4's pose then sways it with none.
+fn part(link: Address, controller: Address) -> bool {
+    let owner = link.offset(head::PLAYER_CONTROLLER);
+    let was = controller.value() as u64;
+    owner.compare_exchange_u64(was, 0) == was
+}
+
+/// The end of `controller`: every head of it goes off this camera, wherever it stands; another player's stays.
+fn drop_ended(camera_at: Address, controller: Address) {
+    let mut found = heads_seen(camera_at, Some(controller));
+    if found.mine.is_none() && found.first.is_some() {
+        STATE.kept.fetch_add(1, Ordering::SeqCst);
+    }
+    while let Some(mine) = found.mine {
+        // First of all without its controller: if X4 did not find the link, it would stand there with a dead one.
+        part(mine, controller);
+        c_api::unlink(camera_at, mine);
+        STATE.dropped.fetch_add(1, Ordering::SeqCst);
+        found = heads_seen(camera_at, Some(controller));
+    }
+}
+
+/// X4's head drop, at its entry: at a controller's end only its own heads go, else X4's own rule, the first
 /// head off (hown_drop). X4's drop itself never runs.
 pub fn drop() {
     let Some(camera_at) = camera_of(c_api::universe_now()) else {
@@ -53,16 +85,13 @@ pub fn drop() {
     let ending =
         if c_api::ending_thread() == os::thread_id() { c_api::ending_controller() } else { Address::new(0) };
     let ending = (!ending.is_null()).then_some(ending);
-    let found = heads(camera_at, ending);
-    if STATE.mode.get() == MODE_ON && ending.is_some() {
-        if let Some(mine) = found.mine {
-            c_api::unlink(camera_at, mine);
-            STATE.dropped.fetch_add(1, Ordering::SeqCst);
-        } else if found.first.is_some() {
-            STATE.kept.fetch_add(1, Ordering::SeqCst);
-        }
+    if STATE.mode.get() == MODE_ON
+        && let Some(controller) = ending
+    {
+        drop_ended(camera_at, controller);
         return;
     }
+    let found = heads_seen(camera_at, ending);
     if ending.is_some() && found.first.is_some() && found.first != found.mine {
         // Observe: what it would have kept.
         STATE.kept.fetch_add(1, Ordering::SeqCst);
@@ -113,5 +142,18 @@ pub fn sweep() {
         }
         link = next;
         i += 1;
+    }
+}
+
+/// Before X4's pose of a head, whoever asks and whatever the mode (hown_pose_guard; the pose's own hook is
+/// players/camera/fpc_base's): a head whose controller is gone has none from here on, and X4 sways it with none. X4
+/// reads through the controller unasked; without one it asks first.
+pub fn pose_guard(link: Address) {
+    STATE.posed.fetch_add(1, Ordering::Relaxed);
+    let Some(owner) = link.offset(head::PLAYER_CONTROLLER).read::<Address>() else {
+        return;
+    };
+    if !owner.is_null() && !lives(owner) && part(link, owner) {
+        STATE.gone.fetch_add(1, Ordering::SeqCst);
     }
 }

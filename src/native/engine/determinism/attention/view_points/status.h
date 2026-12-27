@@ -110,6 +110,7 @@ static int view_status(char *out, size_t capacity) {
         } else {
             out[n] = 0;
         }
+        n = view_owed_text(out, capacity, view_kept_text(out, capacity, n));
     }
     return n > 0 && (size_t)n < capacity ? n : 0;
 }

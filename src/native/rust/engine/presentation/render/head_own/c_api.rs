@@ -7,7 +7,8 @@ use x4::c::*;
 use crate::win_ffi::c_long;
 use x4::data::{
     camera, camera_controller, camera_movement_controller as link_class,
-    cockpit_head_camera_movement_controller as head, player_controller, positional, universe,
+    cockpit_head_camera_movement_controller as head, navigation_controller, player_controller, positional,
+    universe,
 };
 use x4::facts::Function;
 use x4::hook::Code;
@@ -157,11 +158,16 @@ x4::c_api! {
         hown_foreign: Volatile<i64> = STATE.foreign;
         hown_swept: Volatile<i64> = STATE.swept;
         hown_dice: Volatile<i64> = STATE.dice;
+        hown_links: Volatile<i64> = STATE.links;
+        hown_cut: Volatile<i64> = STATE.cut;
+        hown_posed: Volatile<i64> = STATE.posed;
+        hown_gone: Volatile<i64> = STATE.gone;
         hown_word_test: Option<extern "C" fn() -> *mut u64> = STATE.word_test;
         hown_make_original: Option<extern "C" fn(*mut c_void)> = STATE.make_original;
         hown_unlink: Option<extern "C" fn(*mut c_void, *mut c_void) -> *mut c_void> = STATE.unlink;
         hown_head_vtable: usize = STATE.head_vtable;
         hown_own_test: c_uint = STATE.own_test;
+        hown_controller_vtable: usize = STATE.controller_vtable;
     }
     functions {
         fn hown_arm(mode: c_int) -> c_int = flag(hooks_install::arm(mode));
@@ -171,6 +177,7 @@ x4::c_api! {
             x4::ffi::slice_mut(out, camera_owner::SITE_BYTES).copy_from_slice(&camera_owner::site(i64::from(rel)));
         fn hown_frame() = camera_owner::frame();
         fn hown_sweep() = heads_filter::sweep();
+        fn hown_pose_guard(link: *mut c_void) = heads_filter::pose_guard(Address::new(link as usize));
         fn hown_restore() = hooks_restore::restore();
         fn hown_status(out: *mut c_char, capacity: usize) -> c_int = status_row(out, capacity);
         fn hown_pin_view(base: *const u8, rva: c_uint, size: c_uint, sha: *const c_char, ok: *mut c_int) -> c_int = {
@@ -247,6 +254,7 @@ x4::c_api! {
         fn slot_count() -> c_uint = "pilot_slot_count";
         fn canonical_ship() -> Address = "pilot_slots[0].object";
         fn slot_of_controller(controller: Address) -> c_uint = "pslot_of(controller)";
+        fn stock_vtable(vtable: usize) -> usize = "pslot_canonical_vtable(vtable)";
         fn ending_controller() -> Address = "pslot_ending";
         fn ending_thread() -> u32 = "pslot_ending_thread";
         fn present_open() -> c_long = "InterlockedCompareExchange(&pres_open, 0, 0)";
@@ -265,6 +273,8 @@ x4::c_api! {
         HOWN_CAMERA = universe::proposed::PLAYER_CAMERA;
         HOWN_CHAIN = camera::MOVEMENT_CONTROLLER;
         HOWN_OWNER = head::PLAYER_CONTROLLER;
+        HOWN_CONTROLLER_STATE = navigation_controller::STATE_SLOTS;
+        HOWN_CONTROLLER_VTABLE = player_controller::global::VTABLE.rva;
         HOWN_ISA_SLOT = camera_controller::proposed::slot::IS_OF_CLASS.0;
         HOWN_NEXT_SLOT = camera_controller::proposed::slot::NEXT.0;
         HOWN_HEAD_CLASS = camera_controller::proposed::CLASS_COCKPIT_HEAD;

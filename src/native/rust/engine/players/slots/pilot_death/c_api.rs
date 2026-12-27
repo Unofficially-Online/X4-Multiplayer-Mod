@@ -525,6 +525,7 @@ x4::c_api! {
         fn pdeath_lose(k: c_uint, tick: u64) -> c_int = flag(dying::lose(k, tick));
         fn pdeath_suit_pass(k: c_uint, tick: u64) -> c_int = flag(respawn::suit_pass(k, tick));
         fn pdeath_seat(k: c_uint, controller: Address) -> c_int = flag(respawn::seat(k, controller));
+        fn pdeath_arrive_first(tick: u64, controller: Address) -> c_int = flag(respawn::arrive_first(tick, controller));
         fn pveh_allow(tick: u64) = vehicle1::allow(tick);
         fn pveh_adopt_ok(tick: u64, ship_now: *const u8) -> c_int = flag(vehicle1::allowed(tick, ship_now));
         fn pveh_adopt(tick: u64, controller: Address) -> c_int = flag(vehicle1::adopt(tick, controller));
@@ -1446,6 +1447,7 @@ x4::c_api! {
         fn first_control(controller: Address) =
             "(void)(pnat_controller = controller, pnat_ship = pilot_slots[0].object,
                     pstk_flight = *PNAT_U8(PNAT_FLIGHT), pstk_flight_known = 1)";
+        fn flight_latch() = "(void)(pstk_flight = *PNAT_U8(PNAT_FLIGHT), pstk_flight_known = 1)";
         fn renew(s: *mut PilotSlot, id: u64) =
             "(void)(s->runtime = id, s->reversed = 1, s->renewed = 1, s->dead = 0, s->seen = 0)";
         fn resolve(s: *mut PilotSlot) -> c_int = "pilot_resolve(s, pdeath_find, pdeath_map, pdeath_player)";
@@ -1454,6 +1456,12 @@ x4::c_api! {
         fn capturing() -> c_int = "pstk_capturing";
         fn local_active() -> c_int = "pstk_local_active";
         fn record_space() = "(void)pstk_record_event(PSTK_SPACE, 8, 1u)";
+        // the walking context as this client's own X4 player has it (-1: not known) and as it was replayed; its edge, recorded
+        // as X4's callback does
+        fn walk_local() -> c_int = "pfoot_local_fp";
+        fn walk_replayed() -> c_int = "pfoot_on";
+        fn record_walk(on: c_uint) =
+            "(void)(pstk_record_event(PSTK_SPACE, PFOOT_CONTEXT, on) && InterlockedIncrement64(&pfoot_edges_recorded))";
         fn mark_live(k: c_uint) =
             "(void)(pdeath_slots[k - 1].state = PDEATH_ALIVE, ++pdeath_slots[k - 1].respawns,
                     pdeath_slots[k - 1].lost = 0)";
@@ -1695,6 +1703,7 @@ x4::c_api! {
         #[c_define] PDEATH_KILL_REMOVED = x4::data::component::proposed::KILL_METHOD_REMOVED;
         #[c_define = "15u"] PDEATH_SEAT_LAG = dying::SEAT_LAG;
         #[c_define = "5u"] PDEATH_SUIT_LAG = dying::SUIT_LAG;
+        #[c_define = "1200u"] PDEATH_ARRIVE_WAIT = respawn::ARRIVE_WAIT;
         #[c_define = "4"] PDEATH_SUIT_STAY = dying::SUIT_STAY;
         #[c_define = "1800u"] PVEH_WINDOW = vehicle1::WINDOW;
         #[c_define] PVEH_SUIT_VTABLE = x4::data::space_suit::global::SPACESUIT_VTABLE.rva;

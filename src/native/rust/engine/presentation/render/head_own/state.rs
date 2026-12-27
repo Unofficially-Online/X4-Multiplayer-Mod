@@ -63,6 +63,14 @@ pub struct State {
     pub foreign: AtomicI64,
     /// Heads of other slots swept off by the per-tick sweep (interlocked).
     pub swept: AtomicI64,
+    /// The longest chain looked at: at a head's drop or for the status row (interlocked).
+    pub links: AtomicI64,
+    /// Walks that ended before the chain did: 0, or a head may have stayed unseen (interlocked).
+    pub cut: AtomicI64,
+    /// Poses X4 asked of a head (interlocked).
+    pub posed: AtomicI64,
+    /// Of them, heads whose controller was gone: X4 would have read through it (interlocked).
+    pub gone: AtomicI64,
     /// Heads whose draws were taken back from the thread's word (interlocked).
     pub dice: AtomicI64,
     /// X4's head maker: the trampoline, set at arming (tests: theirs).
@@ -73,6 +81,8 @@ pub struct State {
     pub unlink: Cell<Option<Unlink>>,
     /// The cockpit head class's vtable address, 0 before arming (tests: theirs).
     pub head_vtable: Cell<usize>,
+    /// The PlayerController class's vtable address, 0 before arming: not compared then (tests: theirs).
+    pub controller_vtable: Cell<usize>,
     /// A C test's own slot for this client, 0: the capture slot's (tests).
     pub own_test: Cell<u32>,
     /// The teleport's kept resets up to the last frame (teleport_view::own_view's mark).
@@ -109,11 +119,16 @@ pub static STATE: State = State {
     plain: AtomicI64::new(0),
     foreign: AtomicI64::new(0),
     swept: AtomicI64::new(0),
+    links: AtomicI64::new(0),
+    cut: AtomicI64::new(0),
+    posed: AtomicI64::new(0),
+    gone: AtomicI64::new(0),
     dice: AtomicI64::new(0),
     make_original: Cell::new(None),
     word_test: Cell::new(None),
     unlink: Cell::new(None),
     head_vtable: Cell::new(0),
+    controller_vtable: Cell::new(0),
     own_test: Cell::new(0),
     tele_seen: Cell::new(0),
     own_views: AtomicI64::new(0),

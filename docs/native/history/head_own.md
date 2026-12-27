@@ -111,3 +111,24 @@ on every client too: another player's key ran this client's UI controller and re
 - So the stream's stub judges it: a second copy with its own counts, so a live game tells the two apart. HEAD_OWN row:
   `activate=skipped/kept` next to `stream=`; a refused site is `tele_why=activate`. All six sites or none, the same
   switch (`native_gate_head_own_teleport`, on).
+
+## 26 Dec: a head outlived its controller (a players' crash on 0.29.4)
+
+Both players' X4 ended in the same step with an access violation at 0xea75e1 reading 0x60: the pose of a cockpit head
+(0x988af0, slot 49) asked its PlayerController for its turn (slot 68). The controller had ended: X4 puts the base class's
+table in (so slot 68 is 0xea75d0 and not 0xd8b9b0) and clears its pathing state (+0x30, 0xea5230), then frees it. The head
+is a plain pointer to it (+0x90), so X4 takes the head off at the controller's end (0xd849e3 -> 0xd89840).
+
+This module does 0xd89840's work and looked at 64 links; X4 has no bound. New links are put in front, a hit adds a shake,
+so in a long fight the head stands behind them. From the crash rows (stack between the pose's buffer and the fault at 0x40
+a link) the chain was about 165 links long on one PC and 171 on the other. The head was not found, nothing counted it, the
+next picture read it. It needs no second player.
+
+Now the walks go to the chain's end (65,536 links are a guard against a loop), here and in perf/camera_guard, which had
+the same bound when a picture helper is open. At its end a controller loses every head. HEAD_OWN row: `links=` the longest
+chain seen, `cut=` walks that ended before the chain did (0, or a head may have stayed unseen).
+
+Before X4's pose of a head (fpc_base's hook on slot 49), whatever the mode: a head whose controller is gone loses it, and
+X4 sways it with none, which its pose allows (it tests +0x90 before both uses). Gone is: no pathing state at +0x30, or a
+table that is neither the PlayerController's nor a slot's copy of it. `pose=` in the row counts the poses asked and, behind
+the stroke, the heads that had to be parted: 0, or a head outlived its controller by a road nobody knows yet.

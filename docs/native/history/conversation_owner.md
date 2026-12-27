@@ -91,7 +91,18 @@ that time would have stood the player up on one PC only. READING, not seen in a 
 Now the PC of the player who presses asks when it records the key (`cvo_key_kept`: the key, the scripted key and the
 docked menu's button; on foot the undock key), and every PC carries out what was recorded. For player 1 X4's manager
 reads idle around X4's own handler of the two keys (`cvo_talk_aside`, `cvo_talk_back`). With sector loading off nothing changes. The CONVERSATION_OWNER row has
-`keys_kept=` and `talks_passed=` with sector loading on.
+`keys_kept=` and `talks_passed=`.
+
+## Player 1 could not get up while player 2 talked (26 Dec)
+
+A player's report, sector loading off: the host presses the key to get up while player 2 talks to a faction's
+representative, and stays in the seat until the talk is over. READING: player 2's talk stands in the one conversation
+manager of every PC, and X4's own key handler (`0x71bac0`, key 0x115; on foot the undock key 0xd3 by `0x71b190`) sends its
+event only while that manager is idle. The hook on the event (`cvo_get_up_event`, 21 Dec) sits one step later and was
+never asked. Players 2 and up do not go through X4's handler and could get up. Now `cvo_talk_aside` lays the state aside
+around that one call with sector loading off too, when the talk is another player's (`cvo_talk_keeps(1)` says no): the
+state and the owner are the same on every PC there. Player 1's own talk, and one nobody owns, still keep player 1.
+`talks_passed=` counts the keys that went through, the same number on both PCs.
 
 ## A talk asked the camera of each PC (24 Dec, 0.30.0 line)
 

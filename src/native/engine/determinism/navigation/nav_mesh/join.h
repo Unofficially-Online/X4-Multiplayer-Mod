@@ -137,15 +137,18 @@ static int nmesh_join_with(unsigned char *cache, uint64_t tick, double now, unsi
         uint64_t sum = 0;
         unsigned folded = 0;
         for (unsigned i = 0; i < nmesh_join_count; i++) {
-            unsigned klass = WORLD_KEY_NONE;
-            uint64_t key = world_identity_key(nmesh_join_ids[i], &klass);
+            const unsigned klass = nmesh_join_classes[i];
+            const uint64_t key = nmesh_join_keys[i]; /* both as at the take */
             if (klass == WORLD_KEY_NONE) {
                 ++nmesh_unkeyed;
             }
-            if (nmesh_exists && !nmesh_exists(nmesh_join_ids[i])) {
+            if (!nmesh_join_here[i]) {
                 ++nmesh_gone;
                 continue;
-            } /* no object: the menu's (above) */
+            } /* no object at the take: the menu's (above) */
+            if (nmesh_exists && !nmesh_exists(nmesh_join_ids[i])) {
+                ++nmesh_ended; /* ended while its mesh was made, and this PC's map let it go already: it folds */
+            }
             const uint64_t term =
                     nmesh_fnv(nmesh_fnv(nmesh_fnv(0xcbf29ce484222325ull, key), klass), nmesh_join_kinds[i]);
             nmesh_known_add(term);

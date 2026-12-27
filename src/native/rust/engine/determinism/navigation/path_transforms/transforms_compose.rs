@@ -92,7 +92,7 @@ fn fail(context: &Context, call: &Call, outcome: &mut Outcome, stage: &'static c
 }
 
 /// The pass's game time (manager + PASS_TIME), None when there is no manager, it is unreadable or not finite.
-fn pass_time(manager: Address) -> Option<f64> {
+pub(super) fn pass_time(manager: Address) -> Option<f64> {
     if manager.is_null() {
         return None;
     }

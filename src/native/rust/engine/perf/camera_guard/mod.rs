@@ -62,8 +62,11 @@ const STRIDE: u32 = 64;
 const BACK: u32 = 16;
 /// Tries to stop the other threads with none of them inside a head we replace, 1 ms apart.
 const SWITCH_ATTEMPTS: u32 = 50;
-/// Loop guard matching `head_own` / `pilot_walk_camera` (`64` links).
-const MAX_LINKS: usize = 64;
+/// A guard of the walks against a loop and nothing else: X4's own walks have none, and a long fight hangs shakes on
+/// the camera by the hundred. A link not found is one that X4 believes gone while it still stands on the chain.
+const MAX_LINKS: usize = 1 << 16;
+/// Finished controllers taken off under the lock before they are freed outside it; then the next ones.
+const RETIRED_AT_ONCE: usize = 64;
 
 /// Site indices.
 /// `HasAnimationController`.
@@ -175,6 +178,8 @@ static HELD_BY: AtomicU32 = AtomicU32::new(0);
 static ASKS: AtomicU64 = AtomicU64::new(0);
 /// Finished camera controllers safely retired (pre-aged or aged in `render_hook`).
 static AGED: AtomicU64 = AtomicU64::new(0);
+/// Walks that `MAX_LINKS` ended before the chain did: 0, or a link may have stayed unseen.
+static CUT: AtomicU64 = AtomicU64::new(0);
 /// Time spent waiting for `CAMERA_LOCK`, ns.
 static WAIT_NS: AtomicU64 = AtomicU64::new(0);
 
@@ -437,48 +442,60 @@ pub(crate) fn age_chain_with(camera_at: Address, detach: DetachFn) -> u32 {
     if camera_at.is_null() {
         return 0;
     }
-    let mut retired = [Address::NULL; MAX_LINKS];
-    let mut count = 0usize;
-    locked(|| {
-        let mut slot_ptr = camera_at.offset(camera::MOVEMENT_CONTROLLER);
-        for _ in 0..MAX_LINKS {
-            let Some(link) = read_guarded::<Address>(slot_ptr) else {
-                break;
-            };
-            if link.is_null() {
-                break;
-            }
-            let Some(next) = read_guarded::<Address>(link.offset(link_class::proposed::NEXT)) else {
-                break;
-            };
-            let Some(vtable) = read_guarded::<Address>(link).filter(|vt| !vt.is_null()) else {
-                break;
-            };
-            let Some(finished_fn) = read_guarded::<Address>(vtable.offset(link_class::slot::FINISHED.offset()))
-                .and_then(|a| a.as_c_fn::<FinishedFn>())
-            else {
-                break;
-            };
-            if finished_fn(link) != 0 {
-                // Re-verify the slot still points at `link` before unlinking it ahead of destruction.
-                if read_guarded::<Address>(slot_ptr) != Some(link) {
-                    break;
-                }
-                slot_ptr.store_plain(next);
-                retired[count] = link;
-                count += 1;
-                continue;
-            }
-            slot_ptr = link.offset(link_class::proposed::NEXT);
+    let mut all = 0usize;
+    loop {
+        let mut retired = [Address::NULL; RETIRED_AT_ONCE];
+        let count = locked(|| finished_off(camera_at, &mut retired));
+        for &link in &retired[..count] {
+            let _ = detach(link, 1);
         }
-    });
-    for &link in &retired[..count] {
-        let _ = detach(link, 1);
+        all += count;
+        if count < RETIRED_AT_ONCE {
+            break; // not full: the walk came to its end
+        }
     }
-    if count != 0 {
-        AGED.fetch_add(count as u64, Relaxed);
+    if all != 0 {
+        AGED.fetch_add(all as u64, Relaxed);
     }
-    count as u32
+    all as u32
+}
+
+/// Under `CAMERA_LOCK`: the finished controllers off the chain into `retired`, as many as it holds; how many.
+fn finished_off(camera_at: Address, retired: &mut [Address; RETIRED_AT_ONCE]) -> usize {
+    let mut count = 0usize;
+    let mut slot_ptr = camera_at.offset(camera::MOVEMENT_CONTROLLER);
+    for _ in 0..MAX_LINKS {
+        let Some(link) = read_guarded::<Address>(slot_ptr) else {
+            return count;
+        };
+        if link.is_null() || count == retired.len() {
+            return count;
+        }
+        let Some(next) = read_guarded::<Address>(link.offset(link_class::proposed::NEXT)) else {
+            return count;
+        };
+        let Some(vtable) = read_guarded::<Address>(link).filter(|vt| !vt.is_null()) else {
+            return count;
+        };
+        let Some(finished_fn) = read_guarded::<Address>(vtable.offset(link_class::slot::FINISHED.offset()))
+            .and_then(|a| a.as_c_fn::<FinishedFn>())
+        else {
+            return count;
+        };
+        if finished_fn(link) != 0 {
+            // Re-verify the slot still points at `link` before unlinking it ahead of destruction.
+            if read_guarded::<Address>(slot_ptr) != Some(link) {
+                return count;
+            }
+            slot_ptr.store_plain(next);
+            retired[count] = link;
+            count += 1;
+            continue;
+        }
+        slot_ptr = link.offset(link_class::proposed::NEXT);
+    }
+    CUT.fetch_add(1, Relaxed);
+    count
 }
 
 /// Unlink `target` from `camera + 0x20` while holding `CAMERA_LOCK`, then destroy/free `target` via
@@ -505,6 +522,7 @@ pub(crate) fn unlink_controller_with(camera_at: Address, target: Address, detach
             }
             slot_ptr = link.offset(link_class::proposed::NEXT);
         }
+        CUT.fetch_add(1, Relaxed);
         None
     });
     match unlinked_next {
@@ -725,11 +743,13 @@ pub(crate) fn fields(row: &mut Row<'_>) {
     row.u64("cg_why", u64::from(REFUSED.load(Relaxed)));
     row.u64("cg_asks", ASKS.load(Relaxed));
     row.u64("cg_aged", AGED.load(Relaxed));
+    row.u64("cg_cut", CUT.load(Relaxed));
     row.u64("cg_wait_ns", WAIT_NS.load(Relaxed));
 }
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
     use core::sync::atomic::AtomicUsize;
 
@@ -875,6 +895,46 @@ mod tests {
         assert_eq!(cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>(), Address::NULL);
         assert_eq!(c2_addr.load_plain::<usize>(), 0);
         DETACH_CAM_PTR.store(0, Release);
+        });
+    }
+
+    /// The chain of a long fight (26 Dec, a players' game: about 170 links): the head stands behind the shakes and is found, and
+    /// every finished shake goes in one call, however many there are.
+    #[test]
+    fn a_long_fights_chain_is_walked_to_its_end() {
+        TEST_SERIAL.with_exclusive(|| {
+        let vt = make_vtable();
+        let vt_ptr = vt.as_ptr() as usize;
+        for shakes in [63usize, 64, 65, 170, 1000] {
+            let mut bufs = std::vec![[0u8; 0xa0]; shakes + 1];
+            let mut cam_buf = [0u8; 0x40];
+            let cam_addr = addr_of_slice(&mut cam_buf);
+            let head = init_controller(&mut bufs[shakes], vt_ptr, Address::NULL, false);
+            let mut first = head;
+            for i in (0..shakes).rev() {
+                // Every tenth shake still runs.
+                first = init_controller(&mut bufs[i], vt_ptr, first, i % 10 != 0);
+            }
+            cam_addr.offset(camera::MOVEMENT_CONTROLLER).store_plain(first);
+            DETACH_COUNT.store(0, Relaxed);
+            DETACH_SAW_UNLINKED.store(true, Release);
+            DETACH_CAM_PTR.store(cam_addr.value(), Release);
+
+            assert!(unlink_controller_with(cam_addr, head, fake_detach).is_null(), "{shakes} shakes");
+            assert_eq!(DETACH_COUNT.load(Relaxed), 1);
+            let running = shakes.div_ceil(10);
+            assert_eq!(age_chain_with(cam_addr, fake_detach) as usize, shakes - running, "{shakes} shakes");
+            assert!(DETACH_SAW_UNLINKED.load(Acquire));
+            let mut left = 0;
+            let mut link = cam_addr.offset(camera::MOVEMENT_CONTROLLER).load_plain::<Address>();
+            while !link.is_null() {
+                assert_eq!(link.offset(FINISHED_OFF).load_plain::<u8>(), 0);
+                left += 1;
+                link = link.offset(link_class::proposed::NEXT).load_plain::<Address>();
+            }
+            assert_eq!(left, running);
+            DETACH_CAM_PTR.store(0, Release);
+        }
         });
     }
 

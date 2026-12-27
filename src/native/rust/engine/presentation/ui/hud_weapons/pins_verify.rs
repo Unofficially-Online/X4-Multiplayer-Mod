@@ -1,5 +1,5 @@
 //! The pins: X4's two tests, the readers' ship walk and the two active-group getters are the pinned bytes, and
-//! each of the eight sites still calls X4's test; then X4's two tests are kept for the trampolines' callers.
+//! each of the nine sites still calls X4's function; then X4's three are kept for the trampolines' callers.
 use x4::data::weapon;
 use x4::image;
 
@@ -26,6 +26,7 @@ pub fn verify() -> bool {
     STATE.functions.set(Functions {
         primary: Some(weapon::proposed::function::IS_PRIMARY_ACTIVE.as_c_fn()),
         secondary: Some(weapon::proposed::function::IS_SECONDARY_ACTIVE.as_c_fn()),
+        refill: Some(weapon::proposed::function::REFILL_MAGAZINE.as_c_fn()),
     });
     true
 }

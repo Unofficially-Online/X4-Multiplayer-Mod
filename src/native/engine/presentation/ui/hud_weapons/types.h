@@ -1,10 +1,11 @@
-/* HUD weapons, part: X4's numbers, the eight call sites, the pins and the test function table the module
+/* HUD weapons, part: X4's numbers, the nine call sites, the pins and the test function table the module
  * and its tests share. */
 
 #define HUDW_STOP_REASON 248u
 /* the weapon's primary active test: controller class 5, or class 6 with +0xa1 */
 #define HUDW_PRIMARY 0x81d530u
 #define HUDW_SECONDARY 0x81d590u /* the secondary one: class 6 with +0xa2 */
+#define HUDW_REFILL 0x81db10u    /* the lazy refill (gun, now): fills a clip that is due, writes the last shot */
 #define HUDW_CONTROLLER 0x318u /* the weapon's shoot controller */
 #define HUDW_PLAYER_VTABLE 0x2b7d1a8u /* U::PlayerShootController: its flags are X4's own answer */
 #define HUDW_ID 0x08u /* a component's UniverseID */
@@ -19,7 +20,7 @@
 #define HUDW_SHIP_CLASS 0x75u /* the readers' occupied ship: the player's first parent of this class */
 #define HUDW_DEPTH 16u
 #define HUDW_PAGE 0x1000u
-#define HUDW_SITES 8u
+#define HUDW_SITES 9u
 static const struct {
     unsigned rva, target;
     const char *reader;
@@ -27,7 +28,8 @@ static const struct {
         {0xb0607fu, HUDW_PRIMARY, "GetPrimaryWeapon"},    {0xb06c9fu, HUDW_SECONDARY, "GetSecondaryWeapon"},
         {0xb07fd9u, HUDW_SECONDARY, "GetWeaponDetails"},  {0xb07fe0u, HUDW_PRIMARY, "GetWeaponDetails"},
         {0xb08479u, HUDW_SECONDARY, "GetWeaponDetails2"}, {0xb08480u, HUDW_PRIMARY, "GetWeaponDetails2"},
-        {0xb08949u, HUDW_SECONDARY, "GetWeaponDetails3"}, {0xb08950u, HUDW_PRIMARY, "GetWeaponDetails3"}};
+        {0xb08949u, HUDW_SECONDARY, "GetWeaponDetails3"}, {0xb08950u, HUDW_PRIMARY, "GetWeaponDetails3"},
+        {0x81ddadu, HUDW_REFILL, "reload percent"}}; /* 0x81dd70: the five readers are its only callers */
 static const struct {
     unsigned rva, size;
     const char *sha;
@@ -42,6 +44,8 @@ static const struct {
          "32ca6f8c65b4f8e6b63335ef6847647e672a4689d4a9872812de0ce0f0cc0338"}}; /* the active secondary group */
 #define HUDW_PIN_COUNT (sizeof(hudw_pins_list) / sizeof(*hudw_pins_list))
 typedef unsigned char (*hudw_test_fn)(void *);
+typedef unsigned char (*hudw_refill_fn)(void *, double);
 typedef struct {
     hudw_test_fn primary, secondary;
+    hudw_refill_fn refill;
 } hudw_functions;

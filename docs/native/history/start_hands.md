@@ -48,3 +48,44 @@ The test `X4MP_TEST_START_AXIS=<slot>:<thousandths>` lets X4's own handler hear 
 there. With `native_gate_ctl_setpoint=observe` that game must part.
 
 The native Linux gate has no part of this yet.
+
+## 26 Dec 2026: a menu open behind the load
+
+A game of 0.29.4 with the pause refused parted at step 2 (MEASURED, two games): player 2 had opened the options menu while
+the world still stood. Every menu holds a share of X4's controls, so flight control was off there before step 1. On the
+other PC our pass took it off in step 1, too late for that step's move. X4 moves player 1's ship by its controller while
+flight control is on and by its Agent while it is off (NAV_PLAYER at step 1: manual=1 on one PC, parked=1 on the other), and
+the ship stood turned otherwise in the 7th digit. The map does the same without a pause (a reading, not measured).
+
+The first cure (`shands_park` in every frame of the standing world) never ran: it hung on X4's update of the controller, and
+X4 does not call that between the load and step 1 (3 calls at the arming, the 4th in step 1). The test had called it by hand.
+Two games with a menu open in the load, at player 1 and at player 2, parted at step 2 again (MEASURED, 02941f), and one with
+a Resync in travel mode at its step 1.
+
+What the row START_HANDS and the ship's place of those games say (MEASURED), with X4's code (a reading):
+
+- X4 runs a frame in this order: the ship's move, the keys (`0x1250170`), the UI. The load ends in the first part of a frame.
+- Where no menu is open the load asks for the flight keys, so the keys of that same frame switch them on (`0xd88710(8,1)`).
+  Step 1 switches them off before its move (`off=1`) and X4 once more among its keys. On, off and off each throw the ship's
+  way away and make a new one (`0xd9c590`, `0xd9c250`).
+- Where a menu is open the count of its holders is above 0, X4 asks for nothing, and none of the three happens.
+
+Taking our share within the load would spare every PC all three. But a ship in flight that got none of them jumps between
+two places 131 m apart from step to step until the records take over at step 40 (MEASURED, the PC with the menu in the
+Resync game). So the PC with the menu gets what the others have: in the one look between the load and step 1, the UI part of
+the load's own frame, `shands_stand` calls X4's own activation (`0x1251fe0`) for the three contexts that X4 asks for. It
+notes them as active, so the off among the keys of step 1 comes by itself too. A PC without a menu is left as it was.
+
+That look is the probe's (`gate.start_stand` in `ui_lua.first.look`): exactly one in 292 of 292 starts in a ship (MEASURED,
+the logs of one test machine).
+
+The off stops the ship, travel mode too, where 'stop ship in menus' is on, and each PC has its own choice. So the options are
+player 1's before it, as in the pass (`pstk_fly_step`, `pstk_settings_hold`).
+
+- A start, a Continue and a Resync go this way alike. A Resync makes the controller anew like the others.
+- A start on foot makes no controller: nothing is taken before the pass, as before.
+- A late joiner is left alone as before: its controls come up in the running window (`pilot_join/resume.h`).
+
+The row says `stand=1` where the look was there and `off=1` where step 1 switched the keys off: both on every PC, or the cure
+does not stand. `on=1` names the PC whose menu had kept them off, `shut` a look that found another player's hands in the bank,
+`again` how often the share was retaken. `differed` and `later` must be alike on every PC, `flight` 0 at step 1.

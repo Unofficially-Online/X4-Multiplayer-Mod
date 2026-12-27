@@ -2,6 +2,8 @@
  * X4's panel asks each weapon's shoot controller whether it is active, and in a session the guns carry the
  * gate's own controller (the lease that fires them on every client), so every weapon showed grey.
  * The panel's eight calls of the two tests go through this module: a no becomes X4's own active-group rule.
+ * The panel's question about the reload writes nothing into the gun (X4's fills a clip that is due, on the asking
+ * PC only): pilot_fire's receipt fills it in the same step on every PC.
  * Turn on: native_gate_hud_weapons (on in every session; needs native_gate_pilot_fire). Stop 248.
  * Limits: presentation only, UI thread only; no Linux twin.
  * History: docs/native/history/hud_weapons.md */
@@ -11,6 +13,7 @@
  *   hudw_arm()                       gate.hud_weapons: in a session (UI thread); a rerun after a UI reload: 1
  *   hudw_primary(w), hudw_secondary(w)
  *                                    called by X4: the eight redirected calls in the UI's five weapon readers
+ *   hudw_refill(w, now)              called by X4: the ninth, the refill behind the readers' reload percent
  *   hudw_check()                     every gate tick: a site lost stops the gate with HUDW_STOP_REASON
  *   hudw_uninstall()                 at the stop: X4's calls back
  *   hudw_status(out, capacity)       gate.hud_weapons_status: HUD_WEAPONS_STATUS and HUD_WEAPONS_STOP */
@@ -32,7 +35,7 @@ static unsigned char *(*hudw_ship_test)(void); /* tests: in place of the univers
 static int hudw_thread_any; /* tests: any thread asks */
 /* The readers' counters: the UI thread (interlocked). */
 static volatile LONG64 hudw_asks, hudw_yes, hudw_own, hudw_answered[2], hudw_unlisted, hudw_no_ship,
-        hudw_elsewhere, hudw_slots[PILOT_SLOTS + 1];
+        hudw_elsewhere, hudw_slots[PILOT_SLOTS + 1], hudw_refills;
 
 /* ---- The occupied ship and its groups ---- */
 
@@ -131,6 +134,15 @@ static unsigned char hudw_primary(void *weapon) {
 static unsigned char hudw_secondary(void *weapon) {
     return hudw_rule((unsigned char *)weapon, 1, hudw_fn.secondary(weapon));
 }
+/* The refill behind the reload percent: none. X4 fills a clip whose time has come when anybody asks and writes
+ * 'now' into the gun; a picture's question comes on one PC alone. The percent is the same without it. */
+static unsigned char hudw_refill(void *weapon, double now) {
+    if (!hudw_installed) {
+        return hudw_fn.refill(weapon, now);
+    }
+    InterlockedIncrement64(&hudw_refills);
+    return 0;
+}
 
 /* ---- The trampolines and the sites (c_kept_call.h, c_kept.h: kept C) ---- */
 
@@ -152,6 +164,7 @@ static int hudw_pins(void) {
     }
     hudw_fn.primary = (hudw_test_fn)(void *)(X4P(HUDW_PRIMARY));
     hudw_fn.secondary = (hudw_test_fn)(void *)(X4P(HUDW_SECONDARY));
+    hudw_fn.refill = (hudw_refill_fn)(void *)(X4P(HUDW_REFILL));
     return 1;
 }
 #include "presentation/ui/hud_weapons/c_kept.h"
@@ -214,6 +227,7 @@ static int hudw_status(char *out, size_t capacity) {
         status_append_text(&row, k > 1 ? "/" : "");
         status_append_i64(&row, hudw_slots[k]);
     }
+    status_i64(&row, "refills", hudw_refills);
     return status_end(&row);
 }
 #else

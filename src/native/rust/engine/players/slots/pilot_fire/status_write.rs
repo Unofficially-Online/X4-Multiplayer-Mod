@@ -44,6 +44,7 @@ fn head(row: &mut Row) {
         .append_uint(last.slot.get());
     row.append_text("/g").append_uint(last.gun.get()).append_text("/").append_ctext(last.class.get());
     row.append_text("/").append_text(if last.local.get() != 0 { "local" } else { "sim" });
+    row.append_text(" filled=").append_u64(c.filled.get()).append_text("/t").append_u64(c.filled_tick.get());
     row.append_text(" cleared=").append_u64(c.cleared.get()).append_text(" firing=");
     row.append_uint(STATE.frame_firing.get()).append_text(" receipt=").append_hex64(c.receipt.get());
     row.append_text(" stage=").append_ctext(STATE.stage.get()).append_text(" failures=");

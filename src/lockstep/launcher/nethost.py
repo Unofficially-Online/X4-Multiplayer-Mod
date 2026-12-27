@@ -236,6 +236,13 @@ class HostJob(netplay.Job):
         start_players = total - len(opened)
         name = (self.request.name
                 or (f'{start_players}+{len(opened)}-player game' if opened else f'{total}-player game'))
+        if opened and netplay.auto_open_on(self.config) and self.own_slot() == 1 and not self.join_game(False):
+            # Who loads with everybody is known at Start only (26 Dec: '1 player + 1 drop-in slot', the friend in the lobby
+            # in time sat on the drop-in slot, counted as a late joiner and was refused by a server that takes none). The
+            # lobby has ordinary places; at Start the empty ones become the drop-in slots (build_pending_session).
+            self.later_places, opened = len(opened), ()
+            self.flow.log(f'netplay: {self.later_places} drop-in slot(s): who is in the lobby at Start loads with everybody, '
+                          'the places still empty then stay open')
         self.flow.session_info['game_name'] = name
         if self.request.name:
             from . import report
@@ -2165,10 +2172,12 @@ class HostJob(netplay.Job):
             lobby_host.poll()
             self.update_announcer(len(players))
             # the common load's slots (all but the drop-in ones) must be ready; the drop-in players join later
-            others = [row for row in players if not row['host'] and row['slot'] not in game['open']]
+            came = self.came_behind_start(game, players)
+            others = [row for row in players if not row['host'] and (row['slot'] not in game['open'] or row in came)]
             ready = [row for row in others if row['ready']]
             all_joined_ready = all(row['ready'] for row in others)
-            full = len(ready) == game['players_max'] - len(game['open']) - 1
+            full = not came and (len(ready) == game['players_max'] - len(game['open']) - 1
+                                 or self.enough_here(game, len(ready), len(others)))
             if (not full and game.get('continued') and not game['open'] and not game.get('start_asked')
                     and self.all_back(missing_slots(players, game['players_max'], game['open']), all_joined_ready,
                                       netplay.away_rows(answer))):
@@ -2189,6 +2198,9 @@ class HostJob(netplay.Job):
             if pending:   # factions: a company changes hands only by the host's Allow (names-1)
                 game['start_asked'] = False
                 resync_row(self.flow.log, 'takeover_pending')
+            if came and not pending and all(row['ready'] for row in came) and (answer or {}).get('stamp', 0) >= game.get('remade_stamp', 0):
+                self.make_room(game, lobby_host, came)   # the session is made again with them, as at the Start
+                continue
             if full:
                 resync_row(self.flow.log, 'all_ready')
             # Partial lobby start:
@@ -2233,6 +2245,29 @@ class HostJob(netplay.Job):
                       slot_info=getattr(lobby_host, 'slot_info', None) or None, slot_move=bool(game.get('host_move')),
                       **host_notice(game))
             self.sleep(LOOP_S)
+
+    def came_behind_start(self, game, players):
+        """The rows of the players who came while the session was being made, behind the Start (up to two minutes for a new
+        start): each sits on a place this Start had given away as a drop-in slot. The server starts no game with a player
+        on an open place, so the launcher asked again and again and both sides waited for good (26 Dec)."""
+        given = () if game.get('session_pending') else game.get('auto_open_promoted') or ()
+        return [row for row in players if not row['host'] and row['slot'] in given]
+
+    def make_room(self, game, lobby_host, came):
+        """The places of `came` are the common load's again; the Start, already asked for, makes the session once more
+        (build_pending_session). At most once for each player who comes: who is in the new session is not on an open place."""
+        slots = {row['slot'] for row in came}
+        self.flow.log(f'netplay: player(s) {", ".join(map(str, sorted(slots)))} came while the session was being made: it is '
+                      'made again, and they load with everybody')
+        game['open'] = game['auto_open_promoted'] = tuple(k for k in game['open'] if k not in slots)
+        lobby_host.open_slots = frozenset(game['open'])
+        game['session_pending'] = game['start_asked'] = True
+
+    def enough_here(self, game, ready, joined):
+        """True when the players of the common load are here and ready in a lobby whose drop-in places are fixed at Start
+        (run_lobby_first, later_places): everyone who joined is ready, and no more places than those are empty."""
+        later = getattr(self, 'later_places', 0) if game.get('session_pending') else 0
+        return bool(later) and ready == joined and ready >= game['players_max'] - later - 1
 
     def start_after_due(self, game, away=(), present=()):
         """x4ls host --continue ID --start-after S: a continued game starts S seconds after hosting by itself (the round
@@ -2627,7 +2662,9 @@ class HostJob(netplay.Job):
                 command = None   # factions: a company changes hands only by the host's Allow (names-1)
             if pending_takeover:
                 resync_row(self.flow.log, 'takeover_pending')
-            full = lobby_host.all_ready() and not pending_takeover
+            here = lobby_host.present_players().values()
+            full = ((lobby_host.all_ready() or self.enough_here(game, sum(1 for p in here if p.ready), len(here)))
+                    and not pending_takeover)
             if full:
                 resync_row(self.flow.log, 'all_ready')
             if command is None and self.start_after_due(game, lobby_host.away_rows(), set(lobby_host.players)):

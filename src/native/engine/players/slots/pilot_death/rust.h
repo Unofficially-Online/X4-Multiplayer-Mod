@@ -317,6 +317,9 @@
 #ifndef PDEATH_SUIT_LAG
 #define PDEATH_SUIT_LAG 5u
 #endif
+#ifndef PDEATH_ARRIVE_WAIT
+#define PDEATH_ARRIVE_WAIT 1200u
+#endif
 #ifndef PDEATH_SUIT_STAY
 #define PDEATH_SUIT_STAY 4
 #endif
@@ -1805,6 +1808,10 @@ static inline int pdeath_suit_pass(unsigned k, uint64_t tick) {
 int x4pdeath_pdeath_seat(unsigned k, unsigned char *controller);
 static inline int pdeath_seat(unsigned k, unsigned char *controller) {
     return x4pdeath_pdeath_seat(k, controller);
+}
+int x4pdeath_pdeath_arrive_first(uint64_t tick, unsigned char *controller);
+static inline int pdeath_arrive_first(uint64_t tick, unsigned char *controller) {
+    return x4pdeath_pdeath_arrive_first(tick, controller);
 }
 void x4pdeath_pveh_allow(uint64_t tick);
 static inline void pveh_allow(uint64_t tick) {

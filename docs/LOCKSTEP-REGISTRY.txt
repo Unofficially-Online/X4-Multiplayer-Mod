@@ -328,6 +328,11 @@ function's entry, must agree with its owner first)
   0xb08480                                                                                         rule: active when in the active
   0xb08949                                                                                         group of X4's player's occupied
   0xb08950                                                                                         ship (presentation only)
+  0x81ddad   the reload percent of those five (0x81dd70, no       presentation/ui/hud_weapons.h hudw_    call re-pointed (the same page):
+             other caller): call 0x81db10, the lazy refill, which   refill (native_gate_hud_        nothing is filled for a picture;
+             writes the gun's magazine and last shot                weapons, every client)           pilot_fire's receipt fills the
+                                                                                                   players' guns in one step on
+                                                                                                   every client
   0x2b611f8  U::BombLauncher's vtable slot 674 (Move, 0x849440): players/slots/pilot_bomb.h pbomb_   8 bytes (the slot, not code): for
              Weapon::Move, whose shot asks the PlayerBombLauncher-  move (native_gate_pilot_bomb,  a slot's launcher X4's Move in
              ShootController (slot 14 0x7e5c20: bytes 0x38f072e/f), every client, frame thread)  the slot's scope with its trigger,

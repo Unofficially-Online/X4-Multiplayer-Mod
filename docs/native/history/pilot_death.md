@@ -449,3 +449,28 @@ or walking range (`0xd..0x10`), and raw `pstk_walk` would have called the local 
 `pdeath_release_held()` (C `c_kept_dying.h` and Rust `respawn.rs`) now checks `pstk_replay_handlers_ok` and dispatches
 releases via `pstk_replay_walk`, keeping exact parity with `pstk_frame` and drop releases (`pstk_release_record`) while
 remaining fail-closed against genuinely foreign handlers.
+
+## 26 Dec: player 1's new ship is a big one (stop 163)
+
+MEASURED (nx-0294g-seat-p1, rm-0294g-suit-pic, nx-0295a-seat-p1): player 1 out in the spacesuit, /respawn, the ship that
+comes back is a battleship: 14 steps after it was made `respawn_not_in_control` ended the session for everybody. An L
+destroyer the same, and without /respawn too: who dies in the suit gets the ship 300 steps later. With an M
+freighter (nx-0294g-park-p1) the same script went on. The teleport's own event tells them apart in the step it is posted:
+PILOT_TELEPORT flags=1/1/0 (its first byte: take the helm) for the freighter, 0/1/0 for the battleship, at the same spot of
+the bridge each time.
+
+READING (`0x7143c0`, `0x7154b0`): asked for control, X4 looks for a player's seat only where the ship's control room is a
+cockpit (class 0x10) and the pilot post is free; without one the place is the room's transporter and the byte is 0. So a
+teleport with control="true" to a big ship ends on foot on its bridge, as every teleport there does. More steps change
+nothing.
+
+Now (`respawn.rs` arrive_first): at the seat tick player 1 has arrived when the controller holds the new ship, or when
+there is no controller and the player stands inside it (first ancestor of the ship class, as `aboard1` asks). On foot:
+the slot lives with that ship, no controller, walking from this tick; the walk to the helm is the player's. What the dead
+slot missed is done there: keys held at the death are let go, and the walking context's edge, which X4 raises at the
+teleport and whose record a dead slot throws away (MEASURED in the three stopped games: foot edges=3/3/2, foot_on=0), is
+recorded once more, as the seat does with the flight control's. The seat asks the same the other way round, a guard: no
+road to it was found (a walker's /respawn is refused, and the suit's own teleport comes before the death). Neither: the
+slot stays dead and waits up to 1,200 steps (event wait:1, once), and only then the old stop. PILOT_DEATH says `live:1`
+alone for a seat, `live:1,foot:1` on foot. All of it is asked of the simulation, the same on every client. Slots 2..N are
+put into the seat by our own code and were never hit.

@@ -8,6 +8,7 @@ mod attention_compute;
 pub mod c_api;
 mod chains_refresh;
 mod changes_log;
+mod kept_end;
 mod lua_export;
 mod objects_filter;
 mod patches_install;

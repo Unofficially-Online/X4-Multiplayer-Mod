@@ -558,6 +558,7 @@ _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_off_seat), int (un
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_lose), int (unsigned k, uint64_t tick)), "c_api.rs function pdeath_lose: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_suit_pass), int (unsigned k, uint64_t tick)), "c_api.rs function pdeath_suit_pass: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_seat), int (unsigned k, unsigned char *controller)), "c_api.rs function pdeath_seat: not the C prototype");
+_Static_assert(__builtin_types_compatible_p(__typeof__(pdeath_arrive_first), int (uint64_t tick, unsigned char *controller)), "c_api.rs function pdeath_arrive_first: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_allow), void (uint64_t tick)), "c_api.rs function pveh_allow: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_adopt_ok), int (uint64_t tick, const uint8_t *ship_now)), "c_api.rs function pveh_adopt_ok: not the C prototype");
 _Static_assert(__builtin_types_compatible_p(__typeof__(pveh_adopt), int (uint64_t tick, unsigned char *controller)), "c_api.rs function pveh_adopt: not the C prototype");

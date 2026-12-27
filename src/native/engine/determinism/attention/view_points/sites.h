@@ -1,6 +1,7 @@
 /* View points, part: the X4 code we patch, as x4/patch.h sites, and the X4 functions we depend on.
  *   - the 20 loads of the universe record in X4's attention functions: they read our page's pointer instead;
  *   - SetAttention's call of vtable slot 703: it calls view_attention through our page;
+ *   - SetAttention's call of vtable slot 688: it calls view_active_answer through our page;
  *   - ConnectTo's SetAttention call for the re-parented object: it calls view_connect_attention through a
  * stub. Before anything is installed, every function holding a site must be the one studied (x4_require).
  * The sites are written and taken back here; install.h decides when. */
@@ -41,6 +42,7 @@ static inline volatile x4_universe *view_universe_slot(void) {
 
 static x4_patch_site view_loads[VIEW_SITES];
 static x4_patch_site view_slot_call;
+static x4_patch_site view_active_call;
 static x4_patch_site view_connect_call;
 
 /* The sites aimed from their facts at our current page and stub (asked again whenever they are used, since
@@ -52,6 +54,8 @@ static void view_sites_aim(void) {
     }
     x4_patch_aim_call_through(&view_slot_call, &x4_site_component_set_attention_slot_call, "view_points",
                               view_page ? view_page + VIEW_PAGE_CALL : NULL);
+    x4_patch_aim_call_through(&view_active_call, &x4_site_component_set_attention_active_call, "view_points",
+                              view_page ? view_page + VIEW_PAGE_ACTIVE : NULL);
     x4_patch_aim_call(&view_connect_call, &x4_site_component_connect_to_set_attention_call, "view_points",
                       view_points_sites.stub_page);
 }
@@ -63,6 +67,10 @@ static int view_site_state(unsigned i) {
 static int view_call_state(void) {
     view_sites_aim();
     return x4_patch_state(&view_slot_call);
+}
+static int view_active_call_state(void) {
+    view_sites_aim();
+    return x4_patch_state(&view_active_call);
 }
 static int view_connect_state(void) {
     view_sites_aim();
@@ -79,7 +87,7 @@ static int view_install_patches(void) {
             return 0;
         }
     }
-    if (!x4_patch_install(&view_slot_call)) {
+    if (!x4_patch_install(&view_slot_call) || !x4_patch_install(&view_active_call)) {
         return 0;
     }
     if (view_mode == VIEW_PLAYERS && view_points_sites.connect_on) {
@@ -101,6 +109,9 @@ static int view_remove_patches(void) {
     int all = 1;
     view_sites_aim();
     if (view_connect_call.installed && !x4_patch_restore(&view_connect_call)) {
+        all = 0;
+    }
+    if (view_active_call.installed && !x4_patch_restore(&view_active_call)) {
         all = 0;
     }
     if (view_slot_call.installed && !x4_patch_restore(&view_slot_call)) {
@@ -147,7 +158,8 @@ static unsigned char *view_page_near(void) {
             if (!p) {
                 continue;
             }
-            int fits = x4_patch_reaches(&view_slot_call, p + VIEW_PAGE_CALL);
+            int fits = x4_patch_reaches(&view_slot_call, p + VIEW_PAGE_CALL) &&
+                       x4_patch_reaches(&view_active_call, p + VIEW_PAGE_ACTIVE);
             for (unsigned i = 0; fits && i < VIEW_SITES; i++) {
                 fits = x4_patch_reaches(&view_loads[i], p + VIEW_PAGE_UNIVERSE);
             }

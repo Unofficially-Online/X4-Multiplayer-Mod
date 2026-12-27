@@ -49,6 +49,14 @@ static void ul_display_status(status_row *row) {
     status_append_u64(row, ul_display_target[UL_MONEY]);
     status_u64(row, "moneylooks", ul_moneys.looks);
     status_u64(row, "moneyus", ul_money_us());
+    status_key(row, "orders");
+    status_append_u64(row, ul_lua[UL_ORDERS]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_sim[UL_ORDERS]);
+    status_append_text(row, "/");
+    status_append_i64(row, ul_other[UL_ORDERS]);
+    status_append_text(row, "/");
+    status_append_u64(row, ul_display_target[UL_ORDERS]);
 }
 /* The ui_lazy_status row; the length, 0 when it does not fit. */
 static int ul_status(char *out, size_t cap) {

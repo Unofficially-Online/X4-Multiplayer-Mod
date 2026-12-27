@@ -9,10 +9,16 @@ static uint64_t idm_next(unsigned char *map) {
     unsigned char *bank = idm_bank(map, (head - 1u) >> 15);
     return bank ? ((uint64_t)idm_generation(bank, (head - 1u) & 0x7fffu) << 18) | head : 0;
 }
-/* The empty slots in bank zero are linked in slot order. Live entries retain the same object and ID. */
+/* The empty slots in bank zero are linked in slot order. Live entries retain the same object and ID.
+ * A map without a live entry becomes what a process that never used it has: there X4 makes the bank itself,
+ * and its slots begin at generation 0. With a live entry they begin at 1: an ID of generation 0 names nothing,
+ * and the account handle 1 stays X4's 'none' while slot 1's first object is gone. */
 static int idm_rebuild(unsigned char *map, unsigned char *bank0, idm_result_t *r) {
     uint64_t digest = 0xcbf29ce484222325ULL;
-    uint32_t prev = 0, used = 0, unused = 0;
+    uint32_t prev = 0, used = 0, unused = 0, laid = 0;
+    for (uint32_t i = 0; i < IDM_BANK_SLOTS && !laid; i++) {
+        laid = idm_used(bank0, i) ? IDM_GENERATION : 0u;
+    }
     for (uint32_t i = 0; i < IDM_BANK_SLOTS; i++) {
         unsigned e;
         unsigned char *g = idm_group(bank0, i, &e);
@@ -27,7 +33,7 @@ static int idm_rebuild(unsigned char *map, unsigned char *bank0, idm_result_t *r
             continue;
         }
         volatile uint32_t *gen = (volatile uint32_t *)(g + 0x18u + (e >> 1) * 4u);
-        *gen = (*gen & ~(0xffffu << ((e & 1u) * 16u))) | (IDM_GENERATION << ((e & 1u) * 16u));
+        *gen = (*gen & ~(0xffffu << ((e & 1u) * 16u))) | (laid << ((e & 1u) * 16u));
         *(volatile uint32_t *)(g + 0x1c) &= ~(0xfu << (16u + 4u * e));
         *(volatile uint64_t *)(g + (size_t)e * 8u) = prev;
         /* next filled by the slot after it */

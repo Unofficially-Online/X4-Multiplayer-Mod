@@ -4,7 +4,7 @@
 static unsigned char test_hown_universe[0x400], test_hown_camera[0x900];
 static unsigned char *test_hown_at; /* the universe pointer */
 static void *test_hown_head_vt[64], *test_hown_other_vt[64];
-static unsigned char test_hown_links[16][0x100];
+static unsigned char test_hown_links[256][0x100];
 static unsigned test_hown_used, test_hown_made, test_hown_unlinked;
 static unsigned char test_hown_isa_head(void *link, int cls) {
     (void)link;
@@ -22,7 +22,7 @@ static void *test_hown_next(void *link) {
 }
 static unsigned char *test_hown_link(void *const *vt, const void *owner, unsigned char *next) {
     unsigned char *l = test_hown_links[test_hown_used++];
-    assert(test_hown_used <= 16);
+    assert(test_hown_used <= 256);
     memset(l, 0, 0x100);
     memcpy(l, &vt, 8);
     memcpy(l + HOWN_OWNER, &owner, 8);
@@ -95,6 +95,105 @@ static void test_hown_end(void *controller) {
     pslot_ending = NULL;
     pslot_ending_thread = 0;
 }
+/* A link of `owner`'s head (or a shake, owner NULL) in front of the camera's chain, as X4 puts a new one. */
+static unsigned char *test_hown_push(const void *owner) {
+    unsigned char *const link =
+            test_hown_link(owner ? test_hown_head_vt : test_hown_other_vt, owner, test_hown_first());
+    memcpy(test_hown_camera + HOWN_CHAIN, &link, 8);
+    return link;
+}
+/* A players' game on 0.29.4 (26 Dec): the end of a controller behind a long fight's shakes, on every client's camera: its head
+ * goes. Called with the anchor link alone on the camera, as the tests behind it. */
+static void test_head_own_long_fight(unsigned char *c1, unsigned char *c2) {
+    unsigned char *const anchor = test_hown_first();
+    static const unsigned shakes[] = {0, 1, 62, 63, 64, 65, 170, 240};
+    hown_mode = HOWN_ON;
+    for (unsigned own = 1; own <= 2; own++) {
+        unsigned char *const mine = own == 1 ? c1 : c2, *const other = own == 1 ? c2 : c1;
+        hown_own_test = own;
+        for (unsigned i = 0; i < sizeof(shakes) / sizeof(shakes[0]); i++) {
+            const LONG64 dropped = hown_dropped, kept = hown_kept, cut = hown_cut;
+            test_hown_used = 1;
+            (void)test_hown_push(mine);
+            for (unsigned n = 0; n < shakes[i]; n++) {
+                (void)test_hown_push(NULL);
+            }
+            test_hown_end(other);
+            assert(test_hown_heads() == 1 && hown_kept == kept + 1 && hown_dropped == dropped);
+            test_hown_end(mine);
+            assert(!test_hown_heads() && hown_dropped == dropped + 1 && hown_cut == cut);
+            assert(hown_links >= (LONG64)shakes[i] + 2); /* the anchor too, at the first end */
+            memcpy(test_hown_camera + HOWN_CHAIN, &anchor, 8);
+        }
+    }
+    /* Two heads of one controller: both go. */
+    test_hown_used = 1;
+    (void)test_hown_push(c2);
+    (void)test_hown_push(NULL);
+    (void)test_hown_push(c2);
+    test_hown_end(c2);
+    assert(!test_hown_heads() && test_hown_first() && test_hown_first() != anchor);
+    memcpy(test_hown_camera + HOWN_CHAIN, &anchor, 8);
+}
+/* A controller's pathing state: there while it lives, 0 from its end on. */
+static void test_hown_state(unsigned char *controller, uintptr_t state) {
+    memcpy(controller + HOWN_CONTROLLER_STATE, &state, 8);
+}
+static void *test_hown_owner_of(const unsigned char *link) {
+    void *owner;
+    memcpy(&owner, link + HOWN_OWNER, 8);
+    return owner;
+}
+/* X4's pose of a head: it reads through the controller, so a head has a living one or none. */
+static unsigned test_hown_posed;
+static void *test_hown_pose(void *link, float *out, double time, unsigned char replace) {
+    const unsigned char *const owner = test_hown_owner_of(link);
+    uintptr_t vt = 0, state = 0;
+    (void)out;
+    (void)time;
+    (void)replace;
+    if (owner) {
+        memcpy(&vt, owner, 8);
+        memcpy(&state, owner + HOWN_CONTROLLER_STATE, 8);
+        assert(state && vt == hown_controller_vtable);
+    }
+    ++test_hown_posed;
+    return link;
+}
+/* A head whose controller is gone is posed without one, whoever left it there. */
+static void test_head_own_pose(unsigned char *c1) {
+    static void *stock_vt[1], *base_vt[1];
+    static unsigned char gone[0x100];
+    unsigned char *const anchor = test_hown_first();
+    void *vt = stock_vt;
+    const fpcb_pose_fn pose = fpcb_pose_of[0];
+    const LONG64 asked = hown_posed, guarded = hown_gone;
+    float out[16] = {0};
+    fpcb_pose_of[0] = test_hown_pose;
+    test_hown_posed = 0;
+    hown_controller_vtable = (uintptr_t)stock_vt;
+    memcpy(c1, &vt, 8);
+    memcpy(gone, &vt, 8);
+    test_hown_used = 1;
+    unsigned char *link = test_hown_push(c1);
+    (void)fpcb_head_pose(link, out, 1.0, 0);
+    assert(test_hown_owner_of(link) == c1 && hown_gone == guarded);
+    /* its state is cleared; then: only its table is the base class's (the memory in another's hands) */
+    link = test_hown_push(gone);
+    (void)fpcb_head_pose(link, out, 1.0, 0);
+    assert(!test_hown_owner_of(link) && hown_gone == guarded + 1);
+    (void)fpcb_head_pose(link, out, 1.0, 0);
+    vt = base_vt;
+    memcpy(gone, &vt, 8);
+    test_hown_state(gone, 0x5000);
+    link = test_hown_push(gone);
+    (void)fpcb_head_pose(link, out, 1.0, 0);
+    assert(!test_hown_owner_of(link) && hown_gone == guarded + 2 && hown_posed == asked + 4 &&
+           test_hown_posed == 4);
+    fpcb_pose_of[0] = pose;
+    memcpy(test_hown_camera + HOWN_CHAIN, &anchor, 8);
+    hown_controller_vtable = 0;
+}
 static void test_head_own(void) {
     static unsigned char c1[0x100], c2[0x100], c3[0x100], ship1[0x400];
     static pslot_slot saved_slots[PILOT_SLOTS + 1];
@@ -134,6 +233,7 @@ static void test_head_own(void) {
     }
     pslots[2].controller = c2;
     pslots[3].controller = c3;
+    test_hown_state(c1, 0x5000);
     ui_thread = GetCurrentThreadId();
     pstk_scope_slot = 0;
     hown_asked = hown_made = hown_skipped = hown_dropped = hown_kept = hown_plain = hown_foreign =
@@ -188,7 +288,7 @@ static void test_head_own(void) {
     hown_drop();
     assert(!test_hown_owner() && hown_plain == 1 && test_hown_unlinked == 2);
     {
-        char row[384];
+        char row[512];
         assert(hown_status(row, sizeof(row)) && strstr(row, " mode=on asked=") &&
                strstr(row, " head=0 foreign=0 own=1 "));
     }
@@ -204,7 +304,7 @@ static void test_head_own(void) {
     hown_make(c1);
     assert(test_hown_owner() == c2 && test_hown_heads() == 1 && hown_skipped == 6);
     {
-        char row[384];
+        char row[512];
         assert(hown_status(row, sizeof(row)) && strstr(row, " head=2 foreign=0 own=2 "));
     }
     test_hown_end(c3);
@@ -228,7 +328,7 @@ static void test_head_own(void) {
         memcpy(test_hown_camera + HOWN_CHAIN, &load, 8);
         unsigned char *const odd = test_hown_link(test_hown_head_vt, ship1, test_hown_first());
         memcpy(test_hown_camera + HOWN_CHAIN, &odd, 8);
-        char row[384];
+        char row[512];
         assert(hown_status(row, sizeof(row)) && strstr(row, " swept=0 dice=5 head=?+1+2+3 foreign=1 own=3 "));
         pstk_scope_slot = 3;
         hown_sweep();
@@ -267,13 +367,16 @@ static void test_head_own(void) {
     assert(test_hown_owner() == c1);
     test_hown_end(c3);
     assert(!test_hown_heads() && hown_kept == 3); /* observe: dropped as X4 does, counted as kept */
+    test_head_own_long_fight(c1, c2);
+    test_head_own_pose(c1);
+    hown_own_test = 1;
     /* No universe, no camera: nothing. */
     test_hown_at = NULL;
     hown_mode = HOWN_ON;
     test_hown_end(c1);
     hown_drop();
     {
-        char row[384];
+        char row[512];
         assert(hown_status(row, sizeof(row)) && strstr(row, " head=- "));
     }
     test_hown_at = test_hown_universe;
@@ -317,7 +420,7 @@ static void test_head_own(void) {
     puts("head own: on client 1 another slot's end keeps player 1's head and its seat makes none (slots 2 and 3), player 1's own "
          "end drops its head and its seat makes it; on client 2 and 3 their own slot's seat makes theirs and another slot's or X4's "
          "player's none; a camera's making drops the first head as X4 does; the row names the heads and counts another slot's, "
-         "the sweep takes them off outside every scope; observe lets "
+         "the sweep takes them off outside every scope; a controller's end finds its head behind 240 shakes; a head whose controller is gone is posed with none; observe lets "
          "X4 do it; arming refuses another mode and a late call PASS");
 }
 #include "x4/head_own/test_camera_image.h"

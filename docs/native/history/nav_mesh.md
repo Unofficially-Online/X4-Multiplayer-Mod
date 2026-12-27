@@ -226,3 +226,14 @@ the host). The interior's own update after the two calls runs as before. The eve
 flag at +0x20; the session sends that one too), for a plan the session did not have, for an interior without a
 portable key, when the same plan is asked for once more inside the window, and after the window. Not covered: a plan
 the session itself finished in the save's own step, whose event the session still sends one step later.
+
+## 2026-12-26: an object that ends while its mesh is made
+A players' game on 0.29.4 (new game, two Windows PCs) went out of sync at step 3,753 with the navmesh part of the digest
+alone: all 33 builds of both PCs were alike (step, object, take, tiles, geometry, input), and motion, runtime IDs and world
+stayed alike to the last common step. A dock area had ended between its build's take (3,733) and its release (3,752). The
+fold asked X4's component map at the release whether the object exists (3 Dec, above); a dead object leaves that map when
+the last thing that holds it lets go, on one PC sooner than on another. One PC counted the build as `gone=` and left it out.
+So the object's key, its class and whether it is in the map are now asked at the take, inside that join: there the object is
+alive on every client, or X4's build finds none on every client. The created identities had the same fault: a dead object's
+key goes with it. `ended=` counts builds whose object this PC's map had let go by the release (they fold); it may differ
+between the PCs.

@@ -126,7 +126,10 @@ class LanDropIn(FlowCase):
         self.assertIsNotNone(again, (third.state.lines, third.logs[-6:]))
         self.assertEqual((again.slot, again.late), (2, True))
 
+    @mock.patch.dict('os.environ', {netplay.AUTO_OPEN_ENV: '0'})
     def test_a_drop_in_player_before_the_start_waits_and_the_common_load_starts_without_it(self):
+        """With the places fixed when the lobby opens (X4MP_AUTO_OPEN=0). As shipped they are fixed at Start and who is
+        there loads with everybody: test_launcher_drop_in_places."""
         files = fakes.make_session(self.root / 'host-session', 3, open_slots=(3,))
         host = self.flow('host', fakes.network(None), master_url=None, host_files=files, auto_start=False)
         host.request('HOST|0|2+1|')

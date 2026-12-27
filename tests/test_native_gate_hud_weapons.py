@@ -2,7 +2,7 @@
 presentation/ui/hud_weapons.h).
 
 Static checks: the session default and what it needs, the probe's arming and status rows, the gate's methods, tick check
-and restore, the eight call sites of the two active tests in the five UI readers, the registry's entries, the scoped look
+and restore, the eight call sites of the two active tests in the five UI readers and the refill behind their percent, the registry's entries, the scoped look
 op of the UI replay script. With the read-only stock colours (X4LAN_GAMEDATA/base/libraries/colors.xml) and, when the
 x4-re copy of the stock UI is there, crosshair handling.lua: the panel's active colours are the blue ones, the inactive ones
 grey, and the panel picks them by GetWeaponDetails3's active flag. The C half's behaviour (slots 2, 3 and 8 presented, the
@@ -32,7 +32,8 @@ PANEL = RE / 'gamelua/08/ui/core/lua/crosshair handling.lua'
 SKIP_PANEL = ('needs the stock ui/core/lua/crosshair handling.lua read only: the x4-re copy (X4_RE; X4LAN_GAMEDATA holds no '
               'ui files)')
 SITES = {0xb0607f: 'HUDW_PRIMARY', 0xb06c9f: 'HUDW_SECONDARY', 0xb07fd9: 'HUDW_SECONDARY', 0xb07fe0: 'HUDW_PRIMARY',
-         0xb08479: 'HUDW_SECONDARY', 0xb08480: 'HUDW_PRIMARY', 0xb08949: 'HUDW_SECONDARY', 0xb08950: 'HUDW_PRIMARY'}
+         0xb08479: 'HUDW_SECONDARY', 0xb08480: 'HUDW_PRIMARY', 0xb08949: 'HUDW_SECONDARY', 0xb08950: 'HUDW_PRIMARY',
+         0x81ddad: 'HUDW_REFILL'}
 
 
 class WiringTests(unittest.TestCase):
@@ -66,9 +67,10 @@ class WiringTests(unittest.TestCase):
         self.assertIn('#define HUDW_STOP_REASON 248u', module)
         self.assertIn('#define HUDW_PRIMARY 0x81d530u', module)
         self.assertIn('#define HUDW_SECONDARY 0x81d590u', module)
-        sites = {int(rva, 16): target for rva, target in re.findall(r'\{(0x[0-9a-f]+)u,(HUDW_PRIMARY|HUDW_SECONDARY),"Get\w+"\}', code(module, True))}
+        self.assertIn('#define HUDW_REFILL 0x81db10u', module)
+        sites = {int(rva, 16): target for rva, target in re.findall(r'\{(0x[0-9a-f]+)u,(HUDW_PRIMARY|HUDW_SECONDARY|HUDW_REFILL),"[^"]+"\}', code(module, True))}
         self.assertEqual(sites, SITES)
-        self.assertIn('#define HUDW_SITES 8u', module)
+        self.assertIn('#define HUDW_SITES 9u', module)
         tests = (ENGINE / 'core/tests/test_gate.c').read_text(encoding='utf-8')
         self.assertIn('#include "presentation/ui/tests/test_hud_weapons.h"', tests)
         self.assertIn('test_hud_weapons_image(argv[1]);', tests)

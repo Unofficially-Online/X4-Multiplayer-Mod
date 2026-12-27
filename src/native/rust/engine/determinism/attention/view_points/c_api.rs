@@ -10,7 +10,7 @@ use x4::patch::{OwnPage, Site, SiteState};
 use super::state::*;
 use super::types::*;
 use super::{
-    attention_compute, chains_refresh, changes_log, lua_export, objects_filter, patches_install,
+    attention_compute, chains_refresh, changes_log, kept_end, lua_export, objects_filter, patches_install,
     phantoms_arm, status_write, viewpoints_latch,
 };
 
@@ -23,6 +23,8 @@ pub const PILOT_SLOTS: u32 = 8;
 
 /// X4's compute_attention call as SetAttention makes it: the hook's signature.
 type AttentionHook = extern "C" fn(x4_component) -> c_int;
+/// X4's call of slot 688 as SetAttention makes it: the second hook's signature.
+type ActiveHook = extern "C" fn(x4_component, c_int, c_int) -> u8;
 /// ConnectTo's SetAttention call: the connect hook's signature.
 type ConnectHook = extern "C" fn(x4_component, c_int);
 /// The tests' replacement of the UI filter's stack walk (C: unsigned (*)(uint32_t *frames, unsigned capacity)).
@@ -52,6 +54,7 @@ x4::c_api! {
         view_points_sites: Sites = STATE.sites;
         view_loads: [Site; VIEW_SITES] = STATE.loads;
         view_slot_call: Site = STATE.hook_call;
+        view_active_call: Site = STATE.active_call;
         view_connect_call: Site = STATE.connect_call;
         view_slots: [u8; VIEW_MAX] = STATE.slots;
         view_point_floors: u64 = STATE.point_floors;
@@ -72,6 +75,7 @@ x4::c_api! {
     }
     functions {
         #[hook] fn view_attention(object: x4_component) -> c_int = attention_compute::attention_hook(object);
+        #[hook] fn view_active_answer(object: x4_component, level: c_int, picture: c_int) -> u8 = kept_end::active_hook(object, level, picture);
         #[hook] fn view_connect_attention(object: x4_component, level: c_int) = chains_refresh::connect_hook(object, level);
         fn view_arm(mode: c_int) -> c_int = flag(patches_install::module_arm(Mode(mode)));
         fn view_owned() -> c_int = flag(patches_install::sites_owned());
@@ -80,6 +84,7 @@ x4::c_api! {
         fn view_sites_aim() = patches_install::sites_aim();
         fn view_site_state(index: c_uint) -> c_int = site_state(patches_install::load_site_state(index as usize));
         fn view_call_state() -> c_int = site_state(patches_install::hook_site_state());
+        fn view_active_call_state() -> c_int = site_state(patches_install::active_site_state());
         fn view_connect_state() -> c_int = site_state(patches_install::connect_site_state());
         fn view_install_patches() -> c_int = flag(patches_install::patches_write());
         fn view_remove_patches() -> c_int = flag(patches_install::patches_take_back());
@@ -182,6 +187,7 @@ x4::c_api! {
         VIEW_PAGE_SIZE = PAGE_SIZE;
         VIEW_PAGE_CALL = PAGE_HOOK;
         VIEW_PAGE_UNIVERSE = PAGE_UNIVERSE;
+        VIEW_PAGE_ACTIVE = PAGE_ACTIVE;
         VIEW_PAGE_SHADOW = PAGE_SHADOW;
         VIEW_SHADOW_SIZE = SHADOW_SIZE;
         VIEW_STUB_SIZE = STUB_SIZE;
@@ -244,6 +250,11 @@ x4::c_api! {
 /// The code X4's compute_attention call goes through: the hook under its C name.
 pub fn attention_hook_code() -> Code {
     Code::of::<AttentionHook>(c_functions::view_attention)
+}
+
+/// The code X4's call of slot 688 goes through: the second hook under its C name.
+pub fn active_hook_code() -> Code {
+    Code::of::<ActiveHook>(c_functions::view_active_answer)
 }
 
 /// The code ConnectTo's SetAttention call goes through (via the stub): the connect hook under its C name.

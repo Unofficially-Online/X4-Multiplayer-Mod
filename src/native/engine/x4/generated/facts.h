@@ -1171,6 +1171,10 @@ static const x4_function x4_fn_cam_cull_effect_iter_start = {0x7c0590u, 0x1d1u, 
 #define X4_OFF_COMPONENT_ATTENTION 0x1ecu /* the attention level X4 last set (0..11) */
 #define X4_SLOT_COMPONENT_IS_CLASS 573u /* bool (component, class id): whether it is of that class */
 #define X4_SLOT_COMPONENT_COMPUTE_ATTENTION 703u /* int (component): its attention level from the viewers */
+/* bool (component, level, 0: the simulation's parents / 1: the picture's): whether it is active at that level, worked out from its parents up to the sector */
+#define X4_SLOT_COMPONENT_ACTIVE_AT 688u
+/* bool (same arguments): the same question, answered by what the nearest ship or zone above stored when its own level was last set */
+#define X4_SLOT_COMPONENT_STORED_ACTIVE 689u
 /* SetAttention(component, level); end: its body before the parent propagation */
 #define X4_RVA_COMPONENT_SET_ATTENTION 0x3d5660u
 #define X4_RVA_COMPONENT_SET_ATTENTION_END 0x3d5880u
@@ -18694,6 +18698,11 @@ static const x4_function x4_pin_universe_frame_update_save_call_site = {0x9fe7a7
 #define X4_COMPONENT_SET_ATTENTION_SLOT_CALL_LENGTH 6u
 static const unsigned char x4_component_set_attention_slot_call_original[X4_COMPONENT_SET_ATTENTION_SLOT_CALL_LENGTH] = {0xff, 0x90, 0xf8, 0x15, 0x00, 0x00};
 static const x4_site x4_site_component_set_attention_slot_call = {0x3d567du, 6u, x4_component_set_attention_slot_call_original, &x4_fn_component_set_attention, 0x0u, X4_SITE_CALL_THROUGH, 0x00};
+/* call [rdi+0x1580]: at an equal level slot 688's answer is compared with slot 689's; unlike: the object is told anew */
+#define X4_RVA_COMPONENT_SET_ATTENTION_ACTIVE_CALL 0x3d56b6u
+#define X4_COMPONENT_SET_ATTENTION_ACTIVE_CALL_LENGTH 6u
+static const unsigned char x4_component_set_attention_active_call_original[X4_COMPONENT_SET_ATTENTION_ACTIVE_CALL_LENGTH] = {0xff, 0x97, 0x80, 0x15, 0x00, 0x00};
+static const x4_site x4_site_component_set_attention_active_call = {0x3d56b6u, 6u, x4_component_set_attention_active_call_original, &x4_fn_component_set_attention, 0x0u, X4_SITE_CALL_THROUGH, 0x00};
 /* mov edx,1; mov rcx,rdi before the call below */
 #define X4_RVA_COMPONENT_CONNECT_TO_SET_ATTENTION_ARGS 0x3d6fb5u
 #define X4_COMPONENT_CONNECT_TO_SET_ATTENTION_ARGS_LENGTH 8u

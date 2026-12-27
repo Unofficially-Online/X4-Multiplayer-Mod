@@ -6,7 +6,8 @@ pub const BANKS: u32 = 8;
 pub const BANK_SLOTS: u32 = 0x8000;
 /// Bank storage on the pinned build.
 pub const BANK_BYTES: usize = 0x55560;
-/// Generation assigned to each unused slot so handle one remains the empty account.
+/// Generation assigned to each unused slot of a bank with a live one: a handle of generation zero names nothing, so
+/// handle one remains the empty account while the first account is gone. A bank without a live slot begins at zero.
 pub const GENERATION: u32 = 1;
 /// Insert count since the last reset.
 pub const INSERTS: usize = 0x38;

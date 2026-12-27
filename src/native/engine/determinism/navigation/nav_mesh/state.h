@@ -66,7 +66,7 @@ static uint64_t nmesh_generated, nmesh_regenerated, nmesh_join_builds, nmesh_fre
         nmesh_deferrals, nmesh_held_deferred, nmesh_joins, nmesh_join_passes, nmesh_join_us,
         nmesh_max_join_us, nmesh_build_us, nmesh_max_build_us, nmesh_last_pending, nmesh_max_pending,
         nmesh_tls_set, nmesh_tls_inits, nmesh_tls_missing, nmesh_receipt_builds, nmesh_unkeyed, nmesh_gated,
-        nmesh_pre_gate, nmesh_released, nmesh_gone;
+        nmesh_pre_gate, nmesh_released, nmesh_gone, nmesh_ended;
 static uint64_t nmesh_async_builds, nmesh_async_inline, nmesh_stalls, nmesh_stall_us, nmesh_max_stall_us,
         nmesh_gather_total_us, nmesh_max_gather_us, nmesh_merged, nmesh_merges, nmesh_tiles_swapped,
         nmesh_tiles_dropped, nmesh_tiles_skipped, nmesh_tiles_failed, nmesh_max_k, nmesh_flushed,

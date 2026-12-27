@@ -37,6 +37,10 @@ unsigned *x4pfire_state_pfire_stock_mask(void);
 #define pfire_stock_mask (*x4pfire_state_pfire_stock_mask())
 uint64_t *x4pfire_state_pfire_reload_skips(void);
 #define pfire_reload_skips (*x4pfire_state_pfire_reload_skips())
+uint64_t *x4pfire_state_pfire_filled(void);
+#define pfire_filled (*x4pfire_state_pfire_filled())
+uint64_t *x4pfire_state_pfire_filled_tick(void);
+#define pfire_filled_tick (*x4pfire_state_pfire_filled_tick())
 uint64_t *x4pfire_state_pfire_missile_starts(void);
 #define pfire_missile_starts (*x4pfire_state_pfire_missile_starts())
 uint64_t *x4pfire_state_pfire_missile_stops(void);

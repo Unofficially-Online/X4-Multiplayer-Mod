@@ -153,6 +153,7 @@ x4::c_api! {
         fn memory_rest(player: Address) -> c_uint = "uics_memory_rest(player)";
         fn install_locks(on: c_int) = "pflock_install(on)";
         fn install_nobody(on: c_int) = "pfnobody_install(on)";
+        fn install_place(on: c_int) = "pfplace_install(on)";
         fn installed() -> c_int = "pfdoor_installed";
         fn set_installed(on: c_int) = "(void)(pfdoor_installed = on)";
         fn transport_installed() -> c_int = "pftr_installed";
@@ -217,6 +218,7 @@ x4::c_api! {
     c_includes {
         "players/on_foot/pilot_foot_doors/c_kept_lock.h";
         "players/on_foot/pilot_foot_doors/c_kept_nobody.h";
+        "players/on_foot/pilot_foot_doors/c_kept_place.h";
         "players/on_foot/pilot_foot_doors/c_kept_why.h";
     }
 }

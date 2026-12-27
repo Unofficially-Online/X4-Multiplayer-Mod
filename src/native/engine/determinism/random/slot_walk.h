@@ -1,9 +1,11 @@
 /* Key a built module's equipment draws by owner, group kind, tick and walk number (owners with a key of
- * their own; a shared owner walks as 0, so the walk order cannot matter). Restore
+ * their own; a shared owner walks as 0, so the walk order cannot matter), and take the module's groups by
+ * their names (x4/ui/slot_walk/names.h): their numbers are this PC's own. Restore
  * the calling thread's RNG word even on an unwind. Menu walks have their own stream and
  * consume neither a simulation ordinal nor a place in the simulation sums.
  * Turn on with native_gate_slot_walk (session default). Stop 266 on a changed site or failed walk. */
 #include "x4/ui/slot_access.h"
+#include "x4/ui/slot_walk/names.h"
 
 static void slotw_fail(const char *why) {
     slotw.stage = why;
@@ -81,7 +83,7 @@ static void slotw_entry(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint
     }
     char macro[44];
     unsigned klass;
-    const uint64_t owner = slotw_owner_of(a1, macro, sizeof(macro), &klass);
+    const uint64_t owner = slotw_owner_of(a8 ? a8 : a1, macro, sizeof(macro), &klass);
     const uint64_t tick = stats.issued, kind = (uint32_t)a9;
     const int ui = slotw_from_lua();
     /* Only an owner of its own (a saved or created key) numbers its walks in the tick. A module made
@@ -95,6 +97,7 @@ static void slotw_entry(uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint
              natural = *rng, exit = key;
     DWORD error = GetLastError();
     *rng = key;
+    slotw.menu = ui;
     SetLastError(error);
     __try {
         native(a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15);
@@ -127,7 +130,7 @@ static int slotw_owned(void) {
     }
     unsigned char want[SLOTW_STUB];
     slotw_write_stub(want);
-    return slotw_state() == 1 && !memcmp(slotw.page, want, SLOTW_STUB);
+    return slotw_state() == 1 && !memcmp(slotw.page, want, SLOTW_STUB) && slotw_name_owned();
 }
 static int slotw_check(void) {
     if (InterlockedCompareExchange64(&slotw.failures, 0, 0)) {
@@ -144,13 +147,15 @@ static int slotw_status(char *out, size_t cap) {
     int n = snprintf(out, cap,
                      "installed=%d calls=%lld keyed=%lld created=%lld parent=%lld unkeyed=%lld "
                      "threads=%lld ui=%lld draws=%lld made=%lld keyset=%016llx drawset=%016llx "
+                     "named=%lld moved=%lld unnamed=%lld numbers=%016llx "
                      "rows=%lld restored=%d stage=%s failures=%lld",
                      slotw.installed, (long long)slotw.calls, (long long)slotw.keyed,
                      (long long)slotw.created, (long long)slotw.parent, (long long)slotw.unkeyed,
                      (long long)slotw.threads, (long long)slotw.ui, (long long)slotw.draws,
                      (long long)slotw.made, (unsigned long long)slotw.keyset,
-                     (unsigned long long)slotw.drawset, (long long)slotw.row_seq, slotw.restored, slotw.stage,
-                     (long long)slotw.failures);
+                     (unsigned long long)slotw.drawset, (long long)slotw.named, (long long)slotw.moved,
+                     (long long)slotw.unnamed, (unsigned long long)slotw.numbers, (long long)slotw.row_seq,
+                     slotw.restored, slotw.stage, (long long)slotw.failures);
     return n > 0 && (size_t)n < cap ? n : 0;
 }
 /* One row per call; seq absolute; 0 past the end; an evicted row says so. */

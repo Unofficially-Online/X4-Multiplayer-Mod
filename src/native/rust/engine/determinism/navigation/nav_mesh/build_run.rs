@@ -100,6 +100,18 @@ impl Build {
         Some(Take { joined, time, tick })
     }
 
+    /// Whose mesh this is, for the receipt, inside the take's join: the object has the same key on every client and is
+    /// there on all or on none. At the release it may have ended, and how soon a dead object leaves X4's map (and the
+    /// created identities) is each PC's own matter.
+    fn ask(self, joined: bool) {
+        let mut class = super::types::KEY_NONE;
+        if joined {
+            c::build_key.set(c::world_key(self.id, &mut class));
+        }
+        c::build_class.set(class);
+        c::build_here.set(i32::from(!joined || c::exists_now(self.id) != 0));
+    }
+
     /// Only a background rebuild can consume later requests for this ID.
     fn boxes(self) {
         if self.kind == REGENERATE && !self.params.is_null() {
@@ -172,6 +184,9 @@ impl Build {
                 c::fail(c"join_full");
             } else {
                 c::add_join_id(self.id);
+                c::add_join_key(c::build_key.get());
+                c::add_join_class(c::build_class.get());
+                c::add_join_here(c::build_here.get());
                 c::add_join_kind(self.kind as u8);
             }
         }
@@ -214,6 +229,7 @@ impl Build {
         let Some(take) = c::locked(|| self.begin()) else {
             return self.invoke();
         };
+        self.ask(take.joined);
         self.boxes();
         let tls = c::tls_block();
         let mut saved = 0.0;

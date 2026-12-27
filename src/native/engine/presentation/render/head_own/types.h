@@ -16,10 +16,12 @@
 #define HOWN_CAMERA 0x3d0u /* Universe: this client's player camera */
 #define HOWN_CHAIN 0x20u /* Camera: the chain's first link */
 #define HOWN_OWNER 0x90u /* a CockpitHead link: the PlayerController it sways with */
+#define HOWN_CONTROLLER_STATE 0x30u /* a PlayerController: its pathing state, 0 from its end on (0xea5230) */
+#define HOWN_CONTROLLER_VTABLE 0x2c39488u /* U::PlayerController */
 #define HOWN_ISA_SLOT 3u /* vtable +0x18: IsOfClass(link, class) */
 #define HOWN_NEXT_SLOT 20u /* vtable +0xa0: the next link (0xd89840's walk) */
 #define HOWN_HEAD_CLASS 7
-#define HOWN_LINKS 64u /* the walks' bound: a loop guard */
+#define HOWN_LINKS 0x10000u /* the walks' bound: a guard against a loop only (X4's walks have none) */
 /* Component: its movement controller (a seated player's ship: its PlayerController) */
 #define HOWN_SHIP_CONTROLLER 0x200u
 #define HOWN_MAKE_STUB 0x00u /* on this module's own near page */

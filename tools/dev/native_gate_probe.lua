@@ -3842,7 +3842,8 @@ end
 -- lua_record: components by portable key, 'c' marking numbers that are components), queued for the 'ffi'
 -- section and returns nil here; every client makes it at the apply tick. A call that cannot be encoded (a
 -- table argument, an object without a portable key) is refused (relay_refused).
-local ui_lua={calls={},blocked=0,relayed=0,relay_refused=0,armed=false}
+-- first: the time between the load and the key guard (ticklog.first_pause below); before step 1 Pause alone is refused.
+local ui_lua={calls={},blocked=0,relayed=0,relay_refused=0,armed=false,first={on=false,looks=0,refused=0,stood=0,taken=0,late=0,keys=0}}
 UI_LUA_RELAYING=false -- set by apply_inputs (defined earlier in this file) around the relayed inputs
 local function ui_lua_component(v,form)
  local id=form=='luaid' and ConvertIDTo64Bit(v) or v
@@ -3872,7 +3873,7 @@ local function ui_lua_arm()
   local native,kinds=rawget(_G,name),relay[name]
   if type(native)=='function' then
    _G[name]=function(...)
-    if ui_lua_live() and not UI_LUA_RELAYING then
+    if (ui_lua_live() or ui_lua.first.on and name=='Pause') and not UI_LUA_RELAYING then
      local n=(ui_lua.calls[name] or 0)+1;ui_lua.calls[name]=n
      -- The menu's Save game (to a slot or a new one): a save of the session by every client instead (ticklog.save_request,
      -- native_gate_milestones); X4's own SaveGame would pause and stop this client's gate.
@@ -3893,6 +3894,7 @@ local function ui_lua_arm()
      if n<=4 then ticklog.write('UI_LUA_ROW tick='..ui_events.tick..' name='..name..' blocked='..(mode=='block' and 1 or 0)) end
      if mode=='block' then
       ui_lua.blocked=ui_lua.blocked+1
+      if ui_lua.first.on and name=='Pause' then ui_lua.first.refused=ui_lua.first.refused+1 end
       -- The first refusal of each global says so in game (x4ls play blocks Pause, Unpause and SaveGame: a pause or a save
       -- stops the gate on that client). Not Pause and Unpause: X4 asks for them whenever a menu opens or closes, so the line
       -- came up at the first menu of every session (the user asked on 24 Nov to drop that line); the rows stay.
@@ -3910,6 +3912,54 @@ local function ui_lua_arm()
  end
  ui_lua.armed=true
  log('UI_LUA_ARMED mode='..mode..' wrapped='..wrapped..' listed='..#names)
+end
+-- No pause may stand at step 1 or at a step behind it (26 Dec, a player's Resync: the options menu was open behind the
+-- load, X4's speed word was 0 at the first step and the gate stopped with reason 3). The options menu, X4's 'game modified' and online update windows
+-- ask Pause as they open, and the globals were wrapped only at step 1. So from the first frame of the loaded game's UI (its
+-- script starts before the save is read) Pause is refused, and a pause that stands all the same is taken back every frame:
+-- a menu's from before with Unpause(), the client's own (the pause key, X4's -pauseonload) with Unpause(true). X4 hands out
+-- the keys before the UI in a frame, and the gate looks at the speed at the next frame's start: a key's pause is gone by then.
+-- The gate's own refusal of the pause key (pilot_native) stands only from the controls' first step (native_gate_pilot_window,
+-- 40 in a session), so the looks go on until that step, or a stop. Run by ticklog.step every frame, then one row: on=1 and
+-- looks above 0 say that it stood, late= the pauses that stood behind step 1. The look between the load and step 1 also
+-- has the gate see to player 1's flight keys, which a menu open in the load keeps off (players/input/start_hands.h): keys=1 on
+-- every client where the start is in a ship, else 0.
+function ui_lua.first.look()
+ local F=ui_lua.first
+ local polled,s=pcall(gate.poll,'step')
+ if not polled or type(s)~='table' then s=nil end   -- a frame of the load itself: X4 runs its UI on another thread there
+ local w=cfg.native_gate_pilot_window
+ local over=ui_events.tick>=(type(w)=='table' and tonumber(w[1]) or 1) and 'step' or F.on and s and s.active==0 and 'stop'
+ if not over and not F.on then
+  -- asked apart: the session's load is on its way (kept: the load's frames get no answer), and this is no start menu
+  if s then F.load=s.active==1 and (s.boot_phase==1 or s.boot_phase==2) end
+  if not F.load or ffi.C.IsStartmenu() then return end
+  pcall(ffi.cdef,'bool IsGamePaused(void);')
+  F.on=true
+  if cfg.native_gate_ui_lua then ui_lua_arm() end
+ end
+ if over then
+  log('FIRST_PAUSE at='..over..' on='..(F.on and 1 or 0)..' looks='..F.looks..' refused='..F.refused..' stood='..F.stood..' taken='..F.taken..' late='..F.late..' keys='..F.keys)
+  F.on=false;ticklog.first_pause=nil
+  return
+ end
+ F.looks=F.looks+1
+ if s and s.active==1 and ui_events.tick==0 and gate.start_stand then F.keys=F.keys+gate.start_stand() end
+ if not ffi.C.IsGamePaused() then return end
+ F.stood=F.stood+1
+ if ui_events.tick>0 then F.late=F.late+1 end
+ local was=UI_LUA_RELAYING
+ UI_LUA_RELAYING=true
+ local ok,why=pcall(function() Unpause();if ffi.C.IsGamePaused() then Unpause(true) end end)
+ UI_LUA_RELAYING=was
+ assert(ok,why)
+ if not ffi.C.IsGamePaused() then F.taken=F.taken+1 end
+end
+function ticklog.first_pause()
+ local ok,why=pcall(ui_lua.first.look)
+ if ok then return end
+ ui_lua.first.on=false;ticklog.first_pause=nil   -- or Pause stayed refused in this UI for good
+ ticklog.loud('first_pause',tostring(why),false)
 end
 local function ui_lua_status()
  local total,distinct=0,0
@@ -10550,6 +10600,8 @@ function ticklog.nav_holds(tick)
   if cfg.native_gate_crowd_watch then ticklog.status('CROWD_WATCH',tick,gate.crowd_watch_status,'crowd watch status unavailable') end   -- (a diagnostic; here, not in frame(): its size limit)
   if cfg.native_gate_nav_local_hold and gate.nav_local_hold_status then
    ticklog.status('NAV_LOCAL_HOLD',tick,gate.nav_local_hold_status,'nav local hold status unavailable')
+   -- X4's lists of numbers: orders= and accounts= the same on every client, by_looks=0:0 (creation/own_numbers)
+   if cfg.native_gate_created_identities and gate.created_identities_status then ticklog.status('NUMBER_STORE',tick,function() return gate.created_identities_status(1) end,'number store unavailable') end
    local rows=gate.nav_local_hold_rows and gate.nav_local_hold_rows()   -- each new reader the hold kept, with its stack
    if rows then for row in rows:gmatch('[^\n]+') do log(row) end end
   end
@@ -14176,7 +14228,7 @@ stages.step_stop=function(s)
   if cfg.native_gate_region_rng~=nil then drain_region();log('REGION_RNG_STOP '..tostring(gate.region_rng_status())) end
   if cfg.native_gate_gravidar_deadlines then log('GRAVIDAR_DEADLINES_STOP '..tostring(gate.gravidar_deadlines_status())) end
   if cfg.native_gate_spawn_rng~=nil then drain_spawn();log('SPAWN_RNG_STOP '..tostring(gate.spawn_rng_status())) end
-  if cfg.native_gate_created_identities then drain_created_rows();log('CREATED_IDENTITIES_STOP '..tostring(gate.created_identities_status())) end
+  if cfg.native_gate_created_identities then drain_created_rows();log('CREATED_IDENTITIES_STOP '..tostring(gate.created_identities_status()));log('NUMBER_STORE_STOP '..tostring(gate.created_identities_status(1))) end
   if cfg.native_gate_economy_watch then
    ticklog.write('ECONOMY_WATCH_STOP '..assert(gate.economy_watch_status(),'economy watch status unavailable'))
   end
@@ -17622,6 +17674,7 @@ do
 end
 -- Called on the UI thread, either here in onUpdate or once from the enclosing Move's return.
 function ticklog.step()
+ if ticklog.first_pause then ticklog.first_pause() end   -- between the load and step 1: no pause may stand
  -- the menu block's local; absent where the handler runs on its own (tests lift it out with stubs)
  if not mp_menu then
  elseif not mp_menu.installed then
@@ -17695,7 +17748,7 @@ function ticklog.step()
    if cfg.native_gate_render_rng_split then ticklog.try(function() log('RENDER_RNG_SPLIT_STOP '..tostring(gate.render_rng_split_status())) end) end
    if cfg.native_gate_spline_join_all and gate.spline_join_all_status then ticklog.try(function() log('SPLINE_JOIN_ALL_STOP '..tostring(gate.spline_join_all_status())) end) end
    if cfg.native_gate_ui_guard then ticklog.try(function() log('UI_GUARD_STOP '..tostring(gate.ui_guard_status())) end) end
-   if cfg.native_gate_created_identities then ticklog.try(function() drain_created_rows();log('CREATED_IDENTITIES_STOP '..tostring(gate.created_identities_status())) end) end
+   if cfg.native_gate_created_identities then ticklog.try(function() drain_created_rows();log('CREATED_IDENTITIES_STOP '..tostring(gate.created_identities_status()));log('NUMBER_STORE_STOP '..tostring(gate.created_identities_status(1))) end) end
    if cfg.native_gate_actor_rng_all then ticklog.try(function() log('ACTOR_RNG_ALL_STOP '..tostring(gate.actor_rng_all_status())) end) end
    if cfg.native_gate_actor_rng_ml then ticklog.try(function() log('ACTOR_RNG_ML_STOP '..tostring(gate.actor_rng_ml_status())) end) end
    if cfg.native_gate_bullet_cadence then ticklog.try(function() log('BULLET_CADENCE_STOP '..tostring(gate.bullet_cadence_status())) end) end

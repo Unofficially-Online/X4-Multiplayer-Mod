@@ -162,6 +162,15 @@ static void tidm_same_world(unsigned char *ma, unsigned char *mb, unsigned char 
     tidm_world(ma, 4242, 30000, 50000, ia, &na);
     tidm_world(mb, 4242, 30000, 50000, ib, &nb);
     assert(na == nb && !memcmp(ia, ib, na * 8u) && idm_bank(ma, 2) && idm_next(ma) == idm_next(mb));
+    /* And on a process that has never used the map: started again for a Resync while the others kept running. */
+    static tidm_map n;
+    memset(&n, 0, sizeof(n));
+    idm_result_t r;
+    assert(idm_canon(n.m, &r) && r.done && !strcmp(r.why, "fresh"));
+    nb = 0;
+    tidm_world(n.m, 4242, 30000, 50000, ib, &nb);
+    assert(na == nb && !memcmp(ia, ib, na * 8u) && idm_next(ma) == idm_next(n.m));
+    tidm_free_banks(n.m);
     na = nb = 0;
     tidm_world(mc, 99, 5000, 8000, ia, &na);
     tidm_world(md, 99, 5000, 8000, ib, &nb);
@@ -211,7 +220,7 @@ static void tidm_load_hook(void) {
            test_idm_reset_args[0] == 1 && test_idm_reset_args[3] == 4);
     InterlockedExchange(&idm_armed, 1);
     idm_world_reset(1, 2, 3, 4);
-    assert(idm_loads == 2 && idm_resets == 2 && !idm_armed && idm_next(mg) == ((1ULL << 18) | 1u) &&
+    assert(idm_loads == 2 && idm_resets == 2 && !idm_armed && idm_next(mg) == 1u &&
            idm_next(mh) == ((1ULL << 18) | 2u));
     idm_map_test[0] = idm_map_test[1] = NULL;
     idm_original = NULL;
@@ -222,13 +231,11 @@ static void tidm_load_hook(void) {
 }
 
 static void tidm_verify_links(unsigned char *ma) {
-    /* Bank 0 linked as EnsureFreeSlots links it: slot s to s-1 and s+1, unused, generation 1 (an ID of
-     * generation 0 names nothing: the account handle 1 stays X4's 'none' while slot 1's first object
-     * is gone). */
+    /* Bank 0 linked as EnsureFreeSlots links it: slot s to s-1 and s+1, unused, generation 0 as X4 makes a bank. */
     for (uint32_t s = 1; s <= IDM_BANK_SLOTS; s++) {
         assert(*tidm_link(ma, s) ==
                ((uint64_t)(s - 1u) | ((uint64_t)(s < IDM_BANK_SLOTS ? s + 1u : 0u) << 32)));
-        assert(!idm_used(idm_bank(ma, 0), s - 1u) && idm_generation(idm_bank(ma, 0), s - 1u) == 1u);
+        assert(!idm_used(idm_bank(ma, 0), s - 1u) && !idm_generation(idm_bank(ma, 0), s - 1u));
     }
 }
 
@@ -270,11 +277,11 @@ static void test_id_maps(void) {
     assert(idm_next(mc) != idm_next(md));
     /* The canon: the same state from any past. */
     assert(idm_canon(ma, &r) && r.done && !strcmp(r.why, "canonical") && !r.used &&
-           r.unused == IDM_BANK_SLOTS && r.dropped == banks_a - 1u && r.next_after == ((1ULL << 18) | 1u));
+           r.unused == IDM_BANK_SLOTS && r.dropped == banks_a - 1u && r.next_after == 1u);
     assert(*tidm_u32(ma, IDM_F_HEAD) == 1 && *tidm_u32(ma, IDM_F_TAIL) == IDM_BANK_SLOTS &&
            *tidm_u32(ma, IDM_F_FREE) == IDM_BANK_SLOTS && !*tidm_u32(ma, IDM_F_LIVE) &&
            !*tidm_u32(ma, IDM_F_GENERATION) && !*(uint64_t *)(ma + IDM_F_INSERTS) && !idm_bank(ma, 1));
-    assert(idm_canon(mb, &r) && r.done && !r.dropped && r.next_after == ((1ULL << 18) | 1u));
+    assert(idm_canon(mb, &r) && r.done && !r.dropped && r.next_after == 1u);
     assert(idm_canon(mc, &r) && r.used == 1 && r.unused == IDM_BANK_SLOTS - 1u &&
            r.next_after == ((1ULL << 18) | 2u) && r.used_digest);
     const uint64_t digest_c = r.used_digest;
@@ -297,7 +304,7 @@ static void test_id_maps(void) {
     tidm_free_banks(mc);
     tidm_free_banks(md);
     puts("id maps: two processes with different pasts hand out the same "
-         "IDs after the canon, used slots kept, refusals, the hook once "
+         "IDs after the canon, one that never used the map too, used slots kept, refusals, the hook once "
          "per arming PASS");
 }
 static void tidm_check_instructions(void) {

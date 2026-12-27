@@ -3,7 +3,7 @@
 use x4::Cell;
 
 /// The lazy updates (UL_TARGETS).
-pub const TARGETS: usize = 8;
+pub const TARGETS: usize = 9;
 /// Image return addresses kept per call (UL_CHAIN).
 pub const CHAIN: usize = 6;
 /// The number of observations that fit in the shared ring.
@@ -62,14 +62,16 @@ pub const TARGET_NOTE: u32 = 5;
 pub const TARGET_NEED: u32 = 6;
 /// The money a container's production needs (UL_MONEY).
 pub const TARGET_MONEY: u32 = 7;
+/// A ship's orders behind one whose trade is gone (UL_ORDERS).
+pub const TARGET_ORDERS: u32 = 8;
 /// The boot phase of admitted frames (C's `boot_phase == 3`).
 pub const BOOT_PHASE_FRAMES: i32 = 3;
 /// The status row's mode names, by mode (ul_status).
 pub const MODE_NAMES: [&str; 4] = ["off", "observe", "block", "key"];
 /// UI_LAZY_CALLERS's one letter per target: cargo, trade, units, build, map, note, wares needed,
-/// money for production
+/// money for production, a ship's trade orders
 /// (ul_callers_text).
-pub const TARGET_LETTERS: &[u8; TARGETS] = b"ctubmnwp";
+pub const TARGET_LETTERS: &[u8; TARGETS] = b"ctubmnwpo";
 /// The first multiplier of the callers table's hash (C's hex 9e3779b1: the golden ratio's 32 bits).
 pub const HASH_FIRST: u32 = 2_654_435_761;
 /// The second multiplier of the callers table's hash (C's hex 85ebca6b: murmur3's mix constant).

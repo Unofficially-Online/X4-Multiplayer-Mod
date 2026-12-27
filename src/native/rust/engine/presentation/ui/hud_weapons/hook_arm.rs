@@ -1,4 +1,4 @@
-//! gate.hud_weapons(): in a session, on the UI thread: the pins, then kept C's page and eight sites.
+//! gate.hud_weapons(): in a session, on the UI thread: the pins, then kept C's page and nine sites.
 use x4::CText;
 
 use super::c_api;

@@ -3,7 +3,7 @@
 
 /* ---- Constants and types ---- */
 
-#define UL_TARGETS 8u
+#define UL_TARGETS 9u
 #define UL_STOP_REASON 170u /* 155 stock piloting, 160-164 virtual players, 165 Jolt, 166-169 camera */
 #define UL_RING 16384u
 #define UL_CHAIN 6u
@@ -23,7 +23,8 @@ enum {
     UL_MAP = 4,
     UL_NOTE = 5,
     UL_NEED = 6,
-    UL_MONEY = 7
+    UL_MONEY = 7,
+    UL_ORDERS = 8
 };
 typedef void (*ul_cargo_fn)(void *, double, uint64_t);
 typedef uint64_t (*ul_trade_fn)(void *, uint64_t, uint64_t, uint64_t);
@@ -33,6 +34,7 @@ typedef void (*ul_map_fn)(void *, void *);
 typedef void (*ul_note_fn)(void *, void *, double);
 typedef void *(*ul_need_fn)(void *, double, uint64_t, uint64_t);
 typedef int64_t (*ul_money_fn)(void *);
+typedef void (*ul_orders_fn)(void *);
 /* One row: written by the call's thread, read by ul_row. */
 typedef struct {
     volatile LONG64 ready;

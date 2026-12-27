@@ -7,6 +7,8 @@
 pub(crate) use c_api::slot_faction;
 pub(crate) use scope_apply::needs_scope;
 
+use crate::determinism::navigation::nav_local_hold;
+
 mod answers_resolve;
 mod c_api;
 mod discover_apply;
@@ -21,3 +23,14 @@ mod tree_write;
 mod types;
 mod vision_apply;
 mod vision_install;
+
+/// The gate applies what a player did, on every PC in the same step.
+pub(crate) fn is_applying() -> bool {
+    c_api::replaying() != 0
+}
+
+/// What runs on the frame thread now is the same on every PC, though a page can be open: such an apply, or the gate's own
+/// frame but for a menu's word that is handed on in it.
+pub(crate) fn step_works() -> bool {
+    is_applying() || c_api::probe_frame() != 0 && !nav_local_hold::dispatches()
+}
