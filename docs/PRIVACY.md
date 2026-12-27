@@ -1,6 +1,6 @@
 # Privacy Policy — X4 Online (X4 Multiplayer Mod)
 
-*Last updated: December 24, 2026*
+*Last updated: December 27, 2026*
 
 X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) is an unofficial, community-developed multiplayer modification for *X4: Foundations*. We collect as little data as possible — strictly what is required to connect players and display optional presence status.
 
@@ -9,6 +9,13 @@ X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) is an unofficial, community
 - X4 Online **never** reads, stores, or transmits your Discord account credentials, messages, servers, or friends list.
 - Private IP addresses, passwords, and private lobby join codes are **never** published to Discord Rich Presence.
 - You can disable Discord Rich Presence at any time via the launcher setting or `X4LS_DISCORD_RPC=0`.
+
+### Our Discord server
+- The project's own Discord server has a bot. It uses the same app name, but it is separate from the mod: everything above still holds for the mod, and the bot works only in that server.
+- The bot posts charts there, made from the reports players send (section 4): how much is played, how often games go out of sync and how many reports come in. These are totals without names, except for the list below.
+- **List of the ten who sent the most reports in the last 7 days:** it shows a name and the number of reports and games. The bot compares the multiplayer or Steam names in the reports with the names of the server's members. If a member has the same name, the list shows the member's Discord name, and the first three may be thanked by name. If nobody fits, it shows the name from the report. This is a guess by name and can be wrong.
+- **Do not want to be on it?** Turn **Include username in reports** off on the Multiplayer page: new reports then carry no name, and older ones leave the list within 7 days. To be taken off sooner, write `!me off` or `!me off YourSteamName` in the channel of the charts, or open an issue (section 5). `!me YourSteamName` puts your Discord name on the list. To make these commands work we keep the Steam name and Discord number of whoever used them, for this purpose only.
+- In that channel the bot looks for these commands (`!me ...`) and keeps nothing else that is written there. It does not read other channels.
 
 ## 2. Steam Rich Presence
 - On Steam builds, the mod may optionally update your local Steam client's `status` and anonymous `steam_player_group` Rich Presence fields through X4's loaded `steam_api64.dll` so friends can see that you are in a multiplayer session. No private connection details or personal data are transmitted to third-party servers.
@@ -21,7 +28,7 @@ X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) is an unofficial, community
 ## 4. Local Files & Diagnostic Logs
 - The disposable multiplayer profile stays on your PC. After each game, and at a desync, the app sends data about that game to the developers so that they can find faults. This is **on by default**; the Multiplayer page has a switch for each part:
   - **Send logs automatically:** the game's logs and a description of the PC (processor, memory, graphics card, X4 build, DLCs). Your Windows user name, PC name, Steam ID, e-mail and IP addresses, join codes and the chat are taken out first. Off: nothing is sent unless you press **Send report**, which sends logs only, never a save.
-  - **Include username in reports:** your multiplayer and Steam name, and the names of the other players in the logs. Off: names are replaced by numbers in the logs.
+  - **Include username in reports:** your multiplayer and Steam name, and the names of the other players in the logs. Off: names are replaced by numbers in the logs. The list of the ten who sent the most reports, in our Discord server, uses these names too (section 1).
   - **Send save & inputs for replay tests:** the save the game started from and every player's inputs, sent as they are. A save holds the in-game character's name and every name typed in the game; the inputs hold the players' names and the chat lines. When a game runs over the lobby server, the server keeps the save and the inputs itself, unless the host had turned this switch or the first one off before making the game.
 - At a fault and at the end of a game, your logs of it also go to the host of that game (names, addresses and chat taken out, never a save), unless you turn that off on the same page. A report the host sends by hand takes them along.
 - The lobby server deletes automatic reports after 30 days at the latest. Reports sent by hand are kept longer, and the developers keep copies of reports they work on.
