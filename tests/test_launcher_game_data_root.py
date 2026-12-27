@@ -277,7 +277,20 @@ class PassedDownTests(Base):
         self.assertTrue(logged[0].endswith('and then this.'), logged[0][-60:])   # the log keeps all of it
         state = netplay.State()
         state.set('error', lines)
-        self.assertTrue(all(len(line) <= netplay.LINE_MAX_CHARS for line in state.lines) and why in state.lines[1])
+        self.assertTrue(all(len(line) <= netplay.ERROR_LINE_MAX_CHARS for line in state.lines) and why in state.lines[1])
+
+    def test_a_refusal_is_shown_to_its_end(self):
+        """The refusal of a start new players cannot take ends with the way out, and the page cut it off (27 Dec)."""
+        why = ('new players cannot start with custom_budgeted: it begins docked or on foot, and its ship would need a safe place '
+               'found at random (choose a start in a ship in open space) (save: evening-c1-t367944.xml.gz)')
+        self.assertGreater(len(why), netplay.LINE_MAX_CHARS)
+        state = netplay.State()
+        state.set('error', ('The saved game cannot be continued:', why))
+        self.assertEqual(state.lines[1], why)
+        state.set('error', ('x' * 1000,))
+        self.assertEqual(len(state.lines[0]), netplay.ERROR_LINE_MAX_CHARS)
+        state.set('preparing', ('x' * 1000,))   # a status line stays one row
+        self.assertEqual(len(state.lines[0]), netplay.LINE_MAX_CHARS)
 
     def test_only_the_save_loses_its_folder(self):
         save = Path('D:/games/saves/a.xml.gz')

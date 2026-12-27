@@ -2101,6 +2101,26 @@ def hq_plots(session, catalog, log=print, environ=None):
     return added
 
 
+def late_spec(catalog, base, start, players, mode):
+    """The slots of a session begun with `base` whose slots 2..players each take `start` as the new players of a continued
+    game do: the ship-only form, in coop without the parts the company keeps. ContinueError says why a new player cannot
+    take it. This is the one check of such a start: late_slots makes the new players by it, and the Continue page offers
+    only the starts it lets through (hoststarts.new_player_refusal)."""
+    _, _, _, session_start = tools()
+    gs = session_start.gamestarts
+    keys = list(range(2, players + 1))
+    omit = {k: ['world'] + (list(COOP_LATE_OMIT) if mode == 'coop' else []) for k in keys}
+    try:
+        story = keys if gs.template(catalog, start, world=True, galaxy=gs.galaxy_of(catalog.record(base))).get('story') else ()
+        slots = session_start.build_spec(catalog, base, players, mode, {k: start for k in keys}, omit, story=story)['slots']
+    except (session_start.SessionError, gs.CatalogError) as error:
+        raise ContinueError(f'new players cannot start with {start}: {error}') from None
+    if any(slot['hull'].get('near') for slot in slots.values()):
+        raise ContinueError(f'new players cannot start with {start}: it begins docked or on foot, and its ship would need a '
+                            "safe place found at random (choose a start in a ship in open space)")
+    return slots
+
+
 def late_slots(first, players, start, catalog):
     """{slot: session slot} of late slots first['players']+1..players: the start's own ship, place, loadout and kit as in a
     fresh game of that start (session_start.build_spec, ship-only form), offset along x by the slot as if every slot 2..N
@@ -2109,7 +2129,6 @@ def late_slots(first, players, start, catalog):
     the session's start. Each entry carries 'late': True. start: one start for every new player, or {slot: start} (each
     new player its own; a slot not named: the game's own start), e.g. a different one per open slot, which a joiner then
     picks by its start (x4ls join --start)."""
-    _, _, _, session_start = tools()
     n, mode = int(first['players']), first['mode']
     new = list(range(n + 1, players + 1))
     own = game_start_for_new(first, catalog)
@@ -2120,23 +2139,11 @@ def late_slots(first, players, start, catalog):
         starts = {k: start.get(k) or own for k in new}
     else:
         starts = {k: start or own for k in new}
-    keys = list(range(2, players + 1))
-    omit = {k: ['world'] + (list(COOP_LATE_OMIT) if mode == 'coop' else []) for k in keys}
-    specs = {}
-    for one in sorted(set(starts.values())):   # each start's slots as if every slot took it (each hull apart as before)
-        try:
-            gs = session_start.gamestarts
-            story = keys if gs.template(catalog, one, world=True,
-                                        galaxy=gs.galaxy_of(catalog.record(first['base_start']))).get('story') else ()
-            specs[one] = session_start.build_spec(catalog, first['base_start'], players, mode, {k: one for k in keys}, omit, story=story)
-        except (session_start.SessionError, session_start.gamestarts.CatalogError) as error:
-            raise ContinueError(f'new players cannot start with {one}: {error}') from None
+    # each start's slots as if every slot took it (each hull apart as before)
+    specs = {one: late_spec(catalog, first['base_start'], one, players, mode) for one in sorted(set(starts.values()))}
     out = {}
     for k in new:
-        v = specs[starts[k]]['slots'][str(k)]
-        if v['hull'].get('near'):
-            raise ContinueError(f'new players cannot start with {starts[k]}: it begins docked or on foot, and its ship would need a '
-                                "safe place found at random (choose a start in a ship in open space)")
+        v = specs[starts[k]][str(k)]
         out[str(k)] = {'gamestart': v['gamestart'], 'class': v['class'], 'sector': v['hull']['sector'], 'ship': v['hull']['macro'],
                        'world_omitted': v.get('world_omitted', []), 'story': v.get('story'), 'plots': v.get('plots') or [],
                        'kit': v['kit'], 'hull': v['hull'], 'late': True}
@@ -2197,6 +2204,7 @@ def apply_continue_starts(session, slot_cards, slot_starts, catalog, card_rules=
         for k, raw in sorted(cards_in.items()):
             try:
                 card = customstarts.check_card(raw) if isinstance(raw, dict) else customstarts.load_card(raw)
+                sent = card['sha256']
                 card = customstarts.with_base_ship(card, catalog.starts.get(card['base']))
             except (customstarts.CardError, OSError, ValueError) as error:
                 raise ContinueError(f'the custom start of player {k}: {error}') from None
@@ -2208,7 +2216,7 @@ def apply_continue_starts(session, slot_cards, slot_starts, catalog, card_rules=
             resolved_cards[k] = card
             card_sids[k] = sid
             session_cards[str(k)] = {
-                'start': sid, 'name': card['name'], 'base': card['base'], 'sha256': card['sha256'],
+                'start': sid, 'name': card['name'], 'base': card['base'], 'sha256': card['sha256'], 'sent': sent,
                 'value': customstarts.card_value(card, price, by_macro),
             }
         session['cards'] = session_cards

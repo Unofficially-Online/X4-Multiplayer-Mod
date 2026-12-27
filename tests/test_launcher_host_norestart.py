@@ -496,6 +496,17 @@ class SameX4Capture(unittest.TestCase):
         self.page.capture_clear()
         self.assertFalse(card_file.exists())
 
+    def test_a_start_with_the_players_own_building_plans_needs_them_in_this_x4(self):
+        plans = '<plans><plan id="player_1" name="A"><entry index="1" macro="m"/></plan></plans>'
+        start = ('x4mp_card_1', '<gamestarts/>', plans)
+        with self.assertRaises(ValueError):   # X4 read its plans at its start: declined, the capture X4 has them
+            self.page.capture_install(self.overlay, 'custom_creative', session.SESSION_SEED, import_start=start)
+        self.assertFalse((self.profile / 'customgamestart' / 'x4mp_card_1.xml').exists())
+        self.assertNotIn('x4ls_autostart_import', (self.page.target / 'ui' / 'config.lua').read_text(encoding='utf-8'))
+        (self.profile / netlobby.profile.STATION_PLANS).write_text(plans.replace('<plans>', '<plans>\n '), encoding='utf-8')
+        self.page.capture_install(self.overlay, 'custom_creative', session.SESSION_SEED, import_start=start)
+        self.assertTrue((self.profile / 'customgamestart' / 'x4mp_card_1.xml').is_file())
+
     def test_capture_handed_off_forwards_import_start(self):
         made = self.folder.path / 'made.xml.gz'
         made.write_bytes(b'save')

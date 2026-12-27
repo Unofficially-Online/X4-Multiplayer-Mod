@@ -7,6 +7,7 @@ use x4::c::lua_State;
 use x4::lua::Lua;
 use x4::net;
 
+use crate::determinism::attention::plot_traffic;
 use crate::determinism::creation::own_numbers;
 use crate::determinism::navigation::{left_leader, observe_speed};
 use crate::determinism::physics::zone_pending;
@@ -36,6 +37,7 @@ const VALUES: &[(&CStr, &CStr)] = &[
     (c"X4MP_UNDOCK_LAST", c"2"),
     (c"X4MP_PICTURE_STILL", c"2"),
     (c"X4MP_OFFER_ORDER", c"1"),
+    (c"X4MP_PLOT_TRAFFIC", c"3"),
 ];
 
 /// C's `x4station_values` (core/gate.c `DllMain`); the two others for determinism/physics/tests/test_zone_pending.h.
@@ -148,6 +150,8 @@ pub(crate) fn refused() -> Option<&'static CStr> {
         Some(c"observe_speed")
     } else if left_leader::refused() {
         Some(c"left_leader")
+    } else if plot_traffic::refused() {
+        Some(c"plot_traffic")
     } else if zone_pending::lost() {
         Some(c"zone_lock")
     } else {

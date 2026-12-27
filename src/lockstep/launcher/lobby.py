@@ -35,7 +35,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import chatkeys, extension, game, instance, priority, profile, session, steam, timelines
+from . import chatkeys, console, extension, game, instance, priority, profile, session, steam, timelines
 
 LOBBY_LUA = session.ROOT / 'tools/dev/native_gate_lobby.lua'
 LOBBY_UI = 'ui/native_gate_lobby.lua'
@@ -1073,15 +1073,7 @@ def lobby_run(o: LobbyOptions, log=print):
     state_file = o.state / f'lobby-{o.lane}.json'
     run_dir = o.runs / (time.strftime('%Y%m%d-%H%M%S') + f'-lobby{o.lane}')
     run_dir.mkdir(parents=True)
-    printer = log
-
-    def log(text):   # the launcher's own lines are part of the run folder (and of what a server gets)
-        printer(text)
-        try:
-            with (run_dir / 'launcher.log').open('a', encoding='utf-8') as f:
-                f.write(f'{time.strftime("%H:%M:%S")} {text}\n')
-        except OSError:
-            pass
+    log = console.kept(run_dir / 'launcher.log', log)   # the launcher's own lines are part of the run folder (and of what a server gets)
     view, profile_id = lanes / f'c{o.lane}', profile.PROFILES[o.lane - 1]
     kit = kit_id(o.overlay, recipe.get('snapshot_sha'))
     server = read_server_file(o.server_file) if o.server_file else None   # (address, port, key)

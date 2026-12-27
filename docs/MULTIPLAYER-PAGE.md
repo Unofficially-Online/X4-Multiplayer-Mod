@@ -602,9 +602,13 @@ two behaviours of its own: Try again (the last HOST or join request sent again) 
   name, else the saved name>`. The rows of a menu without X4's frame: per game a button row (name, time of the newest
   save, the chosen save's line), a **Save** dropdown row (one text per option) when it has more than one save, and the
   note as a text row. Preview state `idle-saved-games` (two games named "X4 game" and a named game).
-- **More players for a saved game** (add-player, 9 Dec; under each saved game): a line of the save's players by slot
+- **The page keeps its place**: drawn again (a choice, a new state), the start view's two tables keep their first shown row
+  and their chosen row (`lobby.note_places`, `lobby.give_places`); opened anew it begins at the top.
+- **More players for a saved game** (add-player, 9 Dec; open right under the selected game's checkpoint, not behind Save
+  options, which holds **Play as** alone): a line of the save's players by slot
   with who last played each ("Player 1: Ana (you) · Player 2: Ben · Player 3: new"), **Players** (the save's count up to
-  8), and with more players **New players start** (the game's own start or any Host form start), with two or more new
+  8), and with more players **New players start** (the game's own start or any Host form start, but never one the
+  continue would refuse, `host_starts` rows' `new_why`; the first offer is always one that works), with two or more new
   players a **Player K starts** dropdown each ("Same as above" by default), and **New players join**: "At the start, with
   everyone" (the default) or "While the game runs". The latter follows the Host form's drop-in switch (`lobby.drop_in`):
   greyed at "At the start" with the same tip while drop-in joins are off. Continue then adds `|players=N[|start=ID]

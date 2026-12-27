@@ -40,7 +40,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, steamlib, wineplat
+from . import console, game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, steamlib, wineplat
 
 PREFIX = '\\\\.\\pipe\\'
 HIDDEN = 0x08000000   # CREATE_NO_WINDOW
@@ -275,9 +275,9 @@ class Helper:
     def write_log(self, text):
         try:
             self.log_file.parent.mkdir(parents=True, exist_ok=True)
-            with self.log_file.open('a', encoding='utf-8') as f:
+            with self.log_file.open('a', encoding='utf-8', errors='backslashreplace') as f:
                 f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {text}\n')
-        except OSError:
+        except (OSError, ValueError):
             pass
 
     def ask_status(self):
@@ -341,7 +341,7 @@ class Helper:
         """X4 in the disposable profile with the join already chosen, as PLAY.cmd would start it; its exit code. With an
         open slot: x4ls join --server-file, the hot join of the game that runs on the server."""
         base = [str(self.python()), 'repo/tools/x4ls.py']
-        check = subprocess.run([*base, 'doctor'], cwd=self.kit, capture_output=True, text=True, creationflags=HIDDEN)
+        check = subprocess.run([*base, 'doctor'], cwd=self.kit, capture_output=True, text=True, errors='replace', creationflags=HIDDEN)
         if check.returncode:
             return check.returncode, (check.stdout + check.stderr).strip()
         out = self.log_file.with_name('helper-lobby.log')
@@ -517,9 +517,9 @@ def _kit_log(kit, text):
     try:
         path = Path(kit) / 'repo' / '.local' / 'helper.log'
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open('a', encoding='utf-8') as f:
+        with path.open('a', encoding='utf-8', errors='backslashreplace') as f:
             f.write(f'{time.strftime("%Y-%m-%d %H:%M:%S")} {text}\n')
-    except OSError:
+    except (OSError, ValueError):
         pass
 
 
@@ -555,6 +555,7 @@ def second(kit, snapshot=None, extra=()):
     """second.pyw of a kit: one more X4 on this PC for the multiplayer session, without Steam (which starts only one).
     It opens in the disposable profile on the Multiplayer page: a kit with a server's Start and starts of the running
     game; a release kit's netplay page (snapshot None). extra: more x4ls lobby arguments (helper.pyw --steam-play's)."""
+    console.guard()
     kit = Path(kit)
     perflog.set_local_dir(kit / 'repo' / '.local')
     identity = identity_of(kit)
@@ -564,7 +565,7 @@ def second(kit, snapshot=None, extra=()):
     base = [str(kit_python(kit)), 'repo/tools/x4ls.py']
     progress.stage_step(stage, 'checking', 'Steam running and signed in, X4 found, the installed files complete.')
     t_second = time.monotonic()
-    check = subprocess.run([*base, 'doctor'], cwd=kit, capture_output=True, text=True, creationflags=HIDDEN)
+    check = subprocess.run([*base, 'doctor'], cwd=kit, capture_output=True, text=True, errors='replace', creationflags=HIDDEN)
     out = kit / 'repo' / '.local' / f'second-{os.getpid()}.log'
     out.parent.mkdir(parents=True, exist_ok=True)
     if check.returncode:
@@ -711,9 +712,9 @@ def play_log(kit):
     def log(text):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open('a', encoding='utf-8') as f:
+            with path.open('a', encoding='utf-8', errors='backslashreplace') as f:
                 f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + f'play {os.getpid()}: {text}\n')
-        except OSError:
+        except (OSError, ValueError):
             pass
     return log
 
@@ -970,9 +971,9 @@ def removal_log(path=None):
 
     def log(text):
         try:
-            with path.open('a', encoding='utf-8') as f:
+            with path.open('a', encoding='utf-8', errors='backslashreplace') as f:
                 f.write(time.strftime('%Y-%m-%d %H:%M:%S ') + text + '\n')
-        except OSError:
+        except (OSError, ValueError):
             pass
     return log
 
@@ -1186,6 +1187,7 @@ def main(kit, snapshot=None, argv=None):
     """helper.pyw of a kit: no argument starts the helper, without any message (--quiet is accepted and means the
     same); --stop ends a running helper; --remove ends it and takes the menu extension out of X4 again. A release kit
     (snapshot None, release.json) runs the netplay helper under the release's own names."""
+    console.guard()
     argv = sys.argv[1:] if argv is None else argv
     kit = Path(kit)
     identity = identity_of(kit)
@@ -1974,7 +1976,8 @@ class NetHelper:
         restarted X4's page says 'Restarted into the multiplayer profile for <game>' (--restarted, self.restarted_game)."""
         game = getattr(self, 'restarted_game', '')
         base = [str(kit_python(self.kit_dir)), 'repo/tools/x4ls.py']
-        check = subprocess.run([*base, 'doctor'], cwd=self.kit_dir, capture_output=True, text=True, creationflags=HIDDEN)
+        check = subprocess.run([*base, 'doctor'], cwd=self.kit_dir, capture_output=True, text=True, errors='replace',
+                               creationflags=HIDDEN)
         if check.returncode:
             return check.returncode, (check.stdout + check.stderr).strip()
         out = self.local / 'helper-lobby.log'

@@ -13882,6 +13882,13 @@ stages.arm_pilot=function()
       'zone pending refused '..tostring(gate.zone_pending_status and gate.zone_pending_status()))
      log('ZONE_PENDING_ARMED '..tostring(gate.zone_pending_status()))
     end
+    -- A recharged shield is written down as full by the step alone (x4/physics/shield_settle.h; a session default,
+    -- Windows gate): the menu or HUD that looked at it did it before, on its own PC, and a changed generator went on from there.
+    if cfg.native_gate_shield_settle and gate.shield_settle and not (gate.platform and gate.platform()=='linux') then
+     assert(cfg.native_gate_shield_settle==true and gate.shield_settle(1)==1,
+      'shield settle refused '..tostring(gate.shield_settle_status and gate.shield_settle_status()))
+     log('SHIELD_SETTLE_ARMED '..tostring(gate.shield_settle_status()))
+    end
     -- A player's own faction as "the player faction" in its own menus and HUD (players/factions/faction_present.h; a session
     -- default, Windows gate; it acts in factions mode only, for slots 2..N): the stock UI asks for the faction named
     -- "player" and for "the player's", which is player 1's on every client, so player 2's map listed player 1's
@@ -15581,6 +15588,7 @@ stages.step_report=function(s,tick,input_state,pilot_receipt)
    end
    if X4LAN_NATIVE_HYBRID then world_hash_state=X4LAN_NATIVE_HYBRID.census(tick,world_hash_state) end
    if cfg.native_gate_world_hash_shields then log('WORLD_HASH_SHIELDS tick='..tick..' '..gate.world_hash_shields_status()) end
+   if cfg.native_gate_shield_settle and gate.shield_settle_status then log('SHIELD_SETTLE tick='..tick..' '..gate.shield_settle_status()) end
    if cfg.native_gate_area_jobs and gate.area_jobs_status then log('AREA_JOBS tick='..tick..' '..gate.area_jobs_status()) end
   end
   local health=cfg.native_gate_world_health_ticks

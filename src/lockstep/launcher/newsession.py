@@ -103,9 +103,14 @@ def host_card(o, cat, install=None, log=print, macros=None):
     gamestarts, _ = tools()
     try:
         card = customstarts.load_card(path)
+        text, plans = customstarts.editor_text(path, card), customstarts.plans_beside(path)
+        sent = card['sha256']
         card = customstarts.with_base_ship(card, cat.starts.get(card['base']))
     except (customstarts.CardError, OSError, ValueError) as error:
         raise SystemExit(f'refused: the custom start of player 1 ({Path(path).name}): {error}') from None
+    whole = Path(path).suffix.lower() != '.json'   # the editor save itself: X4's new game has all of it, not the card's part
+    if whole:
+        card['name'] = customstarts.stored_name(text) or card['name']   # netkit names the file 1.xml
     wares = customstarts.library_wares(cat.libraries, cat.extra, gamestarts.extensions, gamestarts.parse)
     price, by_macro = customstarts.prices(wares)
     if macros is None:
@@ -116,14 +121,22 @@ def host_card(o, cat, install=None, log=print, macros=None):
     if why:
         raise SystemExit(f'refused: {why}')
     name = f"x4ls_card1_{card['sha256'][:8]}"
-    text = customstarts.editor_text(path, card)
-    record = {'start': card['base'], 'name': card['name'], 'base': card['base'], 'sha256': card['sha256'],
+    record = {'start': card['base'], 'name': card['name'], 'base': card['base'], 'sha256': card['sha256'], 'sent': sent,
               'dropped': [], 'xml': card['xml'], 'value': customstarts.card_value(card, price, by_macro)}
+    if whole:
+        record['file'] = customstarts.start_key(card, (text, plans))
+        found = customstarts.plan_contents(plans) if plans else {}
+        drawn = {n for n in customstarts.plan_names(text) if n.startswith(customstarts.DRAWN_PREFIX)}
+        if found or drawn:
+            log(f'slot 1: building plans of the player\'s own: {len(found)} go with it, {len(drawn - set(found))} not found')
+    elif card['dropped']:
+        record['dropped'] = card['dropped']
+        log(f"slot 1: this start came as a card, without its {', '.join(card['dropped'])}"[:300])
     log(f"slot 1: the host's own custom start '{card['name']}' ({card['base']}, worth {record['value']:,} Cr): X4's own "
         'new game of it, as X4\'s editor starts it')
     cards = {k: v for k, v in o.cards.items() if k != 1}
     story = tuple(k for k in o.story if k in o.starts)
-    return replace(o, base_start=card['base'], cards=cards, story=story), (name, text), record
+    return replace(o, base_start=card['base'], cards=cards, story=story), (name, text, *([plans] if plans else [])), record
 
 
 def apply_cards(o, cat, install=None, log=print, macros=None):
@@ -149,6 +162,7 @@ def apply_cards(o, cat, install=None, log=print, macros=None):
             raise SystemExit(f'refused: slot {k} has both --start and --card')
         try:
             card = customstarts.load_card(path)
+            sent = card['sha256']
             card = customstarts.with_base_ship(card, cat.starts.get(card['base']))
         except (customstarts.CardError, OSError, ValueError) as error:
             raise SystemExit(f'refused: the custom start of player {k} ({Path(path).name}): {error}') from None
@@ -165,7 +179,7 @@ def apply_cards(o, cat, install=None, log=print, macros=None):
         if note:
             log(note)
         omit[k] = ','.join(parts + [p for p in ('world', 'reputation' if note else '') if p and p not in parts])
-        cards[str(k)] = {'start': sid, 'name': card['name'], 'base': card['base'], 'sha256': card['sha256'],
+        cards[str(k)] = {'start': sid, 'name': card['name'], 'base': card['base'], 'sha256': card['sha256'], 'sent': sent,
                          'dropped': card['dropped'], 'xml': card['xml'],
                          'value': customstarts.card_value(card, price, by_macro),
                          'relations': {} if note else customstarts.player_relations(card)}
@@ -263,7 +277,8 @@ def new_session(o, log=print):
         registered['universe'] = made_in
         log(f'test universe {made_in}: every client of this session runs it (the save names it)')
     if cards:
-        registered['cards'] = {k: {key: v[key] for key in ('start', 'name', 'base', 'sha256', 'value')} for k, v in cards.items()}
+        registered['cards'] = {k: {key: v[key] for key in ('start', 'name', 'base', 'sha256', 'sent', 'value', 'file') if key in v}
+                               for k, v in cards.items()}
     (out / 'session.json').write_text(json.dumps(registered, indent=1, sort_keys=True) + '\n', encoding='utf-8')
     cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py'), '--snapshot', str(save), '--gate-dll', str(o.gate_dll),
            '--out', str(out / 'overlay'), '--players', str(o.players), '--mode', o.mode, '--minutes', repr(o.minutes),
@@ -272,7 +287,7 @@ def new_session(o, log=print):
     for item in o.sets:
         cmd += ['--set', item]
     with perflog.span('host', 'overlay_build', players=o.players, mode=o.mode):
-        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+        result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors='replace')
     if result.returncode:
         sys.stdout.write(result.stdout[-3000:])
         sys.stderr.write(result.stderr[-3000:])

@@ -49563,6 +49563,10 @@ X4_API void x4gate_c_join_crowd_restore_c(void);
 X4_API void x4gate_c_join_crowd_restore_c(void) {
     join_crowd_restore();
 }
+X4_API int x4gate_c_shs_restore_c(void);
+X4_API int x4gate_c_shs_restore_c(void) {
+    return shs_restore();
+}
 X4_API void x4gate_c_join_fmt_restore_c(void);
 X4_API void x4gate_c_join_fmt_restore_c(void) {
     join_fmt_restore();

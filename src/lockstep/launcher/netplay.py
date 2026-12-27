@@ -36,6 +36,7 @@ REQUEST_MAX_BYTES = 512       # a longer row is not a request of the page
 JOIN_TEXT_MAX = 400           # a pasted join code, invite code or list of addresses
 LINES_MAX = 6                 # the page's header has six rows
 LINE_MAX_CHARS = 160
+ERROR_LINE_MAX_CHARS = 480    # a refusal is shown whole: its end says what to do (the error view breaks it into rows)
 GAMES_SHOWN_MAX = 20          # public games the state carries (the master lists up to 100; the page shows a screenful)
 LAN_SHOWN_MAX = 10
 RELAY_UDP_PORT = 47000        # the host's relay; its TCP lobby listens on the next port (NETPLAY.md, "Ports")
@@ -695,7 +696,8 @@ class State:
 
     def set(self, phase, lines, **fields):
         """A new phase and lines; fields replace the earlier ones (the sticky ones stay, unless named)."""
-        lines = tuple(str(line)[:LINE_MAX_CHARS] for line in lines if line is not None)[:LINES_MAX]
+        limit = ERROR_LINE_MAX_CHARS if phase == 'error' else LINE_MAX_CHARS
+        lines = tuple(str(line)[:limit] for line in lines if line is not None)[:LINES_MAX]
         fields = clean_value({**self.sticky, **fields})
         with self.lock:
             if (phase, lines, fields) == (self.phase, self.lines, self.fields):

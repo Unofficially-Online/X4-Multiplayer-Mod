@@ -393,6 +393,7 @@ static int world_nav_live_prefixes(void) {
 #include "players/slots/pilot_death.h"
 #include "determinism/random/swarm_seed.h" /* swarm missiles in the same formation on every client */
 #include "determinism/physics/zone_pending.h" /* the frame's pending physics work on every frame */
+#include "x4/physics/shield_settle.h" /* a full shield is written down by the step, not by a menu */
 #include "determinism/threads/area_jobs.h" /* a sector's resource area job runs at the tick of its request */
 #include "players/on_foot/pilot_foot_body.h" /* slots 2..N in the world tree at their seats */
 #include "players/on_foot/pilot_foot_transport.h" /* slots 2..N take X4's transporter */
@@ -872,6 +873,7 @@ static int lua_fast_reads(lua_State *L) {
 #include "presentation/render/lua/anim_listeners_lua.h"
 #include "presentation/ui/lua/undock_screen_lua.h"
 #include "determinism/physics/lua/zone_pending_lua.h"
+#include "determinism/physics/lua/shield_settle_lua.h"
 #include "players/factions/faction_present/faction_present_lua.h"
 #include "players/factions/lua/company_accounts_lua.h"
 #include "players/factions/lua/price_owner_lua.h"

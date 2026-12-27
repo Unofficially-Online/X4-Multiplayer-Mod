@@ -138,6 +138,7 @@ pub fn write_status(row: &mut Row<'_>) {
     crate::determinism::navigation::left_leader::fields(row);
     crate::determinism::attention::network_mend::fields(row);
     crate::determinism::attention::none_saved::fields(row);
+    crate::determinism::attention::plot_traffic::fields(row);
     crate::session::save_question::fields(row);
     row.i64("failures", c.failures.load(Ordering::Relaxed).wrapping_add(c_api::lean_hint_bad()));
 }

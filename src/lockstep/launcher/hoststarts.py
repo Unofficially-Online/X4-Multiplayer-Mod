@@ -232,7 +232,24 @@ def table(cat, names=None, mode='coop', log=print):
     for row in [r for r in rows if r.get('universe') and not others_rows(rows, r)]:   # its galaxy's slot starts all refused
         rows.remove(row)
         refused[row['id']] = f"no start of its galaxy {row['universe']} the other players can take"
+    for row in rows:   # the Continue page leaves such a start out for a saved game's new players
+        why = new_player_refusal(cat, row['id'], mode)
+        if why:
+            row['new_why'] = why
     return Table(rows, refused, labels, [sid for sid in order if not hasattr(cat, 'in_menu') or cat.in_menu(sid)])
+
+
+def new_player_refusal(cat, sid, mode='coop'):
+    """Why a new player of a saved game cannot begin with this start, or None: the continue's own check (milestone.late_spec),
+    in a game of this start, whose galaxy is the one its players may take it in (others_rows)."""
+    from . import milestone
+    try:
+        milestone.late_spec(cat, sid, sid, CHECK_PLAYERS, mode)
+    except milestone.ContinueError as error:
+        return str(error)[:200]
+    except Exception as error:   # a mod's start of a shape the session tools do not know: the continue would end on it too
+        return f'new players cannot start with {sid}: {type(error).__name__}: {error}'[:200]
+    return None
 
 
 SECTOR = re.compile(r'cluster_\d+_sector\d+_macro')

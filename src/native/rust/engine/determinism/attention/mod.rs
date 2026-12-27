@@ -9,6 +9,7 @@ pub mod field_scan;
 pub mod mining_near;
 pub mod network_mend;
 pub mod none_saved;
+pub(crate) mod plot_traffic;
 pub mod quiet_cells;
 pub mod region_camera;
 pub mod ship_bodies;

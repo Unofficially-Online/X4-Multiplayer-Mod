@@ -73,6 +73,12 @@ pin update_environment_whole  0xd8dfe0  len=0x3fe  in=update_environment  status
 
 class defensible
 pin take_control_whole  0x4ed040  len=0x90  in=take_control  status=proposed  -- take control (ship vtable slot 1074), whole: makes the PlayerController the pilot slots take for slot k
+function component_connected  0x4ce400  -- slot 146: a generator that comes to the ship goes into its shield group
+pin removed_generator_loop  0x4ce550  len=0x104  -- in slot 148 (0x4ce4b0, the container's calls it too): a generator that goes is taken out of its group (rbp), whose figures are added up anew
+function refresh_shield_group  0x4d6590  -- a generator's hull or state changed: its group's figures are added up anew
+site connected_add_generator_call  0x4ce463  in=component_connected  kind=call  target=shield_group.add_generator  -- the group is rcx, the generator rdx
+site refresh_add_generator_call  0x4d65c0  in=refresh_shield_group  kind=call  target=shield_group.add_generator  -- before the figures go to 0
+site removed_generator_list_call  0x4ce58b  kind=call  target=0x19efe90  -- memmove over the generator's place in the list, before the figures go to 0; the group is rbp
 
 class ship
 pin release_control_whole  0x7e1f10  len=0x64  in=release_control  status=proposed  -- release control (ship vtable slot 1075), whole: ends slot k's controller in its scope

@@ -72,6 +72,7 @@ pub(crate) fn step_begin(tick: u64) {
     crate::determinism::navigation::observe_speed::step_begin();
     crate::determinism::navigation::left_leader::step_begin(); // after v3_register: they share X4's order calls
     crate::determinism::scripts::radar::target_asks::step_begin();
+    crate::determinism::attention::plot_traffic::step_begin();
     crate::determinism::scripts::ai_timers::step_begin(tick);
     if m2_bypasses::requested() {
         let _ = m2_bypasses::ensure_installed();
@@ -122,6 +123,7 @@ pub(crate) fn restore() -> bool {
     ok &= crate::determinism::navigation::observe_speed::restore();
     ok &= crate::determinism::navigation::left_leader::restore();
     ok &= crate::determinism::scripts::radar::target_asks::restore();
+    ok &= crate::determinism::attention::plot_traffic::restore();
     pipe_far::lists::restore();
     ok &= m2_bypasses::restore();
     ok &= m3_bypasses::restore();

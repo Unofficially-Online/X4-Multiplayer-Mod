@@ -19,3 +19,10 @@ mod types;
 mod views_apply;
 mod watch_log;
 mod x4_needs;
+
+use x4::Address;
+
+/// Every traffic object of a zone's network, in the network's order.
+pub(crate) fn each_object(network: Address, mut see: impl FnMut(Address)) {
+    networks_read::walk(network, networks_read::LIMIT as u32, |_, object| see(object));
+}

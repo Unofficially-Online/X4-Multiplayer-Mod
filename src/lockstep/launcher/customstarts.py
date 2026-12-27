@@ -199,6 +199,27 @@ def with_base_ship(card, stock):
     return dict(card, xml=xml, sha256=hashlib.sha256(xml.encode('utf-8')).hexdigest())
 
 
+def record_keys(entry):
+    """The keys a session's record of a player's own start answers to: the whole editor save's (file, the host's), else the
+    card's as the session was made with it (sha256) and as the player sent it (sent: before with_base_ship)."""
+    if not isinstance(entry, dict):
+        return set()
+    return {entry[k] for k in (('file',) if entry.get('file') else ('sha256', 'sent')) if isinstance(entry.get(k), str)}
+
+
+def started_with(entry, card):
+    """True when a saved game's record of a returning player's own start (entry) is of this card: the player keeps what it
+    played on with. A record made before 27 Dec has no 'sent', and its sha256 is not the sent card's when the host filled
+    in the ship: then the start's name and base tell, for a card that names no ship (hs-b-cont-1: the start was given a
+    second time, ship and money, and the player left its saved place)."""
+    if not isinstance(entry, dict):
+        return False
+    if card['sha256'] in (entry.get('sha256'), entry.get('sent')):
+        return True
+    return ('sent' not in entry and not summary(card)['ship']
+            and (entry.get('name'), entry.get('base')) == (card['name'], card['base']))
+
+
 def player_relations(card):
     """{faction: relation (-1..1)} the card sets for its player (its editor's relations page)."""
     root = ET.fromstring(card['xml'])
@@ -314,7 +335,7 @@ def own_cards_from(profiles):
     by_name = {}
     for prof_idx, prof in enumerate(ordered):
         for path in own_files(prof):
-            row = {'name': card_name(path), 'file': path.name, 'card': None, 'refused': ''}
+            row = {'name': card_name(path), 'file': path.name, 'path': path, 'card': None, 'refused': ''}
             try:
                 text = read_file(path)
                 row['name'] = stored_name(text) or row['name']
@@ -336,7 +357,7 @@ def own_cards(profile):
     """[{name, file, card or None, refused}] of this player's own editor saves (the lobby's 'My custom starts')."""
     out = []
     for path in own_files(profile):
-        row = {'name': card_name(path), 'file': path.name, 'card': None, 'refused': ''}
+        row = {'name': card_name(path), 'file': path.name, 'path': path, 'card': None, 'refused': ''}
         try:
             text = read_file(path)
             row['name'] = stored_name(text) or row['name']   # the editor keeps the typed name in the file
@@ -421,16 +442,94 @@ def switch_on(environ=None):
 def my_card(environ=None, profile=None):
     """The card this player brings to a lobby, or None (switch off, none chosen). The chosen name is one of the own
     profile's editor saves (own_cards' 'name'), or a path to a card / editor file. CardError names what is wrong."""
+    return _chosen(environ, profile)[0]
+
+
+def host_start(environ=None, profile=None):
+    """(card, whole): the host's own start as player 1. The card as my_card's: what the rules check and the page shows.
+    whole: (text, plans) of the editor save it was cut from, which X4 itself plays as its New Game (netkit.set_player_cards,
+    newsession.host_card): its stations, further ships, headquarters, known sectors, stories and research are in no card.
+    None for a card file (JSON) and for a pick, which have no more than the card. It never leaves the host's PC."""
+    card, path = _chosen(environ, profile)
+    if card is None or path is None:
+        return card, None
+    text = read_file(path)
+    folders = [path.parent.parent] + ([] if profile is not None else own_profiles())
+    return check_card(make_card(text, card['name'])), (text, own_plans(text, folders))   # the card of the same reading
+
+
+# X4's editor writes a station as its place and the NAME of its building plan (<construction ref="player_1700000001"/>,
+# measured 27 Dec): a plan the player drew is in his own profile's constructionplans.xml, which X4 reads once, at its start.
+# The X4 that makes the session's save runs in another profile, so the plans a start names go with it (own_plans).
+DRAWN_PREFIX = 'player_'          # X4's name of a plan the player drew
+PLANS_MAX_BYTES = 32 << 20
+
+
+def plan_names(text):
+    """The building plans an editor save's stations name."""
+    try:
+        gamestart = _gamestart(_parse(text))
+    except CardError:
+        return []
+    found = gamestart.findall('player/property/station/construction') if gamestart is not None else ()
+    return sorted({row.get('ref') for row in found if row.get('ref')})
+
+
+def own_plans(text, profiles):
+    """The <plans> file of the building plans this editor save names that lie in these profile folders (the first that has
+    one counts), '' when it names none of them: the game's own plans are in every X4."""
+    from .profile import STATION_PLANS
+    names, found = plan_names(text), {}
+    for folder in profiles if names else ():
+        path = Path(folder) / STATION_PLANS
+        try:
+            if path.is_file() and path.stat().st_size <= PLANS_MAX_BYTES:
+                have = plan_contents(path.read_text(encoding='utf-8', errors='replace'))
+                found = {**{name: body for name, body in have.items() if name in names}, **found}
+        except (CardError, OSError):
+            continue
+    if not found:
+        return ''
+    return '<?xml version="1.0" encoding="UTF-8"?>\n<plans>\n' + '\n'.join(found[n] for n in sorted(found)) + '\n</plans>\n'
+
+
+def plan_contents(plans):
+    """{id: the plan as text} of a <plans> file's text."""
+    return {plan.get('id'): ET.tostring(plan, encoding='unicode').strip() for plan in _parse(plans).iter('plan')}
+
+
+def plans_beside(path):
+    """The plans netkit.set_player_cards wrote beside the host's whole editor save (1.xml), or '' (no such file)."""
+    plans = Path(path).with_name('1.plans')
+    return plans.read_text(encoding='utf-8') if plans.is_file() else ''
+
+
+def start_key(card, whole=None):
+    """What one start is told from another by: the card's sha256, or for a whole editor save (host_start) that of the file
+    and its plans: two saves that differ in their stations alone cut to the same card."""
+    return card['sha256'] if whole is None else 'file-' + hashlib.sha256('\0'.join(whole).encode('utf-8')).hexdigest()
+
+
+def file_key(path):
+    """start_key of a file of netkit.set_player_cards: a card (JSON) or the host's whole editor save (XML)."""
+    path = Path(path)
+    if path.suffix.lower() == '.json':
+        return json.loads(path.read_text(encoding='utf-8')).get('sha256')
+    return start_key(None, (read_file(path), plans_beside(path)))
+
+
+def _chosen(environ, profile):
+    """(card, editor file or None) of the start this player chose (my_card, host_start)."""
     environ = os.environ if environ is None else environ
     chosen = environ.get(MY_CARD_ENV, '').strip()
     if chosen.startswith(PICK_PREFIX):   # a game start of the host's game (no editor file): the pick, switch or not
-        return pick_card(chosen[len(PICK_PREFIX):])
+        return pick_card(chosen[len(PICK_PREFIX):]), None
     if not switch_on(environ):
-        return None
+        return None, None
     if not chosen:
-        return None
+        return None, None
     if Path(chosen).is_file():
-        return load_card(chosen)
+        return load_card(chosen), None if Path(chosen).suffix.lower() == '.json' else Path(chosen)
     if profile is not None:
         rows = own_cards(profile)
         searched = str(Path(profile) / FOLDER)
@@ -444,7 +543,7 @@ def my_card(environ=None, profile=None):
         if chosen.lower() in (row['name'].lower(), card_name(row['file']).lower()):
             if row['card'] is None:
                 raise CardError(f'custom start {chosen!r}: {row["refused"]}')
-            return check_card(row['card'])
+            return check_card(row['card']), row['path']
     raise CardError(f'custom start {chosen!r} is not in {searched}')
 
 
@@ -651,14 +750,15 @@ def relations_note(card, slot, mode, rules):
 
 def host_rules(environ=None):
     """The host's rules for the lobby's cards: cards on with the switch (X4LS_CUSTOM_CARDS) unless the host's form turned
-    them off (X4LS_CARDS_ALLOW=off); creative and the budget from X4LS_CARDS_CREATIVE (default no) and X4LS_CARDS_BUDGET
-    (credits; default: none here, new-session's stock budget); a player's own faction relations (own companies) unless
-    X4LS_CARDS_RELATIONS=off, within X4LS_CARDS_RELATION_POINTS (the budgeted editor's points; default no limit)."""
+    them off (X4LS_CARDS_ALLOW=off); creative starts too, unless the host chose 'budgeted only' (X4LS_CARDS_CREATIVE=off,
+    no, 0 or false; allowed by default since 27 Dec); a credit limit only with X4LS_CARDS_BUDGET (default none); a
+    player's own faction relations (own companies) unless X4LS_CARDS_RELATIONS=off, within X4LS_CARDS_RELATION_POINTS
+    (the budgeted editor's points; default no limit)."""
     environ = os.environ if environ is None else environ
     budget = environ.get('X4LS_CARDS_BUDGET', '').strip().replace(',', '')
     points = environ.get('X4LS_CARDS_RELATION_POINTS', '').strip().replace(',', '')
     return {'cards': switch_on(environ) and environ.get('X4LS_CARDS_ALLOW', '').strip().lower() != 'off',
-            'creative': environ.get('X4LS_CARDS_CREATIVE', '').strip().lower() in ('1', 'on', 'true', 'yes'),
+            'creative': environ.get('X4LS_CARDS_CREATIVE', '').strip().lower() not in ('off', 'no', '0', 'false'),
             'budget': int(budget) if budget.isdigit() else None,
             'relations': environ.get('X4LS_CARDS_RELATIONS', '').strip().lower() not in ('off', 'no', '0', 'false'),
             'relation_points': int(points) if points.isdigit() else None}
@@ -703,7 +803,7 @@ def page_view(rows, chosen, rules, enabled=None):
         else:
             item['refused'] = str(row['refused'])[:200]
         items.append(item)
-    rule = 'off' if not rules.get('cards') else 'creative' if rules.get('creative') else 'budget'
+    rule = 'off' if not rules.get('cards') else 'creative' if rules.get('creative', True) else 'budget'
     start = chosen[len(PICK_PREFIX):] if chosen.startswith(PICK_PREFIX) else ''
     cards_flag = bool(rules.get('cards')) if enabled is None else bool(enabled)
     return {'items': items, 'chosen': chosen != '', 'start': start, 'cards': cards_flag, 'rules': {'rule': rule, 'budget': int(rules.get('budget') or 0),

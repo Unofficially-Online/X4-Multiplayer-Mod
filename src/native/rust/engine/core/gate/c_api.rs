@@ -731,6 +731,7 @@ x4::c_api! {
         fn join_bootev_restore_c() = "join_bootev_restore()";
         fn join_pcf_restore_c() = "join_pcf_restore()";
         fn join_crowd_restore_c() = "join_crowd_restore()";
+        fn shs_restore_c() -> c_int = "shs_restore()";
         fn join_fmt_restore_c() = "join_fmt_restore()";
         fn join_fmt_stand_c() = "join_fmt_stand()";
         fn join_parse_restore_c() = "join_parse_restore()";

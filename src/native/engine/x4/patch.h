@@ -180,6 +180,15 @@ static void x4_patch_aim_call(x4_patch_site *site, const x4_site *fact, const ch
         site->aimed = 1;
     }
 }
+/* A short conditional jump (7x d8) becomes the jump it makes (eb d8): X4 never runs what stands behind it. */
+static inline void x4_patch_aim_always(x4_patch_site *site, const x4_site *fact, const char *owner) {
+    if (x4_patch_aim_span(site, fact, owner, X4_SITE_BRANCH, 2u, 0u) && fact->original) {
+        memcpy(site->original, fact->original, 2);
+        site->ours[0] = 0xeb;
+        site->ours[1] = fact->original[1];
+        site->aimed = 1;
+    }
+}
 /* A 6-byte call (the fact's bytes) becomes call [rip+d32] (ff 15 d32): it calls the address stored at
  * `slot`. */
 static void x4_patch_aim_call_through(x4_patch_site *site, const x4_site *fact, const char *owner,

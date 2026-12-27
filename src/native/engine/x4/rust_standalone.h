@@ -12495,6 +12495,12 @@ void x4gate_c_ship_stop_due_c(void) {
 }
 #endif
 #ifndef X4_RUST_OWN_IMPORTS_GATE
+void x4gate_c_shs_restore_c(void);
+void x4gate_c_shs_restore_c(void) {
+    __builtin_trap();
+}
+#endif
+#ifndef X4_RUST_OWN_IMPORTS_GATE
 void x4gate_c_sinit_overlaps_c(void);
 void x4gate_c_sinit_overlaps_c(void) {
     __builtin_trap();

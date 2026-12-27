@@ -5185,6 +5185,8 @@ static const x4_function x4_fn_container_fill_cargo = {0x3fb890u, 0x54u, "f6efea
 /* unverified: (container, ware, amount, 1: only ask, 1: its planned cargo): out of its holds, without a row in the log; what came out */
 #define X4_RVA_CONTAINER_TAKE_CARGO 0x3fc3c0u
 static const x4_function x4_fn_container_take_cargo = {0x3fc3c0u, 0x5bu, "ef335fd35240f3fc84bf36d0015c9c3f57251d0f6f21ac3e84215bae94e8bf70", "container.take_cargo"};
+#define X4_RVA_CONTAINER_COMPONENT_CONNECTED 0x3f5500u /* slot 146, as the ship's */
+static const x4_function x4_fn_container_component_connected = {0x3f5500u, 0x263u, "fde2a72800fb4e11bfca3e4ebf9237a16df34376e07303819ad5508ad87e4a15", "container.component_connected"};
 /* unverified: in Container vfunc 9 (0x3f61d0): the true-owner call (slot 708), its compare with g_PlayerFaction 0x38f4bd0 and the load of g into rdx as the money's destination */
 #define X4_RVA_CONTAINER_OWNER_UPDATE_PLAYER_OWNER_TEST 0x3f6464u
 static const x4_function x4_pin_container_owner_update_player_owner_test = {0x3f6464u, 0x4bu, "25613f36079519895f4ad6b64e6a59c42e5e84cad03f36560cd2a450763da67b", "container.owner_update_player_owner_test"};
@@ -8978,6 +8980,15 @@ static const x4_function x4_fn_shape_contains_point = {0x74cd30u, 0x0u, "", "sha
 /* unverified: take control (ship vtable slot 1074), whole: makes the PlayerController the pilot slots take for slot k */
 #define X4_RVA_DEFENSIBLE_TAKE_CONTROL_WHOLE 0x4ed040u
 static const x4_function x4_pin_defensible_take_control_whole = {0x4ed040u, 0x90u, "86e4c032c48f7b681dd7c2d189723e6ab6d700591f03293e12b895d831ac65bd", "defensible.take_control_whole"};
+/* slot 146: a generator that comes to the ship goes into its shield group */
+#define X4_RVA_DEFENSIBLE_COMPONENT_CONNECTED 0x4ce400u
+static const x4_function x4_fn_defensible_component_connected = {0x4ce400u, 0xafu, "7838ae07de909506044447ec4786fcedcecf5720990edb3db4ca955103df1f8b", "defensible.component_connected"};
+/* in slot 148 (0x4ce4b0, the container's calls it too): a generator that goes is taken out of its group (rbp), whose figures are added up anew */
+#define X4_RVA_DEFENSIBLE_REMOVED_GENERATOR_LOOP 0x4ce550u
+static const x4_function x4_pin_defensible_removed_generator_loop = {0x4ce550u, 0x104u, "46c28b14b06e807bffc326b9a9ee69704d4e5d815caa6c616769e452303d562a", "defensible.removed_generator_loop"};
+/* a generator's hull or state changed: its group's figures are added up anew */
+#define X4_RVA_DEFENSIBLE_REFRESH_SHIELD_GROUP 0x4d6590u
+static const x4_function x4_fn_defensible_refresh_shield_group = {0x4d6590u, 0x3fu, "ff786d8a306f11d4ecb003c0bf6f5639578bf44e2456c53d9260d4d959125ecf", "defensible.refresh_shield_group"};
 /* unverified: SHA-256 pin of its first 0x4c bytes on 9.00 */
 #define X4_RVA_DEFENSIBLE_IMPORT_DRONE_MODES_SITE 0x4cbec0u
 static const x4_function x4_pin_defensible_import_drone_modes_site = {0x4cbec0u, 0x4cu, "dfd6e3e124fcf0a8c926a24c1be0c76059a17f10d01c2c490f6f445619217055", "defensible.import_drone_modes_site"};
@@ -16819,6 +16830,9 @@ static const x4_function x4_fn_shield_group_current_value_79ddb0 = {0x79ddb0u, 0
 #define X4_SHIELD_GROUP_CURRENT_VALUE_SIZE 0x178u /* unverified: pinned bytes of shield_group_current_value */
 /* unverified: bytes=1 5 2 0 5 60 4 30; unwind codes of the copied 5-byte prologue (thunk 736) */
 #define X4_SHIELD_GROUP_DAMAGE_ABSORB 0x791760u
+/* AddGenerator(group, generator): lists it and adds its figures; false when it is on the list already */
+#define X4_RVA_SHIELD_GROUP_ADD_GENERATOR 0x7915c0u
+static const x4_function x4_fn_shield_group_add_generator = {0x7915c0u, 0x95u, "7543bbc61c13e252ba6a33464a49357ad149a5383833e4e024c62a9e08695c3a", "shield_group.add_generator"};
 
 /* ---- shield_modifiers ---- */
 
@@ -21899,6 +21913,8 @@ static const x4_site x4_site_container_set_buy_limit_needs_call = {0x420399u, 0u
 /* unverified: in 0x4206f0: the same for a sell limit */
 #define X4_RVA_CONTAINER_SET_SELL_LIMIT_NEEDS_CALL 0x420729u
 static const x4_site x4_site_container_set_sell_limit_needs_call = {0x420729u, 0u, NULL, NULL, 0x420aa0u, X4_SITE_CALL, 0x00};
+#define X4_RVA_CONTAINER_CONNECTED_ADD_GENERATOR_CALL 0x3f5717u /* the group is rcx, the generator rdx */
+static const x4_site x4_site_container_connected_add_generator_call = {0x3f5717u, 0u, NULL, &x4_fn_container_component_connected, 0x7915c0u, X4_SITE_CALL, 0x00};
 /* audited: CanPutShipIntoStorage (the interact menu): call of the rule */
 #define X4_RVA_CONTAINER_CAN_PUT_SHIP_INTO_STORAGE_CALL_MAY 0x1def5au
 static const x4_site x4_site_container_can_put_ship_into_storage_call_may = {0x1def5au, 0u, NULL, NULL, 0x0u, X4_SITE_OTHER, 0x00};
@@ -26406,6 +26422,13 @@ static inline int x4_ship_macro_data_is_handle(x4_ship_macro_data handle) {
 
 /* ---- defensible: sites, tables and accessors ---- */
 
+#define X4_RVA_DEFENSIBLE_CONNECTED_ADD_GENERATOR_CALL 0x4ce463u /* the group is rcx, the generator rdx */
+static const x4_site x4_site_defensible_connected_add_generator_call = {0x4ce463u, 0u, NULL, &x4_fn_defensible_component_connected, 0x7915c0u, X4_SITE_CALL, 0x00};
+#define X4_RVA_DEFENSIBLE_REFRESH_ADD_GENERATOR_CALL 0x4d65c0u /* before the figures go to 0 */
+static const x4_site x4_site_defensible_refresh_add_generator_call = {0x4d65c0u, 0u, NULL, &x4_fn_defensible_refresh_shield_group, 0x7915c0u, X4_SITE_CALL, 0x00};
+/* memmove over the generator's place in the list, before the figures go to 0; the group is rbp */
+#define X4_RVA_DEFENSIBLE_REMOVED_GENERATOR_LIST_CALL 0x4ce58bu
+static const x4_site x4_site_defensible_removed_generator_list_call = {0x4ce58bu, 0u, NULL, NULL, 0x19efe90u, X4_SITE_CALL, 0x00};
 /* unverified: the ship's turret pass 0x4f0bc0 (Container::Move -> Defensible 0x4ce370): its only call of the weapon-mode update 0x4ef380 */
 #define X4_RVA_DEFENSIBLE_SHIP_TURRET_UPDATE_CALL 0x4f0d7bu
 static const x4_site x4_site_defensible_ship_turret_update_call = {0x4f0d7bu, 0u, NULL, NULL, 0x4ef380u, X4_SITE_CALL, 0x00};
@@ -50325,6 +50348,11 @@ static inline int x4_shield_generator_is_handle(x4_shield_generator handle) {
 /* unverified: X4's shield absorb function (entry patched with a jmp to thunk slot 736) */
 #define X4_RVA_SHIELD_GROUP_ABSORB 0x791760u
 static const x4_site x4_site_shield_group_absorb = {0x791760u, 0u, NULL, NULL, 0x0u, X4_SITE_OTHER, 0x00};
+/* ja past the write: a full shield's getter goes on to write value = maximum, time = 0 */
+#define X4_RVA_SHIELD_GROUP_CURRENT_VALUE_WRITE_BRANCH 0x79dec4u
+#define X4_SHIELD_GROUP_CURRENT_VALUE_WRITE_BRANCH_LENGTH 2u
+static const unsigned char x4_shield_group_current_value_write_branch_original[X4_SHIELD_GROUP_CURRENT_VALUE_WRITE_BRANCH_LENGTH] = {0x77, 0x1d};
+static const x4_site x4_site_shield_group_current_value_write_branch = {0x79dec4u, 2u, x4_shield_group_current_value_write_branch_original, NULL, 0x0u, X4_SITE_BRANCH, 0x00};
 static inline x4_shield_group x4_shield_group_none(void) {
     x4_shield_group none = {0};
     return none;

@@ -1886,6 +1886,39 @@ local function page_open()
   return options ~= nil and options.currentOption == PAGE
 end
 
+-- The page keeps its place when it is drawn again. X4's refresh keeps the place of its own table, the page's head, alone;
+-- the start view's tables (lobby.body: the games, the forms) began at their first row again at every choice, and what the
+-- choice had opened stood out of sight below. note_places keeps each one's first shown row and its chosen row (by id: rows
+-- come and go) before the draw, give_places hands them to the same view's new tables (X4 never scrolls past a table's
+-- end). Opened anew, or another view between: from the top. (Fields of lobby: the main chunk is at Lua's 200 locals.)
+function lobby.note_places()
+  local places = {}
+  for name, drawn in pairs(type(lobby.body) == 'table' and lobby.body or {}) do
+    if drawn.id == nil then   -- drawn, but not shown yet (X4 gives the number then): the place it was given stays
+      places[name] = lobby.places and lobby.places[name]
+    elseif type(GetTopRow) == 'function' then
+      local top = tonumber((GetTopRow(drawn.id)))
+      local chosen = drawn.rows[type(Helper.currentTableRow) == 'table' and Helper.currentTableRow[drawn.id] or 0]
+      local data = chosen and chosen.rowdata
+      places[name] = {top = top, id = type(data) == 'table' and data.id or nil}
+    end
+  end
+  lobby.places = places
+end
+function lobby.give_places()
+  for name, drawn in pairs(lobby.redrawing and lobby.body or {}) do
+    local place = lobby.places and lobby.places[name] or {}
+    if place.top then
+      drawn:setTopRow(place.top)
+    end
+    for index, row in ipairs(place.id ~= nil and drawn.rows or {}) do
+      if type(row.rowdata) == 'table' and row.rowdata.id == place.id then
+        drawn:setSelectedRow(index)
+      end
+    end
+  end
+end
+
 -- The open page drawn again (a new state); held while an edit box is active, so typing is not cut off.
 local function redraw()
   local options = lobby.options
@@ -1896,7 +1929,10 @@ local function redraw()
     lobby.stale = true
     return
   end
+  local ok = pcall(lobby.note_places)
+  lobby.redrawing = ok
   pcall(options.refresh)
+  lobby.redrawing = false
 end
 
 -- Seconds since the page ran first (X4's getElapsedTime; frames at 60 per second without it).
@@ -2321,8 +2357,9 @@ end
 -- The starts the other players of a galaxy start may begin in: for a start of the default galaxy every listed start that
 -- is no galaxy start and of no other galaxy; for a start of another galaxy (start.universe) the listed starts of that same
 -- galaxy marked others. other_galaxy: the listed starts of the base game or of another galaxy than the host's start's.
-function lobby.others_starts(other_galaxy)
-  local host = chosen_start()
+-- host: the game's start when it is not the Host form's (a saved game's).
+function lobby.others_starts(other_galaxy, host)
+  host = host or chosen_start()
   local where = type(host) == 'table' and type(host.universe) == 'string' and host.universe or nil
   local out = {}
   for _, entry in ipairs(host_starts()) do
@@ -2925,11 +2962,10 @@ function SAVES.select(game)
   end
   return false
 end
-function SAVES.has_options(game, save)
-  local ADD = SAVES.ADD
-  return (ADD and ADD.saved(game) > 0 and ADD.saved(game) < MAX_PLAYERS) or (tonumber(save and save.players) or 0) > 1
+function SAVES.has_options(save)   -- what few hosts need; Players and the new players' rows stand open under the save
+  return (tonumber(save and save.players) or 0) > 1
 end
-SAVES.OPTIONS_TIP = 'Show or hide advanced options for the selected save (player count, Play as slot, new-player start)'
+SAVES.OPTIONS_TIP = 'Show or hide the option few hosts need for the selected save: which of its players you play'
 -- The save chosen in the game's dropdown, else (none chosen, or the list no longer has it) the game's newest.
 function SAVES.chosen(game)
   local saves = SAVES.of(game)
@@ -3088,7 +3124,8 @@ function SAVES.note(game, save)
   return type(text) == 'string' and field(text, 200) or ''
 end
 -- New players for a saved game (add-player, 9 Dec): a game continues with its saved players or more, up to MAX_PLAYERS;
--- the players past the save's are new and start with the start chosen here (default the game's own: id OWN_START).
+-- the players past the save's are new and start with the start chosen here (default the game's own: id OWN_START, while
+-- new players can take it: ADD.starts).
 -- CONTINUE gets |players=N and |start=<id> (netplay.parse_continue). form.add_players / form.add_start by the game's id.
 SAVES.ADD = {OWN_START = 'own',
   TIP = 'More players than the save has: the new players join this game as new players of its company, each in the ship '
@@ -3136,21 +3173,55 @@ function ADD.choose_players(game, choice)
   end
   return false
 end
-function ADD.start(game)
-  local id = type(form.add_start) == 'table' and form.add_start[game.id] or nil
+-- The starts offered to a saved game's new players, the first one the choice until the host makes another: those the
+-- continue takes, never one it would refuse (entry.new_why: the launcher asked milestone.py's own check, hoststarts.table).
+-- The game's own start leads while it is one of them; else a start near it (a mod's galaxy), else the list's default. A save
+-- whose start is not in the list (no list yet; its mod or DLC is off) keeps the game's own start in front.
+function ADD.starts(game)
+  local base
   for _, entry in ipairs(host_starts()) do
-    if entry.id == id then
+    if entry.id == game.start then
+      base = entry
+    end
+  end
+  local out, first = {}, nil
+  local near = type(base) == 'table' and type(base.near) == 'table' and base.near or {}
+  local function rank(entry)   -- 1..#near: a near start, then the default, then the others
+    for index, id in ipairs(near) do
+      if id == entry.id then
+        return index
+      end
+    end
+    return #near + (entry.default == true and 1 or 2)
+  end
+  for _, entry in ipairs(lobby.others_starts(false, base or {})) do
+    if entry.new_why == nil then
+      out[#out + 1] = {id = entry.id, text = start_name(entry), icon = '', displayremoveoption = false}
+      if first == nil or rank(entry) < first.rank then
+        first = {rank = rank(entry), index = #out}
+      end
+    end
+  end
+  if base == nil or base.new_why == nil or #out == 0 then
+    table.insert(out, 1, {id = ADD.OWN_START, text = "The game's own start", icon = '', displayremoveoption = false})
+  elseif first.index > 1 then
+    table.insert(out, 1, table.remove(out, first.index))
+  end
+  return out
+end
+function ADD.start(game, offered)
+  local id = type(form.add_start) == 'table' and form.add_start[game.id] or nil
+  offered = offered or ADD.starts(game)
+  for _, choice in ipairs(offered) do
+    if choice.id == id then
       return id
     end
   end
-  return ADD.OWN_START
+  return offered[1].id
 end
 function ADD.start_choices(game)
-  local out = {{id = ADD.OWN_START, text = "The game's own start", icon = '', displayremoveoption = false}}
-  for _, entry in ipairs(host_starts()) do
-    out[#out + 1] = {id = entry.id, text = start_name(entry), icon = '', displayremoveoption = false}
-  end
-  return out, ADD.start(game)
+  local out = ADD.starts(game)
+  return out, ADD.start(game, out)
 end
 function ADD.choose_start(game, choice)
   if type(choice) ~= 'string' then
@@ -3193,11 +3264,8 @@ end
 -- One new player's own start (2 or more new players): SAME (the start above) or a start id (form.add_slot_start).
 function ADD.slot_start(game, k)
   local chosen = type(form.add_slot_start) == 'table' and form.add_slot_start[game.id .. ':' .. k] or nil
-  if chosen == ADD.OWN_START then
-    return chosen
-  end
-  for _, entry in ipairs(host_starts()) do
-    if entry.id == chosen then
+  for _, choice in ipairs(chosen and ADD.starts(game) or {}) do
+    if choice.id == chosen then
       return chosen
     end
   end
@@ -3350,6 +3418,40 @@ local function continue_rows(rows)
         end,
         selectable = free, mouseOverText = SAVES.TIP}
     end
+    if ADD.saved(sel_game) > 0 and ADD.saved(sel_game) < MAX_PLAYERS then
+      rows[#rows + 1] = {id = 'x4lan_lobby_continue_players', name = 'Players', valuetype = 'dropdown',
+        value = function() return ADD.choices(sel_game) end,
+        callback = function(_, choice)
+          if ADD.choose_players(sel_game, choice) then
+            lobby.redraw_next = true
+          end
+        end,
+        selectable = free, mouseOverText = ADD.TIP}
+      if ADD.players(sel_game) > ADD.saved(sel_game) then
+        rows[#rows + 1] = {id = 'x4lan_lobby_continue_start', name = 'New players start', valuetype = 'dropdown',
+          value = function() return ADD.start_choices(sel_game) end,
+          callback = function(_, choice) ADD.choose_start(sel_game, choice) end,
+          selectable = free, mouseOverText = ADD.START_TIP}
+        local slots = ADD.new_slots(sel_game)
+        if #slots > 1 then
+          for _, k in ipairs(slots) do
+            rows[#rows + 1] = {id = 'x4lan_lobby_continue_start_' .. k, name = 'Player ' .. k .. ' starts',
+              valuetype = 'dropdown', value = function() return ADD.slot_start_choices(sel_game, k) end,
+              callback = function(_, choice) ADD.choose_slot_start(sel_game, k, choice) end,
+              selectable = free, mouseOverText = ADD.SLOT_TIP}
+          end
+        end
+        rows[#rows + 1] = {id = 'x4lan_lobby_continue_join', name = 'New players join', valuetype = 'dropdown',
+          value = function() return ADD.join_choices(sel_game) end,
+          callback = function(_, choice)
+            if ADD.choose_join(sel_game, choice) then
+              lobby.redraw_next = true
+            end
+          end,
+          selectable = ADD.join_free, mouseOverText = ADD.join_tip()}
+        rows[#rows + 1] = info('x4lan_lobby_continue_new', ADD.NOTE)
+      end
+    end
     if ADD.saved(sel_game) > 0 then
       rows[#rows + 1] = info('x4lan_lobby_continue_who', ADD.who(sel_game, save))
     end
@@ -3357,47 +3459,13 @@ local function continue_rows(rows)
     if note_text ~= '' then
       rows[#rows + 1] = info('x4lan_lobby_continue_note', note_text)
     end
-    if SAVES.has_options(sel_game, save) then
+    if SAVES.has_options(save) then
       local open = form.save_options_open == true
       rows[#rows + 1] = button('x4lan_lobby_continue_options', 'Save options', open and 'Hide' or 'Show', function()
         form.save_options_open = not (form.save_options_open == true)
         lobby.redraw_next = true
       end, free, SAVES.OPTIONS_TIP)
       if open then
-        if ADD.saved(sel_game) > 0 and ADD.saved(sel_game) < MAX_PLAYERS then
-          rows[#rows + 1] = {id = 'x4lan_lobby_continue_players', name = 'Players', valuetype = 'dropdown',
-            value = function() return ADD.choices(sel_game) end,
-            callback = function(_, choice)
-              if ADD.choose_players(sel_game, choice) then
-                lobby.redraw_next = true
-              end
-            end,
-            selectable = free, mouseOverText = ADD.TIP}
-          if ADD.players(sel_game) > ADD.saved(sel_game) then
-            rows[#rows + 1] = {id = 'x4lan_lobby_continue_start', name = 'New players start', valuetype = 'dropdown',
-              value = function() return ADD.start_choices(sel_game) end,
-              callback = function(_, choice) ADD.choose_start(sel_game, choice) end,
-              selectable = free, mouseOverText = ADD.START_TIP}
-            local slots = ADD.new_slots(sel_game)
-            if #slots > 1 then
-              for _, k in ipairs(slots) do
-                rows[#rows + 1] = {id = 'x4lan_lobby_continue_start_' .. k, name = 'Player ' .. k .. ' starts',
-                  valuetype = 'dropdown', value = function() return ADD.slot_start_choices(sel_game, k) end,
-                  callback = function(_, choice) ADD.choose_slot_start(sel_game, k, choice) end,
-                  selectable = free, mouseOverText = ADD.SLOT_TIP}
-              end
-            end
-            rows[#rows + 1] = {id = 'x4lan_lobby_continue_join', name = 'New players join', valuetype = 'dropdown',
-              value = function() return ADD.join_choices(sel_game) end,
-              callback = function(_, choice)
-                if ADD.choose_join(sel_game, choice) then
-                  lobby.redraw_next = true
-                end
-              end,
-              selectable = ADD.join_free, mouseOverText = ADD.join_tip()}
-            rows[#rows + 1] = info('x4lan_lobby_continue_new', ADD.NOTE)
-          end
-        end
         if (tonumber(save.players) or 0) > 1 then
           rows[#rows + 1] = {id = 'x4lan_lobby_continue_slot', name = 'Play as', valuetype = 'dropdown',
             value = function()
@@ -4974,9 +5042,44 @@ local function forms_table(form_table, width)
           end
         end, free(), SAVES.TIP)
       end
+      local ADD = lobby.add
+      if ADD.saved(sel_game) > 0 and ADD.saved(sel_game) < MAX_PLAYERS then
+        row = form_table:addRow({id = 'x4lan_lobby_continue_players'}, {})
+        UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, ADD.TIP)
+        local choices, current = ADD.choices(sel_game)
+        UI.dropdown(row, 2, cols - 1, choices, current, function(id)
+          if ADD.choose_players(sel_game, id) then
+            lobby.redraw_next = true
+          end
+        end, free(), ADD.TIP)
+        if ADD.players(sel_game) > ADD.saved(sel_game) then
+          row = form_table:addRow({id = 'x4lan_lobby_continue_start'}, {})
+          UI.text(row, 1, 1, 'New players start', free() and 'label' or 'inactive', nil, ADD.START_TIP)
+          local starts, start = ADD.start_choices(sel_game)
+          UI.dropdown(row, 2, cols - 1, starts, start, function(id) ADD.choose_start(sel_game, id) end, free(), ADD.START_TIP)
+          local slots = ADD.new_slots(sel_game)
+          if #slots > 1 then
+            for _, k in ipairs(slots) do
+              row = form_table:addRow({id = 'x4lan_lobby_continue_start_' .. k}, {})
+              UI.text(row, 1, 1, 'Player ' .. k .. ' starts', free() and 'label' or 'inactive', nil, ADD.SLOT_TIP)
+              local mine, chosen = ADD.slot_start_choices(sel_game, k)
+              UI.dropdown(row, 2, cols - 1, mine, chosen, function(id) ADD.choose_slot_start(sel_game, k, id) end, free(), ADD.SLOT_TIP)
+            end
+          end
+          row = form_table:addRow({id = 'x4lan_lobby_continue_join'}, {})
+          UI.text(row, 1, 1, 'New players join', ADD.join_free() and 'label' or 'inactive', nil, ADD.join_tip())
+          local joins, join = ADD.join_choices(sel_game)
+          UI.dropdown(row, 2, cols - 1, joins, join, function(id)
+            if ADD.choose_join(sel_game, id) then
+              lobby.redraw_next = true
+            end
+          end, ADD.join_free(), ADD.join_tip())
+          row = form_table:addRow(false, {})
+          UI.text(row, 1, cols, ADD.NOTE, 'info')
+        end
+      end
       row = form_table:addRow(false, {})
       UI.text(row, 1, cols, lobby.saved_line(sel_game, save), 'info')
-      local ADD = lobby.add
       if ADD.saved(sel_game) > 0 then
         row = form_table:addRow(false, {})
         UI.text(row, 1, cols, ADD.who(sel_game, save), 'info')
@@ -4986,7 +5089,7 @@ local function forms_table(form_table, width)
         row = form_table:addRow(false, {})
         UI.text(row, 1, cols, note_text, 'warning')
       end
-      if SAVES.has_options(sel_game, save) then
+      if SAVES.has_options(save) then
         local open = form.save_options_open == true
         row = form_table:addRow({id = 'x4lan_lobby_continue_options'}, {})
         UI.text(row, 1, 3, 'Save options', free() and 'label' or 'inactive', nil, SAVES.OPTIONS_TIP)
@@ -4995,41 +5098,6 @@ local function forms_table(form_table, width)
           lobby.redraw_next = true
         end, free(), SAVES.OPTIONS_TIP)
         if open then
-          if ADD.saved(sel_game) > 0 and ADD.saved(sel_game) < MAX_PLAYERS then
-            row = form_table:addRow({id = 'x4lan_lobby_continue_players'}, {})
-            UI.text(row, 1, 1, 'Players', free() and 'label' or 'inactive', nil, ADD.TIP)
-            local choices, current = ADD.choices(sel_game)
-            UI.dropdown(row, 2, cols - 1, choices, current, function(id)
-              if ADD.choose_players(sel_game, id) then
-                lobby.redraw_next = true
-              end
-            end, free(), ADD.TIP)
-            if ADD.players(sel_game) > ADD.saved(sel_game) then
-              row = form_table:addRow({id = 'x4lan_lobby_continue_start'}, {})
-              UI.text(row, 1, 1, 'New players start', free() and 'label' or 'inactive', nil, ADD.START_TIP)
-              local starts, start = ADD.start_choices(sel_game)
-              UI.dropdown(row, 2, cols - 1, starts, start, function(id) ADD.choose_start(sel_game, id) end, free(), ADD.START_TIP)
-              local slots = ADD.new_slots(sel_game)
-              if #slots > 1 then
-                for _, k in ipairs(slots) do
-                  row = form_table:addRow({id = 'x4lan_lobby_continue_start_' .. k}, {})
-                  UI.text(row, 1, 1, 'Player ' .. k .. ' starts', free() and 'label' or 'inactive', nil, ADD.SLOT_TIP)
-                  local mine, chosen = ADD.slot_start_choices(sel_game, k)
-                  UI.dropdown(row, 2, cols - 1, mine, chosen, function(id) ADD.choose_slot_start(sel_game, k, id) end, free(), ADD.SLOT_TIP)
-                end
-              end
-              row = form_table:addRow({id = 'x4lan_lobby_continue_join'}, {})
-              UI.text(row, 1, 1, 'New players join', ADD.join_free() and 'label' or 'inactive', nil, ADD.join_tip())
-              local joins, join = ADD.join_choices(sel_game)
-              UI.dropdown(row, 2, cols - 1, joins, join, function(id)
-                if ADD.choose_join(sel_game, id) then
-                  lobby.redraw_next = true
-                end
-              end, ADD.join_free(), ADD.join_tip())
-              row = form_table:addRow(false, {})
-              UI.text(row, 1, cols, ADD.NOTE, 'info')
-            end
-          end
           if (tonumber(save.players) or 0) > 1 then
             row = form_table:addRow({id = 'x4lan_lobby_continue_slot'}, {})
             UI.text(row, 1, 1, 'Play as', free() and 'label' or 'inactive', nil,
@@ -5287,6 +5355,7 @@ function native.start_view(options, frame, head)
   form_table.properties.prevHorizontalTable = list_table.index
   form_table.properties.prevTable = head.index
   lobby.body = {list = list_table, forms = form_table}
+  lobby.give_places()
 end
 
 -- The progress view ---------------------------------------------------------------------------------------------------

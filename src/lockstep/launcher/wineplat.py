@@ -490,6 +490,8 @@ def selftest(folder=None, out=print):
 
 def main(argv=None):
     import argparse
+    from . import console
+    console.guard()
     parser = argparse.ArgumentParser(prog='wineplat', description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest='command', required=True)
     test = sub.add_parser('selftest', help='check what X4 Online needs from this Wine')

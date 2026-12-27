@@ -507,10 +507,12 @@ class Page(unittest.TestCase):
         lua, g = self.start()
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
         self.open(g)
-        # Compact list: 1 pick row per saved game, options collapsed by default, single Continue panel for selected game
+        # Compact list: 1 pick row per saved game, a single Continue panel for the selected one: Players open right under
+        # the chosen save, what few need (Play as) behind Save options
         self.assertIn('x4lan_lobby_continue_pick1', self.ids(g))
         self.assertIn('x4lan_lobby_continue_pick3', self.ids(g))
-        self.assertNotIn('x4lan_lobby_continue_players', self.ids(g))   # options collapsed by default
+        self.assertEqual(self.ids(g).count('x4lan_lobby_continue_players'), 1)
+        self.assertNotIn('x4lan_lobby_continue_slot', self.ids(g))
         first = self.row(g, 'x4lan_lobby_continue')
         self.assertEqual(first.name, 'X4 game (Today 12:08): Saved: The_Void, terran1 · Shared company · Player 1, Player 2 · '
                                      'played 0:18 · saved 2026-12-03 12:08 (The_Void)')   # no table of starts here: the id
@@ -584,9 +586,9 @@ class Page(unittest.TestCase):
         lua, g = self.start()
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
         self.open(g)
-        self.assertNotIn('x4lan_lobby_continue_players', self.ids(g))   # options collapsed by default
-        self.row(g, 'x4lan_lobby_continue_options').callback()
-        self.open(g)
+        ids = self.ids(g)                                               # open by itself, nothing pressed: right under the save
+        self.assertEqual(ids[ids.index('x4lan_lobby_continue_players') - 1], 'x4lan_lobby_continue_save')
+        self.assertEqual(ids[ids.index('x4lan_lobby_continue_players') + 1], 'x4lan_lobby_continue_who')
         self.assertNotIn('x4lan_lobby_continue_start', self.ids(g))   # the saved players: no start to choose
         players = self.row(g, 'x4lan_lobby_continue_players')
         choices, current = players.value()
@@ -601,6 +603,8 @@ class Page(unittest.TestCase):
         players.callback('x4lan_lobby_continue_players', '3')
         self.assertTrue(g.X4LAN_LOBBY.redraw_next)
         self.open(g)
+        ids = self.ids(g)
+        self.assertEqual(ids[ids.index('x4lan_lobby_continue_players') + 1], 'x4lan_lobby_continue_start')   # under it by itself
         start = self.row(g, 'x4lan_lobby_continue_start')
         starts, chosen = start.value()
         self.assertEqual(([starts[i].id for i in range(1, len(starts) + 1)], chosen),
@@ -618,6 +622,46 @@ class Page(unittest.TestCase):
                          self.requests(g)[-1].split('|')[2]))
         self.assertNotIn('players=', self.requests(g)[-1])
         self.assertFalse(any('ERROR' in t for t in self.logs(g)), self.logs(g))
+
+    def test_new_players_are_offered_only_starts_they_can_take(self):
+        """A save begun with a start no new player can take (the launcher's new_why, milestone.py's own check): neither the
+        game's own start nor that one is offered, the first offer is a start that works and Continue names it; a mod's
+        galaxy: a start near the game's leads. A save whose own start works, or is not in the list, keeps it in front."""
+        import json
+        import sys
+        sys.path.insert(0, str(ROOT / 'src'))
+        from lockstep.launcher import lobby as launcher_lobby
+        states = json.loads((ROOT / 'tools/dev/page_preview_states.json').read_text(encoding='utf-8'))
+        row = next(r for r in states if r['name'] == 'idle-saved-games')
+        why = 'new players cannot start with it: it begins docked or on foot'
+        starts = [{'id': 'x4ep1_gamestart_fight', 'label': 'Fight'},
+                  {'id': 'x4ep1_gamestart_discover', 'label': 'Discover', 'default': True},
+                  {'id': 'custom_budgeted', 'label': 'Custom', 'new_why': why},
+                  {'id': 'mod_near', 'label': 'Near', 'galaxy': True, 'mod': 'a', 'near': ['x4ep1_gamestart_fight'], 'new_why': why},
+                  {'id': 'mod_host', 'label': 'Host', 'galaxy': True, 'mod': 'a'}]
+        discover, fight = 'x4ep1_gamestart_discover', 'x4ep1_gamestart_fight'
+        for start, offered in (('custom_budgeted', [discover, fight]), ('mod_near', [fight, discover]),
+                               (discover, ['own', fight, discover]), ('gone_start', ['own', fight, discover])):
+            with self.subTest(start=start):
+                fields = {k: v for k, v in row.items() if k not in ('name', 'phase', 'lines')}
+                fields['host_starts'] = starts
+                fields['saved_games'] = [dict(fields['saved_games'][0], start=start)]
+                lua, g = self.start()
+                self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
+                self.open(g)
+                if 'x4lan_lobby_continue_players' not in self.ids(g):
+                    self.row(g, 'x4lan_lobby_continue_options').callback()
+                    self.open(g)
+                self.row(g, 'x4lan_lobby_continue_players').callback('x4lan_lobby_continue_players', '4')
+                self.open(g)
+                choices, chosen = self.row(g, 'x4lan_lobby_continue_start').value()
+                self.assertEqual(([choices[i].id for i in range(1, len(choices) + 1)], chosen), (offered, offered[0]))
+                mine, same = self.row(g, 'x4lan_lobby_continue_start_4').value()
+                self.assertEqual(([mine[i].id for i in range(1, len(mine) + 1)], same), (['same', *offered], 'same'))
+                self.row(g, 'x4lan_lobby_continue').callback()      # the first offer untouched
+                self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game|players=4'
+                                 + ('' if offered[0] == 'own' else '|start=' + offered[0]))
+                self.assertFalse(any('ERROR' in t for t in self.logs(g)), self.logs(g))
 
     def test_new_players_each_with_a_start_and_when_they_join(self):
         """add-player 3 (9 Dec): under a game its players by slot with who last played each; with two new players each
@@ -640,8 +684,6 @@ class Page(unittest.TestCase):
         self.state(lua, '(function() ' + launcher_lobby.state_text(1, 'idle', row['lines'], **fields) + ' end)()')
         self.open(g)
         self.assertEqual(self.row(g, 'x4lan_lobby_continue_who').name, 'Player 1: Ana (you) · Player 2: Ben')
-        self.row(g, 'x4lan_lobby_continue_options').callback()
-        self.open(g)
         self.row(g, 'x4lan_lobby_continue_players').callback('x4lan_lobby_continue_players', '4')
         self.open(g)
         self.assertEqual(self.row(g, 'x4lan_lobby_continue_who').name,

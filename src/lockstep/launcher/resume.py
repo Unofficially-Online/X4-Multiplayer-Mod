@@ -212,7 +212,7 @@ def resume(o, log=print):
     cmd = [sys.executable, str(ROOT / 'tools/build_play_overlay.py')] + \
         overlay_command(recipe, prepared, out / 'session.json', o.gate_dll, out / 'overlay', o.minutes, o.sets, o.save_every,
                         build_play_overlay.PLAY_LUA_BLOCK)
-    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
+    result = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, errors='replace')
     if result.returncode:
         sys.stdout.write(result.stdout[-3000:])
         sys.stderr.write(result.stderr[-3000:])

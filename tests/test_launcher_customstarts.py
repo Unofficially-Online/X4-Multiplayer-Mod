@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tools/dev'))
 from lockstep.launcher import customstarts, newsession  # noqa: E402
+from lockstep.launcher.profile import STATION_PLANS  # noqa: E402
 import native_gate_gamestarts as gamestarts  # noqa: E402
 import native_gate_session_start as session_start  # noqa: E402
 
@@ -56,6 +57,26 @@ EDITOR_SAVE = """<?xml version="1.0" encoding="utf-8"?>
 MACROS = {'ship_arg_s_scout_01_a_macro', 'engine_arg_s_travel_01_mk2_macro', 'weapon_gen_s_laser_01_mk1_macro',
           'shield_arg_s_standard_01_mk1_macro', 'countermeasure_flares_01_macro', 'thruster_gen_s_allround_01_mk1_macro'}
 WARES = {'software_trademk1', 'paintmod_0006', 'software_scannerobjectmk3', 'paintmod_0048'}
+# The same save as X4's editor writes it with two stations: one of a building plan the player drew (player_...), one of the
+# game's own (the form measured on 27 Dec). Neither is in the card.
+STATIONS = """      <property>
+        <station id="station0" macro="station_gen_factory_base_01_macro" name="Mine">
+          <location sector="cluster_14_sector001_macro"><position x="60000" z="-60000"/></location>
+          <construction ref="player_1700000001"/>
+        </station>
+        <station id="station1" macro="station_gen_factory_base_01_macro" name="Theirs">
+          <location sector="cluster_14_sector001_macro"><position x="60000" z="60000"/></location>
+          <construction ref="arg_administration"/>
+        </station>
+      </property>
+"""
+WHOLE_SAVE = EDITOR_SAVE.replace('    </player>\n', STATIONS + '    </player>\n')
+OWN_PLANS = """<?xml version="1.0" encoding="utf-8"?>
+<plans>
+  <plan id="player_1700000001" name="My plan"><entry index="1" macro="hab_arg_s_01_macro"/></plan>
+  <plan id="player_1700000002" name="Another"><entry index="1" macro="hab_arg_m_01_macro"/></plan>
+</plans>
+"""
 
 
 def card():
@@ -231,14 +252,18 @@ class CardTest(unittest.TestCase):
         bad = dict(good, sha256='0' * 64)
         rows = [{'slot': 1, 'card': good}, {'slot': 2, 'card': good}, {'slot': 3, 'card': creative},
                 {'slot': 4, 'card': bad}, {'slot': 5}]
-        rules = customstarts.host_rules({customstarts.SWITCH_ENV: '1'})
-        self.assertEqual(rules, {'cards': True, 'creative': False, 'budget': None, 'relations': True,
+        rules = customstarts.host_rules({customstarts.SWITCH_ENV: '1'})   # nothing chosen: creative starts too
+        self.assertEqual(rules, {'cards': True, 'creative': True, 'budget': None, 'relations': True,
                                  'relation_points': None})
         taken, refused = customstarts.lobby_cards(rows, 1, rules)
-        self.assertEqual(taken, {2: good})
-        self.assertEqual(len(refused), 2)
-        self.assertIn('player 3 is a creative start', refused[0])
-        self.assertIn('player 4 is not a valid card', refused[1])
+        self.assertEqual(taken, {2: good, 3: creative})
+        self.assertEqual(len(refused), 1)
+        self.assertIn('player 4 is not a valid card', refused[0])
+        for chosen in ('no', 'off', '0', 'False'):   # the host's choice 'budgeted only'
+            rules = customstarts.host_rules({customstarts.SWITCH_ENV: '1', 'X4LS_CARDS_CREATIVE': chosen})
+            taken, refused = customstarts.lobby_cards(rows, 1, rules)
+            self.assertEqual(taken, {2: good})
+            self.assertIn('player 3 is a creative start', refused[0])
         rules = customstarts.host_rules({customstarts.SWITCH_ENV: '1', 'X4LS_CARDS_CREATIVE': 'yes'})
         self.assertEqual(set(customstarts.lobby_cards(rows, 1, rules)[0]), {2, 3})
         off = customstarts.host_rules({customstarts.SWITCH_ENV: '0'})
@@ -415,6 +440,9 @@ class StockPathTest(unittest.TestCase):
         starts, omit, cards = newsession.apply_cards(o2, cat, log=lambda *_: None)
         self.assertEqual(omit, {2: 'world'})
         self.assertEqual(cards['2']['relations'], {'paranid': -0.32, 'teladi': 0.32})
+        for made, n in ((record, 'host'), (cards['2'], 'joiner')):   # the number before the base start's ship was filled in
+            self.assertEqual(made['sent'], customstarts.load_card(fixtures / f'editor_sce_{n}.xml')['sha256'])
+            self.assertNotEqual(made['sent'], made['sha256'])
         spec = session_start.build_spec(cat, o2.base_start, 2, 'factions', starts, omit)
         two = spec['slots']['2']
         self.assertEqual((two['hull']['macro'], two['hull']['sector']), ('ship_arg_s_scout_01_a_macro', 'cluster_14_sector001_macro'))
@@ -442,6 +470,44 @@ class StockPathTest(unittest.TestCase):
                 newsession.host_card(o, cat, log=lambda *_: None, macros=MACROS - {'ship_arg_s_scout_01_a_macro'})
             self.assertIn('player 1', str(caught.exception))
         self.assertIn('<gamestarts>', customstarts.editor_text(Path('c.json'), card()))
+
+    def test_the_hosts_whole_editor_save_is_x4s_new_game_with_its_building_plans(self):
+        from unittest import mock
+        from lockstep.launcher import netkit
+        cat = gamestarts.Catalog(GAMEDATA, GAMEDATA)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ):
+            saved = Path(tmp) / 'profile' / customstarts.FOLDER / 'host.xml'
+            saved.parent.mkdir(parents=True)
+            saved.write_bytes(WHOLE_SAVE.encode('utf-8'))
+            (Path(tmp) / 'profile' / STATION_PLANS).write_text(OWN_PLANS, encoding='utf-8')
+            own, whole = customstarts.host_start({customstarts.MY_CARD_ENV: str(saved)}, Path(tmp) / 'profile')
+            folder = netkit.set_player_cards({1: own}, Path(tmp) / 'cards', whole=whole)
+            notes = []
+            o = self.options(tmp, base_start='x4ep1_gamestart_discover', cards={1: folder / '1.xml'})
+            o2, import_start, record = newsession.host_card(o, cat, log=notes.append, macros=MACROS)
+            self.assertEqual((o2.base_start, o2.cards), ('custom_budgeted', {}))
+            self.assertEqual(import_start[1], WHOLE_SAVE)
+            self.assertEqual(sorted(customstarts.plan_contents(import_start[2])), ['player_1700000001'])
+            self.assertEqual((record['name'], record['file']), ('My fighter', customstarts.start_key(own, whole)))
+            self.assertTrue(any('own: 1 go with it, 0 not found' in note for note in notes), notes)
+            (folder / '1.plans').unlink()   # the plan is in no profile: said in the log
+            newsession.host_card(o, cat, log=notes.append, macros=MACROS)
+            self.assertTrue(any('own: 0 go with it, 1 not found' in note for note in notes), notes)
+            kept = [note for note in notes if any(mark in note for mark in netkit.KEPT_ROWS)]
+            self.assertEqual(len(kept), 2, notes)   # the launcher's log keeps the line of both
+            # the host's rules hold for its own start as before
+            strict = self.options(tmp, cards={1: folder / '1.xml'}, card_rules={'cards': True, 'creative': True, 'budget': 1000})
+            with self.assertRaises(SystemExit) as caught:
+                newsession.host_card(strict, cat, log=notes.append, macros=MACROS)
+            self.assertIn('worth', str(caught.exception))
+            # the card alone (0.29.5): what is left out is said
+            cut = Path(tmp) / '1.json'
+            cut.write_text(json.dumps(own), encoding='utf-8')
+            notes.clear()
+            _, import_start, record = newsession.host_card(self.options(tmp, cards={1: cut}), cat, log=notes.append, macros=MACROS)
+            self.assertNotIn('file', record)
+            self.assertEqual(len(import_start), 2)
+            self.assertTrue(record['dropped'] and any('without its' in note for note in notes), notes)
 
     def test_refusals_come_before_any_x4_starts(self):
         cat = gamestarts.Catalog(GAMEDATA, GAMEDATA)
@@ -513,6 +579,9 @@ class HostSessionTest(unittest.TestCase):
             command = nk.new_session_command(kit, 2, 'coop', 'custom_creative', Path('o'))
             self.assertNotIn('--card-budget', command)   # no cards: no rules
             nk.set_player_cards({2: card()}, tmp)
+            command = nk.new_session_command(kit, 2, 'coop', 'custom_creative', Path('o'))
+            self.assertNotIn('--no-creative-cards', command)   # nothing chosen: creative starts too
+            os.environ['X4LS_CARDS_CREATIVE'] = 'no'
             command = nk.new_session_command(kit, 2, 'coop', 'custom_creative', Path('o'))
             self.assertIn('--no-creative-cards', command)
             self.assertEqual(command[command.index('--card-budget') + 1], '5000')
@@ -677,7 +746,13 @@ class PageTest(unittest.TestCase):
             (folder / 'paranid.xml').write_text(EDITOR_SAVE, encoding='utf-8')
             (folder / 'broken.xml').write_text('<gamestarts>', encoding='utf-8')
             view = customstarts.page_view(customstarts.own_cards(tmp), 'paranid', {'cards': True, 'budget': 0})
-        self.assertEqual(view['rules'], {'rule': 'budget', 'budget': 0, 'relations': 'on'})
+        self.assertEqual(view['rules'], {'rule': 'creative', 'budget': 0, 'relations': 'on'})
+        fresh = {customstarts.SWITCH_ENV: '1'}   # a launcher just started: what the page's 'Own starts' shows before any click
+        self.assertEqual(customstarts.page_view([], '', customstarts.host_rules(fresh))['rules'],
+                         {'rule': 'creative', 'budget': 0, 'relations': 'on'})
+        for rule in ('off', 'budget', 'creative'):   # each choice comes back as it was made
+            customstarts.set_host_rules(rule, 0, fresh)
+            self.assertEqual(customstarts.page_view([], '', customstarts.host_rules(fresh))['rules']['rule'], rule)
         good = next(i for i in view['items'] if 'refused' not in i)
         self.assertTrue(good['chosen'])
         self.assertTrue(good['ship'].endswith('_macro'))
@@ -803,6 +878,117 @@ class CardRoundTest(unittest.TestCase):
         finally:
             os.environ.pop(customstarts.MY_CARD_ENV, None)
             os.environ.pop(netkit.PLAYER_CARDS_ENV, None)
+
+    def whole_start(self, text=WHOLE_SAVE):
+        """The host's own start as it lies in a profile: the editor's save, and the player's building plans beside it."""
+        from unittest import mock
+        path = Path(self.tmp.name) / 'profile' / 'customgamestart' / 'mine.xml'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode('utf-8'))
+        (path.parent.parent / STATION_PLANS).write_text(OWN_PLANS, encoding='utf-8')
+        for patch in (mock.patch.dict(os.environ, {customstarts.MY_CARD_ENV: str(path)}),
+                      mock.patch.object(customstarts, 'own_profiles', return_value=[])):
+            patch.start()
+            self.addCleanup(patch.stop)
+        return path
+
+    def test_the_hosts_own_editor_save_makes_the_session_whole(self):
+        # 0.29.5 cut it to the card first: ship, money and relations came, stations, headquarters and known sectors did not
+        from types import SimpleNamespace
+        from lockstep.launcher import netkit
+        job, game = self.host()
+        job.request = SimpleNamespace(kind='HOST')
+        path = self.whole_start()
+        made = job.host_own_cards(False)
+        self.assertRegex(made[1], r'^file-[0-9a-f]{64}$')
+        files = netkit.player_cards()
+        self.assertEqual({k: p.name for k, p in files.items()}, {1: '1.xml'})
+        self.assertEqual(files[1].read_bytes(), path.read_bytes())
+        self.assertEqual(sorted(customstarts.plan_contents(customstarts.plans_beside(files[1]))), ['player_1700000001'])
+        self.assertEqual(customstarts.file_key(files[1]), made[1])
+        command = netkit.new_session_command(SimpleNamespace(gate_dll=Path('g.dll')), 2, 'coop', 'custom_budgeted', Path('o'))
+        self.assertIn(f'1={files[1].resolve()}', command)
+        # the host presses Start: the session is of this file already
+        job.initial_cards = made
+        rows = {'stamp': 5, 'players': [{'slot': 1, 'host': True}, {'slot': 2}]}
+        self.assertFalse(job.card_round(game, SimpleNamespace(prepared=None), rows))
+        # a friend's start comes in: made again, the host's still whole, the friend's as its card
+        with_friend = {'stamp': 6, 'players': [{'slot': 1, 'host': True}, {'slot': 2, 'card': card()}]}
+        self.assertTrue(job.card_round(game, SimpleNamespace(prepared=None), with_friend))
+        self.assertEqual({k: p.name for k, p in self.calls[0][1].items()}, {1: '1.xml', 2: '2.json'})
+        self.assertEqual(game['cards_made'], {1: made[1], 2: card()['sha256']})
+
+    def test_the_lan_lobby_takes_the_hosts_editor_save_whole_too(self):
+        from types import SimpleNamespace
+        job, _ = self.host()
+        job.initial_cards = {}
+        self.whole_start()
+        job.offer_files = lambda files, lobby_host, token: self.calls.append(('offer', files))
+        lobby_host = SimpleNamespace(prepared=None, rows=lambda with_cards=False: [], publish_files=lambda prepared=None: None)
+        self.assertTrue(job.lan_card_round({'files': 'OLD'}, lobby_host, 'tok'))
+        self.assertEqual({k: p.name for k, p in self.calls[0][1].items()}, {1: '1.xml'})
+
+    def test_two_starts_that_differ_in_their_stations_alone_are_two_sessions(self):
+        from types import SimpleNamespace
+        from lockstep.launcher import netkit
+        job, _ = self.host()
+        job.request = SimpleNamespace(kind='HOST')
+        kit = SimpleNamespace(gate_dll=None)
+
+        def key():
+            made = job.host_own_cards(False)[1]
+            return made, netkit.host_session_key(kit, 2, 'coop', 'custom_budgeted')
+        path = self.whole_start()
+        first = key()
+        path.write_bytes(WHOLE_SAVE.replace('x="60000" z="60000"', 'x="60000" z="70000"').encode('utf-8'))
+        second = key()
+        path.write_bytes(WHOLE_SAVE.encode('utf-8'))
+        self.assertEqual(key(), first)
+        plans = path.parent.parent / STATION_PLANS
+        plans.write_text(OWN_PLANS.replace('hab_arg_s_01_macro', 'hab_arg_l_01_macro'), encoding='utf-8')
+        third = key()
+        self.assertEqual(len({first[0], second[0], third[0]}), 3)
+        self.assertEqual(len({first[1], second[1], third[1]}), 3)
+        self.assertEqual(customstarts.make_card(path.read_text(encoding='utf-8'), 'x')['sha256'],
+                         customstarts.make_card(EDITOR_SAVE, 'x')['sha256'])   # by the card they were one
+
+    def test_a_kept_session_of_the_cut_card_is_not_taken_for_the_whole_start(self):
+        from types import SimpleNamespace
+        from lockstep.launcher import netkit
+        job, _ = self.host()
+        job.request = SimpleNamespace(kind='HOST')
+        self.whole_start()
+        root = Path(self.tmp.name)
+        dll = root / 'gate.dll'
+        dll.write_bytes(b'gate')
+        kit = SimpleNamespace(gate_dll=dll, sessions=root / 'sessions')
+        made = job.host_own_cards(False)[1]
+        folder = kit.sessions / netkit.host_session_key(kit, 2, 'coop', 'custom_budgeted')
+        (folder / 'overlay').mkdir(parents=True)
+        (folder / netkit.SESSION_SAVE).write_bytes(b'save')
+        (folder / 'overlay' / netkit.RECIPE).write_text(json.dumps({
+            'players': 2, 'gate_dll_sha': netkit.sha256_file(dll), 'open': [],
+            'snapshot_sha': netkit.sha256_file(folder / netkit.SESSION_SAVE)}), encoding='utf-8')
+        for record, taken in (({'sha256': card()['sha256']}, False), ({'sha256': card()['sha256'], 'file': 'file-x'}, False),
+                              ({'sha256': card()['sha256'], 'file': made}, True)):
+            (folder / netkit.SESSION_JSON).write_text(json.dumps({'fixture_form': 'none', 'players': 2, 'cards': {'1': record}}),
+                                                      encoding='utf-8')
+            self.assertEqual(netkit.cached_session(kit, 2, 'coop', 'custom_budgeted') is not None, taken, record)
+
+    def test_the_players_own_building_plans_are_named_by_the_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile, other = Path(tmp) / 'one', Path(tmp) / 'two'
+            for folder, text in ((profile, OWN_PLANS), (other, OWN_PLANS.replace('hab_arg_s_01', 'hab_arg_l_01'))):
+                folder.mkdir()
+                (folder / STATION_PLANS).write_text(text, encoding='utf-8')
+            self.assertEqual(customstarts.plan_names(WHOLE_SAVE), ['arg_administration', 'player_1700000001'])
+            plans = customstarts.own_plans(WHOLE_SAVE, [Path(tmp) / 'none', profile, other])
+            self.assertEqual(sorted(customstarts.plan_contents(plans)), ['player_1700000001'])
+            self.assertIn('hab_arg_s_01_macro', plans)   # the first folder's
+            self.assertEqual(customstarts.own_plans(WHOLE_SAVE, []), '')   # the plan is nowhere: X4 says what it does then
+            self.assertEqual(customstarts.own_plans(EDITOR_SAVE, [profile]), '')   # no stations
+            (profile / STATION_PLANS).write_text('<plans', encoding='utf-8')
+            self.assertEqual(customstarts.own_plans(WHOLE_SAVE, [profile]), '')
 
     def test_host_changing_card_during_hosting_remakes_session_master_and_lan(self):
         from types import SimpleNamespace
@@ -1037,6 +1223,57 @@ class CardRoundTest(unittest.TestCase):
         job.resync_round = lambda: True
         self.assertFalse(job.card_round(dict(game, continued=True), lobby_host, diff_answer))
         self.assertEqual(cont_calls, [])
+
+    def test_a_returning_players_start_without_a_ship_of_its_own_is_not_given_a_second_time(self):
+        # hs-b-cont-1, 27 Dec: the host fills the base start's ship in, the save knew the start by that card alone, the
+        # friend sends the one before: at the Continue a second ship, the start's money again, the saved place left
+        import xml.etree.ElementTree as ET
+        from types import SimpleNamespace
+        import native_gate_milestones as milestones
+        from lockstep.launcher import netkit
+        text = EDITOR_SAVE.replace('<ship macro="ship_arg_s_scout_01_a_macro">', '<ship>')
+        sent, edited = customstarts.make_card(text, 'x'), customstarts.make_card(text.replace('50000', '60000'), 'x')
+        other = customstarts.make_card(EDITOR_SAVE.replace('50000', '60000'), 'x')   # the same name, with a ship of its own
+        stock = ET.fromstring('<gamestart id="custom_budgeted"><player><ship macro="ship_arg_s_scout_01_a_macro"/></player></gamestart>')
+        made = customstarts.with_base_ship(sent, stock)
+        self.assertNotEqual(made['sha256'], sent['sha256'])
+        old = {'name': made['name'], 'base': made['base'], 'sha256': made['sha256']}   # a save of 0.29.5
+        new = dict(old, sent=sent['sha256'])
+        for record, brought, same in ((new, sent, True), (new, made, True), (new, edited, False), (old, sent, True),
+                                      (dict(old, name='Another'), sent, False), (old, other, False), (None, sent, False)):
+            self.assertIs(customstarts.started_with(record, brought), same, (record, brought['sha256']))
+        self.assertEqual(customstarts.record_keys(new), {made['sha256'], sent['sha256']})
+        self.assertEqual(customstarts.record_keys(dict(new, file='file-x')), {'file-x'})
+        for record in (old, new):
+            save = Path(self.tmp.name) / f'left-{len(record)}.xml.gz'
+            save.write_bytes(b'save')
+            save.with_name(f'left-{len(record)}.json').write_text(json.dumps({
+                'format': milestones.SIDECAR_FORMAT, 'name': save.name[:-7], 'file': save.name, 'sha256': '0' * 64, 'tick': 9,
+                'session': {'players': 2, 'mode': 'coop', 'base_start': 'custom_budgeted', 'cards': {'2': record}, 'slots': {}}}),
+                encoding='utf-8')
+            job, game = self.host()
+            job.saved = {'save': save, 'players': 2, 'mode': 'coop', 'start': 'custom_budgeted'}
+            job.resync_round = lambda: False
+            rows = [{'slot': 1, 'host': True}, {'slot': 2, 'card': sent}]
+            self.assertEqual(job.collect_continue_picks(game, rows), ({}, {}, {}), record)
+            self.assertEqual(sorted(job.collect_continue_picks(game, [rows[0], {'slot': 2, 'card': other}])[0]), [2])
+        # the kept session of the same start is found again (by the number sent; one made before 27 Dec is made anew once)
+        root = Path(self.tmp.name)
+        dll = root / 'gate.dll'
+        dll.write_bytes(b'gate')
+        kit = SimpleNamespace(gate_dll=dll, sessions=root / 'sessions')
+        netkit.set_player_cards({2: sent}, root / 'cards')
+        self.addCleanup(netkit.set_player_cards, {}, None)
+        folder = kit.sessions / netkit.host_session_key(kit, 2, 'coop', 'custom_budgeted')
+        (folder / 'overlay').mkdir(parents=True)
+        (folder / netkit.SESSION_SAVE).write_bytes(b'save')
+        (folder / 'overlay' / netkit.RECIPE).write_text(json.dumps({
+            'players': 2, 'gate_dll_sha': netkit.sha256_file(dll), 'open': [],
+            'snapshot_sha': netkit.sha256_file(folder / netkit.SESSION_SAVE)}), encoding='utf-8')
+        for record, taken in ((old, False), (new, True), (dict(new, sent=edited['sha256']), False)):
+            (folder / netkit.SESSION_JSON).write_text(json.dumps({'fixture_form': 'none', 'players': 2, 'cards': {'2': record}}),
+                                                      encoding='utf-8')
+            self.assertEqual(netkit.cached_session(kit, 2, 'coop', 'custom_budgeted') is not None, taken, record)
 
     def test_milestone_apply_continue_starts_slot_1_and_slot_2_generates_late_hulls_md_and_config(self):
         import xml.etree.ElementTree as ET

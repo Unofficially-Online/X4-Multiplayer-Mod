@@ -11855,6 +11855,9 @@ pub mod container {
     }
     pub mod function {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// slot 146, as the ship's
+        pub const COMPONENT_CONNECTED: Function =
+            Function::new(0x3f5500, 0x263, c"fde2a72800fb4e11bfca3e4ebf9237a16df34376e07303819ad5508ad87e4a15", c"container.component_connected");
         /// checked: comment only: Container::AddWares, pays a sale's income
         pub const ADD_WARES: Function =
             Function::new(0x400540, 0x0, c"", c"container.add_wares");
@@ -11870,6 +11873,15 @@ pub mod container {
     }
     pub mod site {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// the group is rcx, the generator rdx
+        pub const CONNECTED_ADD_GENERATOR_CALL: Site = Site::new(
+            0x3f5717,
+            &[],
+            Some(&crate::generated::container::function::COMPONENT_CONNECTED),
+            0x7915c0,
+            SiteKind::Call,
+            0x00,
+        );
         /// audited: CanPutShipIntoStorage (the interact menu): call of the rule
         pub const CAN_PUT_SHIP_INTO_STORAGE_CALL_MAY: Site = Site::new(
             0x1def5a,
@@ -20698,12 +20710,51 @@ pub mod defensible {
     pub const DRONES_ARMED: usize = 0x6a4;
     pub mod function {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// slot 146: a generator that comes to the ship goes into its shield group
+        pub const COMPONENT_CONNECTED: Function =
+            Function::new(0x4ce400, 0xaf, c"7838ae07de909506044447ec4786fcedcecf5720990edb3db4ca955103df1f8b", c"defensible.component_connected");
+        /// a generator's hull or state changed: its group's figures are added up anew
+        pub const REFRESH_SHIELD_GROUP: Function =
+            Function::new(0x4d6590, 0x3f, c"ff786d8a306f11d4ecb003c0bf6f5639578bf44e2456c53d9260d4d959125ecf", c"defensible.refresh_shield_group");
         /// audited: SHA-256 pin of its 589 bytes (3d63d65f...)
         pub const PICK_EQUIPMENT_CANDIDATE: Function =
             Function::new(0x5012f0, 0x24d, c"3d63d65ff92215d2242059703e1e3fd137920c327a4a15997d6361655b43e188", c"defensible.pick_equipment_candidate");
     }
+    pub mod pin {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// in slot 148 (0x4ce4b0, the container's calls it too): a generator that goes is taken out of its group (rbp), whose figures are added up anew
+        pub const REMOVED_GENERATOR_LOOP: Function =
+            Function::new(0x4ce550, 0x104, c"46c28b14b06e807bffc326b9a9ee69704d4e5d815caa6c616769e452303d562a", c"defensible.removed_generator_loop");
+    }
     pub mod site {
         use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// the group is rcx, the generator rdx
+        pub const CONNECTED_ADD_GENERATOR_CALL: Site = Site::new(
+            0x4ce463,
+            &[],
+            Some(&crate::generated::defensible::function::COMPONENT_CONNECTED),
+            0x7915c0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// before the figures go to 0
+        pub const REFRESH_ADD_GENERATOR_CALL: Site = Site::new(
+            0x4d65c0,
+            &[],
+            Some(&crate::generated::defensible::function::REFRESH_SHIELD_GROUP),
+            0x7915c0,
+            SiteKind::Call,
+            0x00,
+        );
+        /// memmove over the generator's place in the list, before the figures go to 0; the group is rbp
+        pub const REMOVED_GENERATOR_LIST_CALL: Site = Site::new(
+            0x4ce58b,
+            &[],
+            None,
+            0x19efe90,
+            SiteKind::Call,
+            0x00,
+        );
         /// checked: original bytes of the call of FloatState (5 bytes; return address 0x4fe58b), rechecked per call
         pub const LOADOUT_RANDOM_CALLER_RANDOM_CALL_SITE: Site = Site::new(
             0x4fe586,
@@ -50222,6 +50273,24 @@ pub mod shield_group {
     use crate::facts::{Field, Function, Global, Range, Site, Slot};
     use crate::handle::*;
     use super::*;
+    pub mod function {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// AddGenerator(group, generator): lists it and adds its figures; false when it is on the list already
+        pub const ADD_GENERATOR: Function =
+            Function::new(0x7915c0, 0x95, c"7543bbc61c13e252ba6a33464a49357ad149a5383833e4e024c62a9e08695c3a", c"shield_group.add_generator");
+    }
+    pub mod site {
+        use crate::facts::{Function, Global, Site, SiteKind, Slot};
+        /// ja past the write: a full shield's getter goes on to write value = maximum, time = 0
+        pub const CURRENT_VALUE_WRITE_BRANCH: Site = Site::new(
+            0x79dec4,
+            &[0x77, 0x1d],
+            None,
+            0x0,
+            SiteKind::Branch,
+            0x00,
+        );
+    }
     /// Proposed facts: named, not yet verified or read blind (tools/dev/x4_verify.py).
     pub mod proposed {
         use super::*;

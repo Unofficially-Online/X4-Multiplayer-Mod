@@ -916,7 +916,7 @@ def session_from_template(template_session, spec, snapshot_path):
     if template_session.get('universe'):
         out['universe'] = template_session['universe']
     if spec.get('cards'):
-        out['cards'] = {k: {key: v[key] for key in ('start', 'name', 'base', 'sha256', 'value') if key in v}
+        out['cards'] = {k: {key: v[key] for key in ('start', 'name', 'base', 'sha256', 'sent', 'value') if key in v}
                         for k, v in spec['cards'].items()}
     return out
 

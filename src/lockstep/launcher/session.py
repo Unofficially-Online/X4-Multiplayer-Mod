@@ -2047,8 +2047,9 @@ def capture_snapshot(out, gamestart='custom_creative', game_dir=None, lanes=None
     from-save mode: a fresh fixture and hulls in the loaded world) and the result is its save_010.
     display, focus: the capture window on that monitor, and (focus False) never with the keyboard focus or the cursor.
     A capture X4 refused to save (CAPTURE_SAVE_REFUSED) is made again, up to `tries` captures; any other outcome stands.
-    import_start: (name, editor XML) of slot 1's own custom start (customstarts.py, the host's card): written into the
-    capture profile's customgamestart folder, and the new game is X4's own for it (autostart.lua: the editor's import of
+    import_start: (name, editor XML[, <plans> XML]) of slot 1's own custom start (customstarts.py, the host's): written into
+    the capture profile's customgamestart folder (the plans, the player's own ones its stations name, as that profile's
+    constructionplans.xml), and the new game is X4's own for it (autostart.lua: the editor's import of
     that file, then NewGame of `gamestart`, the card's custom_budgeted / custom_creative), as X4's editor does."""
     for attempt in range(1, tries + 1):
         outcome = capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log, seed, steam_fix, overlay,
@@ -2074,7 +2075,7 @@ def capture_handed_off(folder, out, overlay, gamestart, seed, timeout, log, poll
     done.unlink(missing_ok=True)
     request = {'overlay': str(overlay.resolve()), 'gamestart': gamestart, 'seed': int(seed),
                'tail': capture_save_wait_tail(), 'asked': time.time(),
-               'import_start': [str(import_start[0]), str(import_start[1])] if import_start else None}
+               'import_start': [str(part) for part in import_start] if import_start else None}
     part = folder / (HANDOFF_REQUEST + '.part')
     part.write_text(json.dumps(request), encoding='utf-8')
     part.replace(folder / HANDOFF_REQUEST)
@@ -2195,6 +2196,8 @@ def capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log,
             folder = profile.profile_dir(profile.CAPTURE_PROFILE) / 'customgamestart'
             folder.mkdir(parents=True, exist_ok=True)
             (folder / f'{import_start[0]}.xml').write_text(import_start[1], encoding='utf-8')
+            if len(import_start) > 2:   # X4 reads it at its start, before the import
+                (folder.parent / profile.STATION_PLANS).write_text(import_start[2], encoding='utf-8')
             log(f'capture: slot 1 starts as its own custom start ({import_start[0]}.xml, imported by X4\'s editor)')
         if steam_fix:
             steam.fix(Path(state_dir) / 'steam-fix.json')

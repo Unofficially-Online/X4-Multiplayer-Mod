@@ -56,6 +56,7 @@
 #include "determinism/scripts/npc/tests/test_speak_timer.h"
 #include "presentation/ui/tests/test_speech_clock.h"
 #include "determinism/attention/tests/test_cutscene_ready.h"
+#include "x4/tests/physics/test_shield_settle.h"
 #include "determinism/physics/tests/test_shield_canonical.h"
 #include "determinism/navigation/tests/test_nav_cadence.h"
 #include "determinism/navigation/tests/test_nav_player.h"

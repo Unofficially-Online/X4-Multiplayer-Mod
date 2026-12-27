@@ -1626,9 +1626,10 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
         }
         assert(ptele_board_on() && pvehk_home_ship(2) == test_ptele_home[0] &&
                pvehk_home_ship(3) == test_ptele_home[1] && !pvehk_home_ship(1));
-        /* X4's entry for P_2 from outside any scope (the pass's poll), for P_3 from inside its own (its Move): X4's own, in the
-         * slot's scope; X4's own player's passes as it is. The ship it left gone, or not known (behind every load, d->home
-         * 0): the same, counted; a dead slot's and one's not in its suit: never. */
+        /* X4's entry for P_2 from outside any scope (the pass's poll), for P_3 from inside its own (its
+         * Move): X4's own, in the slot's scope; X4's own player's passes as it is. The ship it left gone,
+         * or not known (behind every load, d->home 0): the same, counted; a dead slot's and one's not in
+         * its suit: never. */
         {
             test_ptele_entered = 0;
             pvehk_enter_original = test_ptele_enter;
@@ -1647,6 +1648,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             pvehk_enter(P2, test_pslot3_ship[0], NULL, NULL, 0);
             assert(test_ptele_entered == 4 && test_ptele_entered_scope == 2 &&
                    test_ptele_entered_singleton == P2 && !pstk_scope_slot);
+            const __typeof__(pdeath_slots[1].home) left = pdeath_slots[1].home;
             pdeath_slots[1].home = 0;
             pvehk_enter(P2, test_pslot3_ship[0], NULL, NULL, 0);
             assert(test_ptele_entered == 5 && test_ptele_entered_scope == 2 && !pstk_scope_slot &&
@@ -1658,7 +1660,7 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             pdeath_slots[1].out = 1;
             pvehk_enter(P2, test_pslot3_ship[0], NULL, NULL, 0);
             pdeath_slots[1].out = 2;
-            pdeath_slots[1].home = 0x7001u;
+            pdeath_slots[1].home = left;
             assert(test_ptele_entered == 5 && pvehk_enters_x4 == x4 + 2);
             /* Boarding the spacesuit itself is refused as held:suit (not stowed onto itself). */
             {
@@ -1688,10 +1690,11 @@ static void test_pilot_teleport_slots(unsigned char *region, unsigned char *p1) 
             x3->ship = test_ptele_home[1]; /* slot 3 seated in the ship slot 2's suit would go into */
             pvehk_enter(P2, test_pslot3_ship[0], test_ptele_home_room[1], NULL, 0);
             assert(test_ptele_entered == entered && pvehk_board_others == others + 1);
+            const __typeof__(pdeath_slots[1].home) left = pdeath_slots[1].home;
             pdeath_slots[1].home = 0; /* nor for a slot whose left ship is not known */
             pvehk_enter(P2, test_pslot3_ship[0], test_ptele_home_room[1], NULL, 0);
             assert(test_ptele_entered == entered && pvehk_board_others == others + 2);
-            pdeath_slots[1].home = 0x7001u;
+            pdeath_slots[1].home = left;
             x3->seated = 0;
             x3->ship = kept_ship;
             unsigned char *const p1_was = pslot_p1;

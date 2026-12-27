@@ -137,6 +137,9 @@ static void finish(unsigned reason) {
     join_bootev_restore();
     join_pcf_restore();
     join_crowd_restore();
+    if (!shs_restore()) {
+        stats.restored = 0; /* the shield's getter and the generators' four places */
+    }
     join_fmt_restore();
     join_parse_restore();
     join_sref_restore();

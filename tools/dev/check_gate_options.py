@@ -202,6 +202,7 @@ PROBE_OPTIONS = {
     'native_gate_frame_word': (('true', 'observe'), ('native_gate_seed_rng',), None),   # determinism/random/frame_word.h
     'native_gate_ui_codes': (('true',), (), None),   # presentation/ui/replay/ui_codes.h
     'native_gate_zone_pending': (('true',), (), None),
+    'native_gate_shield_settle': (('true',), (), None),   # x4/physics/shield_settle.h
     'native_gate_anark_watch': (('true',), (), None),
     'native_gate_anim_listeners': (('true', 'scopes'), (), None),
     'native_gate_undock_screen': (('true',), (), None),

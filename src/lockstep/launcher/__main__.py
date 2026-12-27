@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 import sys
 
-from . import extension, game, netcli, profile, session, steam
+from . import console, extension, game, netcli, profile, session, steam
 
 
 def doctor(args):
@@ -89,6 +89,7 @@ def run_master(args):
 
 
 def main(argv=None):
+    console.guard()   # before the first line: a name the console has no letters for ends nothing
     p = argparse.ArgumentParser(prog='x4ls', description=__doc__)
     sub = p.add_subparsers(dest='command', required=True)
 

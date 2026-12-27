@@ -99,6 +99,8 @@ SESSION_MARKS = (('capture client pid', 0.15), ('saved: ', 0.7), (' play it with
 # new-session's rows of a leftover it cleaned or kept (session.clear_stale, game.clear_view_path): its other output stays
 # out of the launcher's log (18 Dec lobby2: the stale record and the orphaned capture view went, and no row said so)
 LEFTOVER_ROWS = ('ended session', 'ended game copy')
+# Of the host's own start: how many of its building plans were found, what a start that came as a card lacks
+KEPT_ROWS = LEFTOVER_ROWS + ("building plans of the player's own", 'this start came as a card')
 CAPTURE_TYPICAL_S = 180   # a capture's usual length (ns1: 2.5 minutes), for the progress between its marks
 SESSION_TIME_TEXT = 'about 2 minutes'   # what the page says a new session takes (rk16, 25 Nov: 1 min 55 s for 2 players)
 # The capture of a new session runs beside an X4 the player looks at (the Multiplayer page) when this PC has this much
@@ -714,12 +716,13 @@ def cached_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION
     wanted_cards = {k: p for k, p in player_cards().items() if k <= players}
     saved_cards = data.get('cards') if isinstance(data.get('cards'), dict) else {}
     if wanted_cards:
+        from . import customstarts
         for k, card_path in wanted_cards.items():
             try:
-                want_sha = json.loads(Path(card_path).read_text(encoding='utf-8')).get('sha256')
-            except (OSError, ValueError):
+                want = customstarts.file_key(card_path)
+            except (customstarts.CardError, OSError, ValueError):
                 return None
-            if not want_sha or (saved_cards.get(str(k)) or {}).get('sha256') != want_sha:
+            if not want or want not in customstarts.record_keys(saved_cards.get(str(k))):
                 return None
     elif saved_cards:
         return None
@@ -785,12 +788,14 @@ def start_story(base_start, game=None, cache=None, log=print, load=None):
 # launcher writes them into one folder and names it here; a session is then made with --card K=<card> for each slot 2..N
 # (new_session_command) and kept under its own key (host_session_key: '-c' + the cards' digest). None named: as before.
 PLAYER_CARDS_ENV = 'X4LS_PLAYER_CARDS'
-CARD_FILE = re.compile(r'([1-8])\.json')   # 1: the host's own (player 1's) start
+CARD_FILE = re.compile(r'([1-8])\.json|(1)\.xml')   # 1: the host's own (player 1's) start, .xml: its whole editor save
 
 
-def set_player_cards(cards, folder, environ=None):
+def set_player_cards(cards, folder, environ=None, whole=None):
     """Write the checked cards ({slot: card}) as <folder>/cards-<digest>/<slot>.json and name that folder for the sessions
-    made from now on; no cards: none named. Returns the folder or None."""
+    made from now on; no cards: none named. Returns the folder or None. whole: the editor save slot 1's card was cut from
+    and the player's own building plans it names (customstarts.host_start): written as 1.xml and 1.plans in its place, for
+    X4's own New Game of the whole start."""
     from . import customstarts
     environ = os.environ if environ is None else environ
     checked = {int(k): customstarts.check_card(card) for k, card in (cards or {}).items()}
@@ -800,11 +805,18 @@ def set_player_cards(cards, folder, environ=None):
     for k in checked:
         if not 1 <= k <= 8:
             raise KitError(f'a custom start card for slot {k}: cards are for slots 1..8')
-    digest = hashlib.sha256(' '.join(f"{k}={checked[k]['sha256']}" for k in sorted(checked)).encode()).hexdigest()
+    whole = whole if 1 in checked else None
+    keys = {k: customstarts.start_key(card, whole if k == 1 else None) for k, card in checked.items()}
+    digest = hashlib.sha256(' '.join(f'{k}={keys[k]}' for k in sorted(keys)).encode()).hexdigest()
     out = Path(folder) / f'cards-{digest[:16]}'
     out.mkdir(parents=True, exist_ok=True)
     for k, card in sorted(checked.items()):
-        (out / f'{k}.json').write_text(json.dumps(card, sort_keys=True), encoding='utf-8')
+        if k == 1 and whole is not None:
+            (out / '1.xml').write_bytes(whole[0].encode('utf-8'))
+            if whole[1]:
+                (out / '1.plans').write_bytes(whole[1].encode('utf-8'))
+        else:
+            (out / f'{k}.json').write_text(json.dumps(card, sort_keys=True), encoding='utf-8')
     environ[PLAYER_CARDS_ENV] = str(out)
     return out
 
@@ -846,16 +858,18 @@ def player_cards(environ=None):
     folder = Path(text) if text else None
     if folder is None or not folder.is_dir():
         return {}
-    return {int(m.group(1)): p for p in sorted(folder.iterdir()) if (m := CARD_FILE.fullmatch(p.name))}
+    return {int(m.group(1) or m.group(2)): p for p in sorted(folder.iterdir()) if (m := CARD_FILE.fullmatch(p.name))}
 
 
 def cards_digest(files):
-    """One text of the cards' own sha256 values ({slot: card file}): another set of cards is another session."""
+    """One text of the cards' own sha256 values ({slot: card file}; the host's whole editor save: the file's): another
+    set of cards is another session."""
+    from . import customstarts
     parts = []
     for k, path in sorted(files.items()):
         try:
-            parts.append(f"{k}={json.loads(Path(path).read_text(encoding='utf-8')).get('sha256')}")
-        except (OSError, ValueError):
+            parts.append(f'{k}={customstarts.file_key(path)}')
+        except (customstarts.CardError, OSError, ValueError):
             parts.append(f'{k}=unreadable')
     return hashlib.sha256(' '.join(parts).encode()).hexdigest()
 
@@ -1408,7 +1422,7 @@ def make_session(kit, players, mode=HOST_SESSION_MODE, base_start=HOST_SESSION_S
         for line in proc.stdout:
             tail = (tail + [line.rstrip()])[-20:]
             capture_started = capture_started or SESSION_MARKS[0][0] in line
-            if any(mark in line for mark in LEFTOVER_ROWS):   # the leftovers new-session cleaned: in the launcher's log
+            if any(mark in line for mark in KEPT_ROWS):   # what new-session cleaned or found: in the launcher's log
                 log('netplay: new-session: ' + line.strip())
             for mark_text, fraction in SESSION_MARKS:
                 if mark_text in line:

@@ -46,7 +46,7 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import dlcs, extension, game, hoststarts, instance, loadguard, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, steam, timelines
+from . import console, dlcs, extension, game, hoststarts, instance, loadguard, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, steam, timelines
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -920,6 +920,9 @@ class LobbyGame:
                 name, xml_text = str(import_start[0]), str(import_start[1])
                 if not name or '/' in name or '\\' in name or '..' in name:
                     raise ValueError(f'unsafe import_start name: {name!r}')
+                missing = self.unknown_plans(import_start[2]) if len(import_start) > 2 else []
+                if missing:   # declined: the capture X4 starts with them in its profile
+                    raise ValueError(f'{len(missing)} building plan(s) of this start are not in the multiplayer profile')
                 folder = profile.profile_dir(self.profile_id) / 'customgamestart'
                 folder.mkdir(parents=True, exist_ok=True)
                 xml_path = folder / f'{name}.xml'
@@ -933,6 +936,17 @@ class LobbyGame:
                     + f'X4LAN_CONFIG.lobby = {{files = {lobby.lua_list([*files, CAPTURE_AUTOSTART])}, session = true}}\n')
             lobby.write_atomic(self.target / 'ui' / 'config.lua', text)
             self.form, self.files = None, []   # the form it ran is gone from the extension: the next session is a take
+
+    def unknown_plans(self, plans):
+        """The building plans of a start (the text of a <plans> file) this X4 does not have: it read its profile's own ones
+        at its start and saves those drawn in it there; one of another profile is not added to it."""
+        from . import customstarts
+        try:
+            own = customstarts.plan_contents((profile.profile_dir(self.profile_id) / profile.STATION_PLANS)
+                                             .read_text(encoding='utf-8', errors='replace'))
+        except (customstarts.CardError, OSError):
+            own = {}
+        return sorted(name for name, body in customstarts.plan_contents(plans).items() if own.get(name) != body)
 
     def capture_back(self):
         """The page's config back: the capture's Lua leaves the new game for the start menu once it reads it."""
@@ -2400,15 +2414,8 @@ def game_over(flow, result, run_dir, handed, log, beside=False):
 
 
 def run_log(run_dir, printer):
-    """The launcher's own lines are part of the run folder."""
-    def log(text):
-        printer(text)
-        try:
-            with (run_dir / 'launcher.log').open('a', encoding='utf-8') as out:
-                out.write(f'{time.strftime("%H:%M:%S")} {text}\n')
-        except OSError:
-            pass
-    return log
+    """The launcher's own lines are part of the run folder; no line, whatever it names, ends the game (console.kept)."""
+    return console.kept(run_dir / 'launcher.log', printer)
 
 
 TEST_PICKS_HOLD_S = 180    # the longest a test's first request waits for the page's picks

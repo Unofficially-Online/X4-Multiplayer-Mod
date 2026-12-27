@@ -384,6 +384,8 @@ pub(super) static NAMES: &[&CStr] = &[
     c"ui_codes_status",
     c"zone_pending",
     c"zone_pending_status",
+    c"shield_settle",
+    c"shield_settle_status",
     c"anim_listeners",
     c"anim_listeners_status",
     c"anim_listeners_row",

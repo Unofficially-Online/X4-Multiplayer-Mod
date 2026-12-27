@@ -1481,6 +1481,8 @@ def steam_entry(action, program, home=None, out=print, running=None):
 
 
 def main(argv=None):
+    from . import console
+    console.guard()
     argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ['x4ls']:
         return x4ls(argv[1:])

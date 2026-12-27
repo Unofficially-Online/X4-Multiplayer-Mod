@@ -70,6 +70,8 @@ pin ship_whole  0x55aeb0  len=0x8e  in=ship  status=proposed  -- the whole of sh
 site get_up_event_handler_body  0x706cc0  in=handle_get_up_event  kind=other  bytes=483bd17533534883ec20488bd9e8ae00010084c0741d488b0553751e0383b8a001000001750d4533c0b201488bcbe82d0101004883c4205bc3  status=proposed  -- the GetUpEvent handler whole as studied (0x39 bytes): may_stand_up 0x716d80, the conversation manager's idle test, then 0x716e20(player, 1, 0)
 
 class container
+function component_connected  0x3f5500  -- slot 146, as the ship's
+site connected_add_generator_call  0x3f5717  in=component_connected  kind=call  target=shield_group.add_generator  -- the group is rcx, the generator rdx
 pin owner_update_player_owner_test  0x3f6464  len=0x4b  status=proposed  -- in Container vfunc 9 (0x3f61d0): the true-owner call (slot 708), its compare with g_PlayerFaction 0x38f4bd0 and the load of g into rdx as the money's destination
 pin account_handover_player_owner_test  0x412461  len=0x1e  status=proposed  -- in 0x412300: the true-owner call (slot 708), its compare with g_PlayerFaction 0x38f4bd0 and the cmove of g into rbx
 pin surplus_handover_player_owner_test  0x4123c9  len=0x18  status=proposed  -- in 0x412300: the true-owner call through rdx (slot 708), the load of g_PlayerFaction 0x38f4bd0 into rcx and the compare with it

@@ -3,17 +3,19 @@ add_late; the late hulls' MD and config, native_gate_session_start.py; the story
 Synthetic: saves in X4's line shape, sidecars and a stock-data tree written here; the overlay builder is a stand-in. No X4."""
 import gzip
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest import mock
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tests'))
 sys.path.insert(0, str(ROOT / 'tools/dev'))
-from lockstep.launcher import milestone  # noqa: E402
+from lockstep.launcher import hoststarts, milestone  # noqa: E402
 import test_launcher_milestone as tm  # noqa: E402
 import test_native_gate_session_start as tss  # noqa: E402
 import native_gate_gamestarts as gamestarts  # noqa: E402
@@ -22,13 +24,21 @@ import native_gate_players as players_tool  # noqa: E402
 import native_gate_session_start as session_start  # noqa: E402
 
 BASE = 'x4ep1_gamestart_discover'
+GAMEDATA = os.environ.get('X4LAN_GAMEDATA')
 
 
-def catalog_in(directory):
-    """The synthetic stock tree of the session tests, its war_start being the game's own start (Discover's id)."""
+BETA_PLACE = 'zone="zone002_cluster_91_sector002_macro"><position x="0" y="0" z="0"/></location>'
+
+
+def catalog_in(directory, beta_place=BETA_PLACE):
+    """The synthetic stock tree of the session tests, its war_start being the game's own start (Discover's id).
+    beta_place: another place for beta_start."""
     libraries, scripts = tss.stock_tree(directory)
     path = libraries / 'base/libraries/gamestarts.xml'
-    path.write_text(path.read_text(encoding='utf-8').replace('id="war_start"', f'id="{BASE}"'), encoding='utf-8')
+    text = path.read_text(encoding='utf-8')
+    if text.count('id="war_start"') != 1 or text.count(BETA_PLACE) != 1:
+        raise AssertionError('the synthetic starts changed')
+    path.write_text(text.replace('id="war_start"', f'id="{BASE}"').replace(BETA_PLACE, beta_place), encoding='utf-8')
     return gamestarts.Catalog(libraries, scripts)
 
 
@@ -147,6 +157,45 @@ class LateSlotTests(unittest.TestCase):
         self.assertIn('new players cannot start with station_start', str(caught.exception))
         with self.assertRaises(milestone.ContinueError):
             milestone.add_late(session_dict(2), 3, 'no_such_start', self.catalog, log=lambda *_: None)
+
+
+class OfferedStartTests(unittest.TestCase):
+    """The Continue page leaves out what the continue refuses: the start table's new_why is late_slots' own answer."""
+
+    def answers(self, catalog, mode):
+        """({start: the table's new_why}, {start: add_late's refusal, a new player given that start by its name})."""
+        rows, _ = hoststarts.table(catalog, mode=mode, log=lambda *_: None)
+        refused = {}
+        for row in rows:
+            session = dict(session_dict(2, mode), base_start=row['id'])
+            try:
+                milestone.add_late(session, 3, row['id'], catalog, pools=set(range(1, 9)), log=lambda *_: None)
+                refused[row['id']] = None
+            except milestone.ContinueError as error:
+                refused[row['id']] = str(error)[:200]
+        return {row['id']: row.get('new_why') for row in rows}, refused
+
+    def test_the_table_says_what_the_continue_would_say(self):
+        with tempfile.TemporaryDirectory() as d:
+            # beta_start names a sector and no place in it, as X4's custom starts do: hosted, but its slots' ships search a place
+            catalog = catalog_in(d, 'sector="cluster_91_sector002_macro"/>')
+            proven = hoststarts.HOST_PROVEN_STARTS | {'beta_start'}
+            with mock.patch.object(hoststarts, 'HOST_PROVEN_STARTS', proven):
+                for mode in ('coop', 'factions'):
+                    with self.subTest(mode=mode):
+                        said, refused = self.answers(catalog, mode)
+                        self.assertEqual(said, refused)
+                        self.assertGreater(len(said), 2)
+                        self.assertEqual([sid for sid, why in said.items() if why], ['beta_start'])
+                        self.assertIn('begins docked or on foot', said['beta_start'])
+
+    @unittest.skipUnless(GAMEDATA, 'needs X4LAN_GAMEDATA (the unpacked game data of X4 9.00, read only)')
+    def test_the_stock_custom_starts_are_not_for_new_players(self):
+        said, refused = self.answers(gamestarts.Catalog(GAMEDATA, GAMEDATA), 'coop')
+        self.assertEqual(said, refused)
+        self.assertIsNone(said[BASE])
+        for start in ('custom_budgeted', 'custom_creative'):   # a sector without a place in it
+            self.assertIn('begins docked or on foot', said[start])
 
 
 class HullsMdTests(unittest.TestCase):

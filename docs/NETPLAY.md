@@ -1193,7 +1193,15 @@ profile as `customgamestart/<name>.xml` (X4's gamestart schema). `customstarts.p
 place (sector, position), money, the ship with its loadout, equipment mods and crew reference, the inventory and the
 blueprints, and the player's own faction relations (the editor's relations page: the rows between the player and another
 faction). Known space, the relations between other factions, stories, stations, research and the universe settings are
-the host's universe: left out and listed in the card. **Relations:** with own companies (`--mode factions`) a player's
+the host's universe: left out and listed in the card. **The host's own start goes whole** (27 Dec; before, only the ship,
+money, kit and relations of its card came): the host's X4 makes the session's save as its own New Game of the editor's
+file, so its stations, further ships, headquarters, known sectors, stories and research are in it. The card is still what
+the rules check and the page shows. The file stays on the host's PC (`cards-*/1.xml`; the others get the save as always),
+and a kept session is told apart by the file (`session.json` cards: `file`), as two starts that differ in their stations
+alone cut to one card. The editor writes a station as the name of its building plan: the plans the player drew himself
+are in his profile's `constructionplans.xml`, so those the start names go along (`cards-*/1.plans`), in the capture X4's
+profile. The X4 on the page read its plans at its start; when it lacks one, it declines and the capture X4 makes the
+save. **Relations:** with own companies (`--mode factions`) a player's
 card sets the relations of that player's company, as its editor set them (the stock kit step at the session's creation,
 the same on every PC; the host as player 1 plays X4's own New Game of its card). With one shared company the host's start
 decides them: a joiner's card that sets relations gets the notice "faction relations are the host's in a shared-company
@@ -1202,7 +1210,9 @@ relations", `--no-card-relations`), and a budgeted card's relations cost the bud
 (`--card-relation-points N`). A card is data (at most 64 KiB, checked field by field against a whitelist on both PCs,
 never run); it is refused, with a notice naming the player and the item, when it names a macro or ware the session's game
 data lacks (a mod's ship without that mod: base, DLCs and the session's mods are read at run time), or when the host
-allows no cards, no creative cards, or less than its worth (money + X4's average ware prices).
+allows no cards, no creative cards, or less than its worth (money + X4's average ware prices). A host allows budgeted
+and creative starts, without a credit limit, unless it chooses otherwise in the Host form's "Own starts" (Off, budgeted
+only, a limit): creative starts are allowed by default since 27 Dec (`X4LS_CARDS_CREATIVE=no`: budgeted only).
 The host's session makes that player's slot from the card by the stock per-player path: the card becomes a start of
 the catalog (`card<K>_<sha>`), taken as `--start K=<it> --omit K=world`; one save, loaded by every PC.
 - **Command line:** `x4ls new-session --base-start custom_creative --card 2=<file> [--card-budget CR]
@@ -1530,7 +1540,9 @@ a late join into a saved slot, slot 1 included).
 
 A saved game of N players can be hosted again with N+k players (at most 8): a third player can join a game saved by two.
 The page's Continue row has a Players choice (the save's count up to 8) and, with more players, "New players start" (the
-game's own start by default, or any start the Host form offers). CONTINUE carries `|players=N[|start=<gamestart>]`.
+game's own start by default, or any start the Host form offers). A start that begins docked or on foot is refused
+(`milestone.late_spec`) and not offered; when it is the game's own, the first offer is another one. CONTINUE carries
+`|players=N[|start=<gamestart>]`.
 Everyone joins before the start, as for any continued game; no hot join.
 
 - **The save is used as it is** (`milestone.prepare`, the same copy as a plain continue): the old players continue exactly

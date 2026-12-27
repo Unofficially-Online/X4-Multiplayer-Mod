@@ -77,6 +77,7 @@ static void test_shield_canonical_native_image(const char *path) {
     void *back = X4P(targets[1]);
     memcpy(X4P(slots[1]), &back, 8);
     assert(shield_canonical_pins());
+    test_shield_settle_image();
     assert(VirtualFree(image, 0, MEM_RELEASE));
     image = prior;
     puts("world hash shields native pins, the read's layout and constants, the getter jumps and tamper refusals verified");

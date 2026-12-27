@@ -112,9 +112,10 @@ class TableTests(unittest.TestCase):
                 # near: the base start placed in the mod start's own sector (cluster_90): the others' default there
                 why = rows[-1].pop('players_why')   # its crew and fleet entries are of no form a copy reads: greyed for the others
                 self.assertIn('parts this reader does not know', why)
+                self.assertIn('new players cannot start with mod_fleet_start', rows[-1].pop('new_why'))   # nor at a Continue
                 self.assertEqual(rows[-1], {'id': 'mod_fleet_start', 'label': 'The Fleet', 'story': False, 'galaxy': True,
                                             'mod': MOD, 'near': ['alpha_start'], 'page': 1021, 'line': 500})
-                self.assertFalse([row for row in rows[:-1] if 'galaxy' in row])   # the base rows as before
+                self.assertFalse([row for row in rows[:-1] if 'galaxy' in row or 'new_why' in row])   # the base rows as before
                 self.assertIn("capture's docked form", refused['mod_docked_start'])
             with active('ws_999'):   # another mod is the game's: this one's starts are no galaxy starts
                 rows, refused = hoststarts.table(cat)

@@ -996,4 +996,7 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
+    sys.path.insert(0, str(ROOT / 'src'))
+    from lockstep.launcher import console
+    console.guard()   # it prints folders: x4ls new-session runs it as a process of its own
     sys.exit(main())

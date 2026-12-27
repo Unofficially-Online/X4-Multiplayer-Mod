@@ -166,6 +166,8 @@ field modifiers  0xa0  status=proposed  -- the modifiers object (NULL none)
 const current_value_size  0x178  status=proposed  -- pinned bytes of shield_group_current_value
 const damage_absorb  0x791760  status=proposed  -- bytes=1 5 2 0 5 60 4 30; unwind codes of the copied 5-byte prologue (thunk 736)
 site absorb  0x791760  status=proposed  -- X4's shield absorb function (entry patched with a jmp to thunk slot 736)
+function add_generator  0x7915c0  -- AddGenerator(group, generator): lists it and adds its figures; false when it is on the list already
+site current_value_write_branch  0x79dec4  kind=branch  bytes=771d  -- ja past the write: a full shield's getter goes on to write value = maximum, time = 0
 
 class shield_modifiers
 field factors  0x18  status=proposed  -- three float factors

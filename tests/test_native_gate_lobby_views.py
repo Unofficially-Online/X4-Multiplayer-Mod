@@ -342,9 +342,9 @@ class Views(unittest.TestCase):
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|1|0123456789abcdef|Saturday')
 
     def test_continue_a_game_with_more_players(self):
-        """Compact saved-games list + single selected-game panel with collapsed Save options: Options is collapsed by
-        default; clicking Show reveals one Players dropdown (the save's count up to 8) for the selected game; with more,
-        the new players' start and the note appear; Continue carries |players=N[|start=ID]."""
+        """Compact saved-games list + single selected-game panel: one Players dropdown (the save's count up to 8) stands
+        open under the selected game, before anything is pressed; with more, the new players' start and the note appear;
+        Continue carries |players=N[|start=ID]. Save options (Show) holds Play as alone."""
         lua, g = self.start(extra=MODULES)
         row = preview('idle-saved-games')
         drawn = self.show(lua, g, state_of(row))
@@ -353,15 +353,9 @@ class Views(unittest.TestCase):
         def players_dropdowns(drawn):
             return [c for c in drawn.of_type('dropdown') if fake.lua_list(c.options)
                     and str(fake.lua_list(c.options)[0].text).endswith('players (as saved)')]
-        # Options are collapsed by default so no Players dropdown clutters the start view.
-        self.assertEqual(len(players_dropdowns(drawn)), 0)
-        drawn.press('Show')
-        self.assertTrue(g.X4LAN_LOBBY.redraw_next)
-        drawn = self.show(lua, g, state_of(row))
-        self.clean(g)
-
         found = players_dropdowns(drawn)
         self.assertEqual(len(found), 1)
+        self.assertNotIn('Play as', drawn.texts())
         first = found[0]
         self.assertEqual([o.id for o in fake.lua_list(first.options)], [str(k) for k in range(2, 9)])
         self.assertNotIn('Anyone new joins with the same code.', ' | '.join(drawn.texts()))
@@ -373,6 +367,59 @@ class Views(unittest.TestCase):
                       drawn.texts())
         [c for c in drawn.of_type('button') if str(c.label) == 'Continue'][0].handlers.onClick()
         self.assertEqual(self.requests(g)[-1], 'CONTINUE|0|dc0ef418260250da|X4 game|players=4')
+
+    def test_the_page_keeps_its_place_when_it_is_drawn_again(self):
+        """27 Dec: a choice that draws the page again (3 players) threw the player back to its top, the rows it had opened out
+        of sight. The start view's tables keep their first shown row and their chosen row over a redraw, also over one that
+        comes before X4 has shown the last; opened anew, or after another view, the page begins at its top."""
+        lua, g = self.start(extra=MODULES)
+        lobby, row = g.X4LAN_LOBBY, preview('idle-saved-games')
+
+        def shown(top, chosen):
+            """X4 shows the tables: each gets its number, its first shown row and its chosen row."""
+            lua.execute(f"""
+                X4LAN_LOBBY.body.list.id, X4LAN_LOBBY.body.forms.id = 901, 902
+                function GetTopRow(id) return ({{[901] = 3, [902] = {top}}})[id] end
+                Helper.currentTableRow = {{[901] = 1, [902] = {chosen}}}""")
+
+        def row_of(row_id):
+            return next(i for i, r in enumerate(fake.lua_list(lobby.body.forms.rows), 1)
+                        if lua.eval('function(r) return type(r.rowdata) == "table" and r.rowdata.id end')(r) == row_id)
+
+        def places():
+            return lobby.body.list.top, lobby.body.forms.top, lobby.body.forms.selected
+        self.show(lua, g, state_of(row))
+        self.assertEqual(places(), (None, None, None))
+        players = row_of('x4lan_lobby_continue_players')
+        shown(players - 4, players)
+        game = lua.eval('X4LAN_LOBBY.saves.selected(X4LAN_LOBBY.saved_games())')[0]
+        self.assertTrue(lobby.add.choose_players(game, '4'))
+        lobby.redraw_next = True
+        lobby.update()
+        self.clean(g)
+        self.assertIsNone(lobby.body.forms.id)                                   # a new table, the start rows are in it
+        self.assertGreater(row_of('x4lan_lobby_continue_start'), players)
+        self.assertEqual(places(), (3, players - 4, players))
+        lobby.redraw_next = True                                                  # again, before X4 has shown that one
+        lobby.update()
+        self.assertEqual(places(), (3, players - 4, players))
+        shown(2, players)                                                         # scrolled up: that place now
+        lobby.redraw_next = True
+        lobby.update()
+        self.assertEqual(places(), (3, 2, players))
+        shown(9, players)
+        lua.execute("X4LAN_LOBBY.state = " + state_of(preview('error')))      # another view between
+        lobby.redraw_next = True
+        lobby.update()
+        self.assertIsNone(lobby.body)
+        lua.execute('X4LAN_LOBBY.state = ' + state_of(row))
+        lobby.redraw_next = True
+        lobby.update()
+        self.assertEqual(places(), (None, None, None))
+        shown(9, players)
+        self.show(lua, g, state_of(row))                                          # the page opened anew
+        self.assertEqual(places(), (None, None, None))
+        self.clean(g)
 
     def test_a_players_save_says_who_saved_it(self):
         """saves-1 (11 Dec): every player's save is in every player's list; a save a player asked for says whose it is in
