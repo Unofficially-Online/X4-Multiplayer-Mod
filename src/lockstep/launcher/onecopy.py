@@ -14,6 +14,8 @@ import re
 import threading
 import zlib
 
+from . import areaevent
+
 BLOCK = 4 << 20    # of the text
 READ = 256 << 10   # of the gzip file
 AHEAD = 3          # blocks waiting between two threads
@@ -183,6 +185,7 @@ class Plan:
         self.save, self.m, self.block = save, m, block or BLOCK
         self.found, self.ships, self.vessels, self.homes = [], {}, {}, {}
         self.places, self.ship_at = {}, {}
+        self.areas = set()   # with an answer X4 cannot load (areaevent.py), their own lines still to come
         self.pools = None   # the offset of the first pool's line
         self.names = [b' name="' + name + b'"' for name in (*m.FRESH_SCRIPTS, m.FOOT_SCRIPT.encode())]
         self.resting = resting   # ships rest: their lines are wanted
@@ -313,10 +316,27 @@ class Plan:
                         if a.get('class') == 'player':
                             yield start, ('player', m._saved(a.get('id')), 'name' in a, m._saved(a.get('lastcontrolled')) or '')
                 p = buf.find(literal, p + 1)
+        yield from self._area_lines(buf)
+
+    def _area_lines(self, buf):
+        """The lines areaevent.Areas changes: an area's waiting answer and, some lines or blocks behind it, the area's own."""
+        p = buf.find(areaevent.ANSWER)
+        while p >= 0:
+            start, end = buf.rfind(b'\n', 0, p), buf.find(b'\n', p)
+            area = areaevent.area_of(buf[start + 1:end if end >= 0 else len(buf)])
+            if area is not None:
+                self.areas.add(area)
+                yield start, ('area',)
+            p = buf.find(areaevent.ANSWER, p + 1)
+        for area in sorted(self.areas):
+            p = buf.find(areaevent.AREA + area + b'"')
+            if p >= 0:
+                self.areas.discard(area)
+                yield buf.rfind(b'\n', 0, p), ('area',)
 
     def _event(self, kind, offset, stack):
         m = self.m
-        if kind[0] == 'script':
+        if kind[0] in ('script', 'area'):
             self.places[offset] = []
             return
         if kind[0] == 'movement':

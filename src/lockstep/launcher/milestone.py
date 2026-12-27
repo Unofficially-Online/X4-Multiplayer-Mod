@@ -62,6 +62,8 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 
+from . import areaevent
+
 _ORIG_SUBPROCESS_RUN = subprocess.run
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -949,9 +951,11 @@ class _Source:
 # The line starts one_player's copy looks at while nothing is open (a superset: a line that matches goes through the line
 # loop, which copies it unchanged when no branch takes it; _Source.span takes the component lines itself): components,
 # movements, scripts (figures_off: '<script id=' in the line, checked over the whole span as well), an engine's travel,
-# boosts, sounds, autopilots. Inside a ship at rest the connections as well (its travel effect objects; _Sink's
-# <connections> held). Each starts with the line end before the line: a literal, so the search runs at C speed.
-SPAN_STARTS = re.compile(rb'\n[^\S\n]*<(?:(/?)component\b|movement\b|script id=|travel\b|boost |sound |autopilot )')
+# boosts, sounds, autopilots, a mining area's waiting answer and the areas (areaevent.py). Inside a ship at rest the
+# connections as well (its travel effect objects; _Sink's <connections> held). Each starts with the line end before the
+# line: a literal, so the search runs at C speed.
+SPAN_STARTS = re.compile(rb'\n[^\S\n]*<(?:(/?)component\b|movement\b|script id=|travel\b|boost |sound |autopilot '
+                         rb'|event event="resourcearearespawnjobfinished"|area id=")')
 REST_SPAN_STARTS = re.compile(rb'\n[^\S\n]*<(?:(/?)component\b|movement\b|script id=|travel\b|boost |sound |autopilot '
                               rb'|/?connections?\b)')
 
@@ -1010,7 +1014,8 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     object sits in and every suit's home (REST_ELEMENTS ...). report (a dict) gets the counts of what was stopped. edits:
     {source line number: edit} of the player references' repoint (tools/dev/native_gate_player_refs.py plan; lines of the
     pools, the MD and its values, which the copy writes as they are otherwise): every one must be written. tally (a dict):
-    gets the copy's line counts, {'lines': every line, 'run_lines': those copied in runs (RUNS_SWITCH; 0 when off)}.
+    gets the copy's line counts, {'lines': every line, 'run_lines': those copied in runs (RUNS_SWITCH; 0 when off)}, and
+    'areas': the mining areas whose waiting answer X4 could not load, written as areas that fill up again (areaevent.py).
     edits may be a function that gives them (it may wait): asked at the save's first pool, which every edit's line is after
     (the fast form; else before the copy). pilots: (player object, its row's ship) of the slots that sat at their own helm: the
     ship around X4's own player is one of theirs when it is a guest there, and flies on as every other one. The row's ship
@@ -1077,7 +1082,7 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     removed, stack, taking, fresh = {}, [], None, False
     moving, on = None, 0   # the lines of a player movement so far; the ships that keep theirs (flies_on)
     still, blank, dropping, drop_close, pending, connection = None, None, 0, False, None, None
-    number, spanned = 0, 0
+    number, spanned, areas = 0, 0, areaevent.Areas(save)
     runs = runs_on()
     out_stream = (writer or gz_writer)(out)
     with (gz_lines(save) if plan is None else onecopy.Inflated(save)) as raw, \
@@ -1224,6 +1229,8 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
                         stack.append((a.get('class'), _saved(a.get('id'))))
                 elif text.startswith(b'</component>') and stack:
                     stack.pop()
+                if text.startswith(areaevent.STARTS):
+                    line = areas.line(line)
                 if number in edits:
                     sink.write(refs.rewrite(line, edits.pop(number)))
                     continue
@@ -1247,7 +1254,7 @@ def one_player(save, out, keep=None, rest=None, report=None, edits=None, tally=N
     if report is not None:
         report.update(counts if rest is not None else {'ships': []})
     if tally is not None:
-        tally.update(lines=number, run_lines=spanned, fast=took, on=on)
+        tally.update(lines=number, run_lines=spanned, fast=took, on=on, areas=areas.count)
         out_digest_fn = getattr(out_stream, 'out_digest', None)
         if callable(out_digest_fn):
             out_sha, out_bytes = out_digest_fn()
@@ -2673,6 +2680,9 @@ def prepare(o, log=print):
         else:
             raise
     log(f"one player: X4's own player object {kept} kept" + (f", {len(removed)} other slot(s)' taken out ({', '.join(sorted(removed))})" if removed else ''))
+    if tally.get('areas'):
+        log(f"mining areas: {tally['areas']} waiting answer(s) that end X4 at the load taken out of the save; full again in "
+            f'{areaevent.FILLS // 60} minutes of play')
     copied = time.monotonic()
     log(stage_row(scanned - began, copied - scanned, tools_refs().spans_on(), runs_on(), tally))
     if o.keep_flight:
