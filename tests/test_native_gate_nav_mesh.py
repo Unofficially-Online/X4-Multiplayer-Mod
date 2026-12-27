@@ -195,6 +195,7 @@ class MirrorTests(unittest.TestCase):
         # The join runs before rid_frame, so the receipt and the next runtime ID describe the same join.
         at_ids = PROBE.index("chunks[n]='RUNTIME_IDS_1'")
         at_mesh = PROBE.index(RECEIPT)
+        self.assertLess(at_mesh, PROBE.index("chunks[n]=nm;len=len+1+#nm"))
         self.assertLess(at_ids, at_mesh)
         gate = code(module(ROOT/'src/native/engine/core/gate.c'))
         self.assertLess(gate.index(code('nmesh_join(stats.completed,NMESH_JOIN_MS)')), gate.index(code('if(!rid_frame(stats.completed))')))
