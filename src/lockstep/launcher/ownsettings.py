@@ -15,7 +15,9 @@ locked. Test clients (x4ls play/join lanes) never import (X4LS_TEST_OWN_PROFILE 
 Which own profile: the logged-on Steam user's folder (Steam's ActiveUser is X4's personal folder id) when it has
 settings, else the numeric folder under Documents\\Egosoft\\X4 (the shell's Documents, %USERPROFILE%\\Documents and
 %USERPROFILE%\\OneDrive\\Documents) with the newest settings file that is not one of ours. X4LS_OWN_PROFILE=DIR names it;
-X4LS_OWN_SETTINGS=0 turns the import off.
+X4LS_OWN_SETTINGS=0 turns the import off. X4 from GOG (shop.HERE) has another folder there: the newest one that is not the
+Steam user's (the X4 folder itself counts), and the Steam user's only when there is no other. There userdata.xml counts
+like a settings file: X4 writes config.xml only when a setting is changed, userdata.xml at every start.
 
 Changes made in multiplayer (OVERRIDES, 3 Dec; a player's 0.25.1 report "editing settings doesn't save"): the
 profile is wiped at each start, and until then the own profile's values always won, so an option changed in X4's menu
@@ -52,6 +54,8 @@ import time
 from pathlib import Path
 from xml.etree import ElementTree
 
+from . import shop
+
 STAMP = 'x4ls-own-settings.json'
 OVERRIDES = 'x4ls-mp-settings.json'      # settings changed in multiplayer (module notes); in the multiplayer profile only
 OVERRIDE_MAP = 'x4ls-mp-%s'              # an inputmap file whose bindings changed in multiplayer, kept under this name
@@ -59,6 +63,7 @@ NO_OWN = 'none'               # the STAMP's 'own' of a player's start that found
 STATE_KEY = '@state'          # remember()'s entry for the STAMP and OVERRIDES as they were (no settings file is named so)
 PRIVACY_KEY = '@privacy'      # remember()'s entry for the STAMP's privacy state (no settings file is named so)
 CONFIG = 'config.xml'
+USERDATA = 'userdata.xml'   # X4 writes it at every start, config.xml only once a setting is changed
 INPUTMAP = re.compile(r'(?i)inputmap[\w\-]*\.xml')
 MAX_BYTES = 4 << 20        # an own settings file larger than this is not a settings file
 
@@ -297,14 +302,27 @@ def newest(folder):
     return max(times) if times else None
 
 
+def last_played(folder):
+    """When X4 last wrote into a profile folder: its settings files or USERDATA; None when it has none of them."""
+    times = [newest(folder)]
+    try:
+        times.append((Path(folder) / USERDATA).stat().st_mtime)
+    except OSError:
+        pass
+    return max((t for t in times if t is not None), default=None)
+
+
 def own_profile(search=None, user=None):
-    """The player's own X4 profile folder or None: X4LS_OWN_PROFILE, else the Steam user's folder, else the newest
-    numeric folder that is not ours (search: the roots, for tests; user: the Steam account id, for tests)."""
+    """The player's own X4 profile folder or None: X4LS_OWN_PROFILE, else the Steam user's folder (with GOG's X4: any
+    other before it), else the newest numeric folder that is not ours (search: the roots, for tests; user: the Steam
+    account id, for tests)."""
     named = os.environ.get('X4LS_OWN_PROFILE')
     if named:
         return Path(named) if Path(named).is_dir() else None
     search = roots() if search is None else [Path(p) for p in search]
     user = steam_user() if user is None else (user or None)
+    gog = shop.HERE == shop.GOG
+    seen = last_played if gog else newest
     candidates = []
     for root in search:
         try:
@@ -314,9 +332,12 @@ def own_profile(search=None, user=None):
         for entry in entries:
             if not entry.is_dir() or not entry.name.isdigit() or ours(entry.name):
                 continue
-            stamp = newest(entry)
+            stamp = seen(entry)
             if stamp is not None:
-                candidates.append((entry.name == user, stamp, entry))
+                candidates.append(((entry.name == user) != gog, stamp, entry))
+        stamp = seen(root) if gog else None
+        if stamp is not None:
+            candidates.append((True, stamp, root))
     if not candidates:
         return None
     return max(candidates, key=lambda c: (c[0], c[1]))[2]

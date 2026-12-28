@@ -46,7 +46,7 @@ pub fn frames_of(caller: Address, frames: &mut [u32; STACK]) -> usize {
         return x4::stack::capture_rvas(0, &mut frames[..]);
     }
     let low = x4::image::address(0).value();
-    let high = low + x4::image::IMAGE_SPAN as usize;
+    let high = x4::image::address(x4::image::IMAGE_SPAN).value(); // the running build's own end
     if caller.value() >= low && caller.value() < high {
         let rva = x4::image::rva900_of(caller) as u32;
         return load_frames(rva, frames, |out| x4::stack::capture_rvas(0, out));

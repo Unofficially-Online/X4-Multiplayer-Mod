@@ -38,6 +38,7 @@ IMAGE_SPAN = 0x6fa9000
 # (file, check, code fragment): reviewed, not the bug class
 ALLOWED = {
     ('session/join/join_world/events.h', 'minus', 'at-JOIN_EVQ_ROOT'): "the test fixture's head (join_evq_head_test); the game's path maps at itself",
+    ('x4/talk_look/test_site.h', 'tail', 'X4B(m,TLOOK_SITE)+0x2000'): "the test's jump target: any address in reach of the hook, no place of X4",
 }
 STRING = re.compile(r'"(?:[^"\\\n]|\\.)*"')
 CAST = r'(?:\(\s*(?:const\s+)?(?:uintptr_t|intptr_t|size_t|uint32_t|int32_t|int64_t|uint64_t|unsigned(?:\s+char)?(?:\s*\*)?|char\s*\*)\s*\)\s*)'

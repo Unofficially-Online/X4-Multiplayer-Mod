@@ -154,7 +154,7 @@ def x4_of(machine):
     x4 = machine.get('x4') or {}
     build = x4.get('exe_build') or {}
     log = x4.get('log') or {}
-    return {'build': build.get('name'), 'build_number': build.get('number') or (log.get('x4_build') or {}).get('number'),
+    return {'shop': x4.get('shop'), 'build': build.get('name'), 'build_number': build.get('number') or (log.get('x4_build') or {}).get('number'),
             'steam_build': x4.get('steam_build'), 'exe_size': x4.get('exe_size'), 'exe_sha256': x4.get('exe_sha256'),
             'version': log.get('x4_version'), 'language': x4.get('language'),
             'dlcs': x4.get('dlcs') or {}, 'extensions': {str(e.get('id')): e.get('version')
@@ -203,8 +203,16 @@ def text(found):
 
 
 # ---- one game's slots side by side (fetch_reports.py game) ----
-COMPARED = (('BUILDS DIFFER', lambda s: (s['x4'].get('build'), s['x4'].get('build_number'), s['x4'].get('exe_size'),
-                                         s['x4'].get('exe_sha256'))),
+def build_key(x4):
+    """What two players' X4 are compared by: the X4 build's number, when both shops' X4.exe of it are in the table; an
+    X4.exe the table does not name by its file."""
+    if x4.get('shop') and x4.get('build') and x4.get('build_number'):
+        return [x4['build_number']]
+    return (x4.get('build'), x4.get('build_number'), x4.get('exe_size'), x4.get('exe_sha256'))
+
+
+COMPARED = (('BUILDS DIFFER', lambda s: build_key(s['x4'])),
+            ('SHOPS DIFFER', lambda s: s['x4'].get('shop')),   # Steam's and GOG's X4 of one build play together
             ('X4 VERSIONS DIFFER', lambda s: s['x4'].get('version')),
             ('DLCS DIFFER', lambda s: sorted((s['x4'].get('dlcs') or {}).items())),
             # what the game's X4 loaded (its view) vs. what the X4 folder holds (a game runs only its listed mods)

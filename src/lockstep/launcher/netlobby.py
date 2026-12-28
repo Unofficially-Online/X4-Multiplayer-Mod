@@ -46,7 +46,7 @@ import time
 from types import SimpleNamespace
 
 from . import ownsettings
-from . import console, dlcs, extension, game, hoststarts, instance, loadguard, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, steam, timelines
+from . import console, dlcs, extension, game, hoststarts, instance, loadguard, loadview, lobby, mods, netkit, netplay, netprep, perflog, priority, profile, progress, rejoin, session, shop, steam, timelines
 
 PUMP_S = 0.2
 START_MENU_WAIT_S = 240
@@ -1886,6 +1886,8 @@ class LobbyBackend(netplay.Backend):
         return steamlib.SteamSetup(self.kit.root, log=self.log) if self.kit.root else None
 
     def steam_view(self):
+        if shop.HERE == shop.GOG:   # Steam's Play has nothing to do with GOG's X4
+            return None
         setup = self.steam_setup()
         return setup.view() if setup is not None and setup.installed() else None
 
@@ -2160,10 +2162,10 @@ def run_once(o, log=print, kept=None):
         extension.verify_overlay(own.overlay)
     if not 0 <= o.lane <= len(profile.PROFILES):
         raise SystemExit(f'--lane must be 1..{len(profile.PROFILES)} (0: the first free one)')
+    install = game.install_of(o.game)   # first: X4 from GOG needs no Steam
     ok, message = steam.status()
     if not ok and not o.steam_fix:
         raise SystemExit(message)
-    install = Path(o.game) if o.game else game.find_install()
     game.verify_exe(install)
     lanes = Path(o.lanes) if o.lanes else game.lanes_root(install)
     if not hasattr(o, 'own_lobby'):

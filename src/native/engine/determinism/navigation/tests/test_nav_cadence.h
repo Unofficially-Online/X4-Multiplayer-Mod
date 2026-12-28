@@ -292,7 +292,7 @@ static void test_nav_cadence_native_image(const char *path) {
     assert(fread(&dos, 1, sizeof(dos), file) == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
            dos.e_lfanew > 0 && dos.e_lfanew < 4096);
     assert(!fseek(file, dos.e_lfanew, SEEK_SET) && fread(&nt, 1, sizeof(nt), file) == sizeof(nt) &&
-           nt.OptionalHeader.SizeOfImage == 0x6fa9000);
+           nt.OptionalHeader.SizeOfImage == x4_rva(0x6fa9000));
     unsigned char *prior = image;
     image = VirtualAlloc(NULL, nt.OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     assert(image);

@@ -70,6 +70,7 @@ static int pdeath_armed, pdeath_failed;
 /* C users before players/slots/pilot_death.h: this module and players/on_foot/pilot_foot/state_check.h */
 #if !defined(X4MP_RUST_PILOT_INPUTS) || !defined(X4MP_RUST_PILOT_FOOT)
 static int pveh_adopt_ok(uint64_t tick, const unsigned char *ship_now);
+static int pveh_thrown(const unsigned char *ship);
 #endif
 #ifndef X4MP_RUST_PILOT_FOOT /* C users before players/slots/pilot_death.h: pilot_foot/states.h & state_check.h */
 static unsigned char *pveh_ship_around(const unsigned char *player);

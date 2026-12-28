@@ -192,7 +192,7 @@ static int navs_call_pins(void) {
             return 0;
         }
         memcpy(&r, c + 1, 4);
-        if (navs_calls[i].site + 5u + (uint32_t)r != NAVS_SEARCH) {
+        if (X4REL(navs_calls[i].site + 5u, r) != NAVS_SEARCH) {
             return 0;
         }
         if (!read_local(X4P(navs_calls[i].limit), &limit, 8) || !(limit == 0.1 || limit == 0.01)) {

@@ -1,7 +1,6 @@
 //! Restore the reload branch at the stop. Only a leave for the start menu cancels a held reload.
-use super::branch_swap::swap;
+use super::branch_swap::{original, patched, swap};
 use super::state::STATE;
-use super::types::{ORIGINAL, PATCHED};
 
 /// A later reload requested after the restore belongs to X4.
 fn should_drop(leave: i32, dropped: i32, held: i32) -> bool {
@@ -33,7 +32,7 @@ pub fn leave_now() {
 pub fn uninstall() -> bool {
     if STATE.patched.get() != 0 {
         drop_held();
-        if swap(PATCHED, ORIGINAL) {
+        if swap(patched(), original()) {
             STATE.patched.set(0);
         }
     }

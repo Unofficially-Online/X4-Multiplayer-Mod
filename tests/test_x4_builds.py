@@ -7,6 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools/dev'))
 import x4_rva_rewrite as rewrite  # noqa: E402
+sys.path.insert(0, str(ROOT / 'src'))
+from lockstep.launcher.x4_builds import BUILDS  # noqa: E402
 
 TABLE = ROOT / 'src/native/engine/x4/build_table.h'
 
@@ -46,21 +48,43 @@ class Table(unittest.TestCase):
         return [(int(a, 16), int(b, 16), int(d)) for a, b, d in re.findall(r'\{0x([0-9a-f]+)u,0x([0-9a-f]+)u,(-?\d+)\}', body)]
 
     def test_segments_sorted_disjoint_and_inverse(self):
-        forward, back = self.rows('x4b1_forward'), self.rows('x4b1_back')
-        self.assertEqual(len(forward), len(back))
-        for rows in (forward, back):
-            for (a0, b0, _), (a1, _b1, _) in zip(rows, rows[1:]):
-                self.assertLess(a0, b0)
-                self.assertLessEqual(b0, a1)
-        self.assertEqual(sorted((a + d, b + d, -d) for a, b, d in forward), back)
-        text_rows = [r for r in forward if r[0] < 0x1bc070c]
-        self.assertTrue(text_rows and all(d % 16 == 0 for _a, _b, d in text_rows))   # 16-byte CAS blocks keep their offset
+        for build in self.builds():
+            forward, back = self.rows(f'{build}_forward'), self.rows(f'{build}_back')
+            self.assertEqual(len(forward), len(back))
+            for rows in (forward, back):
+                for (a0, b0, _), (a1, _b1, _) in zip(rows, rows[1:]):
+                    self.assertLess(a0, b0)
+                    self.assertLessEqual(b0, a1)
+            self.assertEqual(sorted((a + d, b + d, -d) for a, b, d in forward), back)
+            text_rows = [r for r in forward if r[0] < 0x1bc070c]
+            self.assertTrue(text_rows)
+            if build == 'x4b1':   # Steam's hotfix shifted its code by whole 16-byte blocks; GOG's compiled some anew
+                self.assertTrue(all(d % 16 == 0 for _a, _b, d in text_rows))
+
+    def builds(self):
+        text = TABLE.read_text(encoding='utf-8')
+        found = re.findall(r'static const x4_segment (x4b\d+)_forward\[', text)
+        self.assertEqual(found, [f'x4b{k}' for k in range(1, len(found) + 1)])
+        self.assertEqual(len(found), 2)
+        return found
 
     def test_pins_sorted_by_rva_and_length(self):
         text = TABLE.read_text(encoding='utf-8')
-        pins = [(int(a, 16), int(n)) for a, n in re.findall(r'\{0x([0-9a-f]+)u,(\d+)u,"[0-9a-f]{64}","[0-9a-f]{64}"\}', text)]
-        self.assertGreater(len(pins), 3000)
-        self.assertEqual(pins, sorted(pins))
+        for build in self.builds():
+            body = text[text.index(f'static const x4_pin {build}_pins['):]
+            body = body[:body.index('};')]
+            pins = [(int(a, 16), int(n))
+                    for a, n in re.findall(r'\{0x([0-9a-f]+)u,(\d+)u,"[0-9a-f]{64}","[0-9a-f]{64}"\}', body)]
+            self.assertGreater(len(pins), 3000)
+            self.assertEqual(pins, sorted(pins))
+
+    def test_the_launcher_knows_the_same_builds(self):
+        text = TABLE.read_text(encoding='utf-8')
+        rows = re.findall(r'\{"([^"]+)",(\d+)u,(\d+)u,(\d+)ull,"([0-9a-f]{64})",0x([0-9a-f]+)u,', text)
+        self.assertEqual([(n, int(k), int(s), int(z), h, int(t, 16)) for n, k, s, z, h, t in rows],
+                         [(b['name'], b['number'], b['steam'], b['size'], b['sha256'], b['timestamp']) for b in BUILDS])
+        self.assertEqual([b['shop'] for b in BUILDS], ['steam' if b['steam'] else 'gog' for b in BUILDS])
+        self.assertEqual(len({b['timestamp'] for b in BUILDS}), len(BUILDS))   # the gate picks its row by it
 
 
 if __name__ == '__main__':

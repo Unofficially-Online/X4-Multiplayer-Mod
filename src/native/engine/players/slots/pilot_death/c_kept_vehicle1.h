@@ -5,6 +5,8 @@
 /* X4's own player leaves through an airlock into a suit: a PlayerController on another ship than slot 1's.
  * With an applied airlock or control action behind it (pveh_allow, a window of PVEH_WINDOW ticks) the pass
  * adopts the suit as slot 1's ship, as a respawn adopts a new ship. Events suit1, seat1.
+ * A ship shot down around X4's player on foot throws them into a suit without any action before it
+ * (pveh_thrown, event thrown), also when it is another player's and slot 1's own is whole (315e78).
  * Status: vehicle=adopts/lefts/in suit/aboards. */
 #ifndef X4MP_RUST_PILOT_DEATH /* in Rust: c_api.rs constants, #[c_define] (the shell defines them) */
 #define PVEH_WINDOW 1800u
@@ -27,6 +29,20 @@ static int pveh_adopt_ok(uint64_t tick, const unsigned char *ship_now) {
     }
     return !ship_now || (pveh_allow_until && tick <= pveh_allow_until);
 }
+static int pveh_is_suit(const unsigned char *ship) {
+    void *vtable = NULL;
+    return read_local(ship, &vtable, 8) && pnat_base && vtable == (void *)(X4B(pnat_base, PVEH_SUIT_VTABLE));
+}
+/* A living spacesuit X4's player controls is theirs, whatever they flew before. */
+static int pveh_thrown(const unsigned char *ship) {
+    unsigned char life = 1;
+    if (!pdeath_armed || !ship || !read_local(ship + PDEATH_LIFECYCLE, &life, 1) || life ||
+        !pveh_is_suit(ship)) {
+        return 0;
+    }
+    pdeath_event("thrown", 1);
+    return 1;
+}
 static void pvehk_watch_start(unsigned k, unsigned char *suit, uint64_t tick); /* suit_launch.h */
 #endif
 #ifndef X4MP_RUST_PILOT_DEATH /* this part's C; Rust: src/native/rust/engine (vehicle1.rs) */
@@ -35,7 +51,6 @@ static int pveh_adopt(uint64_t tick, unsigned char *controller) {
     pdeath_slot *d = &pdeath_slots[0];
     unsigned char *ship = NULL;
     uint64_t id = 0;
-    void *vtable = NULL;
     if (!controller || !read_local(controller + 0x28, &ship, 8) || !ship || !read_local(ship + 8, &id, 8) ||
         !id) {
         pveh_why = "vehicle_controller";
@@ -58,8 +73,7 @@ static int pveh_adopt(uint64_t tick, unsigned char *controller) {
     pnat_ship = ship;
     d->lost = 0;
     d->state = PDEATH_ALIVE;
-    pveh_in_suit =
-            read_local(ship, &vtable, 8) && pnat_base && vtable == (void *)(X4B(pnat_base, PVEH_SUIT_VTABLE));
+    pveh_in_suit = pveh_is_suit(ship);
     pveh_allow_until = 0;
     ++pveh_adopts;
     pdeath_event(pveh_in_suit ? "suit1" : "seat1", 1);
@@ -114,12 +128,11 @@ static int pveh_adopt_docked(unsigned char *ship) {
     pdeath_slot *d = &pdeath_slots[0];
     unsigned char life = 1;
     uint64_t id = 0;
-    void *vtable = NULL;
     if (!pdeath_armed || s->dead || pveh_in_suit || !ship || !read_local(ship + 8, &id, 8) || !id ||
         !read_local(ship + PDEATH_LIFECYCLE, &life, 1) || life) {
         return 0;
     }
-    if (read_local(ship, &vtable, 8) && pnat_base && vtable == (void *)(X4B(pnat_base, PVEH_SUIT_VTABLE))) {
+    if (pveh_is_suit(ship)) {
         return 0;
     }
     if (pveh_other_slot_ship(ship)) {
@@ -211,7 +224,6 @@ static int pveh_aboard(pilot_slot *s, pdeath_slot *d) {
     const unsigned char *player = pveh_player_test ? pveh_player_test : pslot_p1 ? pslot_p1 : pnat_player();
     unsigned char life = 1, *ship;
     uint64_t id = 0;
-    void *vtable = NULL;
     if (!d->lost || s->dead || pveh_in_suit || !player || !read_local(player + PDEATH_LIFECYCLE, &life, 1) ||
         life) {
         return 0;
@@ -220,7 +232,7 @@ static int pveh_aboard(pilot_slot *s, pdeath_slot *d) {
         !read_local(ship + PDEATH_LIFECYCLE, &life, 1) || life) {
         return 0;
     }
-    if (read_local(ship, &vtable, 8) && pnat_base && vtable == (void *)(X4B(pnat_base, PVEH_SUIT_VTABLE))) {
+    if (pveh_is_suit(ship)) {
         return 0;
     }
     const uint64_t was = s->runtime;

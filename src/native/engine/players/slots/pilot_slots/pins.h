@@ -45,3 +45,4 @@ static const struct {
          "11a6d2c6519e9c4b3763d2e36fd123b4d831564236675cf5165a1b7acf159c08"}}; /* Agent transform */
 #define PSLOT_PIN_COUNT (sizeof(pslot_pin_table) / sizeof(*pslot_pin_table))
 static const unsigned char pslot_call_bytes[5] = {0xe8, 0xa4, 0x6e, 0x39, 0x00}; /* call d95180 from 9fe2dc */
+#define pslot_call_bytes X4EXPECT(PSLOT_CALL_SITE, pslot_call_bytes, 5)

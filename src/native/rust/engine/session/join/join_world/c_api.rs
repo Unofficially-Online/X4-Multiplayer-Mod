@@ -2909,6 +2909,11 @@ pub fn count_solver_mapped() {
     count_solver_mapped_c();
 }
 
+/// ++join_cap.solver_unknown.
+pub fn count_solver_unknown() {
+    count_solver_unknown_c();
+}
+
 /// ++join_cap.solver_over.
 pub fn count_solver_over() {
     count_solver_over_c();
@@ -5783,6 +5788,7 @@ x4::c_api! {
         fn solver_kind_c() = "++join_rx.solver_kind";
         fn solver_missing_c() = "++join_rx.solver_missing";
         fn solver_shape_c() = "++join_rx.solver_shape";
+        fn solver_unknown_c() = "++join_rx.solver_unknown";
         fn splm_alloc_c() = "++join_rx.splm_alloc";
         fn splm_applied_c() = "++join_rx.splm_applied";
         fn splm_entries_c() = "++join_rx.splm_entries";
@@ -6081,6 +6087,7 @@ x4::c_api! {
         fn mapped_low_c(q: u64) -> c_int = "join_mapped_low(q)";
         fn mapped_reset_c() = "(join_mapped_lo = join_mapped_hi = join_private_lo = join_private_hi = 0)";
         fn count_solver_mapped_c() = "++join_cap.solver_mapped";
+        fn count_solver_unknown_c() = "++join_cap.solver_unknown";
         fn count_solver_over_c() = "++join_cap.solver_over";
         fn count_bullet_fault_c() = "++join_cap.bullet_fault";
         fn count_bullet_unkeyed_c() = "++join_cap.bullet_unkeyed";
@@ -6573,7 +6580,8 @@ x4::c_api! {
         fn reset_walk_caps_c() =
             "(join_agtt_capn = 0, join_ares_capn = 0, join_undk_capn = 0, join_agcb_capn = 0, join_pbnk_capn = 0, join_pcsv_capn = 0)";
         fn reset_splines_c() = "join_splm_mcap = join_splm_ecap = join_splm_scap = 0";
-        fn reset_solvers_c() = "(join_solver_dormant = 0, join_cap.solver_over = 0, join_cap.solver_mapped = 0)";
+        fn reset_solvers_c() =
+            "(join_solver_dormant = 0, join_cap.solver_over = join_cap.solver_mapped = join_cap.solver_unknown = 0)";
         fn note_object_c(what: *const c_char, id: u64) -> c_int =
             "join_note(\"%s,id=%llx\", what, (unsigned long long)id)";
         fn region_duplicate_c(id: u64, field: u32) -> c_int =
@@ -7289,6 +7297,7 @@ x4::c_api! {
         JOIN_SOLVER_BYTES = SOLVER_BYTES;
         JOIN_SOLVER_POINTERS = SOLVER_POINTERS;
         JOIN_SOLVER_OVERFLOW = SOLVER_OVERFLOW;
+        JOIN_SOLVER_UNKNOWN = SOLVER_UNKNOWN;
         JOIN_BULLET_BYTES = BULLET_BYTES;
         JOIN_BULLET_MOTION = BULLET_MOTION;
         JOIN_BULLET_MACRO = BULLET_MACRO;

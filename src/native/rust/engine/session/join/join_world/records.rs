@@ -100,6 +100,8 @@ pub const SOLVER_BYTES: usize = 0x18f60;
 pub const SOLVER_POINTERS: usize = 256;
 /// SOLVER: the pointer list overflowed (C's JOIN_SOLVER_OVERFLOW).
 pub const SOLVER_OVERFLOW: u32 = 2;
+/// SOLVER: it names a place of X4 the saver's map does not know (C's JOIN_SOLVER_UNKNOWN).
+pub const SOLVER_UNKNOWN: u32 = 4;
 /// The bytes of a BULLET record's bullet (C's JOIN_BULLET_BYTES).
 pub const BULLET_BYTES: usize = 0x330;
 /// The bytes of a BULLET record's motion (C's JOIN_BULLET_MOTION).

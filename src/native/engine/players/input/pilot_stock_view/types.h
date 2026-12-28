@@ -22,7 +22,7 @@ typedef struct {
 } pview_site;
 // clang-format off: tools/dev/x4_build_table.py reads the numbers near these bytes by line
 /* A site's original bytes as the running build has them (x4/builds.h X4EXPECT). */
-#define PVIEW_ORIGINAL(s) ((const unsigned char *)X4EXPECT((s)->rva,(s)->original,7))
+#define PVIEW_ORIGINAL(s) ((const unsigned char *)X4EXPECT((s)->rva,(s)->original,(s)->length))
 static const pview_site pview_sites[PVIEW_SITES]={
     {0xd93052u,7,PVIEW_JUMP,0xd93087u,0,{0x48,0x8b,0x0d,0x9f,0x68,0xf8,0x02}},       /* mov rcx,[Universe] */
     {0x54efb5u,7,PVIEW_JUMP,0x54efd6u,0x54efdfu,{0x48,0x8b,0x05,0x3c,0xa9,0x7c,0x03}}, /* mov rax,[Universe] */

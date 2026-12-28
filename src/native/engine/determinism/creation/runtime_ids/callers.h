@@ -173,7 +173,7 @@ static void rid_ai_name(char out[RID_CUE]) {
  * before sealing, walk the stack for effects, junctions, potential display instances, action containers and
  * attention parts. */
 static unsigned rid_frames_of(void *caller, uint32_t *frames) {
-    const uintptr_t low = (uintptr_t)image, high = low + 0x6fa9000u;
+    const uintptr_t low = (uintptr_t)image, high = low + x4_rva(0x6fa9000u); /* the build's own end */
     unsigned n = 0;
     const int in_image = (uintptr_t)caller >= low && (uintptr_t)caller < high;
     const uint32_t rva = in_image ? (uint32_t)X4R(caller) : 0;

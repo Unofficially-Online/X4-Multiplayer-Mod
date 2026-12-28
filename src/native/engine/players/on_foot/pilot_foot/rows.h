@@ -150,9 +150,10 @@ static int pfoot_diag(char *out, size_t cap) {
     int dev_ok = input && read_local(input + 0x9053, &dev_on, 1) && read_local(input + 0x64a0, &device, 8);
     int flag_ok =
             read_local(X4B(pnat_base, 0x6cf1578u), &flagp, 8) && (!flagp || read_local(flagp, &flag, 1));
-    int inner_ok = read_local(X4B(pnat_base, 0x6cf1568u), &holder, 8) &&
-                   (!holder || (read_local(holder + 8, &inner, 8) &&
-                                (!inner || read_local(inner + 0x197, &inner_flag, 1))));
+    int inner_ok = !x4_builds[x4_build].steam ||
+                   (read_local(X4B(pnat_base, 0x6cf1568u), &holder, 8) &&
+                    (!holder || (read_local(holder + 8, &inner, 8) &&
+                                 (!inner || read_local(inner + 0x197, &inner_flag, 1)))));
     int view_ok = read_local(X4B(pnat_base, 0x38f4ee0u), &view, 4);
     char sy[24] = "-", sp[24] = "-";
     if (input && pfoot_sensitivity(input, 0xd, &yaw)) {

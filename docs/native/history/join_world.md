@@ -399,6 +399,12 @@ T is the join's step; the session's save is written at T and the joiner loads it
   there. A package before version 12 keeps the joiner's value for every qword that looks like a user address
   (8-aligned, 4 GiB to 2^47).
 - 6 Dec: a saver under Wine marks its heap pointers below 4 GiB too.
+- 27 Dec: the pointers into X4 go by their 9.00 RVAs. They went as offsets of the saver's own program, which only another
+  PC with the same X4.exe can use: between X4 from Steam and from GOG each would have named the bytes beside a table, and
+  X4 calls through it at the first step. In 162 solvers of a played session (a Steam X4) each block names the same thirteen
+  tables at the same 34 places, all known to the map both ways. A place the saver's or the joiner's map does not know:
+  the solver is not applied (`why=shape check=place`, status `solver_unknown=sent/refused`). The bullets' motion in the
+  JOIN row goes by the same numbers; there an unknown place counts as one.
 
 ## GRAV on the joiner (version 11, 2 to 5 Nov)
 

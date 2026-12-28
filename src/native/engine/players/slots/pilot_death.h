@@ -25,7 +25,8 @@
  *   pdeath_cause_of                 probe gate.pilot_death_cause: the chat's death lines
  *   pdeath_note(event)              pilot_stock: every replayed slot 1 record
  *   pveh_allow                      ui_compslot: an airlock or control action applied for slot 1
- *   pveh_adopt_ok, pveh_adopt       the walking pass (pilot_foot, pilot_native)
+ *   pveh_adopt_ok, pveh_thrown,
+ *   pveh_adopt                      the walking pass (pilot_foot, pilot_native)
  *   pvehk_ask, _home, _range        probe gate.pilot_death_out / _home / _range; ui_compslot's airlock
  *   pvehk_home_key(k, id)           pilot_stock, pilot_teleport, ui_replay: an action key or dock request
  *   pvehk_seat_as, _control, ...    pilot_teleport, pilot_foot_slots, pilot_foot_body, pilot_start

@@ -1,0 +1,141 @@
+# What a person decided for GOG's X4.exe, 9.00 hotfix 1 (X4 build 634655, SHA-256 22841f9b...2568): read by
+# tools/dev/x4_build_table.py --hand (the kinds of lines: tools/dev/x4_build_moved.py). Addresses and our words only.
+# GOG's program is Steam's of the same build without the Steam part. Read instruction by instruction, 27 Dec 2026;
+# only at our places and the code around them: the long 9f0dd0 (Save), 1223ce0 (GameClient::Init) and 12ad7d0 (a test's).
+
+# Changed functions with places of ours. "The achievement": Steam's build has the question to Steam's part written in,
+# GOG's calls one function for it.
+pair 1b15d3 1a9a03 the tail of 1b12c0 (a UI word): the achievement
+pair 1b1700 1a9ae0 a UI word: the achievement
+pair 1b1c20 1a9fb0 the tail of 1b1980 (a UI word): the achievement
+pair 1ed8b0 1e5ce0 the tail of 1ed620 (a UI word): the achievement
+pair 200800 1f8be0 a UI word: the achievement, two registers saved elsewhere
+pair 221380 219730 a UI word: a smaller stack frame
+pair 2218d0 219c30 a UI word: a smaller stack frame
+pair 274d50 26d060 a component's text for the crash report: one word of the text, registers
+pair 64a340 642200 reading a number out of XML: other registers, the same steps
+pair 703f40 6fbf80 the camera's teleport view: the achievement
+pair 7fea8e 7f6a8e a paid building plot changed: the achievement
+pair 9f0dd0 9e8d40 GameClass::Save
+pair c1e8d0 c178f0 the script's word that unlocks an achievement: the achievement
+pair d528f0 d4b860 ApplyHit: the achievement, other stack places and registers, the same sums in the same order
+pair d7f0c0 d77fd0 on foot, the look step: the question whether Steam's overlay is open is not there
+pair d88a10 d81900 cursor steering: the question whether Steam's overlay is open is not there
+pair 1223ce0 121ccc0 GameClient::Init
+pair 1226980 121f820 GameClient's shutdown: Steam's part is not taken down, other registers
+pair 12ad7d0 12a5300 named by a test only
+
+# Changed functions without a place of ours, for the way back: a return address inside one is the same number on
+# every shop's build. The other functions of Steam's part (84 in 9.00) are not in GOG's program or lie inside their
+# callers there.
+near da310 da300 the way back
+near daa70 daae0 the way back
+near edb70 ed7f0 the way back
+near edf50 edca0 the way back
+near fbf20 fbcb0 the way back
+near fe8f0 fe4f0 the way back
+near 148240 147c80 the way back
+near 148880 148030 the way back
+near 148bb0 148320 the way back
+near 149960 148610 the way back
+near 14a6c0 147f60 the way back
+near 14f463 30a603 the way back
+near 14fb40 147c50 the way back
+near 150338 317918 the way back
+near 150366 317946 the way back
+near 159da0 152350 the way back
+near 180770 178d50 the way back
+near 22143b 2197eb the way back
+near 2214d0 219880 the way back
+near 22198b 219ceb the way back
+near 221a20 219d80 the way back
+near 26fb40 267f60 the way back
+near 29fb4c 297e4c the way back
+near 29fc68 297f72 the way back
+near 29fd10 298020 the way back
+near 2a09c0 298b90 the way back
+near 2a114c 2992cc the way back
+near 2a5de0 29df50 the way back
+near 2bab70 2b2c80 the way back
+near 2bb0a0 2b2cd0 the way back
+near 2bb380 2b2d90 the way back
+near 2cb7a0 2c3170 the way back
+near 2cd520 2c4f00 the way back
+near 2d07b0 2c8130 the way back
+near 2d22c0 2c9c20 the way back
+near 304549 2fbef9 the way back
+near 64c6a0 6445a0 the way back
+near 64c7c0 6446f0 the way back
+near 64c8a0 644810 the way back
+near 64cbc0 644b60 the way back
+near 720260 718230 the way back
+near 7602d0 758250 the way back
+near 8cfd40 8c7ce0 the way back
+near a017f0 9fa860 the way back
+near a0180e 9fa87e the way back
+near a018eb 9fa9cd the way back
+near a0191a 9faa00 the way back
+near b05170 afe340 the way back
+near b053d0 afe530 the way back
+near b0541b afe57b the way back
+near b054fb afe65b the way back
+near b056a4 afe796 the way back
+near b0f500 b085f0 the way back
+near b13e40 b0ce70 the way back
+near c1ebc0 c17b90 the way back
+near f51360 f4a220 the way back
+near f64430 f5d2e0 the way back
+near fff510 ff8490 the way back
+near 11d25f0 11cb570 the way back
+near 121d130 12160c0 the way back
+near 123ada0 1233a40 the way back
+near 123cf00 1235ba0 the way back
+near 1244eb0 123dac0 the way back
+near 1247560 123f640 the way back
+near 1249aa0 1241b60 the way back
+near 14cc770 14c42c0 the way back
+near 14d2c60 1ad3b0 the way back
+near 14d3043 14ceb83 the way back
+near 14d3093 14cebd3 the way back
+near 14d30de 14cec1e the way back
+near 14d30f7 14cec37 the way back
+near 151f540 1516ce0 the way back
+near 1b49880 1b61f40 the way back
+near 1b498b0 1b518f0 the way back
+near 1b498e0 1b5e0f0 the way back
+near 1b49950 1b4b570 the way back
+near 1b49980 1b63fa0 the way back
+near 1b4bb30 1b82900 the way back
+
+# Functions in one piece with other constants in them, the instructions the same.
+same 761720 759700 one lea with its two registers the other way round
+same 9ee7a0 9e6710 X4's revision number in the head of a save
+same cd5910 cce880 X4's revision number given to a script
+same ec3bd0 ebcaa0 two offsets of thread-local variables, which lie elsewhere there
+same fef2f0 fe80e0 two offsets of thread-local variables
+same fefd20 fe8b10 two offsets of thread-local variables (a test only)
+same 100c980 1005900 the picture's array, reached from the image's start: 6ae2810 lies at 6ad6250 there
+
+# Places whose own instruction, or the one behind it, is another in GOG's.
+place 64ad2b 642c08 join_precise's first call of ParseDecimal (the four stand in the same order, each behind the same steps)
+place 64ada9 642c8a the second
+place 64afab 642e93 the third
+place 64b029 642f15 the fourth
+place 9f0f3a 9e8e94 the save's read of the compress flag: movzx esi there, one byte shorter (flag_read.rs takes both)
+place c1e8d0 c178f0 the start of the achievement's word: its registers are saved elsewhere
+place d535e3 d4c4ee the root of the hit's direction: xmm4 there (the reader takes the register from the running bytes)
+window d535e3 8 the same root and the instruction behind it
+
+# Whole functions we check before we stand in them: GOG's own bytes at the mapped start, as long as ours.
+pin 1b1700 512 the UI guard's entry
+pin 200800 475 the UI guard's entry
+pin 221380 187 the UI guard's entry
+pin 2218d0 187 the UI guard's entry
+pin 9f0dd0 5556 the save: only compared with the file on the disk
+pin d7f2a4 241 the look step from its first question to the walker's own
+pin d88a10 1476 cursor steering: we stand at its entry
+pin 1223ce0 11423 what GameClient::Init registers
+
+place 38f4000 38e7a30 a guard page's start: it lies in the array at 38f0bc0
+gone .?AV?$CCall Steam's callbacks
+gone .?AVWorkshopSyncWorker@Platform@@ Steam's Workshop

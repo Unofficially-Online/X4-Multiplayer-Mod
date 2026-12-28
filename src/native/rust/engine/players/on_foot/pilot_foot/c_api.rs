@@ -360,6 +360,7 @@ x4::c_api! {
     }
     imports {
         fn image_base() -> Address = "pnat_base";
+        fn is_steam() -> c_int = "x4_builds[x4_build].steam != 0";
         fn time_now(out: &mut f64) -> c_int = "pnat_fn.time && pnat_fn.time(out)";
         fn async_fail(why: CText) = "pnat_async_fail(why)";
         fn arm_refuse(why: CText) -> c_int = "pstk_arm_refuse(why)";
@@ -399,6 +400,7 @@ x4::c_api! {
         fn other_speaking(slot: c_uint) -> c_int = "cvo_other_speaking(slot)";
         fn plan_canon() = "pres_plan_canon()";
         fn adopt_ok(tick: u64, ship: Address) -> c_int = "pveh_adopt_ok(tick, ship)";
+        fn thrown(ship: Address) -> c_int = "pveh_thrown(ship)";
         fn ship_around(player: Address) -> Address = "pveh_ship_around(player)";
         fn ship_inside(ship: Address) -> c_int = "pveh_ship_inside(ship)";
         fn adopt_docked(ship: Address) -> c_int = "pveh_adopt_docked(ship)";

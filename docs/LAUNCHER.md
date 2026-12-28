@@ -8,7 +8,7 @@ disposable profile.
 
 | Command | What it does |
 |---|---|
-| `doctor [--overlay DIR]` | Finds X4 through Steam's library folders, verifies that `X4.exe` is a build the gate accepts (supported: the current X4 version from Steam, build 634655; [X4-BUILDS.md](X4-BUILDS.md)), and checks that directly started clients can reach Steam |
+| `doctor [--overlay DIR]` | Finds X4 (the chosen folder, Steam's library folders, GOG's list of installed games), verifies that `X4.exe` is a build the gate accepts (supported: the current X4 version from Steam, build 634655; [X4-BUILDS.md](X4-BUILDS.md)), and checks that directly started clients can reach Steam |
 | `snapshot --out FILE [--gamestart custom_creative]` | One client starts a new game, spawns the 12-ship gate fixture and saves it; FILE is the starting snapshot. X4 may refuse the save for a while (a story start's first lines): the capture waits up to 180 s of game time and says X4's reason (`capture: SAVE_WAIT ... reason=...`; live 4 Dec at the Terran cadet start: `cutscene`, the wingmate's call, 8.5 s); a capture X4 refused that long is made again with a fresh X4, up to 3 captures (`session.capture_snapshot`, also for `new-session` and `resume`; 4 Dec). Test only: `X4LS_TEST_CAPTURE_SAVE_WAIT=S` ends the wait after S game seconds |
 | `session --clients N --overlay DIR [--snapshot FILE] [--ticks T] [--observe] [--lookahead 1] [--fast] [--steam-fix]` | Starts the relay and N clients, tiles their windows, waits for the relay to finish, collects logs into `.local/runs/<time>/` and cleans up |
 | `play --overlay DIR --snapshot FILE [--stall-drop 15] [--timeout 0]` | A session for people (docs/PLAYTEST.md): desyncs are silent (relay `--observe --keep-going`), error rows go to `errors.log` instead of ending the session, a client that stops or exits is dropped after `--stall-drop` seconds and the others play on; lookahead, tick rate and length come from the overlay (`tools/build_play_overlay.py`) |
@@ -387,6 +387,34 @@ crashed the Steam client once in testing.
 
 Use `session --steam-fix` to register Steam's process id before each client and
 restore the old value when the session ends.
+
+## X4 from Steam or from GOG
+
+Both shops sell the same X4 build with the same game data, but another `X4.exe`:
+GOG's links no `steam_api64.dll` and needs no running Steam. One launcher and one
+installer serve both, on Windows (`shop.py`, `game.locate`):
+
+- **Which shop:** by `X4.exe` itself, at every start. Each row of the build table
+  (`x4_builds.py`) names its file by SHA-256 and its shop. An `X4.exe` no row names is
+  not started and nothing is hooked: the launcher says what it found (shop by the
+  folder, date, size) and what it supports.
+- **Which folder:** the one the player chose, then Steam's libraries, then GOG's
+  registry entry (`GOG.com\Games\<id>`, `path`); the first X4 that can be played. With
+  both shops' X4 on one PC the Multiplayer page has a row for it (`X4COPY|steam`,
+  `X4COPY|gog`), which counts from X4 Online's next start.
+- **With GOG's X4** nothing asks for Steam (`steam.status`), no Steam app id goes into
+  the environment, nothing is written into Steam's files, and the sentences that name
+  Steam name GOG Galaxy (`shop.words`). For Steam's X4 all of this is as it was.
+- **The player's own settings** come from the X4 folder that is not the Steam user's:
+  GOG's X4 without a sign-in writes straight into `Documents\Egosoft\X4`. X4 makes
+  `config.xml` only when a setting is changed, so `userdata.xml` (written at every
+  start) counts too; such a player starts with X4's defaults.
+- **The player's name** is the one typed on the Multiplayer page, else a `/name`, else
+  the Steam name when this PC has a Steam account; else the others see "Player" and the
+  number.
+- **Playing together:** the version handshake carries X4's build number
+  (`x4-634655`), so players with Steam's and GOG's X4 join each other. Mods of the Steam
+  Workshop are files a GOG player gets from the host.
 
 ## Several X4 processes
 

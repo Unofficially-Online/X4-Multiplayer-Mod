@@ -1250,8 +1250,8 @@ _installed = False
 def install():
     """Put the Linux versions in place (once per process). Nothing is asked of this PC until a function needs it."""
     global _installed
-    from . import (game, hangstacks, instance, lobby, netkit, ownsettings, profile, session, steam, steamlib, steamplay,
-                   x4mem)
+    from . import (game, hangstacks, instance, lobby, netkit, ownsettings, profile, session, shop, steam, steamlib,
+                   steamplay, x4mem)
     if _installed or getattr(session.client_command, 'linuxplat', False):   # also when run as __main__ beside it
         return
     _installed = True
@@ -1303,6 +1303,8 @@ def install():
         return original_own_roots()
 
     def status():
+        if shop.HERE == shop.GOG:   # (a test: game.GOG_LINUX)
+            return True, 'not needed: this X4 is from GOG.'
         pids = steam_pids()
         if pids:
             return True, f'Steam runs (pid {pids[0]}).'

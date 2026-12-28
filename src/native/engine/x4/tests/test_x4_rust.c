@@ -1222,7 +1222,7 @@ static void test_rs_hot_rva(void) {
         unsigned char *const saved_image = image;
         static unsigned char stand_in[64];
         const uint32_t end900 = 0x6fa9000u;
-        for (unsigned build = 0; build < 2; build++) {
+        for (unsigned build = 0; build < X4_BUILDS; build++) {
             x4_build = build;
             for (unsigned with_image = 0; with_image < 2; with_image++) {
                 image = with_image ? stand_in : NULL;

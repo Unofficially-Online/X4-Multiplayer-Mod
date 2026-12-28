@@ -32,6 +32,17 @@ fn suited(ship: Address) -> bool {
     !base.is_null() && table == image::address_in(base, space_suit::global::SPACESUIT_VTABLE.rva)
 }
 
+/// X4 threw its player out of a ship shot down around them into a spacesuit: no action of theirs came
+/// before it, and the ship need not be their own (315e78). A living suit X4's player controls is theirs
+/// whatever they flew before. The event is the row that says it happened.
+pub fn thrown(ship: Address) -> bool {
+    let thrown = c_api::armed() != 0 && live(ship) && suited(ship);
+    if thrown {
+        event(CText::of(c"thrown"), 1);
+    }
+    thrown
+}
+
 /// Only a nonzero, readable runtime ID can identify a new ship.
 fn identity(ship: Address) -> Option<u64> {
     if ship.is_null() {

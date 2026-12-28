@@ -460,8 +460,8 @@ static void test_periodic_save(void) {
          "until done, each save's result and file by its tick, a ninth on the step); the deflate level for the save's call "
          "alone (raw wins, other bytes counted); the file hash over 4 MB reads PASS");
 }
-/* On X4.exe: GameClass::Save's read of compresssaves, and the byte it reads: RVA 0x2f4b9bd in 9.00, 0x2f4b9bf in the
- * hotfix (the build's own RVA: the build tables map code, not this byte of .data). */
+/* On X4.exe: GameClass::Save's read of compresssaves, and the byte it reads, at the build's own RVA (x4/tests: the
+ * build tables map code, not this byte of .data). */
 static unsigned char *test_pmath_map(const char *path); /* determinism/float/tests/test_portable_math.h */
 static void test_periodic_save_native_image(const char *path) {
     unsigned char *const prior = image;
@@ -469,7 +469,7 @@ static void test_periodic_save_native_image(const char *path) {
     unsigned char *const flag = psave_compress_flag();
     assert(flag && flag > image);
     const size_t rva = (size_t)(flag - image);
-    assert(rva == (x4_build ? 0x2f4b9bfu : 0x2f4b9bdu));
+    assert(rva == test_compress_switch[x4_build]);
     unsigned char *const level =
             psave_level_site(); /* deflateInit2_'s level choice, at the build's place of 0x12d52b6 */
     assert(level && level > image);

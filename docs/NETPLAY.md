@@ -1993,7 +1993,8 @@ later moment when no X4 window is up (exactly one window: the old message boxes 
 - **Every end short of X4 stays and has a way on** (9 Dec, after the live install on a PC without Steam's X4): a failure
   of X4 Online's own start stays until the player closes it (`keep_s` 0); its buttons are "Try again" (the installed
   icon, through Explorer), "Close", and "Choose the X4 folder..." when X4 was not found. Never a message box at a start.
-- **Where X4 is** (`game.locate`): Steam's libraries first, then the folder the player chose, kept in
+- **Where X4 is** (`game.locate`): the folder the player chose, then Steam's libraries, then GOG's list of installed
+  games (LAUNCHER.md "X4 from Steam or from GOG"): the first whose X4 is of the build that is played. The choice is kept in
   `repo\.local\launcher-settings.json` (`{"game": ...}`, kept across updates). "Choose the X4 folder..." opens Windows'
   folder dialog, writes `repo\.local\x4ls\game-choice.json` and starts the icon again; that start checks the folder
   (`game.take_choice`: X4.exe there or in its "X4 Foundations" below, of a build the gate accepts; the window names the

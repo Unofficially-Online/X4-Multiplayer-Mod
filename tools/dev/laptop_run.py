@@ -381,16 +381,27 @@ def probe_profiles(overlay, profiles):
 
 
 def session_config_keys(root=None):
-    """ownsettings.SESSION_CONFIG of this checkout (the X4 settings the simulation reads; empty when it cannot be loaded)."""
+    """ownsettings.SESSION_CONFIG of this checkout (the X4 settings the simulation reads); empty for a checkout that has
+    no such file or list. ownsettings takes modules from beside it (`from . import shop`), so it is loaded as part of a
+    package that is only its folder, without the launcher's own __init__. Any other fault is raised: with an empty
+    list a setting that puts one client out of step would be let through (0.29.5.4: it was)."""
     import importlib.util
-    path = Path(root or Path(__file__).resolve().parents[2]) / 'src' / 'lockstep' / 'launcher' / 'ownsettings.py'
-    try:
-        spec = importlib.util.spec_from_file_location('x4mp_ownsettings_keys', path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return frozenset(module.SESSION_CONFIG) | frozenset(module.FORCED)
-    except Exception:      # noqa: BLE001  (an older checkout, a moved file: no check then)
+    import types
+    folder = Path(root or Path(__file__).resolve().parents[2]) / 'src' / 'lockstep' / 'launcher'
+    if not (folder / 'ownsettings.py').is_file():
         return frozenset()
+    package = types.ModuleType('x4mp_launcher_keys')
+    package.__path__ = [str(folder)]
+    name = package.__name__ + '.ownsettings'
+    spec = importlib.util.spec_from_file_location(name, folder / 'ownsettings.py')
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[package.__name__] = package
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        for loaded in [k for k in sys.modules if k.partition('.')[0] == package.__name__]:
+            del sys.modules[loaded]
+    return frozenset(getattr(module, 'SESSION_CONFIG', ())) | frozenset(getattr(module, 'FORCED', ()))
 
 
 def client_config_env(cfg, env, keys=None):

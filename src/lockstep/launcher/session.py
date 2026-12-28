@@ -1533,11 +1533,11 @@ def run(o: Options, log=print):
             raise SystemExit('X4 is running; close it first')
         for pid, _ in others:
             log(f'beside X4 pid {pid}: released {instance.freed(pid)} instance mutex handle(s)')
+    install = game.install_of(o.game)   # first: X4 from GOG needs no Steam
     ok, message = steam.status()
     if not ok and not o.steam_fix:
         raise SystemExit(message)
     extension.verify_overlay(o.overlay)
-    install = Path(o.game) if o.game else game.find_install()
     game.verify_exe(install)
     leave = game.leave_out_for(o.snapshot, install, log)   # every client runs the DLCs the session's save was made with
     lanes = Path(o.lanes) if o.lanes else game.lanes_root(install)
@@ -1832,11 +1832,11 @@ def join(o: JoinOptions, log=print):
     clear_stale(o.state, log)   # an ended session's record goes; a running one refuses (STILL_RUNNING)
     if x4_running() and not o.same_pc:
         raise SystemExit('X4 is running; close it first')
+    install = game.install_of(o.game)   # first: X4 from GOG needs no Steam
     ok, message = steam.status()
     if not ok and not o.steam_fix:
         raise SystemExit(message)
     extension.verify_overlay(o.overlay)
-    install = Path(o.game) if o.game else game.find_install()
     game.verify_exe(install)
     if o.snapshot is None and o.early is not None:   # no join save yet: the session's DLCs from the host overlay's recipe
         dlcs = o.early.recipe.get('dlcs')
@@ -2144,10 +2144,10 @@ def capture_once(out, gamestart, game_dir, lanes, timeout, runs, state_dir, log,
     clear_stale(state_dir, log)   # an ended session's record goes; a running one refuses (STILL_RUNNING)
     if x4_running() and not os.environ.get('X4LS_BESIDE'):   # X4LS_BESIDE=1: another local session's clients are running (their own
         raise SystemExit('X4 is running; close it first')    # profiles, lanes, port and state directory)
+    install = game.install_of(game_dir)   # first: X4 from GOG needs no Steam
     ok, message = steam.status()
     if not ok and not steam_fix:
         raise SystemExit(message)
-    install = Path(game_dir) if game_dir else game.find_install()
     game.verify_exe(install)
     lanes = Path(lanes) if lanes else game.lanes_root(install)
     run_dir = Path(runs) / time.strftime('snapshot-%Y%m%d-%H%M%S')

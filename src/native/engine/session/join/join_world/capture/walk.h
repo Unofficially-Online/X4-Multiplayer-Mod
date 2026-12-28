@@ -98,6 +98,7 @@ static int join_capture_objects(join_tables *t, double now) {
     join_solver_dormant = 0;
     join_cap.solver_over = 0;
     join_cap.solver_mapped = 0;
+    join_cap.solver_unknown = 0;
     for (uint32_t i = 0; i < t->nids; i++) {
         const join_id_rec *id = &t->ids[i];
         unsigned char *object = join_object(id->runtime);

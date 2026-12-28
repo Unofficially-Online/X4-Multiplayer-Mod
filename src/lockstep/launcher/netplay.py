@@ -27,7 +27,7 @@ import sys
 import threading
 import time
 
-from . import armclock, hoststarts, loadingchoice, lobby, session
+from . import armclock, hoststarts, loadingchoice, lobby, session, shop
 
 PLAYERS_MIN = 2
 PLAYERS_MAX = 8
@@ -144,6 +144,8 @@ class DesyncJob:
 # Requests about how this PC's Steam starts X4 (steamlib.py): STEAMPLAY|1 / STEAMPLAY|0 (the page's switch "Steam's Play
 # starts X4 Online"), STEAMRESTART (Steam closes and starts again, so the switch takes effect now), SINGLEPLAYER (X4
 # started by Steam's Play through X4 Online starts again in the player's own profile, for single-player).
+# X4COPY|steam / X4COPY|gog: which shop's X4 X4 Online plays on a PC that has both (state field x4_copy), from its next
+# start on (game.choose_copy).
 JOIN_KINDS = ('JOIN', 'JOINCODE', 'JOINGAME', 'JOINLAN')
 # What an 8-character join code looks like (NETPLAY.md: XXXX-XXXX, case and dash insensitive). Text of this shape that
 # nat.normalize_code refuses is a mistyped code, not a host name.
@@ -424,6 +426,8 @@ def parse_request(text):
         if fields.strip() not in ('0', '1'):
             return None
         return Request('STEAMPLAY', on=fields.strip() == '1')
+    if kind == 'X4COPY':
+        return Request('X4COPY', text=fields.strip()) if fields.strip() in shop.NAMES else None
     if kind == 'REPORT':
         names, _, rest = fields.partition('|')
         about, _, note = rest.partition('|')
@@ -560,6 +564,8 @@ def request_text(request):
         return f'RESTART|back={request.index}' if request.index else 'RESTART'
     if request.kind == 'STEAMPLAY':
         return f'STEAMPLAY|{1 if request.on else 0}'
+    if request.kind == 'X4COPY':
+        return f'X4COPY|{request.text}'
     if request.kind == 'REPORT':
         return f'REPORT|{1 if request.on else 0}|{request.about}|{request.text}'
     if request.kind in ('AUTOREPORT', 'HOSTREPORT', 'REPORTNAME', 'SAVEREPORT', 'LOADING'):
@@ -594,6 +600,8 @@ def describe(request):
         return f'JOINSLOT slot={request.slot}'
     if request.kind == 'STEAMPLAY':
         return f'STEAMPLAY on={int(request.on)}'
+    if request.kind == 'X4COPY':
+        return f'X4COPY {request.text}'
     if request.kind == 'REPORT':
         return f'REPORT why={request.about} names={int(request.on)} note={len(request.text)} chars'
     return request.kind
@@ -2678,6 +2686,9 @@ class Flow:
         if request.kind in ('STEAMPLAY', 'STEAMRESTART', 'SINGLEPLAYER'):
             self.steam_request(request, job)
             return
+        if request.kind == 'X4COPY':
+            self.pick_copy(request.text)
+            return
         if request.kind == 'MPPROFILE' and not self.backend.restart_for(request):
             self.note('This X4 runs in its multiplayer profile already: hosting and joining need no restart here.')
             return
@@ -2881,7 +2892,34 @@ class Flow:
         """The page's Steam switch (state field steam_play: on, pending, steam_running), from the backend."""
         view = getattr(self.backend, 'steam_view', None)
         value = view() if callable(view) else None
-        self.state.stick(steam_play=value if isinstance(value, dict) else None)
+        self.state.stick(steam_play=value if isinstance(value, dict) else None, x4_copy=self.copy_view())
+
+    def copy_view(self):
+        """The page's row for a PC with Steam's and GOG's X4 (state field x4_copy: {now, next}, the shop of the X4 that
+        X4 Online plays now and of the one it plays from its next start on); None with one X4."""
+        from . import game
+        try:
+            return game.copy_view()
+        except (SystemExit, OSError) as error:
+            self.log(f'netplay: which X4s are here: {error}')
+            return None
+
+    def pick_copy(self, name):
+        """X4COPY: X4 Online plays that shop's X4 from its next start on."""
+        from . import game
+        try:
+            folder = game.choose_copy(name)
+        except OSError as error:
+            self.note(f'X4 Online could not keep that ({error.strerror or error}).')
+            return
+        self.refresh_steam()
+        if folder is None:
+            self.note(f"X4 from {shop.NAMES[name]} is not on this PC any more, or not in the version X4 Online plays.")
+        elif name == shop.HERE:
+            self.note(f'X4 Online goes on with your X4 from {shop.NAMES[name]}.')
+        else:
+            self.note(f'X4 Online plays your X4 from {shop.NAMES[name]} from its next start on: close X4, then start '
+                      'X4 Online with its icon.')
 
     def note(self, line):
         """One more line under the page's current lines (the phase and the rest of the state stay)."""

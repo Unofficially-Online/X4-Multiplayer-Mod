@@ -362,7 +362,42 @@ static DWORD WINAPI test_xn_rust_swapper(LPVOID arg) {
     x4_near_selftest_swap_count(image, XN_COUNTER, XN_INCREMENTS);
     return 0;
 }
+/* A call whose place in its 16-byte block is another one in the running build (the save's 9f1a2b ends a
+ * block in 9.00 and lies across two in GOG's X4): both sides swap it where it is, there and back, and
+ * nothing beside it. */
+static void test_xn_moved_block(void) {
+    const unsigned build = x4_build;
+    unsigned char *const saved = image, *room = VirtualAlloc(NULL, 0x1000000u, MEM_RESERVE, PAGE_NOACCESS);
+    unsigned across = 0;
+    assert(room);
+    image = pnat_base = room;
+    for (x4_build = 0; x4_build < X4_BUILDS; x4_build++) {
+        const size_t rva = x4_rva(0x9f1a2bu);
+        const unsigned char ours[5] = {0xe8, 1, 2, 3, 4};
+        unsigned char was[48], now[48];
+        assert(VirtualAlloc(room + (rva & ~(size_t)0xfffu), 0x2000, MEM_COMMIT, PAGE_READWRITE));
+        for (unsigned i = 0; i < 48; i++) {
+            was[i] = (unsigned char)(0x30 + i);
+        }
+        memcpy(room + rva - 16, was, 48);
+        memcpy(now, was, 48);
+        memcpy(now + 16, ours, 5);
+        assert(x4_near_selftest_cas_bytes(0x9f1a2bu, was + 16, 5, ours, 5) == 1 &&
+               !memcmp(room + rva - 16, now, 48));
+        assert(x4_code_compare_and_swap(0x9f1a2bu, ours, was + 16, 5) && !memcmp(room + rva - 16, was, 48));
+        const int one = (rva & 15u) + 5u <= 16u; /* the swap of one block refuses the call across two */
+        across += !one;
+        assert(x4_near_selftest_swap(room, 0x9f1a2bu, was + 16, 5, ours, 5) == one &&
+               pview_cas(0x9f1a2bu, one ? ours : was + 16, one ? was + 16 : ours, 5) == one &&
+               !memcmp(room + rva - 16, was, 48));
+    }
+    assert(across == 1);
+    x4_build = build;
+    image = pnat_base = saved;
+    assert(VirtualFree(room, 0, MEM_RELEASE));
+}
 static void test_xn_swaps(void) {
+    test_xn_moved_block();
     test_xn_swap_pair(3, 5, 0); /* inside the block */
     test_xn_swap_pair(11, 5, 0); /* to the block's last byte */
     test_xn_swap_pair(13, 5, 0); /* past the block: refused */

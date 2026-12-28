@@ -47,6 +47,7 @@ static struct {
             turt, smov, bayf; /* the world side table at the last capture */
     uint32_t solver_over, bullet_fault; /* dormant solvers past the cap, bullets not readable */
     uint32_t solver_mapped; /* version 12: solver qwords that were addresses of this process */
+    uint32_t solver_unknown; /* solvers that name a place of X4 the map does not know */
     uint32_t gravq_global,
             gravq_busy; /* GRAVQ: entries in the event queue at T (not carried), worker not idle */
     uint32_t evq_sources, evq_events, evq_due, evq_fault;
@@ -109,7 +110,7 @@ static struct {
     /* version 10 (join_admit_solver): created: the Agent had no solver yet; kind: the model is another class
      * than the session's */
     uint64_t solver_applied, solver_fixed, solver_created, solver_missing, solver_shape, solver_kind,
-            solver_heap;
+            solver_heap, solver_unknown; /* unknown: refused, a place of X4 this PC's map does not know */
     /* version 11 (join_admit_grav): units applied, written, not found, another kind, shape (a list that does
      * not fit, no worker), contacts written, contacts without a joiner object, lists rebuilt in a new buffer;
      * sources (lists written, entries missing), sectors; gravs_cursor 1 set, 2 no record or no ai_schedule, 3

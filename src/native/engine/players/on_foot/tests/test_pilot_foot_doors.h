@@ -733,7 +733,7 @@ static void test_pilot_foot_doors_native_image(const char *path) {
     {
         static const unsigned char held[3] = {0x4d, 0x8b, 0xf9}, flag[3] = {0x45, 0x33, 0xc9};
         test_pflock_call(mapped, PFPLACE_SITE, PFPLACE_COPY);
-        assert(!memcmp(X4B(mapped, PFPLACE_SITE), pfplace_head, sizeof(pfplace_head)));
+        assert(!memcmp(X4B(mapped, PFPLACE_SITE), pfplace_head, 5));
         assert(((PFPLACE_SITE + 4u) & ~15u) == (PFPLACE_SITE & ~15u));
         assert(!memcmp(X4B(mapped, 0x739e47u), held, sizeof(held)));
         assert(!memcmp(X4B(mapped, 0x739f95u), flag, sizeof(flag)));

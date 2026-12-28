@@ -620,7 +620,7 @@ static void test_path_det_player_orders(void) {
         if (!b) {
             assert(old_rule == (uintptr_t)X4P(PATH_DET_PLAYER_VTABLE));
         }
-        if (x4_builds[b].number == 634655u) {
+        if (x4_builds[b].steam == 27093066u) { /* the hotfix as Steam has it */
             assert(old_rule == (uintptr_t)X4P(PATH_DET_PLAYER_VTABLE) + 4064u);
             hotfix_seen = 1;
         }

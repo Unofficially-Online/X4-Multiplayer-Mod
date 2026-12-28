@@ -1104,6 +1104,46 @@ static void test_pilot_foot(void) {
                 assert(!pveh_ship_inside(NULL));
             }
 
+            /* On foot aboard another player's ship while it is shot down (315e78): X4 throws its player
+             * into a spacesuit with no action before it. That suit is slot 1's vehicle from there on; its own
+             * ship is whole. Another ship, a dead suit or an unarmed gate: still the stop. */
+            {
+                const uint64_t adopts_now = pveh_adopts;
+                const char *const why_was = pfoot_why;
+                const int failed_was = pfoot_failed;
+                test_pfoot_find_ship_obj = ship_b;
+                test_pfoot_find_ship_id = id_b;
+                pnat_ship = ship_was_nat;
+                pnat_controller = NULL;
+                pveh_allow_until = 0;
+                pfoot_state = PFOOT_WALKING;
+                assert(pfoot_check(160000, ctrl_b, &pnat_controller, pnat_ship, 0, 0) == -1 &&
+                       !strcmp(pfoot_why, "foot_controller"));
+                memcpy(ship_b, &suit_vt, 8);
+                ship_b[PDEATH_LIFECYCLE] = 1;
+                assert(pfoot_check(160001, ctrl_b, &pnat_controller, pnat_ship, 0, 0) == -1);
+                ship_b[PDEATH_LIFECYCLE] = 0;
+                pdeath_armed = 0;
+                assert(pfoot_check(160002, ctrl_b, &pnat_controller, pnat_ship, 0, 0) == -1);
+                pdeath_armed = 1;
+                assert(!pdeath_take_events() && pveh_adopts == adopts_now);
+                assert(pfoot_check(160003, ctrl_b, &pnat_controller, pnat_ship, 0, 0) == 2 &&
+                       pfoot_state == PFOOT_SEATED);
+                assert(pveh_adopt(160003, ctrl_b) && pveh_in_suit && pnat_ship == ship_b &&
+                       pnat_controller == ctrl_b && pilot_slots[0].runtime == id_b &&
+                       pveh_adopts == adopts_now + 1);
+                {
+                    const char *e = pdeath_take_events();
+                    assert(e && strstr(e, "thrown:1") && strstr(e, "suit1:1"));
+                }
+                /* the next pass is the suit's own: no second throw */
+                assert(pfoot_check(160004, ctrl_b, &pnat_controller, pnat_ship, 0, 0) == 0 &&
+                       !pdeath_take_events());
+                memset(ship_b, 0, 8);
+                pfoot_why = why_was;
+                pfoot_failed = failed_was;
+            }
+
             /* Restore everything cleanly. */
             memcpy(player + 0x70, &parent_was, 8);
             memcpy(player + PFOOT_POSITION, &gunner, 4);
@@ -2119,6 +2159,12 @@ static void test_pilot_foot(void) {
         assert(!pfoot_look_install() && !pfoot_look_patched);
         pfoot_look_site = NULL;
         assert(pfoot_look_install() && !pfoot_look_patched && pfoot_look_intact() && pfoot_look_uninstall());
+        /* the jump's length in every build: GOG's look step has one question less to jump over */
+        const unsigned build = x4_build;
+        for (x4_build = 0; x4_build < X4_BUILDS; x4_build++) {
+            assert(test_look_jump_right(PFOOT_LOOK_PATCHED));
+        }
+        x4_build = build;
     }
     uiguard_tab = saved_tab;
     uiguard_count = saved_count;
@@ -2508,7 +2554,7 @@ static void test_pilot_foot_image(const char *path) {
         uint64_t at = 0;
         memcpy(&at, X4P(PFOOT_LOOK_SITE), 8);
         assert(at == PFOOT_LOOK_ORIGINAL && !memcmp(X4P(0xd7f340u), "\x80\xbb\xe0\x02\x00\x00\x00", 7) &&
-               PFOOT_LOOK_SITE + 2u + 0x51u == 0xd7f340u);
+               test_look_jump_lands(PFOOT_LOOK_SITE, PFOOT_LOOK_PATCHED));
     }
     /* players/ui_reload_hold.h: the frame update's test of the UI reload flag is what the hold expects (je 9fe771 over
      * the call of the reload ab1c40, the flag's clear after it), its pin holds. */

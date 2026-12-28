@@ -421,7 +421,7 @@ def x4_facts(install):
     install = Path(install)
     exe = install / 'X4.exe'
     build = safe(game.exe_build, exe)
-    found = {'found': True, 'steam_library': 'steamapps' in {part.lower() for part in install.parts},
+    found = {'found': True, 'shop': safe(game.shop_of, install), 'steam_library': 'steamapps' in {part.lower() for part in install.parts},
              'exe_build': {'name': build['name'], 'number': build['number'], 'steam': build['steam']} if build else None,
              'exe_size': safe(lambda: exe.stat().st_size),
              'exe_sha256': build.get('sha256') if build and build.get('sha256') else safe(sha256_file, exe),

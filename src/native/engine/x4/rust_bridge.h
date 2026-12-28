@@ -36,7 +36,7 @@ X4_API size_t x4c_rva900(size_t rva) {
 X4_API int x4c_rva_mapped(size_t rva);
 X4_API int x4c_rva_mapped(size_t rva) {
     const x4_build_info *b = &x4_builds[x4_build];
-    if (!x4_build || rva < 0x1000u || rva >= b->image_size) {
+    if (!x4_build || rva < 0x1000u || rva >= x4_builds[0].image_size) {
         return 1;
     }
     unsigned lo = 0, hi = b->rows;

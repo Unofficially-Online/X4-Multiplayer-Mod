@@ -15,7 +15,8 @@ static int fpcx_site_ok(unsigned char *base, unsigned i) {
     }
     memcpy(&rel, at + 1, 4);
     return X4REL(fpcx_sites[i].site + 5u, rel) == FPCX_FN &&
-           !memcmp(X4B(base, fpcx_sites[i].pin), fpcx_sites[i].bytes, fpcx_sites[i].size);
+           !memcmp(X4B(base, fpcx_sites[i].pin),
+                   X4EXPECT(fpcx_sites[i].pin, fpcx_sites[i].bytes, fpcx_sites[i].size), fpcx_sites[i].size);
 }
 static int fpcx_pins(unsigned char *base) {
     return hash_ok(X4B(base, FPCX_FN), FPCX_FN_SIZE, FPCX_FN_SHA) &&

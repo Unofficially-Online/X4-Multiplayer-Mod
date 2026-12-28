@@ -1821,6 +1821,10 @@ int x4pdeath_pveh_adopt_ok(uint64_t tick, const uint8_t *ship_now);
 static inline int pveh_adopt_ok(uint64_t tick, const uint8_t *ship_now) {
     return x4pdeath_pveh_adopt_ok(tick, ship_now);
 }
+int x4pdeath_pveh_thrown(const uint8_t *ship);
+static inline int pveh_thrown(const uint8_t *ship) {
+    return x4pdeath_pveh_thrown(ship);
+}
 int x4pdeath_pveh_adopt(uint64_t tick, unsigned char *controller);
 static inline int pveh_adopt(uint64_t tick, unsigned char *controller) {
     return x4pdeath_pveh_adopt(tick, controller);

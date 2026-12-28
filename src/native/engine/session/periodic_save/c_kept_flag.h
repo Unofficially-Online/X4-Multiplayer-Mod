@@ -6,15 +6,16 @@ static unsigned char *psave_compress_flag(void) {
     if (psave_flag_test) {
         return psave_flag_test;
     }
-    static const unsigned char form[4] = {0x44, 0x0f, 0xb6, 0x35};
+    static const unsigned char form[4] = {0x44, 0x0f, 0xb6, 0x35}; /* r14d; esi in GOG's build: no prefix */
     if (!image) {
         return NULL;
     }
     const unsigned char *at = X4P(PSAVE_FLAG_READ);
-    if (memcmp(at, form, 4)) {
+    const unsigned prefix = at[0] == form[0];
+    if (memcmp(at + prefix, form + 1, 3)) {
         return NULL;
     }
     int32_t d;
-    memcpy(&d, at + 4, 4);
-    return (unsigned char *)(at + 8 + d);
+    memcpy(&d, at + prefix + 3, 4);
+    return (unsigned char *)(at + prefix + 7 + d);
 }

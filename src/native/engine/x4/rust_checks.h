@@ -4568,8 +4568,8 @@ int64_t x4uirh_const_UIRH_PIN(void);
 int64_t x4uirh_const_UIRH_PIN_SIZE(void);
 int64_t x4uirh_const_UIRH_JUMP(void);
 int64_t x4uirh_const_UIRH_FLAG(void);
-int64_t x4uirh_const_UIRH_ORIGINAL(void);
-int64_t x4uirh_const_UIRH_PATCHED(void);
+int64_t x4uirh_const_UIRH_ORIGINAL_900(void);
+int64_t x4uirh_const_UIRH_PATCHED_900(void);
 int64_t x4ww_const_WORLD_WAIT_ENTRY(void);
 int64_t x4ww_const_WORLD_WAIT_CALLER(void);
 int64_t x4ww_const_WORLD_WAIT_VTABLE(void);
@@ -4790,6 +4790,7 @@ int64_t x4jwd_const_JOIN_STEER_NCLASSES(void);
 int64_t x4jwd_const_JOIN_SOLVER_BYTES(void);
 int64_t x4jwd_const_JOIN_SOLVER_POINTERS(void);
 int64_t x4jwd_const_JOIN_SOLVER_OVERFLOW(void);
+int64_t x4jwd_const_JOIN_SOLVER_UNKNOWN(void);
 int64_t x4jwd_const_JOIN_BULLET_BYTES(void);
 int64_t x4jwd_const_JOIN_BULLET_MOTION(void);
 int64_t x4jwd_const_JOIN_BULLET_MACRO(void);
@@ -45705,13 +45706,13 @@ static unsigned x4_rust_shell_checks(void) {
         abort();
     }
     ++checked;
-    if (x4uirh_const_UIRH_ORIGINAL() != X4_RUST_CONST_BITS(UIRH_ORIGINAL)) {
-        printf("rust shells: players/ui_reload_hold: UIRH_ORIGINAL differs from C's\n");
+    if (x4uirh_const_UIRH_ORIGINAL_900() != X4_RUST_CONST_BITS(UIRH_ORIGINAL_900)) {
+        printf("rust shells: players/ui_reload_hold: UIRH_ORIGINAL_900 differs from C's\n");
         abort();
     }
     ++checked;
-    if (x4uirh_const_UIRH_PATCHED() != X4_RUST_CONST_BITS(UIRH_PATCHED)) {
-        printf("rust shells: players/ui_reload_hold: UIRH_PATCHED differs from C's\n");
+    if (x4uirh_const_UIRH_PATCHED_900() != X4_RUST_CONST_BITS(UIRH_PATCHED_900)) {
+        printf("rust shells: players/ui_reload_hold: UIRH_PATCHED_900 differs from C's\n");
         abort();
     }
     ++checked;
@@ -47718,6 +47719,11 @@ static unsigned x4_rust_shell_checks(void) {
     ++checked;
     if (x4jwd_const_JOIN_SOLVER_OVERFLOW() != X4_RUST_CONST_BITS(JOIN_SOLVER_OVERFLOW)) {
         printf("rust shells: session/join/join_world: JOIN_SOLVER_OVERFLOW differs from C's\n");
+        abort();
+    }
+    ++checked;
+    if (x4jwd_const_JOIN_SOLVER_UNKNOWN() != X4_RUST_CONST_BITS(JOIN_SOLVER_UNKNOWN)) {
+        printf("rust shells: session/join/join_world: JOIN_SOLVER_UNKNOWN differs from C's\n");
         abort();
     }
     ++checked;

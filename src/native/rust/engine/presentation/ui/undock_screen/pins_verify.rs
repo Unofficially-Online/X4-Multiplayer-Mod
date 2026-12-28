@@ -23,9 +23,9 @@ fn holds_text(base: Address, rva: u32, text: &[u8]) -> bool {
     here[..text.len()] == *text
 }
 
-/// The call ending at `end` reaches the raise, by C's plain sum (no build mapping) as the undock chunks check it.
+/// The call ending at `end` reaches the raise in the running build (C's X4REL).
 fn reaches_raise(end: u32, rel: i32) -> bool {
-    (i64::from(end) + i64::from(rel)) as u32 == c_api::raise_rva()
+    image::rel(end, rel) == c_api::raise_rva()
 }
 
 /// True when every pin holds (udscr_pins).

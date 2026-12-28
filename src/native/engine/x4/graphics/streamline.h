@@ -1,4 +1,4 @@
-/* Streamline setup and device loss checks on the two pinned executables. */
+/* Streamline setup and device loss checks on the pinned executables. */
 #define SL_SETUP_SITE 0xfb1d97u
 #define SL_SETUP_FN 0xfb1c10u
 #define SL_SETUP_FN_SIZE 0x270u
@@ -13,9 +13,13 @@ static int sl_setup_pins(void) {
             setup = "609c9ef1687699f31ebc86a4ebf4b118d19eb86f0898b5d18b7d0097737e1602";
             shutdown = "373e273e0a211b49a1ff38fe29b8caf647bc9f7e5fa567d428302ccf2586ae44";
             break;
-        case 634655:
-            setup = "6878c8b839a8d273b545afb162802c36d147fd3abaeb29fc6f8d9e54ec26ee56";
-            shutdown = "ee1bbea319362c711a41a2591ac2249a72895ad99da28b55a15abaa7b86f63f1";
+        case 634655: /* one build of X4, linked for each shop */
+            setup = x4_builds[x4_build].steam
+                            ? "6878c8b839a8d273b545afb162802c36d147fd3abaeb29fc6f8d9e54ec26ee56"
+                            : "6881828db5b0856e118b7f22e2df584862e30c05f3e8acd7eef2cbd82c0a4cf2";
+            shutdown = x4_builds[x4_build].steam
+                               ? "ee1bbea319362c711a41a2591ac2249a72895ad99da28b55a15abaa7b86f63f1"
+                               : "f92d6e9a6524bf95910b0482f6e169e943e5190bcc3c9d803d21896d26d404f1";
             break;
         default:
             return 0;

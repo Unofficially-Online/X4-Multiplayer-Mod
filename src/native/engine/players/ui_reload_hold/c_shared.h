@@ -1,3 +1,9 @@
+/* The word with the running build's distance to the same function in the call (bytes 3 to 6). */
+static inline uint64_t uirh_word(uint64_t word) {
+    const uint32_t d900 = (uint32_t)(word >> 24);
+    const uint32_t d = (uint32_t)X4D(UIRH_JUMP + 7u + d900, UIRH_JUMP + 7u);
+    return word ^ (uint64_t)(d900 ^ d) << 24;
+}
 /* A test can request one UI reload by tick. Read the setting when arming the hold. */
 static uint64_t uirh_test_tick;
 static void crash_note_write(const char *text,

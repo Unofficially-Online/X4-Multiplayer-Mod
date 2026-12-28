@@ -8,6 +8,7 @@
 #define MDM_PIN 0xcdaa55u /* 64 bytes around the site: this property's and its neighbours' evaluation */
 #define MDM_PIN_SHA "6bff3d2b92c3f1b4ee546d2eae00c355e212004eb0a5f0196d4b9e2e749c5215"
 static const unsigned char mdm_stock[5] = {0xe8, 0x96, 0x2c, 0xbf, 0xff}; /* call 0x8cd710 */
+#define mdm_stock X4EXPECT(MDM_SITE, mdm_stock, 5)
 static const unsigned char mdm_patched[5] = {0x31, 0xc0, 0x90, 0x90, 0x90}; /* xor eax,eax; nop x3 */
 static int mdm_pin_image(void) {
     return hash_ok(X4P(MDM_PIN), 64, MDM_PIN_SHA);

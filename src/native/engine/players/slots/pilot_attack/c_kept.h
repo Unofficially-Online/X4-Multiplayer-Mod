@@ -90,7 +90,7 @@ static void patk_site_bytes(int ours, unsigned char out[10]) {
 /* An extra site's bytes: original, or its jump/call of the page's stub, nops to its end (opcode 0x49: mov r9,
  * the stub's address - the claim's pilot path calls r9 a few instructions on, with its own arguments). */
 static void patk_extra_bytes(unsigned i, int ours, unsigned char out[10]) {
-    memcpy(out, patk_extra[i].original, patk_extra[i].size);
+    memcpy(out, X4EXPECT(patk_extra[i].rva, patk_extra[i].original, patk_extra[i].size), patk_extra[i].size);
     if (!ours) {
         return;
     }

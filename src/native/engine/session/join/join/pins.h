@@ -378,7 +378,7 @@ static int join_pristine_native(unsigned rva900, unsigned size, unsigned char *o
     at.QuadPart = dos.e_lfanew;
     if (!SetFilePointerEx(f, at, NULL, FILE_BEGIN) || !ReadFile(f, &nt, sizeof(nt), &got, NULL) ||
         got != sizeof(nt) || nt.Signature != IMAGE_NT_SIGNATURE ||
-        nt.OptionalHeader.SizeOfImage != JOIN_IMAGE_SIZE) {
+        nt.OptionalHeader.SizeOfImage != x4_builds[x4_build].image_size) {
         goto done;
     }
     at.QuadPart = dos.e_lfanew + (LONGLONG)offsetof(IMAGE_NT_HEADERS64, OptionalHeader) +

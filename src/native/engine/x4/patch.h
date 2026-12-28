@@ -7,17 +7,20 @@
 
 /* ---- Writing X4's code ---- */
 
+#define X4_JMP_SHORT 0xebu /* jmp rel8's first byte */
 /* Writes n bytes at rva by compare-and-swap of each aligned 16-byte block they touch; every byte must hold
  * `expected` first. When a later block fails, the blocks already written are put back. 1 when all are
  * written. A span inside one memory page is made writable once, so its blocks are written back to back. */
 static int x4_code_compare_and_swap(unsigned rva, const unsigned char *expected, const unsigned char *value,
                                     unsigned n) {
+    rva = (unsigned)x4_rva(rva); /* the running build's own: its blocks are not always 9.00's */
     unsigned first = rva & ~15u, last = (rva + n - 1) & ~15u, done = 0;
     DWORD span_old = 0, span_ignored;
-    const int span = last != first && ((uintptr_t)X4P(first) >> 12) == ((uintptr_t)X4P(last) >> 12) &&
-                     VirtualProtect(X4P(first), last + 16 - first, PAGE_EXECUTE_READWRITE, &span_old) != 0;
+    unsigned char *const from = X4_OWN(image, first), *const to = X4_OWN(image, last);
+    const int span = last != first && ((uintptr_t)from >> 12) == ((uintptr_t)to >> 12) &&
+                     VirtualProtect(from, last + 16 - first, PAGE_EXECUTE_READWRITE, &span_old) != 0;
     for (unsigned block = first; block <= last; block += 16) {
-        unsigned char *p = X4P(block);
+        unsigned char *p = X4_OWN(image, block);
         DWORD old = PAGE_EXECUTE_READWRITE, ignored;
         int ok = span || VirtualProtect(p, 16, PAGE_EXECUTE_READWRITE, &old) != 0;
         if (ok) {
@@ -44,7 +47,7 @@ static int x4_code_compare_and_swap(unsigned rva, const unsigned char *expected,
         }
         if (!ok) {
             for (unsigned back = first; back < block; back += 16) {
-                unsigned char *q = X4P(back);
+                unsigned char *q = X4_OWN(image, back);
                 DWORD o2, i2;
                 if (!VirtualProtect(q, 16, PAGE_EXECUTE_READWRITE, &o2)) {
                     continue;
@@ -63,16 +66,16 @@ static int x4_code_compare_and_swap(unsigned rva, const unsigned char *expected,
                 FlushInstructionCache(GetCurrentProcess(), q, 16);
             }
             if (span) {
-                VirtualProtect(X4P(first), last + 16 - first, span_old, &span_ignored);
-                FlushInstructionCache(GetCurrentProcess(), X4P(first), last + 16 - first);
+                VirtualProtect(from, last + 16 - first, span_old, &span_ignored);
+                FlushInstructionCache(GetCurrentProcess(), from, last + 16 - first);
             }
             return 0;
         }
         ++done;
     }
     if (span) {
-        VirtualProtect(X4P(first), last + 16 - first, span_old, &span_ignored);
-        FlushInstructionCache(GetCurrentProcess(), X4P(first), last + 16 - first);
+        VirtualProtect(from, last + 16 - first, span_old, &span_ignored);
+        FlushInstructionCache(GetCurrentProcess(), from, last + 16 - first);
     }
     return done == ((last - first) / 16 + 1);
 }

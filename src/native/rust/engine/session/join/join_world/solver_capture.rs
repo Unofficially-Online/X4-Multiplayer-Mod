@@ -68,6 +68,9 @@ const BUCKET_FLAGS: usize = 0x1c;
 /// The end of the image's span the solver's and a bullet's image pointers lie below (C's JOIN_FLIGHT_IMAGE).
 const FLIGHT_IMAGE: u32 = image::IMAGE_SPAN;
 
+/// The map's answer for a place it does not know (C's X4_NO_RVA).
+const NO_PLACE: u64 = 0xffff_fff0;
+
 /// The little-endian qword of `bytes` at `at`.
 fn qword(bytes: &[u8], at: usize) -> usize {
     usize::from_le_bytes(bytes[at..at + 8].try_into().unwrap_or_default())
@@ -78,8 +81,10 @@ fn dword(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap_or_default())
 }
 
-/// The count of `data`'s qwords into itself made offsets, into the image RVAs (C's join_relative); listed as
-/// (offset / 8) << 1 | image when asked: cap + 1 when they do not fit (the rest raw).
+/// The count of `data`'s qwords into itself made offsets, into the image 9.00 RVAs (C's join_relative): X4 of another
+/// shop lays the same table at another place, so the sender's own RVA is one of its own only. Listed as
+/// (offset / 8) << 1 | image when asked: cap + 1 when they do not fit, cap + 2 at a place the map does not know (the rest
+/// raw). Without a list an unknown place is `NO_PLACE`.
 fn relative(data: &mut [u8], self_at: u64, mut list: Option<&mut [u32]>, cap: u32) -> u32 {
     let n = data.len() as u64;
     let base = image::base() as u64;
@@ -92,7 +97,10 @@ fn relative(data: &mut [u8], self_at: u64, mut list: Option<&mut [u32]>, cap: u3
             q -= self_at;
             0
         } else if q >= base && q < end {
-            q -= base;
+            q = image::rva900_of(Address::new(q as usize)) as u64;
+            if q == NO_PLACE && list.is_some() {
+                return cap + 2;
+            }
             1
         } else {
             at += 8;
@@ -154,7 +162,8 @@ fn number(q: u64) -> bool {
 }
 
 /// A solver block into `r` (C's join_solver_fill): own / image pointers relative and listed, own addresses
-/// SOLVER_HEAP (Wine: below 4 GiB too); SOLVER_OVERFLOW, bytes raw past the list. False: unreadable.
+/// SOLVER_HEAP (Wine: below 4 GiB too); SOLVER_OVERFLOW, bytes raw past the list; SOLVER_UNKNOWN at a place of X4 the map
+/// does not know. False: unreadable.
 pub fn solver_fill(r: &mut SolverRecord, solver: Address) -> bool {
     let reader = c_api::reader();
     if !reader.read_into(solver, &mut r.data) {
@@ -163,7 +172,12 @@ pub fn solver_fill(r: &mut SolverRecord, solver: Address) -> bool {
     let self_at = solver.value() as u64;
     let count = relative(&mut r.data, self_at, Some(&mut r.pointer[..]), SOLVER_POINTERS as u32);
     if count as usize > SOLVER_POINTERS {
-        r.flags |= SOLVER_OVERFLOW;
+        if count as usize > SOLVER_POINTERS + 1 {
+            r.flags |= SOLVER_UNKNOWN;
+            c_api::count_solver_unknown();
+        } else {
+            r.flags |= SOLVER_OVERFLOW;
+        }
         r.pointer.fill(0);
         // the raw bytes again; C does not ask whether they came
         let _ = reader.read_into(solver, &mut r.data);

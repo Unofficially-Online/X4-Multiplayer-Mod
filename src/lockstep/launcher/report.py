@@ -86,8 +86,10 @@ STEAM_ID = re.compile(r'(?<!\d)7656119\d{10}(?!\d)')
 # a folder by it, it goes by the place; the 17 digits also in hex and with the bytes turned round, and in Steam's two older
 # forms; an account that is known (this PC's: steam_accounts, or one the text itself told) wherever its number stands.
 STEAM_BASE = 76561197960265728
-STEAM_ACCOUNT = re.compile(r'(?i)(\bSteam user |\buserdata(?:[\\/]|%5C|%2F)+|\bEgosoft(?:[\\/]|%5C|%2F)+X4(?:[\\/]|%5C|%2F)+(?=\d{6}))(\d+)')
-STEAM_ACCOUNT_MARKS = ('Steam user ', 'userdata', 'Egosoft', 'EgoSoft', 'egosoft')      # (native Linux writes EgoSoft)
+STEAM_ACCOUNT = re.compile(r'(?i)(\bSteam user |\buserdata(?:[\\/]|%5C|%2F)+|\bEgosoft(?:[\\/]|%5C|%2F)+X4(?:[\\/]|%5C|%2F)+(?=\d{6})'
+                           r'|\bGalaxy user nickname for user ID (?=\d{6}))(\d+)')
+STEAM_ACCOUNT_MARKS = ('Steam user ', 'userdata', 'Egosoft', 'EgoSoft', 'egosoft',      # (native Linux writes EgoSoft)
+                       'user nickname for user ID ')      # GOG's X4 in its own log: the number of the player's GOG account
 STEAM_ID_HEX = re.compile(r'(?i)(?<![0-9a-f])(?:0x)?(?=[01]*[2-9a-f])(?:0?1100001[0-9a-f]{8}|[0-9a-f]{8}01001001)(?![0-9a-f])')
 STEAM_ID_OLD = re.compile(r'\bU:1:(\d+)|\bSTEAM_[0-5]:([01]):(\d+)')
 ACCOUNT_MIN = 100000               # a smaller one is no number to look for (and a test lane's folder is called 45851)

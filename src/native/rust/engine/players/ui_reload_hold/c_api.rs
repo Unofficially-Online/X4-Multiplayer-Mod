@@ -6,7 +6,7 @@ use x4::data::{ui, universe};
 use x4::{Address, CText};
 
 use super::state::STATE;
-use super::types::{ORIGINAL, PATCHED};
+use super::types::{ORIGINAL_900, PATCHED_900};
 use super::{hold_arm, hold_pass, hold_remove, status_write};
 
 x4::c_api! {
@@ -45,7 +45,7 @@ x4::c_api! {
         UIRH_PIN_SIZE = universe::proposed::pin::FRAME_UPDATE_RELOAD_BLOCK.size;
         UIRH_JUMP = universe::proposed::site::FRAME_UPDATE_RELOAD_BRANCH.rva;
         UIRH_FLAG = ui::global::RELOAD_REQUESTED.rva;
-        UIRH_ORIGINAL = ORIGINAL;
-        UIRH_PATCHED = PATCHED;
+        UIRH_ORIGINAL_900 = ORIGINAL_900;
+        UIRH_PATCHED_900 = PATCHED_900;
     }
 }

@@ -610,7 +610,7 @@ static void test_pilot_travel_image(const char *path) {
             {0x6d9634u, 5, {0xe8, 0xf7, 0x3c, 0x32, 0x00}}}; /* the disrupt's StopPlayerActivity 0x9fd330 */
     for (unsigned i = 0; i < sizeof(tests) / sizeof(*tests); i++) {
         assert(test_pnat_file_bytes(f, sections, count, tests[i].rva, tests[i].size, bytes) &&
-               !memcmp(bytes, tests[i].code, tests[i].size));
+               !memcmp(bytes, X4EXPECT(tests[i].rva, tests[i].code, tests[i].size), tests[i].size));
     }
     /* U::Path::PlayerAutoPilotBehaviour's slots 5 and 17 are the two pinned functions */
     {

@@ -498,6 +498,17 @@ class ASteamAccount(unittest.TestCase):
         text = 'for every Steam user: launch options\nEgosoft\\X4\\45851\\x.log userdata_view 123456789\n'       # (a test lane's folder)
         self.assertEqual(report.Scrubber().apply(text), text)
 
+    def test_the_number_of_a_gog_account(self):
+        row = '[=ERROR=] 12.50 Failed to get Galaxy user nickname for user ID %s: no connection'                # GOG's X4, in its log
+        for number in (str(self.ACCOUNT), '4698765432', '46987654321098765', '18446744073709551615'):
+            for place in (row, 'C:\\Users\\<user>\\Documents\\Egosoft\\X4\\%s\\x4.log', '/data/Egosoft/X4/%s/save'):
+                for keep in (False, True):
+                    for end in ('', '\n', '\r\n'):
+                        with self.subTest(place=place, number=number, keep=keep, end=end):
+                            self.assertEqual(report.Scrubber(keep_usernames=keep).apply(place % number + end), place % '<steamid>' + end)
+        for text in ('Failed to get Galaxy user nickname: no connection\n', 'a trade offer for user ID 1234567\n'):
+            self.assertEqual(report.Scrubber().apply(text), text)
+
     def test_the_long_number_in_hex_and_the_older_forms(self):
         for spelled in (str(self.LONG), f'{self.LONG:x}', f'{self.LONG:016x}', f'0x{self.LONG:X}', f'{self.LONG:016X}',
                         self.LONG.to_bytes(8, 'little').hex(), f'U:1:{self.ACCOUNT}', f'STEAM_0:{self.ACCOUNT % 2}:{self.ACCOUNT // 2}'):

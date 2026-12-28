@@ -227,15 +227,17 @@ static void test_patk_native_image(const char *path) {
     TEST_PATK_READ(0xbdad86u, 0x3cu);
     assert(!memcmp(bytes + 3, (const unsigned char[6]){0x81, 0xf9, 0x7e, 0x06, 0, 0}, 6) &&
            !memcmp(bytes + 0x11, (const unsigned char[6]){0x48, 0x8b, 0xd3, 0x48, 0x8b, 0xcf}, 6));
-    assert(!memcmp(bytes + (PATK_REL_ADD_SITE - 0xbdad86u), patk_rel_add_original, 5) &&
-           !memcmp(bytes + (PATK_REL_SET_SITE - 0xbdad86u), patk_rel_set_original, 5));
+    const unsigned char *const add = X4EXPECT(PATK_REL_ADD_SITE, patk_rel_add_original, 5);
+    const unsigned char *const set = X4EXPECT(PATK_REL_SET_SITE, patk_rel_set_original, 5);
+    assert(!memcmp(bytes + (PATK_REL_ADD_SITE - 0xbdad86u), add, 5) &&
+           !memcmp(bytes + (PATK_REL_SET_SITE - 0xbdad86u), set, 5));
     assert(!memcmp(bytes + 0x1e, (const unsigned char[6]){0x81, 0xf9, 0x9d, 0x08, 0, 0}, 6) &&
            !memcmp(bytes + 0x31, (const unsigned char[6]){0x48, 0x8b, 0xd3, 0x48, 0x8b, 0xcf}, 6));
     {
         int32_t rel;
-        memcpy(&rel, patk_rel_add_original + 1, 4);
+        memcpy(&rel, add + 1, 4);
         assert(X4REL(PATK_REL_ADD_SITE + 5u, rel) == PATK_REL_ADD);
-        memcpy(&rel, patk_rel_set_original + 1, 4);
+        memcpy(&rel, set + 1, 4);
         assert(X4REL(PATK_REL_SET_SITE + 5u, rel) == PATK_REL_SET);
     }
     assert((PATK_REL_ADD_SITE & ~15u) != ((PATK_REL_ADD_SITE + 4) & ~15u) &&

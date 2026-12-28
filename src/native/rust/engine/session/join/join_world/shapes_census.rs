@@ -81,10 +81,10 @@ pub fn solver(s: &[SolverRecord]) -> bool {
     for (i, r) in s.iter().enumerate() {
         if r.portable == 0
             || (i > 0 && r.portable <= s[i - 1].portable)
-            || (r.flags & !3) != 0
+            || (r.flags & !7) != 0
             || r.reserved != 0
             || r.pointers as usize > SOLVER_POINTERS
-            || ((r.flags & SOLVER_OVERFLOW) != 0 && r.pointers != 0)
+            || ((r.flags & (SOLVER_OVERFLOW | SOLVER_UNKNOWN)) != 0 && r.pointers != 0)
         {
             return false;
         }

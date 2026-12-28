@@ -129,7 +129,7 @@ static int nrw_row_kind(char *out, size_t capacity, const char *kind, uint64_t t
 static void nrw_frames(char *out, size_t capacity) {
     void *stack[NRW_FRAMES + 4];
     const USHORT got = unwind_capture(1, NRW_FRAMES + 4, stack, NULL);
-    const uintptr_t low = (uintptr_t)image, high = low + 0x6fa9000u;
+    const uintptr_t low = (uintptr_t)image, high = low + x4_rva(0x6fa9000u); /* the build's own end */
     size_t at = 0;
     unsigned n = 0;
     out[0] = 0;

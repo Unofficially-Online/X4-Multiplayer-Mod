@@ -646,9 +646,9 @@ static void test_virtual_players_image(const char *path) {
             if (bytes[j] == 0x4c && bytes[j + 1] == 0x8d && bytes[j + 2] == 0x05) {
                 int32_t disp;
                 memcpy(&disp, bytes + j + 3, 4);
-                unsigned target = X4REL(vpl_pin_table[i].rva + j + 7u, disp);
+                const uint32_t target = (uint32_t)x4_rva(vpl_pin_table[i].rva) + j + 7u + (uint32_t)disp;
                 for (unsigned h = 0; h < VPL_HANDLER_COUNT; h++) {
-                    if (vpl_handlers[h].rva == target) {
+                    if (x4_rva(vpl_handlers[h].rva) == target) {
                         ++found[h];
                     }
                 }

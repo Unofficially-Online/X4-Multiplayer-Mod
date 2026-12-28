@@ -23,6 +23,7 @@
 #define PFPLACE_STUB_BYTES 17u
 typedef void *(*pfplace_copy_fn)(void *entity, float *inout, void *component, unsigned char flag);
 static const unsigned char pfplace_head[5] = {0xe8, 0x57, 0x3e, 0xca, 0xff};
+#define pfplace_head X4EXPECT(PFPLACE_SITE, pfplace_head, 5)
 static struct {
     int installed;
     volatile LONG64 asks, yes, cold, sum, turned, apart, faults;
@@ -141,7 +142,7 @@ static void pfplace_install(int on) {
         pfplace.turned = pfplace.apart = pfplace.faults = 0;
         pfplace.last_step = pfplace.last_metres = pfplace.last_who = 0;
         pfplace.own = pfplace.own_step = pfplace.own_metres = 0;
-        if (memcmp(X4P(PFPLACE_SITE), pfplace_head, sizeof(pfplace_head)) || !pfplace_make()) {
+        if (memcmp(X4P(PFPLACE_SITE), pfplace_head, 5) || !pfplace_make()) {
             return;
         }
         pfplace.copy = (pfplace_copy_fn)(X4P(PFPLACE_COPY));

@@ -6,13 +6,16 @@ clients can leave pid at 0; then every directly started X4 stops with "Steam cli
 is required" and only Steam's own launch works, which allows one instance. The
 launcher never writes that key itself: `x4ls steam-fix` is a separate command the
 user runs, recording the old value so `x4ls steam-fix --restore` can put it back.
+
+X4 from GOG (shop.HERE) has no steam_api64.dll and asks no Steam: status() says so at
+once, and its environment names no Steam app.
 """
 import json
 import os
 from pathlib import Path
 import re
 
-from . import wineplat
+from . import shop, wineplat
 
 KEY = r'Software\Valve\Steam\ActiveProcess'
 APP_ID = '392160'
@@ -35,7 +38,9 @@ def registered_pid():
 
 def status():
     """(ok, message): whether a directly started X4 can reach the Steam client. What cannot be found out stops nobody:
-    X4 itself says when Steam is missing."""
+    X4 itself says when Steam is missing. Asked after the X4 folder was found (game.install_of): GOG's X4 needs none."""
+    if shop.HERE == shop.GOG:
+        return True, 'not needed: this X4 is from GOG.'
     running = steam_pids()
     if running is None:
         return True, 'Whether Steam runs could not be found out; X4 is started all the same.'
@@ -79,5 +84,7 @@ def restore(state_file: Path):
 
 
 def client_environment():
-    """The process environment plus the app id. Nothing else is copied from Steam."""
+    """The process environment plus the app id. Nothing else is copied from Steam. GOG's X4: the environment as it is."""
+    if shop.HERE == shop.GOG:
+        return dict(os.environ)
     return dict(os.environ, SteamAppId=APP_ID, SteamGameId=APP_ID)

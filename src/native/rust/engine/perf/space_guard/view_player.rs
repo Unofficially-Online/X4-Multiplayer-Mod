@@ -38,8 +38,6 @@ const STRIDE: u32 = 16;
 struct Call {
     /// Where, and the start of the 16 bytes it lies in.
     site: u32,
-    /// X4's bytes.
-    code: [u8; 5],
     /// The function called and its head.
     callee: (u32, [u8; 16]),
     /// Ours.
@@ -49,13 +47,11 @@ struct Call {
 const CALLS: [Call; 2] = [
     Call {
         site: 0x9f_a191,
-        code: [0xe8, 0x9a, 0xd5, 0xee, 0xff],
         callee: (0x8e_7730, *b"\x48\x89\x5c\x24\x10\x48\x89\x6c\x24\x18\x48\x89\x74\x24\x20\x57"),
         ours: hang::<0>,
     },
     Call {
         site: 0x9f_a16b,
-        code: [0xe8, 0xd0, 0x3c, 0xf8, 0xff],
         callee: (0x97_de40, *b"\x4c\x89\x44\x24\x18\x48\x89\x54\x24\x10\x53\x56\x57\x48\x83\xec"),
         ours: hang::<1>,
     },
@@ -134,11 +130,16 @@ fn call(page: Page, i: usize) -> Option<[u8; 5]> {
     Some(patch::call_bytes(rel))
 }
 
+/// X4's own call there in the running build: its callee is the same, the distance to it is the build's own.
+fn x4_call(call: &Call) -> [u8; 5] {
+    patch::call_bytes(patch::rel32(image::address(call.site), image::address(call.callee.0)))
+}
+
 /// The page with the jumps, when X4's code is the code we know.
 fn prepare() -> Option<Page> {
     let known = |at: u32, code: &[u8]| image::mapped(at) && image::bytes_are(at, code);
     let known = ROUND.iter().all(|(at, code)| known(*at, code))
-        && CALLS.iter().all(|call| known(call.site, &call.code) && known(call.callee.0, &call.callee.1));
+        && CALLS.iter().all(|call| known(call.callee.0, &call.callee.1) && known(call.site, &x4_call(call)));
     if !known {
         return None;
     }
@@ -155,7 +156,8 @@ fn swap(page: Page, on: bool) -> bool {
     let base = Address::new(image::base() as usize);
     CALLS.iter().enumerate().fold(true, |ok, (i, x4)| {
         call(page, i).is_some_and(|ours| {
-            let (from, to) = if on { (x4.code, ours) } else { (ours, x4.code) };
+            let theirs = x4_call(x4);
+            let (from, to) = if on { (theirs, ours) } else { (ours, theirs) };
             patch::swap_block(base, x4.site, &from, &to)
         }) && ok
     })
@@ -220,13 +222,11 @@ mod tests {
         assert_eq!(viewer(0, 0, 1), None); // no player: X4 takes everything down
     }
 
-    /// Each call is whole in 16 bytes, calls the function whose head is checked, and the anchor goes there.
+    /// Each call is whole in 16 bytes, and the anchor goes there.
     #[test]
     fn the_calls_are_x4s() {
         for call in &CALLS {
             assert!(call.site % 16 <= 11);
-            let rel = i64::from(i32::from_le_bytes([call.code[1], call.code[2], call.code[3], call.code[4]]));
-            assert_eq!((call.code[0], i64::from(call.site) + 5 + rel), (0xe8, i64::from(call.callee.0)));
             assert!(ROUND.iter().any(|(at, code)| {
                 at + code.len() as u32 == call.site && code.windows(3).any(|x4| x4 == [0x48, 0x8b, 0xd7])
             }));

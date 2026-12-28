@@ -40,7 +40,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import console, game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, steamlib, wineplat
+from . import console, game, lobby, nethost, netjoin, netkit, netplay, netprep, perflog, progress, session, shop, steamlib, wineplat
 
 PREFIX = '\\\\.\\pipe\\'
 HIDDEN = 0x08000000   # CREATE_NO_WINDOW
@@ -719,14 +719,14 @@ def play_log(kit):
     return log
 
 
-NOT_FOUND_HELP = ('If X4: Foundations is not installed on this PC: install it through Steam, then press Try again.',
-                  'If X4 is installed in a folder Steam does not list (moved, on another drive, a copy from elsewhere): '
+NOT_FOUND_HELP = ('If X4: Foundations is not installed on this PC: install it through Steam or GOG, then press Try again.',
+                  'If X4 is in a folder neither Steam nor GOG lists (moved, on another drive, a copy from elsewhere): '
                   'press "Choose the X4 folder" and pick the folder that holds X4.exe.')
 
 
 def game_refusal(kit, locate=None):
-    """None when X4 Online has its X4 (Steam's library, else the folder the player chose), else the window's failure:
-    (title, lines, help). A folder the player just chose in the window is checked and kept first (game.take_choice)."""
+    """None when X4 Online has its X4 (game.locate: the folder the player chose, Steam's library, GOG's list), else the
+    window's failure: (title, lines, help). A folder the player just chose in the window is checked and kept first (game.take_choice)."""
     local = Path(kit) / 'repo' / '.local'
     chosen, why = game.take_choice(local)
     if why:
@@ -740,17 +740,20 @@ def game_refusal(kit, locate=None):
                     [f'X4 Online used X4 from {missing.folder}, but there is no X4 there now (moved or removed).'],
                     list(NOT_FOUND_HELP))
         return ('X4 Online could not find X4: Foundations on this PC.',
-                ["X4 Online looks for X4 in the game folders this PC's Steam knows, and X4 is in none of them."],
+                ["X4 Online looks for X4 in the game folders this PC's Steam and GOG know, and X4 is in none of them."],
                 list(NOT_FOUND_HELP))
-    if chosen is None:   # Steam's X4, or a folder chosen earlier: Steam may not have updated it yet, or have since
+    if chosen is None:   # a shop's X4, or a folder chosen earlier: the shop may not have updated it yet, or have since
         exe = Path(folder) / game.x4_executable_name()
         try:
             why = game.refusal(exe, game.exe_build(exe))
         except OSError as error:   # the start of X4 says it again (game.verify_exe)
             why = f'X4 Online could not read {exe} ({error.strerror or error}).' if source == 'chosen' else None
         if why:
+            update = ('In GOG Galaxy: X4: Foundations, the settings button beside Play, Manage installation. Check for '
+                      'updates, then Verify / Repair; beta channels off.' if shop.HERE == shop.GOG else
+                      'In Steam: right-click X4: Foundations, Properties. Updates: let Steam finish them. Betas: choose none.')
             return ('This X4 cannot play with X4 Online yet.', [why, f'X4 Online uses X4 from {folder}.'],
-                    ['In Steam: right-click X4: Foundations, Properties. Updates: let Steam finish them. Betas: choose none.',
+                    [update,
                      *(['Or press "Choose the X4 folder" and pick another X4.'] if source == 'chosen' else [])])
     return None
 
@@ -986,8 +989,8 @@ def default_lanes():
 
 def all_lanes(local=None, steam=None):
     """Every lanes folder X4 Online's lobbies may have used without --lanes (the removal's): <drive>\\x4ls-lanes of
-    each X4 folder it knows (game.known_folders: Steam's X4 and the folder the player chose, also one whose X4 is
-    gone)."""
+    each X4 folder it knows (game.known_folders: Steam's X4, GOG's and the folder the player chose, also one whose X4
+    is gone)."""
     out = []
     for folder in game.known_folders(steam, local):
         lanes = game.lanes_root(folder)
@@ -1091,7 +1094,7 @@ def installed_shortcut(identity, folders=None):
 
 
 NOT_FOUND_YET = ('X4 Online has not found X4: Foundations on this PC yet. When you start X4 Online, its window says how '
-                 'to go on: install X4 through Steam, or choose the folder where X4 is.')
+                 'to go on: install X4 through Steam or GOG, or choose the folder where X4 is.')
 
 
 def install_perf(kit, argv):
@@ -1158,6 +1161,7 @@ def installed(kit, argv, start=None, folders=None, locate=None):
         (locate or (lambda: game.locate(local=local)))()
     except (SystemExit, OSError):   # no X4 found (game.NotFound): said here once, calmly; the icon's window helps on
         data['lines'].append(NOT_FOUND_YET)
+    data = shop.words(data)
     path = local / 'x4ls' / 'installed.json'
     try:
         progress.write_snapshot(path, data)
@@ -1202,7 +1206,7 @@ def main(kit, snapshot=None, argv=None):
     if '--stop' in argv or '--remove' in argv:
         stop_bounded(identity.pipe, kit)
         if '--remove' in argv:
-            for folder in game.known_folders(local=kit / 'repo' / '.local'):   # Steam's X4 and the chosen folder
+            for folder in game.known_folders(local=kit / 'repo' / '.local'):   # Steam's X4, GOG's, the chosen one
                 try:
                     remove_menu(folder, identity)
                 except OSError:
@@ -1240,10 +1244,14 @@ def main(kit, snapshot=None, argv=None):
         helper.install = install   # passed down: the host starts, the continue's game data, the sessions made here
         with perflog.span('launch', 'steam_menu_sync', path=local) as menu_span:
             t_menu = time.monotonic()
-            changed = install_menu(kit / 'steam-menu', install, identity)
+            try:
+                changed = install_menu(kit / 'steam-menu', install, identity)
+                done = 'installed' if changed else 'up to date'
+            except PermissionError as error:   # a folder this Windows user may not write (Program Files): the X4 Online
+                changed, done = False, f'not written ({error.strerror or error})'   # icon needs no menu there
             menu_span['changed'] = bool(changed)
         perflog.update_msi_post(local, 'steam_setup', ms=(time.monotonic() - t_menu) * 1000.0)
-        helper.log(f'menu extension {"installed" if changed else "up to date"} in {install}')
+        helper.log(f'menu extension {done} in {install}')
         if isinstance(helper, NetHelper):   # the PC's facts for problem reports (machine.json), in the background
             from . import netlobby
             netlobby.start_machine_facts(helper.local, helper.kit, install, helper.log)
@@ -1513,6 +1521,8 @@ class HelperBackend(netplay.Backend):
     # how this PC's Steam starts X4 (steamlib.SteamSetup)
     def steam_view(self):
         # mp_profile: this X4 runs in the player's own profile: the page offers 'Restart in the multiplayer profile'
+        if shop.HERE == shop.GOG:   # that button alone: Steam's Play has nothing to do with GOG's X4
+            return {'mp_profile': True}
         view = self.helper.steam.view()
         return {**view, 'mp_profile': True} if isinstance(view, dict) else view
 
@@ -1850,6 +1860,7 @@ class NetHelper:
         self.preparer = None
         self.prep_notice = None
         self.install = install   # this PC's X4 as the helper's start found it (main), passed down to what reads its files
+        self.choice = game.chosen_folder(self.local)   # follow_choice
         self.flow = netplay.Flow(self.flow_config, HelperBackend(self), net=net, log=self.log)   # its threads start here
         self.flow.state.stick(log=str(self.log_file))   # the page names it where something failed
         if prepare:
@@ -2189,6 +2200,9 @@ class NetHelper:
         """Every few seconds: while Steam is closed, its X4 Online entry and X4's Play as the player wants them
         (steamlib.SteamSetup.apply); a Restart Steam asked for: X4 closes, Steam closes, the setting is written, Steam
         starts again."""
+        self.follow_choice()
+        if shop.HERE == shop.GOG:   # nothing of GOG's X4 goes into Steam's files
+            return
         if self.want_steam_restart:
             self.want_steam_restart = False
             self.restart_steam()
@@ -2197,6 +2211,23 @@ class NetHelper:
                 self.flow.refresh_steam()
         except Exception as error:   # the page goes on without it
             self.log(f'steam: not applied: {type(error).__name__}: {error}')
+
+    def follow_choice(self):
+        """The player picked the other shop's X4 on a page (X4COPY), or another folder in the launcher's window: this
+        helper, which runs since the log-in, goes on with that X4, and its menu gets the Multiplayer page too."""
+        if not self.install:
+            return
+        choice = game.chosen_folder(self.local)
+        if choice == self.choice:
+            return
+        self.choice = choice
+        try:
+            self.install = game.find_install(local=self.local)
+            install_menu(self.kit_dir / 'steam-menu', self.install, identity_of(self.kit_dir))
+            self.log(f'X4 Online plays the X4 in {self.install} from now on ({shop.NAMES[shop.HERE]})')
+        except (SystemExit, OSError) as error:
+            self.log(f'the X4 the player chose: {error}')
+        self.flow.refresh_steam()
 
     def restart_steam(self):
         self.flow.state.set('restart', ('Steam closes and starts again so that its Play starts X4 as you chose.',

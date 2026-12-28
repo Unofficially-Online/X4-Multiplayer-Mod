@@ -278,7 +278,8 @@ static void pview_patched_bytes(unsigned site, unsigned char *out) {
 
 /* One 16-byte CAS: every site lies inside one aligned block. */
 static int pview_cas(unsigned rva, const unsigned char *expected, const unsigned char *value, unsigned n) {
-    unsigned char *block = X4B(pnat_base, (rva & ~15u));
+    rva = (unsigned)x4_rva(rva); /* the running build's own: its blocks are not always 9.00's */
+    unsigned char *block = X4_OWN(pnat_base, rva & ~15u);
     DWORD old, ignored;
     if (((rva + n - 1) & ~15u) != (rva & ~15u) || !VirtualProtect(block, 16, PAGE_EXECUTE_READWRITE, &old)) {
         return 0;

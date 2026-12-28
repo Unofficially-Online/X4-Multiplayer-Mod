@@ -31,6 +31,9 @@ static int pfoot_look_device(void) {
         !flag) {
         return 0;
     }
+    if (!x4_builds[x4_build].steam) {
+        return 1; /* GOG's X4 has no overlay to ask about, and its shop object ends before that byte */
+    }
     if (!read_local(X4B(pnat_base, 0x6cf1568u), &holder, 8) || !holder) {
         return 0;
     }

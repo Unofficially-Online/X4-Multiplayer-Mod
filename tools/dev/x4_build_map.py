@@ -440,7 +440,8 @@ def compare_image(old, new, segments, fields, skip, m):
         while pos < raw_end:
             seg = segments.find(pos)
             if seg is None:
-                runs.append((pos, pos + 1, name, 'unmapped'))
+                if not skipped(pos):
+                    runs.append((pos, pos + 1, name, 'unmapped'))
                 pos += 1
                 continue
             stop = min(seg[1], raw_end)
@@ -508,7 +509,7 @@ def match_vtables(old, new, tmap):
         for i in range(n):
             to = struct.unpack_from('<Q', old.img, a + 8 * i)[0] - old.base
             tn = struct.unpack_from('<Q', new.img, b + 8 * i)[0] - new.base
-            if tmap(to) != tn:
+            if tmap(to) not in (tn, None):   # None: a changed function without rows (x4_build_moved.py)
                 problems.append(f'vtable {key[0][:80]!r} entry {i}: {to:x} -> {tn:x}')
                 break
         rows.append((a - 8, a + 8 * n, b - a, key[0].decode('ascii', 'replace')))
@@ -552,22 +553,28 @@ class ExactMap:
         return None if v is None else (rva, rva + 1, v - rva)
 
 
-def derive(old_path, new_path):
+def derive(old_path, new_path, refine=None):
+    """The address map of two builds. `refine` (x4_build_moved.py) adds rows for code a later link keeps elsewhere:
+    (old, new, pairs, changed, anchors, segments) -> (segments, the changed ranges without rows, notes)."""
     old, new = Image(old_path), Image(new_path)
     pairs, changed = align_functions(old, new)
     changed_ranges = [(f[0], f[1]) for _tag, fo, _fn in changed for f in fo]
     anchors, fields, tables = decode_pairs(old, new, pairs)
     tsegs, tnotes = text_segments(old, new, pairs)
+    moved_notes = []
+    if refine is not None:
+        tsegs, changed_ranges, moved_notes = refine(old, new, pairs, changed, anchors, tsegs)
     tmap = Map([s[:3] for s in tsegs])
     vt_rows, vt_problems = match_vtables(old, new, tmap)
     m = ExactMap(tsegs, anchors, vt_rows)
     ts, te = old.text()
     # A reference into .text must agree with the segments (the code it names moved with its function).
-    disagree = [(a, b, why) for a, (b, why) in anchors.seen.items() if ts <= a < te and tmap(a) != b]
+    disagree = [(a, b, why) for a, (b, why) in anchors.seen.items() if ts <= a < te and tmap(a) != b
+                and (refine is None or tmap(a) is not None)]
     runs = compare_image(old, new, tmap, fields, changed_ranges, m)
     return dict(old=old, new=new, pairs=pairs, changed=changed, anchors=anchors, segs=tsegs, map=m,
                 fields=fields, tables=tables, runs=runs, changed_ranges=changed_ranges,
-                ambiguous=tnotes, disagree=disagree, vt_rows=vt_rows, vt_problems=vt_problems)
+                ambiguous=tnotes, disagree=disagree, vt_rows=vt_rows, vt_problems=vt_problems, moved_notes=moved_notes)
 
 
 def describe(r, rva, width=48):

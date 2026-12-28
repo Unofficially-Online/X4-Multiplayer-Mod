@@ -3,7 +3,7 @@
  * periodic_save.h, and by periodic_save/rust.h when the module is Rust. */
 
 #include <winioctl.h> /* the save folder's volume: StorageDeviceSeekPenaltyProperty (WIN32_LEAN_AND_MEAN leaves it out) */
-#define PSAVE_FLAG_READ 0x9f0f3au /* in GameClass::Save (JOIN_SAVE): movzx r14d, byte [rip+d32] */
+#define PSAVE_FLAG_READ 0x9f0f3au /* in GameClass::Save (JOIN_SAVE): movzx r14d or esi, byte [rip+d32] */
 /* free bytes the save folder's volume needs for the raw XML (the largest saves: ~1.6 GB) */
 #define PSAVE_GZIP_FREE ((uint64_t)8u << 30)
 enum {

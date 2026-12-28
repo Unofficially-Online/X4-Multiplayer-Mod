@@ -254,10 +254,26 @@ static join_solver_prepare_fn join_solver_prepare = join_solver_prepare_native; 
 static unsigned char join_solver_buffer[JOIN_SOLVER_BYTES]; /* the admission's scratch (main thread) */
 #endif /* X4MP_RUST_JOIN_WORLD */
 #ifndef X4MP_RUST_JOIN_WORLD /* in Rust: session/join/join_world/admit/steering_splines.rs */
+/* Whether this PC's map knows every place of X4 the record names. X4 calls through them at the first
+ * step, so a record with one it does not know is refused whole: counted, with its row of `section`. */
+static int join_solver_places(const join_solver_rec *r, const char *section, unsigned *rows) {
+    int known = !(r->flags & JOIN_SOLVER_UNKNOWN);
+    for (uint32_t k = 0; known && k < r->pointers; k++) {
+        uint64_t q;
+        memcpy(&q, r->data + (r->pointer[k] >> 1) * 8u, 8);
+        known = !(r->pointer[k] & 1u) || x4_rva900(x4_rva((size_t)q)) == (size_t)q;
+    }
+    if (!known) {
+        ++join_rx.solver_unknown;
+        join_world_row(rows, "%s side=joiner id=%016llx why=shape check=place", section,
+                       (unsigned long long)r->portable);
+    }
+    return known;
+}
 /* A record's bytes for the joiner's solver block at `solver` into join_solver_buffer. A session heap pointer
  * is never copied: from version 12 the joiner keeps its own value where the saver marked one
  * (JOIN_SOLVER_HEAP), before it wherever a qword looks like a user address (solver_heap). Then the listed
- * pointers are made absolute for this block and this image. */
+ * pointers are made absolute for this block and this image, X4's by their 9.00 RVAs. */
 static void join_solver_absolute(const join_solver_rec *r, unsigned char *solver, uint32_t version) {
     static unsigned char own[JOIN_SOLVER_BYTES];
     memcpy(join_solver_buffer, r->data, JOIN_SOLVER_BYTES);
@@ -278,7 +294,7 @@ static void join_solver_absolute(const join_solver_rec *r, unsigned char *solver
         const uint32_t e = r->pointer[k], at = (e >> 1) * 8u;
         uint64_t q;
         memcpy(&q, r->data + at, 8);
-        q += (e & 1u) ? (uint64_t)(uintptr_t)image : (uint64_t)(uintptr_t)solver;
+        q = (e & 1u) ? X4B((uint64_t)(uintptr_t)image, q) : q + (uint64_t)(uintptr_t)solver;
         memcpy(join_solver_buffer + at, &q, 8);
     }
 }
@@ -305,6 +321,10 @@ static int join_admit_solver(const join_tables *s, const join_tables *mine) {
             ++join_rx.solver_shape;
             join_world_row(&rows, "solver side=joiner id=%016llx why=shape check=%s",
                            (unsigned long long)r->portable, agent ? "record" : "agent");
+            continue;
+        }
+        if (!join_solver_places(r, "solver", &rows)) {
+            ++join_rx.solver_shape;
             continue;
         }
         if (!solver) {
@@ -344,9 +364,10 @@ static int join_admit_solver(const join_tables *s, const join_tables *mine) {
 }
 /* PCSV into the joiner's PlayerControllers (native_gate_join_pcsv, a join default): each record's solver
  * block into the controller of the same ship, as SOLVER writes an Agent's. Counted: written, equal, missing
- * (no object or no PlayerController: a slot the resume builds later), shape (a record not carried or of
- * another kind). */
+ * (no object or no PlayerController: a slot the resume builds later), shape (a record not carried, of
+ * another kind or with a place of X4 this PC's map does not know). */
 static void join_admit_pcsv(const join_tables *s, const join_tables *mine) {
+    unsigned rows = 0;
     join_pcsv_written = join_pcsv_equal = join_pcsv_missing = join_pcsv_shape = 0;
     if (!join_pcsv_on) {
         return;
@@ -359,6 +380,10 @@ static void join_admit_pcsv(const join_tables *s, const join_tables *mine) {
             continue;
         }
         if ((r->flags & JOIN_SOLVER_OVERFLOW) || r->kind != PSLOT_VTABLE) {
+            ++join_pcsv_shape;
+            continue;
+        }
+        if (!join_solver_places(r, "pcsv", &rows)) {
             ++join_pcsv_shape;
             continue;
         }

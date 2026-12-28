@@ -25,8 +25,10 @@ static const struct {
 #define PRES_PIN_COUNT (sizeof(pres_pin_table) / sizeof(*pres_pin_table))
 static const unsigned char pres_refill_bytes[5] = {0xe8, 0x68, 0xb7, 0xf7,
                                                    0xff}; /* call 0x979ce0 from 0x9fe578 */
+#define pres_refill_bytes X4EXPECT(PRES_REFILL_CALL, pres_refill_bytes, 5)
 static const unsigned char pres_pick_bytes[5] = {0xe8, 0xfb, 0x98, 0xd1,
                                                  0xff}; /* call 0x717ed0 from 0x9fe5d5 */
+#define pres_pick_bytes X4EXPECT(PRES_PICK_CALL, pres_pick_bytes, 5)
 static int pres_pins(void) {
     if (!pres_pins_checked) {
         int ok = !memcmp(X4P(PRES_REFILL_CALL), pres_refill_bytes, 5);

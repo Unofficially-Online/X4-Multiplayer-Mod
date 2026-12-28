@@ -2,6 +2,7 @@
 (src/native/engine/x4/build_table.h holds the same identities and the map of each later
 build)."""
 BUILDS = (
-    {'name': '9.00', 'number': 611726, 'steam': 23660954, 'size': 55412768, 'sha256': '19750a6563889a970f434b5566eb396c6b2dc29ff814bd3e336f838176ad6891', 'timestamp': 1780395501},
-    {'name': 'environment_zone', 'number': 634655, 'steam': 27093066, 'size': 55413280, 'sha256': '747d79777ff60cea1b426be565d139acb1483a6e8ae0f2b1b28d9f3b47bda5cd', 'timestamp': 1796141393},
+    {'name': '9.00', 'number': 611726, 'steam': 23660954, 'size': 55412768, 'sha256': '19750a6563889a970f434b5566eb396c6b2dc29ff814bd3e336f838176ad6891', 'timestamp': 1780395501, 'shop': 'steam'},
+    {'name': 'environment_zone', 'number': 634655, 'steam': 27093066, 'size': 55413280, 'sha256': '747d79777ff60cea1b426be565d139acb1483a6e8ae0f2b1b28d9f3b47bda5cd', 'timestamp': 1796141393, 'shop': 'steam'},
+    {'name': 'gog', 'number': 634655, 'steam': 0, 'size': 55360544, 'sha256': '22841f9b5a657073e4bf985e868c1ff03bd42409710d5ba2be59518ec83a2568', 'timestamp': 1796140908, 'shop': 'gog'},
 )

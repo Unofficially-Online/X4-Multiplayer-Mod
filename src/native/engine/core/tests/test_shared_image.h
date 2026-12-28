@@ -32,7 +32,8 @@ static void test_shared_native_image(const char *path) {
            dos.e_lfanew > 0 && dos.e_lfanew < 4096);
     assert(!fseek(file, dos.e_lfanew, SEEK_SET) && fread(&nt, 1, sizeof(nt), file) == sizeof(nt));
     assert(nt.Signature == IMAGE_NT_SIGNATURE && nt.FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
-           x4_select_timestamp(nt.FileHeader.TimeDateStamp) && nt.OptionalHeader.SizeOfImage == 0x6fa9000 &&
+           x4_select_timestamp(nt.FileHeader.TimeDateStamp) &&
+           nt.OptionalHeader.SizeOfImage == x4_rva(0x6fa9000) &&
            nt.FileHeader.SizeOfOptionalHeader == sizeof(IMAGE_OPTIONAL_HEADER64));
     unsigned char *prior_image = image;
     image = VirtualAlloc(NULL, nt.OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);

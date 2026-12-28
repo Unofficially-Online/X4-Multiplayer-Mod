@@ -1064,10 +1064,12 @@ class Package(unittest.TestCase):
         swapped = struct.pack('<2I', (0x6a00//8) << 1 | 1, (0x16a0//8) << 1)+bytes(4*join.SOLVER_POINTERS-8)
         far = bytearray(solver[6])
         far[0x16a0:0x16a8] = struct.pack('<Q', join.SOLVER_BYTES)
-        for bad in ([solver, solver], [solver[:4]+(1,)+solver[5:]], [solver[:1]+(4,)+solver[2:]], [solver[:1]+(3,)+solver[2:]],
+        for bad in ([solver, solver], [solver[:4]+(1,)+solver[5:]], [solver[:1]+(8,)+solver[2:]], [solver[:1]+(3,)+solver[2:]],
+                    [solver[:1]+(5,)+solver[2:]],
                     [solver[:5]+(listed,)+solver[6:]], [solver[:5]+(swapped,)+solver[6:]], [solver[:6]+(bytes(far),)]):
             self.assertFalse(join.solver_shape(bad))
         self.assertTrue(join.solver_shape([solver[:1]+(3, solver[2], 0, 0, bytes(4*join.SOLVER_POINTERS), solver[6])]))
+        self.assertTrue(join.solver_shape([solver[:1]+(5, solver[2], 0, 0, bytes(4*join.SOLVER_POINTERS), solver[6])]))
         for bad in ([first, first], [second, first], [first, second[:3]+(2,)+second[4:]], [first, second[:1]+(1,)+second[2:]],
                     [first[:6]+(first[6][:40]+b'\1'+first[6][41:],)+first[7:]], [first, second[:6]+(b'x'+bytes(join.BULLET_MACRO-1),)+second[7:]],
                     [first[:4]+(8,)+first[5:]], [first, second[:5]+(1,)+second[6:]]):

@@ -395,9 +395,9 @@ def steer_offsets(ranges):
 assert steer_bytes(STEER_RANGES) == 569 and all(steer_bytes(r) <= STEER_STATE for r in STEER_CLASSES.values())
 # Version 10 (session/join/join.h join_solver_rec, join_bullet_rec; session/join/join_world.h). SOLVER: portable, flags, kind (the model's vtable
 # RVA), the number of pointers, 0, the pointer list ((offset/8) << 1 | 1 for the image, in offset order, the rest 0), the object's bytes
-# with those qwords as offsets or RVAs. BULLET: zone, shooter (portable IDs), position in the zone's children, index among its bullets,
+# with those qwords as offsets or 9.00 RVAs (flag UNKNOWN: it names a place of X4 the saver's map does not know, no list). BULLET: zone, shooter (portable IDs), position in the zone's children, index among its bullets,
 # flags, the movement controller's vtable RVA, the macro's name, the object's and the controller's bytes.
-SOLVER_BYTES, SOLVER_POINTERS, SOLVER_ACTIVE, SOLVER_OVERFLOW = 0x18f60, 256, 1, 2
+SOLVER_BYTES, SOLVER_POINTERS, SOLVER_ACTIVE, SOLVER_OVERFLOW, SOLVER_UNKNOWN = 0x18f60, 256, 1, 2, 4
 SOLVER_IMAGE = 0x6fa9000                       # session/join/join_world.h JOIN_FLIGHT_IMAGE
 SOLVER_HEAP = 0x8000000000000007              # version 12: a qword that was an address of the saver's memory (the joiner keeps its own)
 PCSV_VT = 0x2c39488                           # PCSV's kind: U::PlayerController (players/slots/pilot_slots.h PSLOT_VTABLE)
@@ -732,10 +732,10 @@ def steer_differences(left, right):
 
 def solver_shape(records):
     """session/join/join_world.h join_solver_shape: by portable ID, each once; known flags, 0 reserved; the pointer list in offset order, each
-    value in range (an offset into the object, an RVA into the image), the rest of the list 0; none on a record flagged OVERFLOW."""
+    value in range (an offset into the object, an RVA into the image), the rest of the list 0; none on a record flagged OVERFLOW or UNKNOWN."""
     last = 0
     for portable, flags, _, pointers, reserved, listed, data in records:
-        if not portable or portable <= last or flags & ~3 or reserved or pointers > SOLVER_POINTERS or (flags & SOLVER_OVERFLOW and pointers):
+        if not portable or portable <= last or flags & ~7 or reserved or pointers > SOLVER_POINTERS or (flags & (SOLVER_OVERFLOW | SOLVER_UNKNOWN) and pointers):
             return False
         last = portable
         entries = struct.unpack('<%dI' % SOLVER_POINTERS, listed)

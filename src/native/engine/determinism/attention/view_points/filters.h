@@ -26,7 +26,7 @@ static int view_trigger_sites_ok(void) {
             return 0;
         }
         memcpy(&rel, call + 1, 4);
-        if (x4_attention_trigger_returns[i] + (uint32_t)rel != X4_RVA_COMPONENT_SET_ATTENTION) {
+        if (X4REL(x4_attention_trigger_returns[i], rel) != X4_RVA_COMPONENT_SET_ATTENTION) {
             return 0;
         }
     }

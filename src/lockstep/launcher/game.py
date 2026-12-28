@@ -17,21 +17,25 @@ from pathlib import Path
 import re
 import stat
 import struct
+import time
 import zlib
 
-from . import linuxplat, wineplat
+from . import linuxplat, shop, wineplat
 from .x4_builds import BUILDS
 
 # The X4.exe builds the lockstep gate accepts (x4_builds.py, generated with the gate's table): X4 9.00 Windows (Steam
-# build 23660954) and its hotfix of 2 Dec 2026 (Steam build 27093066, X4 build 634655). Each is pinned by size and full
-# SHA-256 here, and by those, its PE timestamp and its per-site hashes in the gate.
+# build 23660954), its hotfix of 2 Dec 2026 (Steam build 27093066, X4 build 634655) and GOG's X4.exe of that hotfix (the
+# same X4 build, another file: shop.py). Each is pinned by size and full SHA-256 here, and by those, its PE timestamp and
+# its per-site hashes in the gate.
 EXE_SIZE = BUILDS[0]['size']          # X4 9.00, the build the gate's sources name
 EXE_SHA256 = BUILDS[0]['sha256']
 EXE_SIZES = frozenset(b['size'] for b in BUILDS)
 # The one X4 build that is played (owner, 25 Dec 2026: today's Steam version alone). The rows before it are known only so
-# that their players are told to update: refusal().
-PLAYED = max(BUILDS, key=lambda b: b['number'])
+# that their players are told to update: refusal(). Every shop's X4.exe of that build is played (PLAYED_FILES).
+PLAYED = max((b for b in BUILDS if shop.of_build(b) == shop.STEAM), key=lambda b: b['number'])
+PLAYED_FILES = tuple(b for b in BUILDS if b['number'] == PLAYED['number'])
 APP_ID = '392160'
+GOG_LINUX = 'X4LS_GOG_LINUX'   # =1: a test of GOG's X4 under Proton; players have it on Windows only so far
 MARKER = '.x4ls-view'
 
 
@@ -60,16 +64,17 @@ CHOICE_NAME = 'game-choice.json'   # .local\x4ls (beside the window's file): the
 
 
 class NotFound(SystemExit):
-    """No X4 for X4 Online: in no Steam library this PC's Steam knows and no folder chosen (kind 'none'), or the chosen
-    folder has no X4.exe any more (kind 'gone'). A SystemExit, so every caller that stops on a missing X4 still does."""
+    """No X4 for X4 Online: in no Steam library this PC's Steam knows, not in GOG's list of installed games and no folder
+    chosen (kind 'none'), or the chosen folder has no X4.exe any more (kind 'gone'). A SystemExit, so every caller that
+    stops on a missing X4 still does."""
 
     def __init__(self, kind, folder=None):
         self.kind, self.folder = kind, folder
         if kind == 'gone':
             text = f'X4: Foundations is no longer in the folder chosen for X4 Online ({folder})'
         else:
-            text = ("X4 Online could not find X4: Foundations on this PC: it is in no Steam library of this PC's Steam, "
-                    'and no X4 folder was chosen')
+            text = ("X4 Online could not find X4: Foundations on this PC: it is in no Steam library of this PC's Steam and "
+                    "not in GOG's list of installed games, and no X4 folder was chosen")
         super().__init__(text)
 
 
@@ -154,34 +159,119 @@ def steam_install(steam=None):
     return None
 
 
+def gog_install():
+    """X4 as GOG installed it (GOG's own list of installed games: shop.gog_paths), or None."""
+    if linuxplat.is_native_linux():
+        return None
+    return next((folder for folder in shop.gog_paths() if _has_x4_binary(folder)), None)
+
+
+_READ = {}   # (X4.exe, its size, its time) -> its BUILDS row: read once a process, and again as soon as the file changes
+
+
+def build_of(folder):
+    """The BUILDS row of the X4 in a folder (exe_build), or None: unknown, unreadable or none there."""
+    exe = Path(folder) / x4_executable_name()
+    try:
+        found = exe.stat()
+        key = (os.path.normcase(str(exe)), found.st_size, found.st_mtime_ns)
+        if key not in _READ:
+            _READ[key] = exe_build(exe)
+        return _READ[key]
+    except OSError:
+        return None
+
+
+def shop_of(folder):
+    """The shop the X4 in a folder is from: 'steam' or 'gog', by its X4.exe (the table's row), else by what the folder
+    looks like (an X4.exe no row names); None: neither."""
+    return shop.of_build(build_of(folder)) or shop.by_place(folder)
+
+
+def playable(folder):
+    """The X4 in a folder is one X4 Online plays."""
+    build = build_of(folder)
+    return build is not None and refusal(Path(folder) / x4_executable_name(), build) is None
+
+
 def locate(steam=None, local=None):
-    """(X4's folder, 'steam' or 'chosen'): Steam's libraries first, then the folder the player chose. NotFound else."""
+    """(X4's folder, 'steam', 'gog' or 'chosen'): the folder the player chose, then Steam's libraries, then GOG's list of
+    installed games; the first whose X4 is one X4 Online plays (a chosen copy that is outdated or gone stands in nobody's
+    way). None playable: the first of Steam's, GOG's and the chosen one, whose X4 the start then refuses in words.
+    NotFound without any."""
+    folder, source = _locate(steam, local)
+    shop.here(shop_of(folder))
+    return folder, source
+
+
+def _locate(steam, local):
     if linuxplat.is_native_linux() and os.environ.get(linuxplat.GAME_ENV, '').strip():
         chosen_env = Path(os.environ[linuxplat.GAME_ENV].strip())
         if _has_x4_binary(chosen_env):
             return chosen_env, 'chosen'
         raise NotFound('gone', chosen_env)
-    found = steam_install(steam)
-    if found is not None:
-        return found, 'steam'
     chosen = chosen_folder(local)
+    there = chosen is not None and _has_x4_binary(chosen)
+    if there and playable(chosen):
+        return chosen, 'chosen'
+    found = [(folder, source) for folder, source in ((steam_install(steam), 'steam'), (gog_install(), 'gog'))
+             if folder is not None]
+    if there:
+        found.append((chosen, 'chosen'))
+    if len(found) > 1:
+        return next((pair for pair in found if playable(pair[0])), found[0])
+    if found:
+        return found[0]
     if chosen is None:
         raise NotFound('none')
-    if not _has_x4_binary(chosen):
-        raise NotFound('gone', chosen)
-    return chosen, 'chosen'
+    raise NotFound('gone', chosen)
 
 
 def find_install(steam=None, local=None):
     return locate(steam, local)[0]
 
 
+def install_of(given=None):
+    """The X4 folder of a command: the one it was given (--game), else find_install's; shop.HERE is that X4's from here
+    on (steam.status and steam.client_environment go by it)."""
+    if not given:
+        return find_install()
+    shop.here(shop_of(given))
+    return Path(given)
+
+
+def copies(steam=None):
+    """{'steam': folder, 'gog': folder} of the X4s both shops installed on this PC that X4 Online plays."""
+    found = {shop.STEAM: steam_install(steam), shop.GOG: gog_install()}
+    return {name: folder for name, folder in found.items() if folder is not None and playable(folder)}
+
+
+def copy_view(local=None, steam=None):
+    """{now, next} for a PC with a playable X4 of both shops: the shop X4 Online plays now and from its next start on.
+    None with one X4 (a PC without GOG's: known at once, no file is read)."""
+    if gog_install() is None or len(copies(steam)) < 2:
+        return None
+    return {'now': shop.HERE, 'next': shop_of(_locate(steam, local)[0]) or shop.HERE}
+
+
+def choose_copy(name, local=None, steam=None):
+    """The player's pick between Steam's and GOG's X4 on one PC, kept as the chosen folder. Returns the folder, or None
+    when that shop's X4 is not there."""
+    folder = copies(steam).get(name)
+    if folder is None:
+        return None
+    settings = read_settings(local)
+    settings['game'] = str(folder)
+    write_settings(settings, local)
+    return folder
+
+
 def known_folders(steam=None, local=None):
     """Every X4 folder X4 Online may have put something into (its menu extension; its game views on that folder's
-    drive), for the removal: Steam's X4 and the folder the player chose, both when both are there, and the chosen one
-    also when X4.exe is gone from it (what X4 Online put there is still taken out)."""
+    drive), for the removal: Steam's X4, GOG's X4 and the folder the player chose, each that is there, and the chosen
+    one also when X4.exe is gone from it (what X4 Online put there is still taken out)."""
     out = []
-    for folder in (steam_install(steam), chosen_folder(local)):
+    for folder in (steam_install(steam), gog_install(), chosen_folder(local)):
         if folder is not None and folder.is_dir() and folder not in out:
             out.append(folder)
     return out
@@ -189,8 +279,9 @@ def known_folders(steam=None, local=None):
 
 def supported_text():
     """The X4 build X4 Online plays, in words a player reads."""
-    return (f"X4 Online needs the current X4 version from Steam (build {PLAYED['number']}); older versions are no longer "
-            'supported.')
+    from_shops = ' or '.join(shop.NAMES[name] for name in shop.NAMES if any(shop.of_build(b) == name for b in PLAYED_FILES))
+    return (f"X4 Online needs the current X4 version from {from_shops} (build {PLAYED['number']}); older versions are no "
+            'longer supported.')
 
 
 def exe_time(exe):
@@ -204,23 +295,46 @@ def exe_time(exe):
         return None
 
 
+def found_text(exe, name):
+    """What an X4.exe no row names is, for the player and for a report: its shop, its date, its size."""
+    made = None if linuxplat.is_native_linux() else exe_time(exe)
+    parts = [f'an {Path(exe).name}' + (f' from {shop.NAMES[name]}' if name else '')]
+    if made:
+        parts.append('made on ' + time.strftime('%d %b %Y', time.gmtime(made)).lstrip('0'))
+    try:
+        parts.append(f'{Path(exe).stat().st_size:,} bytes')
+    except OSError:
+        pass
+    return 'Found: ' + ', '.join(parts) + '.'
+
+
 def refusal(exe, build):
     """None when `build` (exe_build's row for `exe`) is the X4 that is played, else why X4 does not start, for the player:
-    an X4 before it is updated in Steam; one after it needs a newer X4 Online; else its files are checked in Steam."""
+    an X4 before it is updated in its shop's program (Steam, GOG Galaxy); one after it needs a newer X4 Online; else its
+    files are checked there. An X4.exe no row names is said as it was found (found_text)."""
+    name = shop.of_build(build) or shop.by_place(Path(exe).parent)
     if build is not None and build['number'] == PLAYED['number']:
+        if name == shop.GOG and os.name != 'nt' and os.environ.get(GOG_LINUX) != '1':
+            return ('X4 from GOG is played on Windows only in this version of X4 Online: on Linux please use X4 from Steam.')
         return None
     if build is not None:
-        old = build['number'] < PLAYED['number']
-    else:
+        old, found = build['number'] < PLAYED['number'], ''
+    else:   # by its date, beside the X4.exe of its own shop (both shops' when nothing says which it is from)
         made = None if linuxplat.is_native_linux() else exe_time(exe)
-        old = None if made is None else made < PLAYED['timestamp']
+        dates = [b['timestamp'] for b in PLAYED_FILES if name is None or shop.of_build(b) == name]
+        old = None if made is None or not dates or min(dates) <= made <= max(dates) else made < min(dates)
+        found = found_text(exe, name) + ' '
     if old:
-        return "This PC's X4 is an older version: please update X4 in Steam, then try again. " + supported_text()
+        where = 'GOG Galaxy' if name == shop.GOG else 'Steam'
+        return (f"This PC's X4 is an older version: please update X4 in {where}, then try again. " + found
+                + supported_text())
     if old is None:
-        return ("This PC's X4 is a version X4 Online does not know: please let Steam update X4 or verify its files, then "
-                'try again. ' + supported_text())
+        update = ('update X4 in GOG Galaxy or verify its files there (Manage installation, Verify / Repair)'
+                  if name == shop.GOG else 'let Steam update X4 or verify its files')
+        return (f"This PC's X4 is a version X4 Online does not know: please {update}, then try again. " + found
+                + supported_text())
     return (f"This PC's X4 is newer than this X4 Online, which was made for X4 build {PLAYED['number']}: please install the "
-            'newest X4 Online, then try again.')
+            'newest X4 Online, then try again.' + (' ' + found.strip() if found else ''))
 
 
 def check_folder(folder):
@@ -296,6 +410,7 @@ def verify_exe(game):
     if why:
         raise SystemExit(f'{exe} is not the X4 build that is played (size {exe.stat().st_size}): {why}')
     VERIFIED[str(Path(game))] = build
+    shop.here(shop.of_build(build))
     return build
 
 
@@ -320,7 +435,7 @@ def build_refusal(own, theirs):
     if not own or own == theirs:
         return None
     def label(name):
-        row = next((b for b in BUILDS if build_name(b) == name), None)
+        row = next((b for b in BUILDS if build_name(b) == name and shop.of_build(b) == shop.STEAM), None)
         return f"{row['name']} (Steam build {row['steam']})" if row else str(name)[:40]
     return (f'this game runs X4 {label(own)} and this PC X4 {label(theirs)}: every player needs the same X4 build '
             '(let Steam update X4 on every PC, then join again)')
@@ -359,6 +474,14 @@ def clear_view_path(view, log=print, running=None):
     return True
 
 
+# X4 in a folder this Windows user may not change (GOG's offline installer, a folder an administrator made; Steam and GOG
+# Galaxy let every user write in theirs): Windows then makes no hard link to X4's files, and no view.
+NO_RIGHT = ('Your Windows user may not change the X4 folder {game}, and X4 Online has to link its files. Install X4 in a '
+            'folder of your own, or let an administrator give your user that right, then start X4 Online again.')
+IN_USE = ('Another program is using the files of X4 in {game} just now: wait until {shop} has finished with X4 (an update, '
+          'a check of its files), then start X4 Online again.')
+
+
 def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_off=()):
     """Build a view of `game` at `view` (new directory on the same drive). leave_out: official DLCs this view does not
     link either (a session whose save was made without them: leave_out_for). turned_off: the ones of them X4's own
@@ -380,7 +503,15 @@ def create_view(game, view, junction=_junction, leave_out=(), log=print, turned_
         if entry.is_dir():
             junction(entry, view / entry.name)
         else:
-            os.link(entry, view / entry.name)
+            try:
+                os.link(entry, view / entry.name)
+            except PermissionError as error:   # Windows' error 5: no right; 32, 33: a file another program holds
+                code = getattr(error, 'winerror', None)
+                if code in (32, 33):
+                    raise SystemExit(IN_USE.format(game=game, shop='GOG Galaxy' if shop.HERE == shop.GOG else 'Steam')) from None
+                if code in (5, None):
+                    raise SystemExit(NO_RIGHT.format(game=game)) from None
+                raise
     extensions = view / 'extensions'
     extensions.mkdir()
     listed = []

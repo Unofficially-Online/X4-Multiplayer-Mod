@@ -285,13 +285,14 @@ def lost_launcher(snap):
     out = dict(snap)
     out['state'] = 'failed'
     start = snap.get('kind') in ('launch', 'page')
+    again = 'its icon on the desktop' if snap.get('shop') == 'gog' else 'Play in Steam, then Multiplayer'
     out['failure'] = {'title': 'X4 Online stopped before X4 was ready.' if start else
                       'X4 Online stopped before the game was back.',
                       'lines': ['The launcher is not running any more.'],
                       'help': list((snap.get('failure') or {}).get('help') or [
                           'Click the X4 Online icon again (on the desktop, or "X4 Online (play)" in the Start menu).'
                           if start else
-                          'Open X4 Online again (Play in Steam, then Multiplayer) and choose "Continue a game".'])}
+                          f'Open X4 Online again ({again}) and choose "Continue a game".'])}
     out['steps'] = [dict(step, state='failed' if step.get('state') == 'now' else step.get('state')) for step in snap.get('steps') or ()]
     if start:
         out['keep_s'] = 0   # X4 Online's own start: nothing else says it, so it stays until the player closes it

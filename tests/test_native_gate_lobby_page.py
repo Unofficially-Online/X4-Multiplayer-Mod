@@ -358,6 +358,35 @@ class Page(unittest.TestCase):
         self.row(g, 'x4lan_lobby_mpprofile').callback()
         self.assertEqual(self.helper_requests(g)[-1], 'MPPROFILE')
 
+    def test_x4_from_gog(self):
+        # GOG's X4 (state.shop, shop.py): the one-click button without a switch for Steam's Play; no word of Steam
+        lua, g = self.start("{pipe = 'x4mp-page', netplay = true}")
+        self.frames(g, 40)
+        g.helper_state = "return {stamp = 2, phase = 'idle', lines = {}, shop = 'gog', steam_play = {mp_profile = true}}"
+        self.frames(g, 40)
+        self.open(g)
+        self.assertIn('x4lan_lobby_mpprofile', self.ids(g))
+        self.assertNotIn('x4lan_lobby_steamplay', self.ids(g))
+        self.assertNotIn('x4lan_lobby_x4copy', self.ids(g))               # one X4 on this PC
+        self.row(g, 'x4lan_lobby_mpprofile').callback()
+        self.assertEqual(self.helper_requests(g)[-1], 'MPPROFILE')
+        # a PC with both: which X4 plays, and the other one with a click
+        g.helper_state = "return {stamp = 3, phase = 'idle', lines = {}, x4_copy = {now = 'steam', next = 'steam'}}"
+        self.frames(g, 40)
+        self.open(g)
+        row = self.row(g, 'x4lan_lobby_x4copy')
+        self.assertEqual((row.name, row.value), ('X4 Online plays your X4 from Steam', 'Use X4 from GOG'))
+        row.callback()
+        self.assertEqual(self.helper_requests(g)[-1], 'X4COPY|gog')
+        g.helper_state = "return {stamp = 4, phase = 'idle', lines = {}, x4_copy = {now = 'steam', next = 'gog'}}"
+        self.frames(g, 40)
+        self.open(g)
+        row = self.row(g, 'x4lan_lobby_x4copy')
+        self.assertEqual((row.name, row.value), ('X4 Online plays your X4 from GOG from its next start on', 'Use X4 from Steam'))
+        row.callback()
+        self.assertEqual(self.helper_requests(g)[-1], 'X4COPY|steam')
+        self.assertFalse(any('ERROR' in t for t in self.logs(g)), self.logs(g))
+
     def test_a_blocked_firewall_offers_one_click(self):
         # the router opened the ports but a firewall on the PC blocked them (the live runs of 23 Nov): FIREWALL
         lua, g = self.start()

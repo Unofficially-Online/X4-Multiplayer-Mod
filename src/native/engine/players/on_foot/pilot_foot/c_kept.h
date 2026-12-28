@@ -1,10 +1,15 @@
 /* Pilot foot, part: K3's code patch: the look site's word by compare-and-swap. The C module's (mouse_look.h
  * includes it); with the module in Rust the patch is the Rust's (look_swap.rs, patch::swap_code). */
 
-/* The word in the running build: the mov's displacement to the same input pointer; the jmp's rel8 stays,
- * as site and target move together. */
+/* The word in the running build: the mov's displacement to the same input pointer, the jmp's rel8 to the same
+ * test (GOG's build asks one question less between the two). */
 static inline uint64_t pfoot_look_word(uint64_t word) {
     int32_t d;
+    if ((unsigned char)word == X4_JMP_SHORT) {
+        const unsigned over = (unsigned char)(word >> 8);
+        const uint64_t here = (unsigned char)X4D(PFOOT_LOOK_SITE + 2u + over, PFOOT_LOOK_SITE + 2u);
+        word ^= (over ^ here) << 8;
+    }
     memcpy(&d, (unsigned char *)&word + 3, 4);
     d = X4D((uint32_t)(PFOOT_LOOK_SITE + 7u + (uint32_t)d), PFOOT_LOOK_SITE + 7u);
     memcpy((unsigned char *)&word + 3, &d, 4);

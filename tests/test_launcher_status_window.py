@@ -433,7 +433,7 @@ class StarterTests(Base):
         failure = snap['failure']
         self.assertEqual(failure['title'], 'X4 Online could not find X4: Foundations on this PC.')
         self.assertTrue(failure['choose'])
-        self.assertIn('install it through Steam, then press Try again', failure['help'][0])
+        self.assertIn('install it through Steam or GOG, then press Try again', failure['help'][0])
         self.assertIn('press "Choose the X4 folder"', failure['help'][1])
         self.assertNotIn('--game', json.dumps(snap))
         self.assertEqual(snap['keep_s'], progress.KEEP_UNTIL_CLOSED)

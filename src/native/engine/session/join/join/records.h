@@ -462,7 +462,8 @@ _Static_assert(sizeof(join_steer_rec) == 832, "join v9 record layout (native_gat
 
 /* ---- Version 10: SOLVER, BULLET ---- */
 
-/*   SOLVER  every navigation Agent's motion solver, its pointers into itself and the image normalized
+/*   SOLVER  every navigation Agent's motion solver, its pointers into itself and the image normalized; one
+ *           that names a place of X4 our map does not know (JOIN_SOLVER_UNKNOWN) is not applied
  *   BULLET  a census of the projectiles in flight at T; the joiner writes nothing
  * Only SOLVER's (portable, kind) enter the portable digest: the constructor leaves bytes unset. */
 #define JOIN_SOLVER_BYTES 0x18f60u
@@ -473,7 +474,8 @@ _Static_assert(sizeof(join_steer_rec) == 832, "join v9 record layout (native_gat
 #define JOIN_BULLET_MACRO 64u
 enum {
     JOIN_SOLVER_ACTIVE = 1u,
-    JOIN_SOLVER_OVERFLOW = 2u
+    JOIN_SOLVER_OVERFLOW = 2u,
+    JOIN_SOLVER_UNKNOWN = 4u
 };
 enum {
     JOIN_BULLET_NO_SHOOTER = 1u,

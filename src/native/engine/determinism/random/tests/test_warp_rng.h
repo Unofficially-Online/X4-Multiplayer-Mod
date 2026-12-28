@@ -639,7 +639,7 @@ static void test_warp_rng_native_image(const char *path) {
     assert(fread(&dos, 1, sizeof(dos), file) == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
            dos.e_lfanew > 0 && dos.e_lfanew < 4096);
     assert(!fseek(file, dos.e_lfanew, SEEK_SET) && fread(&nt, 1, sizeof(nt), file) == sizeof(nt) &&
-           nt.OptionalHeader.SizeOfImage == 0x6fa9000);
+           nt.OptionalHeader.SizeOfImage == x4_rva(0x6fa9000));
     unsigned char *prior = image;
     image = VirtualAlloc(NULL, nt.OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     assert(image);
@@ -688,7 +688,7 @@ static void test_warp_rng_native_image(const char *path) {
     {
         const unsigned calls[6] = {0xe90baa, 0xe91166, 0xe912e9, 0xe914f8, 0x36ad1d, 0x5cf1c6};
         for (unsigned i = 0; i < 6; i++) {
-            assert(X4P(calls[i])[0] == 0xe8 && calls[i] + 5 + *(int32_t *)(X4P(calls[i]) + 1) == WR_CTOR);
+            assert(X4P(calls[i])[0] == 0xe8 && X4CALLED(calls[i]) == WR_CTOR);
         }
     }
     X4P(WR_CTOR + 0x40)[0] ^= 1;

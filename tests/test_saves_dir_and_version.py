@@ -240,6 +240,21 @@ class NativeLobbySavesAndVersionUiTests(views.Views):
         drawn.press('Reset')
         self.assertEqual(self.requests(g)[-1], 'RESETSAVESDIR')
 
+    def test_x4_from_gog_on_the_form(self):
+        """The Host form's last section: GOG's X4 without the switch for Steam's Play; both shops' X4 with a choice."""
+        lua, g = self.start()
+        drawn = self.show(lua, g, views.state_of({'name': 'gog', 'phase': 'idle', 'lines': [], 'shop': 'gog',
+                                                  'steam_play': {'mp_profile': True},
+                                                  'x4_copy': {'now': 'gog', 'next': 'gog'}}, stamp=1))
+        self.clean(g)
+        texts, buttons = drawn.texts(), drawn.buttons()
+        self.assertIn('X4 from GOG', texts)
+        self.assertNotIn("Steam's Play starts X4 Online", texts)
+        self.assertIn('X4 Online plays your X4 from GOG', texts)
+        self.assertIn('Restart in the multiplayer profile', buttons)
+        drawn.press('Use X4 from Steam')
+        self.assertEqual(self.requests(g)[-1], 'X4COPY|steam')
+
     def test_waiting_lobby_shows_your_start_dropdown_for_joiner(self):
         lua, g = self.start()
         row = {

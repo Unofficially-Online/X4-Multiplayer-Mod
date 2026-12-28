@@ -33,9 +33,17 @@ static __attribute__((noinline)) size_t x4_rva_miss(size_t rva) {
     }
     return rva;
 }
+/* Behind the image an RVA keeps its distance from the image's end (GOG's image ends 0xd000 sooner); an
+ * address below the image, which wraps, keeps its value. */
+static inline size_t x4_rva_behind(size_t rva, uint32_t end, uint32_t other_end) {
+    return rva > 0xffffffffu ? rva : rva - end + other_end;
+}
 static inline size_t x4_rva_slow(size_t rva) {
-    if (rva < 0x1000u || rva >= x4_builds[x4_build].image_size) {
+    if (rva < 0x1000u) {
         return rva;
+    }
+    if (rva >= x4_builds[0].image_size) {
+        return x4_rva_behind(rva, x4_builds[0].image_size, x4_builds[x4_build].image_size);
     }
     const uint32_t key = x4_memo_key(rva);
     const uint64_t word = x4_rva_memo[X4_MEMO_SLOT(key)];
@@ -61,8 +69,11 @@ static __attribute__((noinline)) size_t x4_rva900_miss(size_t rva) {
     return X4_NO_RVA;
 }
 static inline size_t x4_rva900_slow(size_t rva) {
-    if (rva < 0x1000u || rva >= x4_builds[x4_build].image_size) {
+    if (rva < 0x1000u) {
         return rva;
+    }
+    if (rva >= x4_builds[x4_build].image_size) {
+        return x4_rva_behind(rva, x4_builds[x4_build].image_size, x4_builds[0].image_size);
     }
     const uint32_t key = x4_memo_key(rva);
     const uint64_t word = x4_rva900_memo[X4_MEMO_SLOT(key)];

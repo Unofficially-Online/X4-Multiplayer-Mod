@@ -243,8 +243,8 @@ class RelayGameTests(MasterCase):
         game, tickets, start = self.start_game()
         running = self.master.games[game['game_id']].relay
         running.process.kill()
-        deadline = time.monotonic() + 10
-        while time.monotonic() < deadline and self.master.pool.running():
+        deadline = time.monotonic() + 10   # the line is the last thing of the end: the port is free before it
+        while time.monotonic() < deadline and not any('over (the relay ended' in line for line in self.logs):
             time.sleep(0.2)
         self.assertEqual(self.master.pool.running(), 0)
         self.assertEqual(self.lobby(game, tickets[2], ip=PLAYER_IP).json['state'], 'ended')
@@ -543,8 +543,8 @@ class IdleRelayTests(MasterCase):
         joined = self.join(game).json
         self.call('POST', f'/api/v1/games/{game["game_id"]}/ready', {'ticket': joined['ticket']}, ip=PLAYER_IP)
         self.call('POST', f'/api/v1/games/{game["game_id"]}/start', {'secret': game['secret']})
-        deadline = time.monotonic() + 15
-        while time.monotonic() < deadline and self.master.pool.running():
+        deadline = time.monotonic() + 15   # as above: the line comes last
+        while time.monotonic() < deadline and not any('over (no step for 2 s)' in line for line in self.logs):
             time.sleep(0.3)
         self.assertEqual(self.master.pool.running(), 0)
         self.assertTrue(any('over (no step for 2 s)' in line for line in self.logs), self.logs)

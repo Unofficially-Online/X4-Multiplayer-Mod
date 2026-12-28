@@ -265,7 +265,7 @@ x4::c_api! {
         fn site_resume_a_c(i: c_uint) -> c_uint = "pview_sites[i].resume_a";
         fn site_resume_b_c(i: c_uint) -> c_uint = "pview_sites[i].resume_b";
         fn site_original_c(i: c_uint, out: *mut u8) =
-            "(void)memcpy(out, PVIEW_ORIGINAL(&pview_sites[i]), sizeof pview_sites[i].original)";
+            "(void)memcpy(out, PVIEW_ORIGINAL(&pview_sites[i]), pview_sites[i].length)";
     }
     constants {
         PVIEW_SITES = SITES;

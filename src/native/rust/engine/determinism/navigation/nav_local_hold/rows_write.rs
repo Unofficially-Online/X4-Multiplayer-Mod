@@ -59,7 +59,7 @@ pub fn frames_write(out: &mut [u8]) {
     let mut stack = [core::ptr::null_mut::<c_void>(); FRAMES + 4];
     let got = x4::stack::capture(1, &mut stack);
     let low = image::base() as usize;
-    let high = low.wrapping_add(image_facts::rva::END as usize);
+    let high = image::address(image_facts::rva::END).value(); // the running build's own end
     let capacity = out.len();
     if let Some(first) = out.first_mut() {
         *first = 0;

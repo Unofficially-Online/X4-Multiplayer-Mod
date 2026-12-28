@@ -59,7 +59,8 @@ static int interrupt_origin_pinned(void) {
     for (unsigned i = 0; i < sizeof(interrupt_callsites) / sizeof(*interrupt_callsites); i++) {
         unsigned char bytes[5];
         const interrupt_callsite *site = &interrupt_callsites[i];
-        if (!read_local(X4P(site->caller) - 5, bytes, 5) || memcmp(bytes, site->call, 5)) {
+        if (!read_local(X4P(site->caller) - 5, bytes, 5) ||
+            memcmp(bytes, X4EXPECT(site->caller - 5, site->call, 5), 5)) {
             return 0;
         }
     }

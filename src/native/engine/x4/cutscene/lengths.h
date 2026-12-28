@@ -29,9 +29,8 @@ static int ckeep_pins(unsigned char *base) {
     if (root[0] != 0x48 || root[1] != 0x8b || root[2] != 0x0d) {
         return 0;
     }
-    /* Both supported images keep the root at the same data offset. */
     memcpy(&rel, root + 3, 4);
-    if ((size_t)(root + 7 + rel - base) != CKEEP_ROOT) {
+    if ((size_t)(root + 7 + rel - base) != x4_rva(CKEEP_ROOT)) {
         return 0;
     }
     memcpy(&word, X4B(base, CKEEP_SITE), 8);

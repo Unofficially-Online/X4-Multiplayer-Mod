@@ -35,7 +35,7 @@ import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import chatkeys, console, extension, game, instance, priority, profile, session, steam, timelines
+from . import chatkeys, console, extension, game, instance, priority, profile, session, shop, steam, timelines
 
 LOBBY_LUA = session.ROOT / 'tools/dev/native_gate_lobby.lua'
 LOBBY_UI = 'ui/native_gate_lobby.lua'
@@ -207,7 +207,10 @@ def lua_value(value):
 
 
 def state_text(stamp, phase, lines, **fields):
-    """lobby/state.lua: a Lua file that returns what the page shows (the game reads it with loadfile)."""
+    """lobby/state.lua: a Lua file that returns what the page shows (the game reads it with loadfile). In X4 from GOG the
+    page knows its shop, and the launcher's sentences are its players' (shop.words)."""
+    if shop.HERE == shop.GOG:
+        lines, fields = shop.words(lines), {**shop.words(fields), 'shop': shop.GOG}
     rows = [f'stamp = {int(stamp)}', f'phase = {lua_string(phase)}']
     rows += [f'{k} = {lua_value(v)}' for k, v in fields.items() if v is not None]
     rows.append('lines = {' + ', '.join(lua_string(t) for t in lines) + '}')
@@ -1055,11 +1058,11 @@ def lobby_run(o: LobbyOptions, log=print):
         raise SystemExit('x4ls lobby takes an overlay without open slots (every player is there at the start)')
     if not 0 <= o.lane <= len(profile.PROFILES):
         raise SystemExit(f'--lane must be 1..{len(profile.PROFILES)} (0: the first free one)')
+    install = game.install_of(o.game)   # first: X4 from GOG needs no Steam
     ok, message = steam.status()
     if not ok and not o.steam_fix:
         raise SystemExit(message)
     extension.verify_overlay(o.overlay)
-    install = Path(o.game) if o.game else game.find_install()
     game.verify_exe(install)
     leave = game.leave_out_for(o.snapshot, install) if o.snapshot else ()   # the DLCs the session's save was made with
     lookahead, tick_hz, last = session.play_settings(o.overlay, clients)

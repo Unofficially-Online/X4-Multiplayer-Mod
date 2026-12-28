@@ -8,6 +8,8 @@ pub const NO_RVA: usize = 0xffff_fff0;
 pub const MEMO_WORDS: usize = 8192;
 /// The PE header range is common to all builds.
 const FIRST_SECTION: usize = 4096;
+/// The original image's size (x4_builds[0].image_size).
+const ORIGINAL_SIZE: usize = ::x4::image::IMAGE_SPAN as usize;
 
 /// Select the table, memo, counter and missing-address result as one direction.
 #[derive(Clone, Copy)]
@@ -52,10 +54,23 @@ fn miss(direction: Direction, rva: usize) -> usize {
     mapped
 }
 
-/// Identity on the original build, in the headers and outside the image. Never memoize a gap.
+/// Behind the image an RVA keeps its distance from the image's end (GOG's image ends 0xd000 sooner); an address below
+/// the image, which wraps, keeps its value.
+fn behind(rva: usize, end: usize, other_end: usize) -> usize {
+    if rva > u32::MAX as usize { rva } else { rva - end + other_end }
+}
+
+/// Identity on the original build and in the headers. Never memoize a gap.
 pub fn map(direction: Direction, rva: usize) -> usize {
-    if c_api::current() == 0 || rva < FIRST_SECTION || rva >= c_api::image_size() {
+    if c_api::current() == 0 || rva < FIRST_SECTION {
         return rva;
+    }
+    let (end, other_end) = match direction {
+        Direction::Forward => (ORIGINAL_SIZE, c_api::image_size()),
+        Direction::Back => (c_api::image_size(), ORIGINAL_SIZE),
+    };
+    if rva >= end {
+        return behind(rva, end, other_end);
     }
     let key = key(rva);
     let word = c_api::load(direction, slot(key));

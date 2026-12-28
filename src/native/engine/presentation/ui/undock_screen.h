@@ -115,9 +115,9 @@ static int udscr_pins(const unsigned char *base) {
            hash_ok(X4B(base, UDSCR_UNDOCK_PIN), UDSCR_UNDOCK_PIN_SIZE, UDSCR_UNDOCK_PIN_SHA) &&
            hash_ok(X4B(base, UDSCR_UNDOCKED_PIN), UDSCR_UNDOCKED_PIN_SIZE, UDSCR_UNDOCKED_PIN_SHA) &&
            X4B(base, UDSCR_UNDOCK_RET - 5u)[0] == 0xe8 &&
-           (uint32_t)((int64_t)UDSCR_UNDOCK_RET + a) == UDSCR_RAISE &&
+           X4REL(UDSCR_UNDOCK_RET, a) == UDSCR_RAISE &&
            X4B(base, UDSCR_UNDOCKED_RET - 5u)[0] == 0xe8 &&
-           (uint32_t)((int64_t)UDSCR_UNDOCKED_RET + b) == UDSCR_RAISE &&
+           X4REL(UDSCR_UNDOCKED_RET, b) == UDSCR_RAISE &&
            !memcmp(X4B(base, UDSCR_UNDOCK_NAME), "playerUndock", 13) &&
            !memcmp(X4B(base, UDSCR_UNDOCKED_NAME), "playerUndocked", 15);
 }

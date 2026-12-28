@@ -882,7 +882,7 @@ static void test_anim_clock_image(const char *path) {
     assert(fread(&dos, 1, sizeof(dos), file) == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
            dos.e_lfanew > 0 && dos.e_lfanew < 4096);
     assert(!fseek(file, dos.e_lfanew, SEEK_SET) && fread(&nt, 1, sizeof(nt), file) == sizeof(nt) &&
-           nt.OptionalHeader.SizeOfImage == 0x6fa9000);
+           nt.OptionalHeader.SizeOfImage == x4_rva(0x6fa9000));
     unsigned char *prior = image;
     image = VirtualAlloc(NULL, nt.OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     assert(image);
@@ -927,9 +927,9 @@ static void test_anim_clock_image(const char *path) {
                                                          ".?AVBombLauncher@U@@"};
         for (unsigned i = 0; i < ANIMC_WEAPONS; i++) {
             const uint64_t col = *(uint64_t *)(X4P(animc_weapon_vt[i]) - 8) - 0x140000000ull;
-            const uint32_t td = *(uint32_t *)(X4P(col) + 12);
-            assert(*(uint32_t *)(X4P(col)) == 1 && *(uint32_t *)(X4P(col) + 4) == 0 &&
-                   !strcmp((const char *)X4P(td) + 16, names[i]));
+            const uint32_t td = *(uint32_t *)(image + col + 12);
+            assert(*(uint32_t *)(image + col) == 1 && *(uint32_t *)(image + col + 4) == 0 &&
+                   !strcmp((const char *)image + td + 16, names[i]));
         }
         /* and a docking bay's (U::DockingBay, primary: offset 0); the locator and the name are the running build's RVAs */
         const uint64_t col = *(uint64_t *)(X4P(ANIMC_DOCK_VT) - 8) - 0x140000000ull;

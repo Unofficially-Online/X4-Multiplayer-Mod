@@ -446,6 +446,11 @@ pub(super) fn restore() -> bool {
     ok
 }
 
+/// The mask of the sites that stand and the refused attempts so far.
+pub(super) fn standing() -> (u32, u64) {
+    (INSTALLED.load(Acquire), REFUSED.load(Relaxed))
+}
+
 /// Return the prepared entry trampoline for `IDX_PLAYER_IS_PILOTING`.
 #[inline]
 pub(super) fn is_piloting_trampoline() -> Option<IsPilotingFn> {

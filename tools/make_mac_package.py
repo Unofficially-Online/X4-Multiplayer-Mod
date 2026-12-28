@@ -35,10 +35,11 @@ def refuse(text):
 def x4_builds():
     sys.path.insert(0, str(ROOT / 'src'))
     try:
+        from lockstep.launcher import shop
         from lockstep.launcher.x4_builds import BUILDS
     finally:
         sys.path.pop(0)
-    return [build['sha256'] for build in BUILDS]
+    return [build['sha256'] for build in BUILDS if shop.of_build(build) == shop.STEAM]   # GOG's X4: on Windows only
 
 
 def version_of(msi, version=None):

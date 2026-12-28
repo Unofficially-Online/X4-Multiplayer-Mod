@@ -1473,7 +1473,7 @@ static void test_tempzone_order_native_image(const char *path) {
     assert(fread(&dos, 1, sizeof(dos), file) == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
            dos.e_lfanew > 0 && dos.e_lfanew < 4096);
     assert(!fseek(file, dos.e_lfanew, SEEK_SET) && fread(&nt, 1, sizeof(nt), file) == sizeof(nt) &&
-           nt.OptionalHeader.SizeOfImage == 0x6fa9000);
+           nt.OptionalHeader.SizeOfImage == x4_rva(0x6fa9000));
     unsigned char *prior = image;
     image = VirtualAlloc(NULL, nt.OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     assert(image);
@@ -1497,7 +1497,7 @@ static void test_tempzone_order_native_image(const char *path) {
                                TZ_SWITCH_FIND - 5},
                    flags[4] = {0xe9108d, 0xe91229, 0xe89091, 0xe89121};
     for (unsigned i = 0; i < 4; i++) {
-        assert(X4P(calls[i])[0] == 0xe8 && calls[i] + 5 + *(int32_t *)(X4P(calls[i]) + 1) == TZ_FIND);
+        assert(X4P(calls[i])[0] == 0xe8 && X4CALLED(calls[i]) == TZ_FIND);
         assert(!memcmp(X4P(flags[i]), i & 1 ? "\x45\x33\xc9" : "\x41\xb1\x01", 3));
     }
     /* Slot globals: the flag test, the lock, the store and the flag set in Agent_UpdatePathing; RunPass's clear. */
@@ -1534,11 +1534,10 @@ static void test_tempzone_order_native_image(const char *path) {
                                           {0x787889, 0x8439d0}};
         for (unsigned i = 0; i < sizeof(live_calls) / sizeof(*live_calls); i++) {
             unsigned at = live_calls[i][0];
-            assert(X4P(at)[0] == 0xe8 && at + 5 + *(int32_t *)(X4P(at) + 1) == live_calls[i][1]);
+            assert(X4P(at)[0] == 0xe8 && X4CALLED(at) == live_calls[i][1]);
         }
         for (unsigned at = TZ_CREATE; at < TZ_CREATE + TZ_CREATE_SIZE - 4; at++) {
-            assert(X4P(at)[0] != 0xe8 ||
-                   at + 5 + *(int32_t *)(X4P(at) + 1) != 0x3d6e50); /* no ConnectTo in the creator */
+            assert(X4P(at)[0] != 0xe8 || X4CALLED(at) != 0x3d6e50); /* no ConnectTo in the creator */
         }
         assert(!memcmp(X4P(0x3d6ee0), "\x48\x3b\x5f\x70", 4) &&
                !memcmp(X4P(0x3d6ee6), "\x4c\x39\x7f\x78", 4));

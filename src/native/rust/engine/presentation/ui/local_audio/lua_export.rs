@@ -24,6 +24,7 @@ pub fn local_audio_status(lua: &mut Lua) -> i32 {
     lua.push_status_row(c"local_audio_status", &mut out, |row| {
         if c_api::accept_ui() {
             status(row);
+            super::super::p2_sensory::status(row);
             row.end()
         } else {
             0

@@ -293,7 +293,7 @@ static unsigned char *test_pmath_map(const char *path) {
     IMAGE_NT_HEADERS64 nt;
     assert(fread(&dos, 1, sizeof(dos), file) == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE);
     assert(!fseek(file, dos.e_lfanew, SEEK_SET) && fread(&nt, 1, sizeof(nt), file) == sizeof(nt) &&
-           nt.OptionalHeader.SizeOfImage == 0x6fa9000);
+           nt.OptionalHeader.SizeOfImage == x4_rva(0x6fa9000));
     unsigned char *m = VirtualAlloc(NULL, nt.OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE,
                                     PAGE_EXECUTE_READWRITE);
     assert(m);

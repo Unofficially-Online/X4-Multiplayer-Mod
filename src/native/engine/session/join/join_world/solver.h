@@ -35,9 +35,11 @@ static uint32_t join_solver_dormant;
 static join_solver_rec join_solver_scratch;
 static join_bullet_rec join_bullet_scratch;
 /* in Rust: session/join/join_world/solver_capture.rs */
-/* Every qword of data that points into [self, self+n) as its offset, into the image as its RVA. list: their
- * (offset/8)<<1 | image, in offset order. Returns the count, cap+1 when they do not fit (the data past that
- * point stays raw). Without a list: only normalized. */
+/* Every qword of data that points into [self, self+n) as its offset, into the image as its 9.00 RVA: X4
+ * of another shop lays the same table at another place, so the sender's own RVA is one of its own only.
+ * list: their (offset/8)<<1 | image, in offset order. Returns the count, cap+1 when they do not fit,
+ * cap+2 at a place the map does not know (the data past that point stays raw). Without a list: only
+ * normalized, an unknown place as X4_NO_RVA. */
 static uint32_t join_relative(unsigned char *data, size_t n, uintptr_t self, uint32_t *list, uint32_t cap) {
     uint32_t count = 0;
     for (size_t at = 0; at + 8u <= n; at += 8) {
@@ -47,8 +49,11 @@ static uint32_t join_relative(unsigned char *data, size_t n, uintptr_t self, uin
         if (q >= self && q < self + n) {
             q -= self;
         } else if (q >= (uintptr_t)image && q < (uintptr_t)X4P(JOIN_FLIGHT_IMAGE)) {
-            q -= (uintptr_t)image;
+            q = X4R(q);
             in_image = 1;
+            if (list && q == X4_NO_RVA) {
+                return cap + 2u;
+            }
         } else {
             continue;
         }
@@ -81,8 +86,9 @@ static int join_bullet_cmp(const void *a, const void *b) {
 static int join_solver_shape(const join_solver_rec *s, uint32_t n) {
     for (uint32_t i = 0; i < n; i++) {
         const join_solver_rec *r = &s[i];
-        if (!r->portable || (i && r->portable <= s[i - 1].portable) || (r->flags & ~3u) || r->reserved ||
-            r->pointers > JOIN_SOLVER_POINTERS || ((r->flags & JOIN_SOLVER_OVERFLOW) && r->pointers)) {
+        if (!r->portable || (i && r->portable <= s[i - 1].portable) || (r->flags & ~7u) || r->reserved ||
+            r->pointers > JOIN_SOLVER_POINTERS ||
+            ((r->flags & (JOIN_SOLVER_OVERFLOW | JOIN_SOLVER_UNKNOWN)) && r->pointers)) {
             return 0;
         }
         for (uint32_t k = 0; k < JOIN_SOLVER_POINTERS; k++) {
@@ -240,8 +246,9 @@ static int join_solver_number(uint64_t q) {
 }
 /* A solver block's bytes into r: its pointers into itself or the image made relative and listed, every
  * address of this process's memory marked JOIN_SOLVER_HEAP (version 12; below 4 GiB too under Wine);
- * JOIN_SOLVER_OVERFLOW and the bytes raw when the list does not fit. solver_mapped counts the addresses, not the empty
- * words of the axis lists, which are marked, too. 0: unreadable. */
+ * JOIN_SOLVER_OVERFLOW and the bytes raw when the list does not fit, JOIN_SOLVER_UNKNOWN when it names
+ * a place of X4 the map does not know. solver_mapped counts the addresses, not the empty words of the
+ * axis lists, which are marked, too. 0: unreadable. */
 static int join_solver_fill(join_solver_rec *r, const unsigned char *solver) {
     if (!join_read(solver, r->data, JOIN_SOLVER_BYTES)) {
         return 0;
@@ -249,7 +256,9 @@ static int join_solver_fill(join_solver_rec *r, const unsigned char *solver) {
     const uint32_t count =
             join_relative(r->data, JOIN_SOLVER_BYTES, (uintptr_t)solver, r->pointer, JOIN_SOLVER_POINTERS);
     if (count > JOIN_SOLVER_POINTERS) {
-        r->flags |= JOIN_SOLVER_OVERFLOW;
+        const int unknown = count > JOIN_SOLVER_POINTERS + 1u;
+        r->flags |= unknown ? JOIN_SOLVER_UNKNOWN : JOIN_SOLVER_OVERFLOW;
+        join_cap.solver_unknown += (uint32_t)unknown;
         memset(r->pointer, 0, sizeof(r->pointer));
         join_read(solver, r->data, JOIN_SOLVER_BYTES);
     } else {

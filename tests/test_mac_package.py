@@ -22,6 +22,7 @@ spec.loader.exec_module(package)
 package.msi_files = lambda msi: {'helper.pyw', 'wineplat.py'}   # a fake installer has no File table to read
 package.build.__defaults__ = (None, package.msi_files)
 sys.path.insert(0, str(ROOT / 'src'))
+from lockstep.launcher import shop  # noqa: E402
 from lockstep.launcher.x4_builds import BUILDS  # noqa: E402
 
 POSIX = os.name == 'posix'
@@ -69,8 +70,8 @@ class Package(unittest.TestCase):
         self.assertIn(f"MSI_SHA256='{hashlib.sha256(msi.read_bytes()).hexdigest()}'", script)
         self.assertIn(f"MSI_NAME='X4-Online-{VERSION}.msi'", script)
         self.assertIn(f"VERSION='{VERSION}'", script)
-        for build in BUILDS:
-            self.assertIn(build['sha256'], script)
+        for build in BUILDS:   # the script finds X4 in Steam's folders only: GOG's X4 is played on Windows
+            (self.assertIn if shop.of_build(build) == shop.STEAM else self.assertNotIn)(build['sha256'], script)
         self.assertNotRegex(script, package.PLACEHOLDER)
         self.assertEqual(values['MSI_SHA256'], hashlib.sha256(msi.read_bytes()).hexdigest())
 

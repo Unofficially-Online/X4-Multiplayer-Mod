@@ -683,7 +683,7 @@ local function ended_view(ftable, info, cols)
   if type(info.to_page) == 'function' then
     row = ftable:addRow({id = 'x4lan_mp_page'}, {})
     UI.button(row, 3, 3, 'Back to the Multiplayer page', function() info.to_page() end, true,
-      'X4 restarts: it closes and opens again in its multiplayer profile, on the Multiplayer page, to host or join another game (not your single-player profile: for that, Quit X4 and start X4 from Steam)')
+      'X4 restarts: it closes and opens again in its multiplayer profile, on the Multiplayer page, to host or join another game (not your single-player profile: for that, Quit X4 and start X4 from Steam or GOG)')
     row = ftable:addRow(false, {})
     UI.text(row, 2, cols - 1, UI.END_RESTART, 'info')
   end
@@ -1641,7 +1641,7 @@ local function unsent(text, why)
   note('REQUEST_UNSENT ' .. kind .. ': ' .. tostring(why))
   local state = lobby.state
   lobby.state = {stamp = state.stamp, phase = 'error', log = state.log, host_starts = state.host_starts,
-    steam_play = state.steam_play, lines = {
+    steam_play = state.steam_play, x4_copy = state.x4_copy, shop = state.shop, lines = {
       "X4 Online's helper did not get the request (" .. kind .. '):',
       tostring(why):sub(1, 150),
       'Try again. If it happens again, close X4, start "X4 Online" from its shortcut, and send us the log:',
@@ -3905,12 +3905,35 @@ end
 -- How this PC's Steam starts X4 (state.steam_play from the launcher: on, pending, steam_running; steamlib.py) and, in an
 -- X4 that Steam's Play started through X4 Online (lobby.single), Single-player: X4 starts again as Steam starts it, in
 -- the player's own profile.
+-- X4 from GOG (state.shop 'gog', shop.py): no switch, for Steam's Play has nothing to do with it (steam.on is not there).
+-- A PC with both shops' X4 (state.x4_copy: now, next): which of them X4 Online plays, from its next start on.
+UI.SHOP_NAMES = {steam = 'Steam', gog = 'GOG'}
+UI.COPY_TIP = 'This PC has X4 from Steam and from GOG: both play X4 Online with everybody. X4 Online starts the one you choose here'
+function UI.copy_view()
+  local copy = type(lobby.state.x4_copy) == 'table' and lobby.state.x4_copy or nil
+  local now, next_one = copy and UI.SHOP_NAMES[copy.now], copy and UI.SHOP_NAMES[copy.next]
+  if not now or not next_one then
+    return nil
+  end
+  local other = copy.next == 'gog' and 'steam' or 'gog'
+  return {text = 'X4 Online plays your X4 from ' .. next_one .. (now ~= next_one and ' from its next start on' or ''),
+    button = 'Use X4 from ' .. UI.SHOP_NAMES[other], request = 'X4COPY|' .. other}
+end
+
 local function steam_rows(rows)
   local steam = type(lobby.state.steam_play) == 'table' and lobby.state.steam_play or nil
-  if not steam and not lobby_config.single then
+  local copy = UI.copy_view()
+  if not steam and not copy and not lobby_config.single then
     return
   end
-  rows[#rows + 1] = header('Steam')
+  rows[#rows + 1] = header(lobby.state.shop == 'gog' and 'X4 from GOG' or 'Steam')
+  if copy then
+    rows[#rows + 1] = button('x4lan_lobby_x4copy', copy.text, copy.button, function()
+      if free() then
+        request(copy.request)
+      end
+    end, free, UI.COPY_TIP)
+  end
   if lobby_config.single then
     local function single()
       if free() then
@@ -3920,7 +3943,7 @@ local function steam_rows(rows)
     rows[#rows + 1] = button('x4lan_lobby_single', 'Play single-player (X4 starts again in your own profile)',
       'Single-player', single, free, 'X4 starts again as Steam starts it, with your own profile, saves and settings')
   end
-  if steam then
+  if steam and steam.on ~= nil then
     local on = steam.on == true
     local function toggle()
       if free() then
@@ -3941,6 +3964,8 @@ local function steam_rows(rows)
           'Steam closes and starts again with this setting')
       end
     end
+  end
+  if steam then
     if steam.mp_profile == true then   -- a Steam-started X4 in the player's own profile (the helper's steam_view)
       local function mp_profile()
         if free() then
@@ -4092,7 +4117,7 @@ local function name_rows(rows)
     id = 'x4lan_lobby_playername',
     name = 'Your name' .. (from ~= '' and (' (' .. from .. ')') or ''),
     mouseOverText = 'What the other players see: in the lobby, the chat and the saved games. Enter keeps a new one; '
-      .. 'empty and Enter: your Steam name again',
+      .. 'empty and Enter: ' .. (lobby.state.shop == 'gog' and 'no name of your own any more' or 'your Steam name again'),
     edit = {
       hint = 'Your name',
       max = PLAYER_NAME_CHARS,
@@ -4763,7 +4788,8 @@ local function forms_table(form_table, width)
         request('NAME|' .. text)
       end,
       tip = 'What the other players see: in the lobby, the chat and the saved games (' .. (from ~= '' and from or 'no name')
-        .. '). Enter keeps a new one; empty and Enter: your Steam name again'})
+        .. '). Enter keeps a new one; empty and Enter: '
+        .. (lobby.state.shop == 'gog' and 'no name of your own any more' or 'your Steam name again')})
     local keys = type(state.chat_keys) == 'table' and state.chat_keys or nil
     if keys then   -- the keys that open the chat (CHATKEY|<text>, chatkeys.py)
       local kshown = chat_keys_shown(keys.keys)
@@ -5157,10 +5183,22 @@ local function forms_table(form_table, width)
     end
   end
   local steam = type(state.steam_play) == 'table' and state.steam_play or nil
-  if steam then
+  local copy = UI.copy_view()
+  if steam or copy then
     form_table:addEmptyRow(UI.SECTION / 2)
     UI.line(form_table, cols, 1)
-    UI.section(form_table, cols, 'Steam')
+    UI.section(form_table, cols, state.shop == 'gog' and 'X4 from GOG' or 'Steam')
+  end
+  if copy then
+    row = form_table:addRow({id = 'x4lan_lobby_x4copy'}, {})
+    UI.text(row, 1, 2, copy.text, free() and 'label' or 'inactive', nil, UI.COPY_TIP)
+    UI.button(row, 3, 2, copy.button, function()
+      if free() then
+        request(copy.request)
+      end
+    end, free(), UI.COPY_TIP, action_error('x4lan_lobby_x4copy'))
+  end
+  if steam and steam.on ~= nil then
     local on = steam.on == true
     row = form_table:addRow({id = 'x4lan_lobby_steamplay'}, {})
     UI.text(row, 1, 3, "Steam's Play starts X4 Online", free() and 'label' or 'inactive', nil,
@@ -5182,6 +5220,8 @@ local function forms_table(form_table, width)
         end, free(), 'Steam closes and starts again with this setting (X4 closes)', action_error('x4lan_lobby_steamrestart'))
       end
     end
+  end
+  if steam then
     if steam.mp_profile == true then   -- a Steam-started X4 in the player's own profile (the helper's steam_view)
       row = form_table:addRow({id = 'x4lan_lobby_mpprofile'}, {})
       UI.text(row, 1, 2, 'Host and Join without a restart', free() and 'label' or 'inactive')

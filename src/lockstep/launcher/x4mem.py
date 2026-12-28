@@ -39,6 +39,9 @@ SEED_BUILDS = {
     0x6b0ef151: ('environment_zone', 0x6cf1520, (
         (0x9ee970, 0x60, '0ff291da0fabe6b5a2b7013dbc580dc1a079850cca9f2a34fcf8559c8dcfca6e'),
         (0x975d40, 0x55, '06de048730e20faa91e9cca5e9c83d5c61794f5eeb4abaf3c9b0460a01a76ad1'))),
+    0x6b0eef6c: ('gog', 0x6ce4f48, (   # GOG's X4.exe of build 634655: the same functions, other places
+        (0x9e67c0, 0x60, '5f9c1382a080aa835e10f2439bc8858a109135d4fc88170d6e699d6707ad7532'),
+        (0x96db90, 0x55, '06de048730e20faa91e9cca5e9c83d5c61794f5eeb4abaf3c9b0460a01a76ad1'))),
 }
 # {PE TimeDateStamp: (build name, FileIO* global's RVA, ((code RVA, length, SHA-256), ...))}:
 # pins are GetSaveFolderPath (reads [FileIO]+0x28 + "save\\") and XLib::RemoveFile (base[personal] = FileIO+8+0x20*p).
@@ -50,6 +53,9 @@ PROFILE_BUILDS = {
     0x6b0ef151: ('environment_zone', 0x6cf1558, (
         (0x23e2c0, 0x9a, '431f0316b204b8d9b5242afd12929e0f22a61f02b4ac13df666d1551f903a1fb'),
         (0x14cc4d0, 0x60, '7bf3e0c25707d2b5d4f1ee94a837d6e426b82d534e5395f97f2d3c7feb1d35ed'))),
+    0x6b0eef6c: ('gog', 0x6ce4f80, (
+        (0x2365b0, 0x9a, '6d38e60bfdacedb5edf51dc4be575fcbda8c5fcb1e17ee612ee978aa1c24ba0e'),
+        (0x14c3eb0, 0x60, 'e5eed65389e2f7ab2572b20e116b4e9d65133424f97ba4b643432cd1c1e7b66e'))),
 }
 # {PE TimeDateStamp: (build name, branch RVA of `74 1f`, ((code RVA, length, SHA-256), ...))}:
 # pins the 0x50-byte uisafemode check in UI Lua state init (`test al, al; je +0x1f` at +0x29).
@@ -58,6 +64,8 @@ PACKAGE_BUILDS = {
         (0xaf8060, 0x50, 'ff20eecdaed38d17ed5f6c96f4ed7ca6c1681678ec3e064cd537889331bc777d'),)),
     0x6b0ef151: ('environment_zone', 0xaf81a9, (
         (0xaf8180, 0x50, '25fcb31cac3f9ea6d16aae1d676b4a46e92ba0354e491057b3c422ed983581bb'),)),
+    0x6b0eef6c: ('gog', 0xaf1259, (
+        (0xaf1230, 0x50, '2665ae0dbe9ae4d2f1b17f8fce7a3f0d58a7ef58c4d860a3211454da3760eef8'),)),
 }
 PROCESS_ACCESS = 0x0008 | 0x0010 | 0x0020 | 0x0400   # VM_OPERATION, VM_READ, VM_WRITE, QUERY_INFORMATION
 

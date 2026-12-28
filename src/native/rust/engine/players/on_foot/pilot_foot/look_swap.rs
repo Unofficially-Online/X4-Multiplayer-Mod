@@ -1,7 +1,7 @@
 //! K3's code patch: X4's look step tests four device values before it takes a mouse look value; on the walker's
 //! client the 8-byte word at the look site (`mov rcx,[input]; cmp byte`) becomes `jmp +0x51` to the controller's
-//! own test, swapped by one compare-and-swap. The mov's displacement is relocated for the running build; the jmp's
-//! rel8 stays, as site and target move together.
+//! own test, swapped by one compare-and-swap. The mov's displacement and the jmp's rel8 are relocated for the running
+//! build (GOG's asks one question less between the site and that test).
 use x4::data::first_person_controller;
 use x4::{Address, image, patch};
 
@@ -14,10 +14,19 @@ const LOOK_SITE: u32 = first_person_controller::site::LOOK_DEVICE_TESTS.rva;
 const DISP_AT: usize = 3;
 /// The end of the mov (its disp32 counts from there).
 const MOV_END: u32 = 7;
+/// The first byte of `jmp rel8`.
+const JUMP: u8 = 0xeb;
+/// The end of the jmp (its rel8 counts from there).
+const JUMP_END: u32 = 2;
 
-/// The word in the running build: the mov's displacement to the same input pointer (pfoot_look_word).
+/// The word in the running build: the mov's displacement to the same input pointer, the jmp's rel8 to the same test
+/// (pfoot_look_word).
 pub fn look_word(word: u64) -> u64 {
     let mut bytes = word.to_le_bytes();
+    if bytes[0] == JUMP {
+        let end = LOOK_SITE + JUMP_END;
+        bytes[1] = (image::rva(end + u32::from(bytes[1])) as i64 - image::rva(end) as i64) as u8;
+    }
     let disp: [u8; 4] = core::array::from_fn(|i| bytes[DISP_AT + i]);
     let d900 = i32::from_le_bytes(disp);
     let end = LOOK_SITE + MOV_END;

@@ -244,7 +244,27 @@ pub fn admit_steer(s: Tables, mine: Tables) -> c_int {
     1
 }
 
-/// Keep this process's heap words when readable, then relocate listed words from the original snapshot.
+/// Whether this PC's map knows every place of X4 the record names. X4 calls through them at the first step, so a record
+/// with one it does not know is refused whole; counted.
+fn places_known(r: &SolverRecord) -> bool {
+    let is_known = r.flags & SOLVER_UNKNOWN == 0
+        && r.pointer[..r.pointers as usize].iter().all(|&entry| {
+            let at = (entry >> 1) as usize * 8;
+            entry & 1 == 0 || image::mapped(listed(r, at) as u32)
+        });
+    if !is_known {
+        c_api::solver_unknown_c();
+    }
+    is_known
+}
+
+/// The listed word of a record at `at`.
+fn listed(r: &SolverRecord, at: usize) -> u64 {
+    u64::from_le_bytes(r.data[at..at + 8].try_into().expect("solver pointer"))
+}
+
+/// Keep this process's heap words when readable, then relocate listed words from the original snapshot, X4's by their
+/// 9.00 RVAs.
 fn write_solver(r: &SolverRecord, solver: Address, version: u32) -> bool {
     let (bytes, own) = c_api::solver_buffers();
     bytes.copy_from_slice(&r.data);
@@ -264,23 +284,30 @@ fn write_solver(r: &SolverRecord, solver: Address, version: u32) -> bool {
     }
     for &entry in &r.pointer[..r.pointers as usize] {
         let at = (entry >> 1) as usize * 8;
-        let q = u64::from_le_bytes(r.data[at..at + 8].try_into().expect("solver pointer"));
-        let base = if entry & 1 != 0 { image::base() as usize } else { solver.value() };
-        bytes[at..at + 8].copy_from_slice(&q.wrapping_add(base as u64).to_le_bytes());
+        let q = listed(r, at);
+        let pointer = if entry & 1 != 0 {
+            image::address(q as u32).value() as u64
+        } else {
+            q.wrapping_add(solver.value() as u64)
+        };
+        bytes[at..at + 8].copy_from_slice(&pointer.to_le_bytes());
     }
     poke(solver, bytes) != 0
 }
 
 /// Prepare a missing solver through the engine and reread its pointer from the Agent.
-fn prepare_solver(agent: Address, flags: u32) -> Result<Address, &'static str> {
+fn prepare_solver(agent: Address, r: &SolverRecord) -> Result<Address, &'static str> {
     if agent.is_null() {
         return Err("agent");
     }
-    if flags & SOLVER_OVERFLOW != 0 {
+    if r.flags & SOLVER_OVERFLOW != 0 {
         return Err("record");
     }
     let at = agent.offset(AGENT_SOLVER);
     let existing = c_api::reader().read::<usize>(at).ok_or("record")?;
+    if !places_known(r) {
+        return Err("place");
+    }
     if existing != 0 {
         return Ok(Address::new(existing));
     }
@@ -303,7 +330,7 @@ pub fn admit_solver(s: Tables, mine: Tables) -> c_int {
             continue;
         };
         let agent = nav_agent(object);
-        let solver = match prepare_solver(agent, r.flags) {
+        let solver = match prepare_solver(agent, r) {
             Ok(solver) => solver,
             Err(check) => {
                 c_api::solver_shape_c();
@@ -345,12 +372,18 @@ pub fn admit_pcsv(s: Tables, mine: Tables) {
     if c_api::pcsv_on_c() == 0 {
         return;
     }
+    let mut rows = 0;
     for r in s.pcsv() {
         let controller = pcsv_controller(c_api::object(runtime_of(mine, r.portable)));
         if controller.is_null() {
             c_api::pcsv_missing_c();
         } else if r.flags & SOLVER_OVERFLOW != 0 || r.kind != PSLOT_VTABLE {
             c_api::pcsv_shape_c();
+        } else if !places_known(r) {
+            c_api::pcsv_shape_c();
+            sample(&mut rows, "pcsv side=joiner id=", r.portable, |row| {
+                row.append_text(" why=shape check=place");
+            });
         } else if write_solver(r, controller.offset(PCSV_AT), s.version()) {
             c_api::pcsv_written_c();
         } else {

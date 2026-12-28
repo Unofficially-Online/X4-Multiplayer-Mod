@@ -160,17 +160,18 @@ class ForceSeed(unittest.TestCase):
 
 class Table(unittest.TestCase):
     def test_the_real_table(self):
-        """Both builds x4_builds names (9.00, the hotfix) are in SEED_BUILDS, PROFILE_BUILDS, and PACKAGE_BUILDS."""
+        """Every X4.exe x4_builds names (9.00, the hotfix, GOG's) is in SEED_BUILDS, PROFILE_BUILDS, and PACKAGE_BUILDS."""
         from lockstep.launcher import x4_builds
-        stamps = sorted(build['timestamp'] for build in x4_builds.BUILDS)
+        gog = 0x6b0eef6c   # GOG's X4.exe of build 634655: its .data lies elsewhere
+        stamps = sorted({gog, *(build['timestamp'] for build in x4_builds.BUILDS)})
         self.assertEqual(sorted(x4mem.SEED_BUILDS), stamps)
         self.assertEqual(sorted(x4mem.PROFILE_BUILDS), stamps)
         self.assertEqual(sorted(x4mem.PACKAGE_BUILDS), stamps)
-        for name, gameclient, pins in x4mem.SEED_BUILDS.values():
-            self.assertEqual(gameclient, 0x6cf1520)
+        for stamp, (name, gameclient, pins) in x4mem.SEED_BUILDS.items():
+            self.assertEqual(gameclient, 0x6ce4f48 if stamp == gog else 0x6cf1520)
             self.assertTrue(all(len(sha) == 64 for _rva, _length, sha in pins))
-        for name, fileio, pins in x4mem.PROFILE_BUILDS.values():
-            self.assertEqual(fileio, 0x6cf1558)
+        for stamp, (name, fileio, pins) in x4mem.PROFILE_BUILDS.items():
+            self.assertEqual(fileio, 0x6ce4f80 if stamp == gog else 0x6cf1558)
             self.assertTrue(all(len(sha) == 64 for _rva, _length, sha in pins))
         for name, branch_rva, pins in x4mem.PACKAGE_BUILDS.values():
             self.assertGreater(branch_rva, 0xaf0000)
@@ -181,6 +182,7 @@ class Table(unittest.TestCase):
         candidates = (
             (0x6a1eaded, Path(r'C:\x4-900-pinned\X4.exe')),
             (0x6b0ef151, Path(r'C:\x4-hotfix-634655\X4.exe')),
+            (0x6b0eef6c, Path(r'C:\x4mp\gog-634655\X4.exe')),
         )
         checked = 0
         for expected_stamp, exe_path in candidates:

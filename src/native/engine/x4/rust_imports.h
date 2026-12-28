@@ -17439,6 +17439,10 @@ X4_API unsigned char *x4pfoot_c_image_base(void);
 X4_API unsigned char *x4pfoot_c_image_base(void) {
     return pnat_base;
 }
+X4_API int x4pfoot_c_is_steam(void);
+X4_API int x4pfoot_c_is_steam(void) {
+    return x4_builds[x4_build].steam != 0;
+}
 X4_API int x4pfoot_c_time_now(double *out);
 X4_API int x4pfoot_c_time_now(double *out) {
     (void)out;
@@ -17619,6 +17623,11 @@ X4_API int x4pfoot_c_adopt_ok(uint64_t tick, unsigned char *ship) {
     (void)tick;
     (void)ship;
     return pveh_adopt_ok(tick, ship);
+}
+X4_API int x4pfoot_c_thrown(unsigned char *ship);
+X4_API int x4pfoot_c_thrown(unsigned char *ship) {
+    (void)ship;
+    return pveh_thrown(ship);
 }
 X4_API unsigned char *x4pfoot_c_ship_around(unsigned char *player);
 X4_API unsigned char *x4pfoot_c_ship_around(unsigned char *player) {
@@ -35266,6 +35275,10 @@ X4_API void x4jwd_c_solver_shape_c(void);
 X4_API void x4jwd_c_solver_shape_c(void) {
     ++join_rx.solver_shape;
 }
+X4_API void x4jwd_c_solver_unknown_c(void);
+X4_API void x4jwd_c_solver_unknown_c(void) {
+    ++join_rx.solver_unknown;
+}
 X4_API void x4jwd_c_splm_alloc_c(void);
 X4_API void x4jwd_c_splm_alloc_c(void) {
     ++join_rx.splm_alloc;
@@ -36536,6 +36549,10 @@ X4_API void x4jwd_c_mapped_reset_c(void) {
 X4_API void x4jwd_c_count_solver_mapped_c(void);
 X4_API void x4jwd_c_count_solver_mapped_c(void) {
     ++join_cap.solver_mapped;
+}
+X4_API void x4jwd_c_count_solver_unknown_c(void);
+X4_API void x4jwd_c_count_solver_unknown_c(void) {
+    ++join_cap.solver_unknown;
 }
 X4_API void x4jwd_c_count_solver_over_c(void);
 X4_API void x4jwd_c_count_solver_over_c(void) {
@@ -38674,7 +38691,7 @@ X4_API void x4jwd_c_reset_splines_c(void) {
 }
 X4_API void x4jwd_c_reset_solvers_c(void);
 X4_API void x4jwd_c_reset_solvers_c(void) {
-    (join_solver_dormant = 0, join_cap.solver_over = 0, join_cap.solver_mapped = 0);
+    (join_solver_dormant = 0, join_cap.solver_over = join_cap.solver_mapped = join_cap.solver_unknown = 0);
 }
 X4_API int x4jwd_c_note_object_c(const char *what, uint64_t id);
 X4_API int x4jwd_c_note_object_c(const char *what, uint64_t id) {
@@ -43419,7 +43436,7 @@ X4_API void x4pview_c_site_original_c(unsigned i, uint8_t *out);
 X4_API void x4pview_c_site_original_c(unsigned i, uint8_t *out) {
     (void)i;
     (void)out;
-    (void)memcpy(out, PVIEW_ORIGINAL(&pview_sites[i]), sizeof pview_sites[i].original);
+    (void)memcpy(out, PVIEW_ORIGINAL(&pview_sites[i]), pview_sites[i].length);
 }
 #endif
 

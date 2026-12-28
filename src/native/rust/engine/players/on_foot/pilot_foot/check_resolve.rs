@@ -156,14 +156,15 @@ pub fn check(
         STATE.stage.set(CText::of(stage));
         return Check::Walking;
     }
-    // A PlayerController again: sat down (adopted), another vehicle where one is expected, else stop.
+    // A PlayerController again: sat down (adopted), another vehicle where one is expected or the suit X4
+    // threw its player into, else stop.
     STATE.script_seat.set(false);
     let ship = match read_pointer(controller_now.offset(controller::OBJECT)) {
         Some(ship) if !ship.is_null() => ship,
         _ => return controller_failed(),
     };
     if ship != ship_now {
-        if c_api::adopt_ok(tick, ship_now) == 0 {
+        if c_api::adopt_ok(tick, ship_now) == 0 && c_api::thrown(ship) == 0 {
             return controller_failed();
         }
         STATE.state.set(FootState::SEATED);

@@ -953,7 +953,7 @@ static void test_join_golden(void) {
     solver[0].reserved = 1;
     assert(!join_solver_shape(solver, 1));
     solver[0].reserved = 0;
-    solver[0].flags |= 4u;
+    solver[0].flags |= 8u;
     assert(!join_solver_shape(solver, 1));
     solver[0].flags = JOIN_SOLVER_ACTIVE;
     solver[0].pointer[2] = 1u;
@@ -975,6 +975,8 @@ static void test_join_golden(void) {
         memcpy(solver[0].data + 0x16a0, &q, 8);
     } /* out of the object */
     solver[0].flags |= JOIN_SOLVER_OVERFLOW;
+    assert(!join_solver_shape(solver, 1));
+    solver[0].flags = JOIN_SOLVER_ACTIVE | JOIN_SOLVER_UNKNOWN;
     assert(!join_solver_shape(solver, 1));
     solver[0].flags = JOIN_SOLVER_ACTIVE; /* overflow beside a list */
     bullet[1].index = 2;
@@ -3455,7 +3457,7 @@ static void test_join_native_image(const char *path) {
     assert(fread(&dos, 1, sizeof(dos), file) == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
            dos.e_lfanew > 0 && dos.e_lfanew < 4096);
     assert(!fseek(file, dos.e_lfanew, SEEK_SET) && fread(&nt, 1, sizeof(nt), file) == sizeof(nt) &&
-           nt.OptionalHeader.SizeOfImage == 0x6fa9000);
+           nt.OptionalHeader.SizeOfImage == x4_rva(0x6fa9000));
     unsigned char *prior = image;
     image = VirtualAlloc(NULL, nt.OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     assert(image);
@@ -8138,6 +8140,23 @@ static void test_join_world(void) {
                 tw_admit(&tw_joiner, &f, JOIN_STRICT);
                 assert(!join_admit_world() && !strcmp(join_rx.detail, "world:solver_shape"));
                 tj_solver_fresh = so[1];
+                /* A record that names a place of X4 the saver's map does not know: refused with its row, no
+                 * solver made, none written. */
+                {
+                    int row = 0;
+                    join_t1_reset();
+                    f.solver[0].flags |= JOIN_SOLVER_UNKNOWN;
+                    f.solver[0].pointers = 0;
+                    memset(f.solver[0].pointer, 0, sizeof(f.solver[0].pointer));
+                    tw_admit(&tw_joiner, &f, JOIN_REPORT);
+                    assert(join_admit_world() && join_rx.solver_shape == 1 && join_rx.solver_unknown == 1 &&
+                           !join_rx.solver_created && !join_rx.solver_applied);
+                    for (unsigned i = 0; i < join_rx.nrows; i++) {
+                        row |= strstr(join_rx.rows[i],
+                                      "solver side=joiner id=0000000000002001 why=shape check=place") != NULL;
+                    }
+                    assert(row);
+                }
                 join_tables_free(&f);
                 join_t1_reset();
                 /* Another model class on the joiner: counted, the solver still written. */
@@ -9903,6 +9922,7 @@ static void *tpcsv_find(void *map, uint64_t runtime, unsigned mode) {
     (void)mode;
     return runtime == 0x81ull ? tpcsv_obj[1] : NULL;
 }
+#include "x4/tests/session/solver_two_maps.h"
 static void test_join_pcsv(void) {
     for (unsigned side = 0; side < 2; side++) {
         unsigned char *c = tpcsv_ctl[side], *sv = c + JOIN_PCSV_AT;
@@ -10006,6 +10026,7 @@ static void test_join_pcsv(void) {
     recs[0].kind = PSLOT_VTABLE;
     join_admit_pcsv(&s, &mine);
     assert(join_pcsv_written == 1 && b[0x10] == a[0x10]);
+    tpcsv_two_maps(&s, &mine);
     join_pcsv_on = 0;
     join_world_find = find;
     join_world_map = map;

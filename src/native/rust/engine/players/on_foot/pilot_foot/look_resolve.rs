@@ -25,6 +25,9 @@ pub fn look_device() -> bool {
     if flag_at.read::<u8>().unwrap_or(0) == 0 {
         return false;
     }
+    if c_api::is_steam() == 0 {
+        return true; // GOG's X4 has no overlay to ask about, and its shop object ends before that byte
+    }
     let Some(holder) = read_object(at(input::global::LOOK_HOLDER.rva)) else { return false };
     if let Some(platform) =
         read_pointer(holder.offset(platform_api::proposed::PLATFORM.offset)).filter(|p| !p.is_null())

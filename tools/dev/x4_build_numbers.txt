@@ -1,0 +1,53 @@
+# Numbers of the sources that lie in X4's address range and are no place of X4 on any build (tools/dev/x4_build_table.py):
+# without them the tool could never end with 0. VALUE, then what it is.
+number 15fffe a stand-in of test_join_ids.h
+number 15ffff a stand-in of test_join_ids.h
+number 160000 a stand-in of test_join_ids.h
+number 160001 a stand-in of test_join_ids.h
+number 160002 a stand-in of test_join_ids.h
+number 1615a0 a stand-in of test_mission_owners.h
+number 1615a1 a stand-in of test_mission_owners.h
+number 1615a2 a stand-in of test_mission_owners.h
+number 1615b7 a stand-in of test_mission_owners.h
+number 1615c0 a stand-in of test_mission_owners.h
+number 1624aa a stand-in of test_join.h
+number 162568 a stand-in of test_join_ids.h, test_runtime_ids.h
+number 162569 a stand-in of test_join.h
+number 16281b a stand-in of test_foot_figure.h
+number 162824 a stand-in of test_foot_figure.h
+number 163c1f a stand-in of test_escort_present.h
+number 163e5c a stand-in of test_join.h
+number 163e5d a stand-in of test_join.h
+number 16467c a stand-in of test_pilot_join.h
+number 16467d a stand-in of test_pilot_join.h
+number 16469c a stand-in of test_pilot_join.h
+number 16663b a stand-in of test_nav_local_hold.h
+number 2345678 a stand-in of test_x4_rust.c
+number 273fe70 a stand-in of test_join.h
+number 2900000 a stand-in of test_pilot_travel.h
+number 2d286fc an address of the Linux X4 (fp_redirect.h's Linux rows)
+number 2e27154 an address of the Linux X4 (fp_redirect.h's Linux rows)
+number 3e00001 a stand-in of test_runtime_ids.h
+number 4000000 64 MiB, a size and a bit
+number 4178b89 a stand-in of test_gate.c
+number 4178b8a a stand-in of test_gate.c
+number 5030201 bytes 1, 2, 3, 5 of a test
+number 5550001 a stand-in of test_mission_owners.h
+number 5550002 a stand-in of test_mission_owners.h
+number 5550003 a stand-in of test_mission_owners.h
+number 5550004 a stand-in of test_mission_owners.h
+number 5550009 a stand-in of test_mission_owners.h
+number 5550011 a stand-in of test_camera.h
+number 5550012 a stand-in of test_camera.h
+number 5550013 a stand-in of test_camera.h
+number 5f5e100 a hundred million
+number 6000000 two bits; a test's free address
+number 6660001 a stand-in of test_mission_owners.h
+number 6660002 a stand-in of test_mission_owners.h
+number 6670001 a stand-in of test_mission_owners.h
+number 6670002 a stand-in of test_mission_owners.h
+number 6670003 a stand-in of test_mission_owners.h
+number 6670004 a stand-in of test_mission_owners.h
+number 150000 a stand-in of test_join_ids.h
+number 38f4000 a page (virtual_players' guard pages): on Steam's builds it stays where it is
+number 2f3f9c8 GOG's own place of the save's compress switch, in x4/tests/test_builds.h

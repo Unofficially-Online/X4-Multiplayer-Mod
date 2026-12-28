@@ -2530,7 +2530,7 @@ static unsigned test_uirep_chain(unsigned char *mapped, unsigned resume, const u
     memset(test_uirep_stack, 0, sizeof(test_uirep_stack));
     memset(&c, 0, sizeof(c));
     c.Rsp = (DWORD64)(uintptr_t)(test_uirep_stack + 0x200);
-    c.Rip = (DWORD64)(uintptr_t)(mapped + resume);
+    c.Rip = (DWORD64)(uintptr_t)(X4B(mapped, resume));
     start = c;
     for (unsigned i = 0; i < count; i++) {
         CONTEXT probe = c;

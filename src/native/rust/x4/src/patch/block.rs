@@ -47,7 +47,8 @@ pub fn write_jump(out: &mut [u8], rel: i64) -> bool {
 }
 
 /// C's pview_cas: at the 9.00 RVA `rva` of the image at `base` (the image, or a C test's stand-in), swap
-/// `expected` for `value` in ONE 16-byte compare-and-swap (`lock cmpxchg16b`) of the aligned block holding them.
+/// `expected` for `value` in ONE 16-byte compare-and-swap (`lock cmpxchg16b`) of the aligned block holding them in
+/// the running build (its blocks are not always 9.00's).
 /// Refused (false, nothing changed) when the slices differ in length, when the bytes leave the block, when the
 /// block's protection cannot be raised, or when the block does not hold `expected` there. The block's protection
 /// goes back and its instruction cache is flushed after every attempt that raised it, as in C.
@@ -57,12 +58,13 @@ pub fn swap_block(base: Address, rva: u32, expected: &[u8], value: &[u8]) -> boo
         return false;
     }
     let n = expected.len() as u32;
+    let rva = image::rva(rva) as u32;
     let at = (rva & (BLOCK - 1)) as usize;
     // C's same-block check on the RVA, with C's unsigned wrapping (n = 0 at a block's start is refused).
     if (rva.wrapping_add(n).wrapping_sub(1) & !(BLOCK - 1)) != (rva & !(BLOCK - 1)) {
         return false;
     }
-    let block = image::address_in(base, rva & !(BLOCK - 1)).as_c();
+    let block = base.offset((rva & !(BLOCK - 1)) as usize).as_c();
     let mut old = 0u32;
     // SAFETY: the gate's one code_protect (it checks its range and answers failure); the block is X4's code or the
     // C test's stand-in, as for C's pview_cas.

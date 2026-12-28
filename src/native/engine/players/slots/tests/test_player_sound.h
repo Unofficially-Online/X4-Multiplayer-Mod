@@ -1888,10 +1888,9 @@ static void test_player_sound_native_image(const char *path) {
     {
         unsigned char *col = NULL;
         memcpy(&col, X4P(PRES_SOUND_ENTRY) - 0x10, 8);
-        const uint32_t col_rva = (uint32_t)(col - image);
         uint32_t td = 0;
-        memcpy(&td, X4P(col_rva) + 12, 4);
-        assert(!strcmp((const char *)X4P(td) + 16, ".?AVBase@XSfx@@"));
+        memcpy(&td, col + 12, 4); /* the running build's own number */
+        assert(!strcmp((const char *)image + td + 16, ".?AVBase@XSfx@@"));
     }
     assert(X4P(0x14ea597)[0] == 0xe8 &&
            tpsnd_call_target(image, 0x14ea597) == 0x14f6700u); /* Move -> the voices */

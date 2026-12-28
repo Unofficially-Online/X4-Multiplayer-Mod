@@ -328,3 +328,13 @@ and the gate refused the start for everybody (`stock_slot_not_occupied`). Now th
 (`pfoot_stands`, what `gate.pilot_foot_walking(1)` answers), and the start takes the state the move left: `docked`, no
 controller, that ship's seat nobody's to adopt, until the player gets up (`stage=moved`, counted in `moved_outs=`). The same for
 a late joiner. Not covered: the ship around them is the players' own already.
+
+## A ship shot down around player 1 on foot (27 Dec)
+
+Game 315e78 stopped for everybody (185, `foot_controller`): player 1 stood aboard player 2's ship, their own parked and
+whole, and player 2's ship was shot down. X4 put its player into a spacesuit in that step, as it does for a pilot, and the
+next pass met a controller on a vehicle nobody had asked for. Aboard their own ship the same shot is a death of slot 1's
+ship and has its own way; the walking pass knew other vehicles only behind an airlock or a control action. A living
+spacesuit X4's player controls is now slot 1's vehicle whatever they flew before (`pveh_thrown`, event `thrown:1` in
+front of `suit1:1`). Their own ship stays theirs, as after an airlock. Any other vehicle without an action before it still
+stops the game.

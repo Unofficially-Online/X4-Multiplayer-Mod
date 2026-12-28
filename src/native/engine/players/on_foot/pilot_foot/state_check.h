@@ -113,14 +113,15 @@ static int pfoot_check(uint64_t tick, unsigned char *controller, unsigned char *
         pfoot_stage = pfoot_state == PFOOT_DOCKED ? "docked" : pfoot_state == PFOOT_POST ? "post" : "walking";
         return 1;
     }
-    /* A PlayerController again: sat down (adopted), another vehicle where one is expected (2), else stop. */
+    /* A PlayerController again: sat down (adopted), another vehicle where one is expected or the suit X4
+     * threw its player into (2), else stop. */
     pfoot_script_seat = 0;
     if (!read_local(controller + 0x28, &ship, 8) || !ship) {
         pfoot_fail("foot_controller");
         return -1;
     }
     if (ship != pnat_ship_now) {
-        if (!pveh_adopt_ok(tick, pnat_ship_now)) {
+        if (!pveh_adopt_ok(tick, pnat_ship_now) && !pveh_thrown(ship)) {
             pfoot_fail("foot_controller");
             return -1;
         }

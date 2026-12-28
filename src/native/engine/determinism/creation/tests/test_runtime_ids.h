@@ -1326,7 +1326,7 @@ static void test_runtime_ids_native_image(const char *path) {
     assert(fread(&dos, 1, sizeof(dos), file) == sizeof(dos) && dos.e_magic == IMAGE_DOS_SIGNATURE &&
            dos.e_lfanew > 0 && dos.e_lfanew < 4096);
     assert(!fseek(file, dos.e_lfanew, SEEK_SET) && fread(&nt, 1, sizeof(nt), file) == sizeof(nt) &&
-           nt.OptionalHeader.SizeOfImage == 0x6fa9000);
+           nt.OptionalHeader.SizeOfImage == x4_rva(0x6fa9000));
     unsigned char *prior = image;
     image = VirtualAlloc(NULL, nt.OptionalHeader.SizeOfImage, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     assert(image);
@@ -1406,9 +1406,9 @@ static void test_runtime_ids_native_image(const char *path) {
     assert(!memcmp(X4P(0xcc6ea), "\xc7\x44\x24\x20\x10\x00\x00\x00\xb9\xc0\xaa\xaa\x00\xe8", 14) &&
            X4REL(0xcc6fcu, *(int32_t *)(X4P(0xcc6f8))) == RID_ALLOCATE &&
            *(uint32_t *)(X4P(0xcc6f3)) == RID_BLOCK_BYTES);
-    assert(X4P(0xaf0fc0 - 5)[0] == 0xe8 && 0xaf0fc0u + *(int32_t *)(X4P(0xaf0fc0) - 4) == 0x868e00u);
-    assert(X4P(0x86936c - 5)[0] == 0xe8 && 0x86936cu + *(int32_t *)(X4P(0x86936c) - 4) == 0x8e0250u &&
-           X4P(0x8e26ca - 5)[0] == 0xe8 && 0x8e26cau + *(int32_t *)(X4P(0x8e26ca) - 4) == 0x80d420u);
+    assert(X4P(0xaf0fc0 - 5)[0] == 0xe8 && X4CALLED(0xaf0fc0 - 5) == 0x868e00u);
+    assert(X4P(0x86936c - 5)[0] == 0xe8 && X4CALLED(0x86936c - 5) == 0x8e0250u &&
+           X4P(0x8e26ca - 5)[0] == 0xe8 && X4CALLED(0x8e26ca - 5) == 0x80d420u);
     /* Block 31's last slot and block size as rid_local_link has them: EnsureFreeSlots' count, 0xfffff + (block != 31). */
     assert(!memcmp(X4P(0xcc751), "\x83\xfb\x1f\x41\x0f\x95\xc0\x41\x81\xc0\xff\xff\x0f\x00", 14));
     // clang-format off: tools/dev/x4_build_table.py reads the numbers near these bytes by line

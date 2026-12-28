@@ -6,14 +6,15 @@ import os
 from pathlib import Path
 import sys
 
-from . import console, extension, game, netcli, profile, session, steam
+from . import console, extension, game, netcli, profile, session, shop, steam
 
 
 def doctor(args):
-    install = Path(args.game) if args.game else game.find_install()
+    install = game.install_of(args.game)
     print('X4:', install)
     build = game.verify_exe(install)
-    print(f"X4.exe: accepted build {build['name']} (Steam build {build['steam']}, X4 build {build['number']})")
+    where = 'from GOG' if shop.of_build(build) == shop.GOG else f"Steam build {build['steam']}"
+    print(f"X4.exe: accepted build {build['name']} ({where}, X4 build {build['number']})")
     profile.check_documents()
     print('Documents:', profile.documents())
     ok, message = steam.status()

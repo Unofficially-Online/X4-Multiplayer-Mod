@@ -6,7 +6,7 @@ The gate's sources name X4 9.00 RVAs. For another build this tool
   2. matches every vtable by its RTTI (type name, offset, constructor displacement offset),
   3. maps every RVA the gate sources name in .rdata/.data/_RDATA: an exact reference, a
      vtable, or the object around a reference whose bytes agree through the map,
-  4. finds every SHA-256 pin of the sources in the base image (the numbers near the hash),
+  4. finds every SHA-256 pin of the sources, C and Rust, in the base image (the numbers near the hash),
      proves the pinned range equivalent in the build (the same bytes except decoded
      references, relocated pointers and RVA fields that map) and records the build's hash,
   5. writes the table: identities, segments (base start, base end, delta) sorted for both
@@ -17,6 +17,10 @@ unexplained difference inside a pinned range. Rows hold addresses, lengths and h
 
   python tools/dev/x4_build_table.py --base <9.00 X4.exe> --build <new X4.exe> \
       --name "9.00 hotfix 634655" --number 634655 --steam 27093066 --write
+
+One table holds every later build: name --build, --name, --number and --steam once for each, in the order of the table.
+A build of another shop is linked anew (GOG's X4.exe has no Steam part), so some code lies elsewhere and some functions
+differ: --hand FILE for that build (x4_build_moved.py; '-' for a build that needs none) holds what a person decided.
 """
 import argparse
 import bisect
@@ -32,6 +36,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import x4_build_map as M  # noqa: E402
+import x4_build_moved as V  # noqa: E402
 import lockstep_linux_map as L  # noqa: E402
 import native_tree as T  # noqa: E402
 
@@ -45,6 +50,8 @@ SUMMARY = ROOT / 'src/lockstep/launcher/x4_builds.py'
 TEST_HELPERS = {'test_fp_attack_scenario.h', 'test_fp_redirect_vectors.h', 'test_wide_snprintf.h',
                 'test_rotation_xml_input.c', 'test_rotation_xml_scope.c'}
 BASE_BUILD = {'name': '9.00', 'number': 611726, 'steam': 23660954}
+# Numbers of the sources that are no place of X4 on any build (tests' stand-ins, sizes, Linux addresses).
+NUMBERS = HERE / 'x4_build_numbers.txt'
 
 
 # ------------------------------------------------------------------ sources
@@ -213,7 +220,7 @@ def source_inputs(ranges):
     macros = L.collect_macros(texts)
     lo, hi = min(a for a, _b in ranges), max(b for _a, b in ranges)
     data = sorted(v for v in all_constants(files + tests, macros, lo, hi) if any(a <= v < b for a, b in ranges))
-    shas = sorted({mm.group(1) for t in texts for mm in SHA.finditer(t)})
+    shas = sorted({mm.group(1) for t in texts for mm in SHA.finditer(t)} | set(rust_digests()))
     literals = set()
     for f in files + tests:
         text = source_text(f)
@@ -237,7 +244,7 @@ def base_inputs(old):
     """placed_inputs of the sources as they are, on the base image `old` (an x4_build_map.Image)."""
     files, tests = source_files()
     macros = L.collect_macros([stripped(f) for f in files + tests])
-    pins, _rest = find_pins(files + tests, old, macros)
+    pins, _other, _rest = all_pins(files + tests, old, macros)
     return placed_inputs(pins, find_byte_literals(files + tests, old, macros))
 
 
@@ -283,6 +290,75 @@ def rust_constants(lo, hi, rust=RUST):
                 if lo <= v < hi:
                     found[v].add(f.name)
     return found
+
+
+RUST_DIGEST = re.compile(r'"([0-9a-f]{64})"')
+# Digests of the Rust tree that are no check of X4's bytes: test vectors, the network's own hashes, tests.
+RUST_NO_PINS = ('x4/src/crypto/', 'engine/core/net/')
+# On the line of a digest over a copy whose distances the module zeroes first: the same on every build, no range.
+MASKED = 'x4_build_table: a masked copy'
+
+
+def rust_digests(rust=RUST):
+    """{digest: [(file, line index)]} of the SHA-256 digests the Rust sources carry themselves."""
+    found = collections.defaultdict(list)
+    for f in sorted(rust.rglob('*.rs')) if rust.is_dir() else ():
+        name = f.relative_to(rust).as_posix()
+        if 'target' in f.parts or f.name in ('generated.rs', 'tests.rs') or '/tests/' in name or name.startswith(RUST_NO_PINS):
+            continue
+        for i, line in enumerate(f.read_text(encoding='utf-8', errors='replace').split('\n')):
+            for mm in RUST_DIGEST.finditer(line if MASKED not in line else ''):
+                found[mm.group(1)].append((f, i))
+    return found
+
+
+def rust_pins(old, known, rust=RUST):
+    """({digest: (rva, length, [file:line])}, {digest: [file:line]}): the digests a Rust module carries itself (a hook's
+    own check of X4's bytes, no fact and in no C source), each at the place of the base image it hashes: from a number
+    its file names, comments too, or that number's 16-byte block, up to 64 bytes or as long as another number says. The
+    second part hashes nothing there: a later build's own digest, a masked copy, a text. Without these rows such a check
+    knew only the builds whose digest the module itself names, and refused on every other one (GOG, 27 Dec)."""
+    pins = {}
+    todo = collections.defaultdict(list)   # file -> digests to place
+    places = {}
+    for sha, where in rust_digests(rust).items():
+        if sha not in known:
+            places[sha] = [f'{f.relative_to(rust).as_posix()}:{i + 1}' for f, i in where]
+            for f in {f for f, _i in where}:
+                todo[f].append(sha)
+    for f, shas in sorted(todo.items()):   # of two files with one digest the first by name places it
+        text = RUST_DIGEST.sub('""', f.read_text(encoding='utf-8', errors='replace'))
+        numbers = {int(mm.group(1).replace('_', ''), 16) for mm in RUST_HEX.finditer(text)}
+        starts = {v for v in numbers if 0x1000 <= v < old.image_size}
+        starts |= {v & ~15 for v in starts}
+        lengths = sorted({n for n in numbers if 64 < n <= 0x4000})
+        for a in sorted(starts):
+            left = {sha for sha in shas if sha not in pins}
+            if not left:
+                break
+            for n in [*range(1, 65), *lengths]:
+                if a + n <= old.image_size:
+                    sha = hashlib.sha256(old.img[a:a + n]).hexdigest()
+                    if sha in left:
+                        pins[sha] = (a, n, places[sha])
+    return pins, {sha: where for sha, where in places.items() if sha not in pins}
+
+
+def rust_strays(tables):
+    """The Rust modules' own digests that fit no build of the table: neither a range of the base image nor what a later
+    build holds at a mapped one. Such a check can pass on no X4 we know, or hashes something this tool cannot see."""
+    held = {sha for t in tables for _a, _n, _sha900, sha, _base in t['pins']}
+    return {sha: where for sha, where in tables[0]['rust_rest'].items() if sha not in held} if tables else {}
+
+
+def all_pins(files, old, macros):
+    """find_pins of the C sources and rust_pins: (pins, the C hashes that are no base range, the Rust digests that are
+    none and stand in no C source)."""
+    pins, other = find_pins(files, old, macros)
+    own, rest = rust_pins(old, set(pins))
+    pins.update(own)
+    return (pins, {sha: where for sha, where in other.items() if sha not in own},
+            {sha: where for sha, where in rest.items() if sha not in other})
 
 
 def all_constants(files, macros, lo, hi):
@@ -549,18 +625,30 @@ def build_number(r, at, d):
     return 0
 
 
-def build(base, build_exe, name, number, steam):
-    r = M.derive(base, build_exe)
+def build(base, build_exe, name, number, steam, hand=None):
+    # What a person decided for this build, and the numbers that are no places (of any build).
+    numbers = V.Hand(NUMBERS).numbers
+    decided = V.Hand(hand)
+
+    def refine(old, new, pairs, changed, anchors, segs):
+        return V.Mover(old, new, pairs, changed, anchors, segs, decided).run()
+    r = M.derive(base, build_exe, refine if hand else None)
     r['number'] = number
     old, new = r['old'], r['new']
-    problems = list(r['vt_problems'])
-    for seg in r['segs']:
+    problems = []
+    for problem in r['vt_problems']:
+        gone = next((c for c in decided.gone if problem.startswith(f"vtable b'{c}") and problem.endswith('missing in the build')), None)
+        if gone is None:
+            problems.append(problem)
+        else:
+            decided.use('gone', gone)
+    for seg in r['segs'] if not hand else ():   # a build with a hand file: text_notes names each place of the sources
         if seg[2] % 16:
             problems.append(f'.text segment {seg[0]:x}..{seg[1]:x} moves by {seg[2]:#x}, not a multiple of 16 '
                             '(the gate aligns some 16-byte compare-and-swap blocks in 9.00 RVAs)')
-    if r['anchors'].conflicts:
+    if r['anchors'].conflicts and not hand:
         problems.append(f'{len(r["anchors"].conflicts)} conflicting references')
-    if r['disagree']:
+    if r['disagree'] and not hand:
         problems.append(f'{len(r["disagree"])} references into .text disagree with the segments')
     vt_rows = r['vt_rows']
     r['vt_starts'] = [v[0] for v in vt_rows]
@@ -576,7 +664,15 @@ def build(base, build_exe, name, number, steam):
     consts = all_constants(files + tests, macros, 0x1000, old.image_size)
     data_rows, text_notes, unmapped = [], [], []
     changed = sorted(r['changed_ranges'])
+    if hand:
+        text_notes += unsure_places(r, {v: w for v, w in consts.items() if v not in numbers}, decided)
     for v, where in sorted(consts.items()):
+        if v in decided.places and not ts <= v < te:
+            decided.use('place', v)
+            data_rows.append((v, decided.places[v][0] - v, 'hand', next(s[0] for s in old.sections if s[1] <= v < s[2])))
+            continue
+        if v in numbers:
+            continue
         if ts <= v < te:
             for a, b in changed:
                 if a <= v < b:
@@ -605,12 +701,17 @@ def build(base, build_exe, name, number, steam):
         unmapped = again
         r['matcher'] = M.Matcher(old, new, m)
     # 2. pins
-    pins, other = find_pins(files + tests, old, macros)
+    pins, other, rust_rest = all_pins(files + tests, old, macros)
     pin_rows, pin_problems, same, same_pins = [], [], 0, []
     for sha, (a, n, where) in sorted(pins.items(), key=lambda kv: kv[1][:2]):
         if ts <= a < te:
             seg = m.tmap.find(a)
             seg_end = m.tmap.find(a + n - 1)
+            if (a, n) in decided.pins and seg is not None:
+                decided.use('pin', (a, n))
+                d = seg[2]
+                pin_rows.append((a + d, n, sha, hashlib.sha256(new.img[a + d:a + d + n]).hexdigest(), a))
+                continue
             if seg is None or seg_end is None or seg[2] != seg_end[2]:
                 pin_problems.append(f'{a:x}+{n} crosses a segment boundary ({where[0]})')
                 continue
@@ -656,16 +757,16 @@ def build(base, build_exe, name, number, steam):
     # bytes up to it equal when initialized), and these bytes override the rows above.
     seen, keys = r['anchors'].seen, r['anchor_keys']
     byte_rows, byte_range_problems = {}, []
-    for a, n, name in byte_ranges():
+    for a, n, region in byte_ranges():
         for b in range(a, a + n):
             k = bisect.bisect_right(keys, b) - 1
             if k < 0 or b - keys[k] >= 0x40:
-                byte_range_problems.append(f'{name} {a:x}+{n:x}: byte {b:x} has no reference within 0x40 below it')
+                byte_range_problems.append(f'{region} {a:x}+{n:x}: byte {b:x} has no reference within 0x40 below it')
                 continue
             base, d = keys[k], seen[keys[k]][0] - keys[k]
             raw_end = next((s[3] for s in old.sections if s[1] <= b < s[2]), b + 1)
             if b < raw_end and r['matcher'].forward(base, b + 1, d) < b + 1:
-                byte_range_problems.append(f'{name} {a:x}+{n:x}: byte {b:x} differs from its variable at {base:x} ({d:+#x})')
+                byte_range_problems.append(f'{region} {a:x}+{n:x}: byte {b:x} differs from its variable at {base:x} ({d:+#x})')
                 continue
             byte_rows[b] = d
     if byte_rows:
@@ -689,6 +790,8 @@ def build(base, build_exe, name, number, steam):
     for a, lit, where, strict in literals:
         seg = m.tmap.find(a) if ts <= a < te else None
         if seg is None or m.tmap.find(a + len(lit) - 1) != seg:
+            if hand and ts <= a < te:
+                byte_notes.append(f'{a:x}+{len(lit)} is not in one piece ({where})')
             continue
         d = seg[2]
         got = bytes(new.img[a + d:a + d + len(lit)])
@@ -712,6 +815,10 @@ def build(base, build_exe, name, number, steam):
         if fnv1a64(old.img[a:a + n]) != digest:
             raise SystemExit(f'exact reciprocal window {a:x}+{n}: its digest is not that of the base image')
         seg, seg_end = m.tmap.find(a), m.tmap.find(a + n - 1)
+        if (a, n) in decided.windows and seg is not None:
+            decided.use('window', (a, n))
+            xrcp_rows.append(fnv1a64(new.img[a + seg[2]:a + seg[2] + n]))
+            continue
         if seg is None or seg_end is None or seg[2] != seg_end[2]:
             xrcp_problems.append(f'exact reciprocal window {a:x}+{n} crosses a segment boundary')
             xrcp_rows.append(0)
@@ -728,10 +835,11 @@ def build(base, build_exe, name, number, steam):
             continue
         xrcp_rows.append(fnv1a64(new.img[a + d:a + d + n]))
     ranges = data_ranges(old)
-    return dict(inputs=(ranges, source_inputs(ranges), placed_inputs(pins, literals)),
+    problems += decided.unused()
+    return dict(hand=decided, inputs=(ranges, source_inputs(ranges), placed_inputs(pins, literals)),
                 xrcp_rows=xrcp_rows, xrcp_problems=xrcp_problems, byte_notes=byte_notes, r=r, rows=rows, pins=pin_rows, same=same, same_pins=sorted(same_pins), other=other, unmapped=unmapped, problems=problems,
                 pin_problems=pin_problems + byte_problems, text_notes=text_notes, data_rows=data_rows, consts=consts,
-                name=name, number=number, steam=steam, vt_rows=vt_rows, pins_found=pins, byte_rows=byte_rows,
+                name=name, number=number, steam=steam, vt_rows=vt_rows, pins_found=pins, rust_rest=rust_rest, byte_rows=byte_rows,
                 bytes_same=bytes_same)
 
 
@@ -832,6 +940,32 @@ def find_byte_literals(files, old, macros):
     return out
 
 
+def unsure_places(r, consts, decided):
+    """The places of the sources in a function that holds bytes no reference explains, which a build with a hand file
+    maps by its size and frame alone: the hand file has to say that the function was read (`same`, `pair`)."""
+    old, notes, decode = r['old'], [], V.Decoder()
+    runs = sorted((a, b) for a, b, _name, _why in r['runs'])
+    starts = [a for a, _b in runs]
+    ts, te = old.text()
+    for v, where in sorted(consts.items()):
+        if not ts <= v < te or v in decided.places:
+            continue
+        f = old.function_at(v)
+        lo, hi = f[:2] if f else (v, decode.leaf_end(old, v) or v + 1)
+        if lo in decided.pairs:
+            continue
+        if lo in decided.near:
+            notes.append(f'{v:x} lies in {lo:x}..{hi:x}, which was only lined up (`near`): read it and make it a `pair`')
+            continue
+        mine = [x for x in runs[max(0, bisect.bisect_left(starts, lo) - 1):bisect.bisect_left(starts, hi)] if x[1] > lo]
+        if mine and lo in decided.same and r['map'](v) == v - lo + decided.same[lo][0]:
+            decided.use('same', lo)
+        elif mine:
+            notes.append(f'{v:x} lies in {lo:x}..{hi:x} with {len(mine)} places no reference explains '
+                         f'({", ".join(f"{a:x}" for a, _b in mine[:6])}; {", ".join(sorted(where)[:3])})')
+    return notes
+
+
 def merge(rows):
     rows = sorted(set(rows))
     out = []
@@ -847,13 +981,10 @@ def merge(rows):
     return out
 
 
-def header(t, base):
-    old, new = t['r']['old'], t['r']['new']
-    rows = t['rows']
-    back = sorted(((s + d, e + d, -d) for s, e, d in rows))
-    for (s0, e0, _d0), (s1, _e1, _d1) in zip(back, back[1:]):
-        if s1 < e0:
-            raise SystemExit(f'build ranges overlap at {s1:x}')
+def header(tables, base):
+    """The header of the later builds' tables, in the order of the list (their arrays: x4b1_, x4b2_, ...)."""
+    first = tables[0]
+    old = first['r']['old']
     L_ = []
     p = L_.append
     p('/* GENERATED by tools/dev/x4_build_table.py; do not edit. The X4 builds the gate accepts and, for each build')
@@ -862,41 +993,68 @@ def header(t, base):
     p(' * length, the 9.00 hash, the build\'s hash). Every pin row was proven equivalent: the same bytes except references')
     p(' * that the map carries (rel32, RIP-relative, image-relative tables, relocated pointers, RVA fields).')
     p(f' * base  {old.path.name} size {old.size} sha256 {old.sha256}')
-    p(f' * build {new.path.name} size {new.size} sha256 {new.sha256}')
-    ranges, sources, placed = t['inputs']
+    for t in tables:
+        p(f' * build {t["r"]["new"].path.name} size {t["r"]["new"].size} sha256 {t["r"]["new"].sha256}')
+    for t in tables:
+        if t['hand'].path:
+            p(f' * by hand for {t["name"]} (tools/dev/{t["hand"].path.name}): {len(t["hand"].pairs) + len(t["hand"].same)} changed functions read, '
+              f'{len(t["hand"].pins)} pins, {len(t["hand"].windows)} windows, {len(t["hand"].places)} places')
+    ranges, sources, placed = first['inputs']
     p(' * What it took from the sources (tests/test_x4_build_table_sources.py fails when they change: run --write):')
     p(f' * sources {",".join(f"{a:#x}-{b:#x}" for a, b in ranges)} sha256 {sources}')
     p(f' * placed in the base sha256 {placed} */')
     p('#pragma once')
-    p(f'#define X4B1_ROWS {len(rows)}u')
-    p(f'#define X4B1_PINS {len(t["pins"])}u')
-    p('static const x4_segment x4b1_forward[X4B1_ROWS]={')
+    for k, t in enumerate(tables, 1):
+        header_build(p, t, k)
+    p('static const x4_build_info x4_builds[]={')
+    p(f'    {{"{base["name"]}",{base["number"]}u,{base["steam"]}u,{old.size}ull,"{old.sha256}",0x{old.timestamp:08x}u,'
+      f'0x{old.image_size:x}u,NULL,NULL,0u,NULL,NULL,0u,NULL,0u,NULL,0u,0x{old.pdata_rva:x}u,0x{old.pdata_size:x}u}},')
+    for k, t in enumerate(tables, 1):
+        new = t['r']['new']
+        p(f'    {{"{t["name"]}",{t["number"]}u,{t["steam"]}u,{new.size}ull,"{new.sha256}",0x{new.timestamp:08x}u,'
+          f'0x{new.image_size:x}u,x4b{k}_forward,x4b{k}_back,X4B{k}_ROWS,x4b{k}_pins,x4b{k}_pin_order,X4B{k}_PINS,x4b{k}_bytes,'
+          f'{len(t["byte_rows"])}u,x4b{k}_xrcp,X4B{k}_XRCP,0x{new.pdata_rva:x}u,0x{new.pdata_size:x}u}},')
+    p('};')
+    p('#define X4_BUILDS ((unsigned)(sizeof(x4_builds)/sizeof(*x4_builds)))')
+    return '\n'.join(L_) + '\n'
+
+
+def header_build(p, t, k):
+    """One build's arrays, their names with its place k in the table."""
+    rows = t['rows']
+    back = sorted(((s + d, e + d, -d) for s, e, d in rows))
+    for (s0, e0, _d0), (s1, _e1, _d1) in zip(back, back[1:]):
+        if s1 < e0:
+            raise SystemExit(f'build ranges overlap at {s1:x}')
+    p(f'#define X4B{k}_ROWS {len(rows)}u')
+    p(f'#define X4B{k}_PINS {len(t["pins"])}u')
+    p(f'static const x4_segment x4b{k}_forward[X4B{k}_ROWS]={{')
     for i in range(0, len(rows), 4):
         p('    ' + ''.join(f'{{0x{s:x}u,0x{e:x}u,{d}}},' for s, e, d in rows[i:i + 4]))
     p('};')
-    p('static const x4_segment x4b1_back[X4B1_ROWS]={')
+    p(f'static const x4_segment x4b{k}_back[X4B{k}_ROWS]={{')
     for i in range(0, len(back), 4):
         p('    ' + ''.join(f'{{0x{s:x}u,0x{e:x}u,{d}}},' for s, e, d in back[i:i + 4]))
     p('};')
-    p('static const x4_pin x4b1_pins[X4B1_PINS]={')
+    p(f'static const x4_pin x4b{k}_pins[X4B{k}_PINS]={{')
     pins = sorted(t['pins'])
     for rva, n, sha, new_sha, _a in pins:
         p(f'    {{0x{rva:x}u,{n}u,"{sha}","{new_sha}"}},')
     p('};')
     p('/* The same pins in the order of (9.00 hash, length): hash_ok of a copy the module made (its own patches undone). */')
-    p('static const unsigned short x4b1_pin_order[X4B1_PINS]={')
+    p(f'static const unsigned short x4b{k}_pin_order[X4B{k}_PINS]={{')
     order = sorted(range(len(pins)), key=lambda i: (pins[i][2], pins[i][1]))
     for i in range(0, len(order), 24):
-        p('    ' + ''.join(f'{k},' for k in order[i:i + 24]))
+        p('    ' + ''.join(f'{k_},' for k_ in order[i:i + 24]))
     p('};')
     p('/* The pins whose bytes this build keeps unchanged at the mapped address (no row: hash_ok passes on the build\'s')
     p(' * own bytes), by 9.00 hash; the boot-pin test reads them.')
     for sha in t.get('same_pins', ()):
         p(f' * {sha}')
     p(' */')
-    p(f'#define X4B1_BYTES {max(1, len(t["byte_rows"]))}u')
+    p(f'#define X4B{k}_BYTES {max(1, len(t["byte_rows"]))}u')
     p('/* Byte literals of the sources whose bytes moved (9.00 RVA, length, 9.00 bytes, the build\'s bytes; X4EXPECT). */')
-    p('static const x4_bytes x4b1_bytes[X4B1_BYTES]={')
+    p(f'static const x4_bytes x4b{k}_bytes[X4B{k}_BYTES]={{')
     for a, lit, got, where in t['byte_rows']:
         esc = lambda b: ''.join(f'\\x{c:02x}' for c in b)
         p(f'    {{0x{a:x}u,{len(lit)}u,"{esc(lit)}","{esc(got)}"}},   /* {where} */')
@@ -904,29 +1062,53 @@ def header(t, base):
         p('    {0u,0u,"",""},')
     p('};')
     p('/* The FNV-1a 64 digests of the exact reciprocal windows in this build, in the order of xrcp_windows (0: not proven). */')
-    p(f'#define X4B1_XRCP {len(t["xrcp_rows"])}u')
-    p('static const unsigned long long x4b1_xrcp[X4B1_XRCP]={')
+    p(f'#define X4B{k}_XRCP {len(t["xrcp_rows"])}u')
+    p(f'static const unsigned long long x4b{k}_xrcp[X4B{k}_XRCP]={{')
     for i in range(0, len(t['xrcp_rows']), 4):
         p('    ' + ''.join(f'0x{h:016x}ULL,' for h in t['xrcp_rows'][i:i + 4]))
     p('};')
-    p('static const x4_build_info x4_builds[]={')
-    p(f'    {{"{base["name"]}",{base["number"]}u,{base["steam"]}u,{old.size}ull,"{old.sha256}",0x{old.timestamp:08x}u,'
-      f'0x{old.image_size:x}u,NULL,NULL,0u,NULL,NULL,0u,NULL,0u,NULL,0u,0x{old.pdata_rva:x}u,0x{old.pdata_size:x}u}},')
-    p(f'    {{"{t["name"]}",{t["number"]}u,{t["steam"]}u,{new.size}ull,"{new.sha256}",0x{new.timestamp:08x}u,'
-      f'0x{new.image_size:x}u,x4b1_forward,x4b1_back,X4B1_ROWS,x4b1_pins,x4b1_pin_order,X4B1_PINS,x4b1_bytes,'
-      f'{len(t["byte_rows"])}u,x4b1_xrcp,X4B1_XRCP,0x{new.pdata_rva:x}u,0x{new.pdata_size:x}u}},')
-    p('};')
-    p('#define X4_BUILDS ((unsigned)(sizeof(x4_builds)/sizeof(*x4_builds)))')
-    return '\n'.join(L_) + '\n'
 
 
-def summary(t, base):
-    old, new = t['r']['old'], t['r']['new']
-    return {'builds': [
-        {'name': base['name'], 'number': base['number'], 'steam': base['steam'], 'size': old.size,
-         'sha256': old.sha256, 'timestamp': old.timestamp},
-        {'name': t['name'], 'number': t['number'], 'steam': t['steam'], 'size': new.size,
-         'sha256': new.sha256, 'timestamp': new.timestamp}]}
+def summary(tables, base):
+    """The launcher's list of the same builds: `shop` is where X4 of this link is sold ('steam' 0: not Steam's)."""
+    old = tables[0]['r']['old']
+    rows = [{'name': base['name'], 'number': base['number'], 'steam': base['steam'], 'size': old.size,
+             'sha256': old.sha256, 'timestamp': old.timestamp, 'shop': 'steam'}]
+    for t in tables:
+        new = t['r']['new']
+        rows.append({'name': t['name'], 'number': t['number'], 'steam': t['steam'], 'size': new.size,
+                     'sha256': new.sha256, 'timestamp': new.timestamp, 'shop': 'steam' if t['steam'] else 'gog'})
+    return {'builds': rows}
+
+
+def by_hand(t):
+    """A line for every place of the sources in a function a person read: ours, the build's, how many bytes around it
+    are one row, and the instruction where the two are not the same one."""
+    r, hand, decode = t['r'], t['hand'], V.Decoder()
+    old, new = r['old'], r['new']
+    ts, te = old.text()
+
+    def words(image, at, resolve):
+        x = decode.at(image, at)
+        if x is None:
+            return '-', '-'
+        raw, targets = bytearray(x.bytes), []
+        for off, n, kind, v in decode.fields(x):
+            raw[off:off + n] = bytes(n)
+            targets.append(resolve(v if kind == 'rva' else at + x.size + v))
+        return f'{x.mnemonic} {x.op_str}', (bytes(raw), targets)
+    for v, where in sorted(t['consts'].items()):
+        f = old.function_at(v) if ts <= v < te else None
+        if v not in hand.places and not (f and f[0] in hand.pairs):
+            continue
+        to = r['map'](v) if ts <= v < te else hand.places[v][0]
+        where = ', '.join(sorted(where)[:4])
+        if to is None or not ts <= v < te:
+            yield f'{v:x} -> {"nowhere" if to is None else f"{to:x} (data)"} ({where})'
+            continue
+        (a, ka), (b, kb) = words(old, v, r['map']), words(new, to, lambda x: x)
+        seg = r['map'].tmap.find(v)
+        yield f'{v:x} -> {to:x} {a if ka == kb else f"{a} | {b}"} (row of {seg[1] - seg[0]}; {where})'
 
 
 def report(t, out):
@@ -947,6 +1129,9 @@ def report(t, out):
     p(f'hashes of the sources that are no base-image range: {len(t["other"])}')
     for sha, where in list(t['other'].items())[:60]:
         p(f'  other {sha[:16]} {", ".join(where[:3])}')
+    p(f'digests Rust modules carry themselves that are no base-image range: {len(t["rust_rest"])}')
+    for sha, where in t['rust_rest'].items():
+        p(f'  RUST {sha[:16]} {", ".join(where[:3])}')
     p(f'byte literals unchanged in the build: {t["bytes_same"]}; moved: {len(t["byte_rows"])}')
     for a, lit, got, where in t['byte_rows']:
         p(f'  BYTES {a:x}+{len(lit)} {where}')
@@ -957,6 +1142,9 @@ def report(t, out):
     for x in t['xrcp_problems']:
         p(f'  XRCP {x}')
     p(f'table rows: {len(t["rows"])}')
+    if t['hand'].path:
+        for x in by_hand(t):
+            p(f'  HAND {x}')
     for x in t['problems'][:40]:
         p(f'  PROBLEM {x}')
 
@@ -1919,10 +2107,11 @@ def report_elf(t, out):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--base', required=True, type=Path)
-    ap.add_argument('--build', type=Path)
-    ap.add_argument('--name')
-    ap.add_argument('--number', type=int)
-    ap.add_argument('--steam', type=int)
+    ap.add_argument('--build', type=Path, action='append', help='a later build; once for each, with its three below')
+    ap.add_argument('--name', action='append')
+    ap.add_argument('--number', type=int, action='append')
+    ap.add_argument('--steam', type=int, action='append', help="Steam's build number (0: another shop's)")
+    ap.add_argument('--hand', action='append', help="what a person decided for that build (x4_build_moved.py), '-' for none")
     ap.add_argument('--report', type=Path)
     ap.add_argument('--elf', action='store_true',
                     help='ELF64 Linux mode: generate src/native/engine/x4/build_table_linux.h')
@@ -1933,7 +2122,7 @@ def main():
     if a.elf:
         if None in (a.build, a.name, a.number, a.steam):
             ap.error('--elf requires --base, --build, --name, --number and --steam')
-        t = build_elf(a.base, a.build, a.name, a.number, a.steam)
+        t = build_elf(a.base, a.build[0], a.name[0], a.number[0], a.steam[0])
         out = a.report.open('w', encoding='utf-8') if a.report else sys.stdout
         report_elf(t, out)
         failed = bool(t['unmapped'] or t['pin_problems'] or t['problems'] or t['text_notes'] or t['xrcp_problems'])
@@ -1950,22 +2139,30 @@ def main():
         if not problems:
             print('build table: the sources give what the header was made from')
         return 1 if problems else 0
-    if None in (a.build, a.name, a.number, a.steam):
-        ap.error('--build, --name, --number and --steam are needed without --check')
-    t = build(a.base, a.build, a.name, a.number, a.steam)
+    lists = [a.build, a.name, a.number, a.steam]
+    if None in lists or len({len(x) for x in lists}) != 1:
+        ap.error('--build, --name, --number and --steam are needed without --check, once for each later build')
+    hands = [None if h == '-' else Path(h) for h in a.hand or []] + [None] * (len(a.build) - len(a.hand or []))
     out = a.report.open('w', encoding='utf-8') if a.report else sys.stdout
-    report(t, out)
-    failed = bool(t['unmapped'] or t['pin_problems'] or t['problems'] or t['text_notes'] or t['xrcp_problems'])
+    tables, failed = [], False
+    for exe, name, number, steam, hand in zip(*lists, hands):
+        t = build(a.base, exe, name, number, steam, hand)
+        report(t, out)
+        failed |= bool(t['unmapped'] or t['pin_problems'] or t['problems'] or t['text_notes'] or t['xrcp_problems'])
+        print(f'{name}: unmapped {len(t["unmapped"])}, pin problems {len(t["pin_problems"])}, problems {len(t["problems"])}, '
+              f'notes {len(t["text_notes"])}, rows {len(t["rows"])}, pins {len(t["pins"])}, '
+              f'exact reciprocal windows {sum(1 for h in t["xrcp_rows"] if h)}/{len(t["xrcp_rows"])}')
+        tables.append(t)
+    for sha, where in rust_strays(tables).items():
+        failed = True
+        print(f'RUST digest {sha[:16]} fits no build ({MASKED}?): {", ".join(where[:3])}')
     if a.write:
-        HEADER.write_text(header(t, BASE_BUILD), encoding='utf-8', newline='\n')
-        rows = summary(t, BASE_BUILD)['builds']
+        HEADER.write_text(header(tables, BASE_BUILD), encoding='utf-8', newline='\n')
+        rows = summary(tables, BASE_BUILD)['builds']
         SUMMARY.write_text('"""GENERATED by tools/dev/x4_build_table.py; do not edit. The X4.exe builds the gate accepts\n'
                            '(src/native/engine/x4/build_table.h holds the same identities and the map of each later\n'
                            'build)."""\nBUILDS = (\n' + ''.join(f'    {r!r},\n' for r in rows) + ')\n',
                            encoding='utf-8', newline='\n')
-    print(f'unmapped {len(t["unmapped"])}, pin problems {len(t["pin_problems"])}, problems {len(t["problems"])}, '
-          f'notes {len(t["text_notes"])}, rows {len(t["rows"])}, pins {len(t["pins"])}, '
-          f'exact reciprocal windows {sum(1 for h in t["xrcp_rows"] if h)}/{len(t["xrcp_rows"])}')
     return 1 if failed else 0
 
 

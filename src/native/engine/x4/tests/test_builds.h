@@ -37,8 +37,15 @@ static void test_build_map(void) {
                 }
             }
         }
-        /* a key of another build in the same word is not an answer */
+        /* the image's end is the build's own; an RVA behind it lies as far behind, one below stays itself */
         x4_build = build;
+        const size_t end900 = x4_builds[0].image_size, below = (size_t)0 - 0x100u;
+        for (unsigned beyond = 0; beyond <= 0x20000u; beyond += 0x8000u) {
+            assert(x4_rva(end900 + beyond) == b->image_size + beyond &&
+                   x4_rva900(b->image_size + beyond) == end900 + beyond);
+        }
+        assert(x4_rva(below) == below && x4_rva900(below) == below);
+        /* a key of another build in the same word is not an answer */
         const size_t rva = b->forward[0].start, mapped = x4_rva(rva);
         const uint32_t key = x4_memo_key(rva);
         x4_rva_memo[X4_MEMO_SLOT(key)] = ((uint64_t)(key ^ 0x10000000u) << 32) | 0x1234u;
@@ -53,4 +60,19 @@ static void test_build_map(void) {
     x4_unmapped_back_first = first_back;
     printf("build map and its memo PASS (%u points, %u gaps)\n", asked, gaps);
     assert(asked);
+}
+/* What differs from build to build and lies in no map, by the row of x4_builds[]: the length of the look
+ * step's jump on foot (GOG's step asks one question less) and the RVA of the save's compress switch, a byte
+ * of .data. */
+static const unsigned char test_look_jump[] = {0x51, 0x51, 0x30};
+static const uint32_t test_compress_switch[] = {0x2f4b9bdu, 0x2f4b9bfu, 0x2f3f9c8u};
+_Static_assert(sizeof(test_look_jump) == X4_BUILDS, "a jump for every build");
+_Static_assert(sizeof(test_compress_switch) / 4 == X4_BUILDS, "a switch for every build");
+/* `patched`, the look site's word as the running build has it: a short jump of the build's length. */
+static int test_look_jump_right(uint64_t patched) {
+    return (patched & 0xffu) == X4_JMP_SHORT && ((patched >> 8) & 0xffu) == test_look_jump[x4_build];
+}
+/* That jump, at the 9.00 RVA `site` of the mapped image, lands on the FPC's own test. */
+static int test_look_jump_lands(unsigned site, uint64_t patched) {
+    return X4P(site) + 2 + ((patched >> 8) & 0xffu) == X4P(0xd7f340u);
 }

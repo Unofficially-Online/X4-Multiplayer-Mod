@@ -35,6 +35,8 @@ import sys
 import threading
 import time
 
+from . import shop
+
 SWITCH = 'X4MP_PROGRESS'   # '0': no progress window
 VERSION = 1
 TICK_S = 1.0               # the file is written this often while a wait is shown (the bar moves inside a step)
@@ -1210,6 +1212,8 @@ class Feed:
         data = self.snapshot()
         if data is None:
             return
+        if shop.HERE == shop.GOG:   # its players' words (shop.words); the window draws its own sentences by it too
+            data = {**shop.words(data), 'shop': shop.GOG}
         compare = {k: v for k, v in data.items() if k not in ('updated',)}
         if compare == self.written and data['state'] == 'active' and not data['show']:
             return
@@ -1438,7 +1442,7 @@ PLAIN = (
      'X4 did not reach its main menu: a Steam or X4 message may be waiting in a window of its own.'),
     (re.compile(r'lane \d+ is in use|is in use by a running X4', re.I), "An X4 window of X4 Online's is still open."),
     (re.compile(r'X4 Foundations not found in any Steam library|could not find X4: Foundations on this PC', re.I),
-     'X4 Online could not find X4: Foundations on this PC. Install it through Steam, or choose the folder where X4 is '
+     'X4 Online could not find X4: Foundations on this PC. Install it through Steam or GOG, or choose the folder where X4 is '
      '(click the X4 Online icon again: its window offers "Choose the X4 folder").'),
     (re.compile(r'X4: Foundations is no longer in the folder chosen', re.I),
      'X4: Foundations is no longer in the folder chosen for X4 Online. Click the X4 Online icon again: its window '
