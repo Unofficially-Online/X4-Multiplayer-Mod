@@ -1,6 +1,6 @@
 # Privacy Policy — X4 Online (X4 Multiplayer Mod)
 
-*Last updated: December 27, 2026*
+*Last updated: December 28, 2026*
 
 X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) is an unofficial, community-developed multiplayer modification for *X4: Foundations*. We collect as little data as possible — strictly what is required to connect players and display optional presence status.
 
@@ -27,10 +27,10 @@ X4 Online (`Unofficially-Online/X4-Multiplayer-Mod`) is an unofficial, community
 
 ## 4. Local Files & Diagnostic Logs
 - The disposable multiplayer profile stays on your PC. After each game, and at a desync, the app sends data about that game to the developers so that they can find faults. This is **on by default**; the Multiplayer page has a switch for each part:
-  - **Send logs automatically:** the game's logs and a description of the PC (processor, memory, graphics card, X4 build and its shop (Steam or GOG), DLCs). Your Windows user name, PC name, Steam ID, e-mail and IP addresses, join codes and the chat are taken out first. Off: nothing is sent unless you press **Send report**, which sends logs only, never a save.
+  - **Send logs automatically:** the game's logs and a description of the PC (processor, memory, graphics card, X4 build and its shop (Steam or GOG), DLCs). The description also says which version of Windows, Linux or macOS runs, its language and the time zone (hours from UTC), the size and refresh rate of the screens, which X4 extensions are installed (name, version and Workshop number), and X4's language, settings and key map. Your Windows user name, PC name, Steam ID, e-mail and IP addresses, join codes and the chat are taken out first. Off: nothing is sent unless you press **Send report**, which sends logs only, never a save.
   - **Include username in reports:** your multiplayer and Steam name, and the names of the other players in the logs. Off: names are replaced by numbers in the logs. The list of the fifteen who sent the most reports, in our Discord server, uses these names too (section 1).
   - **Send save & inputs for replay tests:** the save the game started from and every player's inputs, sent as they are. A save holds the in-game character's name and every name typed in the game; the inputs hold the players' names and the chat lines. When a game runs over the lobby server, the server keeps the save and the inputs itself, unless the host had turned this switch or the first one off before making the game.
-  - Reports from versions up to 0.29.5.2 could still contain player names and chat messages, even with **Include username in reports** off. This is corrected in 0.29.5.3.
+  - Reports from versions up to 0.29.5.2 could still contain player names, chat messages, the Steam account number, the join code and the host's IP addresses, even with **Include username in reports** off. This is corrected in 0.29.5.3.
 - At a fault and at the end of a game, your logs of it also go to the host of that game (names, addresses and chat taken out, never a save), unless you turn that off on the same page. A report the host sends by hand takes them along.
 - The lobby server deletes automatic reports after 30 days at the latest. Reports sent by hand are kept longer, and the developers keep copies of reports they work on.
 
