@@ -62,7 +62,8 @@ LOOP_S = 0.2
 # players are in, or the game runs and a place for players who join while it runs is free). Cancel ends the wait.
 PLACE_EVERY_S = 10
 # Before its ready a joiner beats every JOIN_BEAT_S (its join says so: beat_s): a master frees the slot of a joiner gone
-# silent after 3 missed beats (lobbyfix-3, 12 Dec), not after the lobby's 90 s
+# silent after 3 missed beats (lobbyfix-3, 12 Dec), not after the lobby's 90 s. It beats so until the game starts, ready or
+# not: each upload of the host's takes the ready back at the server, and the 18 s then count from this player's last word
 JOIN_BEAT_S = 6
 DOWNLOAD_TRIES = 2   # a session download that fails on this PC (a file in use, a broken line) is started again once, clean
 PLACE_WAIT_S = 1800
@@ -1345,14 +1346,15 @@ class JoinJob(netplay.Job):
             raise netplay.JobFailed('The master server did not take this player as ready:', netplay.error_why(error)) from None
         self.ready_sent = True
         self.start_sent = extra['card']['name'] if extra.get('card') else None
-        self.beat_every(game, netplay.HEARTBEAT_S)   # ready: the master's long idle limit holds again; the usual beat
         self.tell_step('ready')
 
     @staticmethod
     def beat_every(game, seconds):
         """The joiner's beat follows what the master allows: a new session takes the ready back (server.upload), and a joiner
         that is not ready is gone after 3 missed JOIN_BEAT_S. 25 Dec: the beat stayed at the ready's 30 s, X4 had to start
-        again for the session (other DLCs, 35 s without a word), and the slot was free after 18."""
+        again for the session (other DLCs, 35 s without a word), and the slot was free after 18. 28 Dec: a friend who had
+        waited three minutes for the host's modded game was gone the second it was there: his last word was 22 s old. So
+        the usual beat comes back only with the start (wait_for_master_start)."""
         if game.get('heartbeat') is not None:
             game['heartbeat'].every(seconds)
 
@@ -1431,6 +1433,7 @@ class JoinJob(netplay.Job):
                                         game.get('own_record')),
                                     (answer or {}).get('slot_choice') is True and not game.get('late')))
             self.sleep(LOOP_S)
+        self.beat_every(game, netplay.HEARTBEAT_S)   # it starts: nothing takes the ready back any more; the usual beat
         if game.get('reacher') is not None:
             game['reacher'].stop()
         start = netplay.checked_start(start)

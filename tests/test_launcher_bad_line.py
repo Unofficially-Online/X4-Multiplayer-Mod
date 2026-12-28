@@ -15,9 +15,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tests'))
 
+import netplay_fakes as fakes  # noqa: E402
+import test_launcher_netplay as flows  # noqa: E402
 from bad_line import Line  # noqa: E402
-from lockstep.launcher import masterclient, nethost, netkit  # noqa: E402
-from master_support import MasterCase, RELEASE  # noqa: E402
+from lockstep.launcher import masterclient, nethost, netjoin, netkit  # noqa: E402
+from lockstep.master import server  # noqa: E402
+from master_support import MasterCase, MasterLimits, RELEASE, free_relay_ports  # noqa: E402
 
 MBIT = 1_000_000 / 8
 ALL = os.environ.get('TEST_BAD_LINES') == 'all'
@@ -98,6 +101,54 @@ class SlowUpload(MasterCase):
         self.assertEqual(masterclient.drain_s(21 << 20, 9999), 120)                         # a line that crawled and died: not for nine minutes
         self.assertGreater(masterclient.drain_s(3 << 20, 0.01), 26)                         # all in the buffer at once: not known
         self.assertLess(masterclient.drain_s(4 << 20, 0.01), 70)                            # nor for minutes, should the line be dead
+
+
+class WaitingForTheHostsPack(flows.FlowCase):
+    """28 Dec, a player's report: a friend waited three minutes in the lobby while the host made a modded game, and the server
+    let him go the second it was there: his launcher, ready, spoke every 30 s only, and the upload takes the ready back. The
+    launcher's own flow at a real server, its times shortened: 5 s without a word instead of 18. His line is slow, so that the
+    server, which looks every second, is there before his next word."""
+    def test_he_is_there_when_it_comes_and_while_it_is_sent_again(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(netjoin, 'JOIN_BEAT_S', 1), \
+                mock.patch.object(server, 'JOINING_IDLE_MIN_S', 5):
+            master = server.Master(server.MasterOptions(bind='127.0.0.1', http_port=0, echo_port=0, relay_ports=free_relay_ports(),
+                                                        data=Path(tmp) / 'data', limits=MasterLimits()), log=lambda line: None).start()
+            try:
+                net = fakes.network(nat=fakes.FakeNat(reachable=False))
+                net.modules['masterclient'] = masterclient
+                way = Line(master.http_port, delay=0.35)
+                self.addCleanup(way.__exit__, None, None, None)
+                friend = self.flow('friend', net, master_url=f'http://127.0.0.1:{way.port}')
+                host = masterclient.MasterClient(f'http://127.0.0.1:{master.http_port}')
+                made = host.create_game('x', False, friend.config.release, 2, want='relay', session_pending=True,
+                                        manifest={'players_max': 2, 'open_slots': []})
+                game = master.games[made['game_id']]
+
+                def send(name, pause):
+                    files = fakes.make_session(self.root / name, 2, save=os.urandom(2000))
+                    for name, path in netkit.upload_files(files, self.root / (name + '-up')).items():
+                        host.upload(made['game_id'], made['secret'], name, path)
+                        time.sleep(pause if name == netkit.SESSION_JSON else 0)
+                    return files.sha256
+
+                def has(sha):
+                    return (2 in game.players and game.players[2].ready and friend.job.joining
+                            and friend.job.joining.get('save_listed') == sha)
+                friend.request('JOINCODE|' + made['code'])
+                self.wait_phase(friend, 'waiting', 30)
+                ticket = game.players[2].ticket
+                time.sleep(9)                             # the host's game is being made
+                sha = send('first', 0)
+                self.assertTrue(fakes.wait_for(lambda: has(sha), 30), ('the first upload', 2 in game.players, friend.logs[-5:]))
+                time.sleep(9)
+                sha = send('again', 8)                    # the players' own starts: sent once more, the save takes its time
+                self.assertTrue(fakes.wait_for(lambda: has(sha), 30), ('sent again', 2 in game.players, friend.logs[-5:]))
+                self.assertEqual(game.players[2].ticket, ticket)     # never let go and asked in again
+                self.assertEqual(friend.job.joining['heartbeat'].interval, 1)
+            finally:
+                for flow in self.flows:
+                    flow.cancel()
+                master.close()
 
 
 if __name__ == '__main__':
