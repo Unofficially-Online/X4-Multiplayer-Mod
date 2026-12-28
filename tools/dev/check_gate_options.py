@@ -31,7 +31,7 @@ def option_bits():
     global _OPTION_BITS_CACHE
     if _OPTION_BITS_CACHE is not None:
         return _OPTION_BITS_CACHE
-    probe = (ROOT/'tools/dev/native_gate_probe.lua').read_text()
+    probe = (ROOT/'tools/dev/native_gate_probe.lua').read_text(encoding='utf-8')
     block = probe[probe.index('local options=(cfg.native_gate_serial_pathing'):probe.index('-- Before start/boot; a reloaded UI repeats the identical configuration.')]
     _OPTION_BITS_CACHE = [(k, int(v)) for k, v in re.findall(r'cfg\.(native_gate_\w+) and (\d+)', block)]
     return _OPTION_BITS_CACHE
@@ -88,8 +88,8 @@ def rules():
     engine = ROOT/'src/native/engine'
     gate_c = engine/'core/gate.c'
     if gate_c.is_file():
-        source = re.sub(r'^#include "(core/gate/\w+\.h)"$', lambda m: (engine/m.group(1)).read_text(),
-                        gate_c.read_text(), flags=re.M)   # the unit with its parts (core/gate/)
+        source = re.sub(r'^#include "(core/gate/\w+\.h)"$', lambda m: (engine/m.group(1)).read_text(encoding='utf-8'),
+                        gate_c.read_text(encoding='utf-8'), flags=re.M)   # the unit with its parts (core/gate/)
         tokens = [value for kind, value, _ in native_format.tokens(source) if kind not in ('comment', 'eod')]
         head = ['if', '(', '!', 'boot_option_mask_valid', '(', 'options', ')', '||']
         at = next(i for i in range(len(tokens)) if tokens[i:i + len(head)] == head)
