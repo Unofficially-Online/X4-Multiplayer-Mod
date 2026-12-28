@@ -473,7 +473,8 @@ class MasterSaveApiAndEndToEndTests(MasterCase):
             (sess / 'session-save.xml.gz').write_bytes(save_data)
             (overlay / 'play-recipe.json').write_text(json.dumps({'kind': 'x4ls-play-recipe', 'version': 1, 'players': 2,
                                                                   'mode': 'coop', 'minutes': 40}))
-            (sess / 'session.json').write_text(json.dumps({'players': 2, 'mode': 'coop'}))
+            (sess / 'session.json').write_text(json.dumps({'players': 2, 'mode': 'coop', 'snapshot': {
+                'path': 'C:\\Users\\Alice\\x\\session-save.xml.gz', 'sha256': save_sha}}))
 
             sources = report.Sources(local=local, runs=local / 'runs', current=run,
                                      session=(overlay, sess / 'session-save.xml.gz'))
@@ -506,6 +507,11 @@ class MasterSaveApiAndEndToEndTests(MasterCase):
                 self.assertNotIn('8.8.8.8', relay_txt)
                 self.assertNotIn('Alice', relay_txt)
                 self.assertIn('NATIVE_GATE PLAN', relay_txt)
+                # the two small files went through the cleaner as well (27 Dec: the folder of the PC's user stood in them)
+                self.assertEqual(json.loads((folder1 / 'replay' / 'session.json').read_text(encoding='utf-8')),
+                                 {'players': 2, 'mode': 'coop', 'snapshot': {'path': 'session-save.xml.gz', 'sha256': save_sha}})
+                self.assertEqual(json.loads((folder1 / 'replay' / 'play-recipe.json').read_text(encoding='utf-8')),
+                                 json.loads((overlay / 'play-recipe.json').read_text(encoding='utf-8')))
 
                 # 2) Second report with same save -> dedup hit skips save upload!
                 report.queue_report(sources, {'game': GAME, 'release': RELEASE, 'slot': 1, 'kind': 'ended'},

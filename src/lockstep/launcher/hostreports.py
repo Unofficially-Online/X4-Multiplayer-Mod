@@ -577,17 +577,19 @@ class Outbox:
 
     def add(self, target, zip_path, kind, tick=None, problem=True):
         """A record made (zip_path, moved into the outbox): queued for the host. Returns its path in the outbox."""
+        from . import report
         self.folder.mkdir(parents=True, exist_ok=True)
         stamp = time.strftime('%Y%m%d-%H%M%S')
         path = self.folder / f'{stamp}-{kind}-{os.getpid()}-{secrets.token_hex(3)}.zip'
         os.replace(zip_path, path)
-        entry = {'target': target.as_json(), 'kind': kind, 'tick': tick if isinstance(tick, int) else None,
+        entry = {'clean': report.CLEAN, 'target': target.as_json(), 'kind': kind, 'tick': tick if isinstance(tick, int) else None,
                  'problem': bool(problem), 'made': self.clock(), 'tries': 0, 'next_at': 0}
         write_json(path.with_suffix('.json'), entry)
         self.log(f'host reports: {kind} record queued for the host ({path.stat().st_size / MIB:.1f} MB)')
         return path
 
     def entries(self):
+        from . import report
         out = []
         try:
             paths = sorted(self.folder.glob('*.zip'))
@@ -598,6 +600,9 @@ class Outbox:
                 entry = json.loads(path.with_suffix('.json').read_text(encoding='utf-8'))
             except (OSError, ValueError):
                 entry = None
+            if isinstance(entry, dict) and not report.is_clean(entry):   # packed by an older launcher, which took less out
+                drop(path)
+                continue
             out.append((path, entry if isinstance(entry, dict) else None))
         return out
 
