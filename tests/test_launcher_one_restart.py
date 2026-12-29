@@ -889,10 +889,18 @@ class Play(unittest.TestCase):
 
             def leftovers(self):
                 return [] if self.tries > 1 else [('x', 'play')]
+        desktop = self.folder.path / 'desktop'
+        desktop.mkdir()
+        shortcut = desktop / 'X4 Online.lnk'
+        other_shortcut = desktop / 'Other.lnk'
+        shortcut.write_bytes(b'lnk')
+        other_shortcut.write_bytes(b'other')
         steamplay.uninstall(self.kit, setup=Setup(), lanes=lanes, shutdown=lambda log: calls.append('shutdown') or True,
-                            restart=lambda log: calls.append('restart'))
-        # Steam closed so its old options stay out, and started again
+                            restart=lambda log: calls.append('restart'), desktop=desktop)
+        # Steam closed so its old options stay out, and started again; desktop shortcut removed
         self.assertEqual(calls, ['undo', 'shutdown', 'undo', 'restart'])
+        self.assertFalse(shortcut.exists())
+        self.assertTrue(other_shortcut.is_file())
 
 
 class SteamSwitch(Case):

@@ -337,5 +337,98 @@ class FixSteam(unittest.TestCase):
             steamplay.removal_log(Path(tmp) / 'missing' / 'x.log')('nothing happens')
 
 
+class DesktopShortcutCleanup(unittest.TestCase):
+    """Non-upgrade uninstall cleanup for the Permanent PlayOnlineDesktop MSI component."""
+
+    class EmptySetup:
+        def undo(self):
+            return True
+
+        def leftovers(self):
+            return []
+
+    def test_remove_desktop_shortcut_removes_only_product_lnk_and_handles_errors(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            desktop = Path(tmp) / 'Desktop'
+            desktop.mkdir()
+            ours = desktop / 'X4 Online.lnk'
+            other = desktop / 'Other App.lnk'
+            ours.write_bytes(b'lnk')
+            other.write_bytes(b'other')
+            logs = []
+            self.assertTrue(steamplay.remove_desktop_shortcut(steamplay.RELEASE, desktop=desktop, log=logs.append))
+            self.assertFalse(ours.exists())
+            self.assertTrue(other.is_file())
+            self.assertTrue(any('removed desktop shortcut' in line for line in logs))
+            # Already absent (e.g. user intentionally deleted it): quiet False, no error
+            self.assertFalse(steamplay.remove_desktop_shortcut(steamplay.RELEASE, desktop=desktop, log=logs.append))
+            # Directory with the same name is never deleted
+            ours.mkdir()
+            self.assertFalse(steamplay.remove_desktop_shortcut(steamplay.RELEASE, desktop=desktop, log=logs.append))
+            self.assertTrue(ours.is_dir())
+            # Broken OneDrive desktop raising OSError is logged and swallowed
+            broken = Path(tmp) / 'BrokenOneDrive' / 'Desktop'
+            real_is_file = Path.is_file
+
+            def flaky_is_file(self_path):
+                if broken in self_path.parents:
+                    raise OSError(2, 'The system cannot find the file specified')
+                return real_is_file(self_path)
+
+            logs.clear()
+            with mock.patch.object(Path, 'is_file', flaky_is_file):
+                self.assertFalse(steamplay.remove_desktop_shortcut(steamplay.RELEASE, desktop=broken, log=logs.append))
+            self.assertTrue(any('stays:' in line for line in logs))
+
+    def test_uninstall_removes_desktop_shortcut_and_registry_marker_for_release_kit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            kit = tmp / 'kit'
+            (kit / 'repo' / '.local').mkdir(parents=True)
+            (kit / 'release.json').write_text(json.dumps({'release': 'rk29'}), encoding='utf-8')
+            desktop = tmp / 'Desktop'
+            desktop.mkdir()
+            ours = desktop / 'X4 Online.lnk'
+            other = desktop / 'Keep Me.lnk'
+            ours.write_bytes(b'lnk')
+            other.write_bytes(b'other')
+            lanes = tmp / 'lanes'
+            lanes.mkdir()
+            cleared, logs = [], []
+            steamplay.uninstall(
+                kit,
+                setup=self.EmptySetup(),
+                lanes=lanes,
+                shutdown=lambda log: True,
+                log=logs.append,
+                restart=lambda log: None,
+                desktop=desktop,
+                clear_registry=lambda log: cleared.append(True),
+            )
+            self.assertFalse(ours.exists())
+            self.assertTrue(other.is_file())
+            self.assertEqual(cleared, [True])
+
+    def test_main_calls_uninstall_only_with_uninstall_flag_not_upgrade_remove(self):
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = Path(tmp) / 'kit'
+            (kit / 'repo' / '.local').mkdir(parents=True)
+            (kit / 'release.json').write_text(json.dumps({'release': 'rk29'}), encoding='utf-8')
+            calls = []
+            with mock.patch.object(steamplay.console, 'guard', lambda: None), \
+                    mock.patch.object(steamplay, 'stop_bounded', lambda *a, **k: True), \
+                    mock.patch.object(steamplay.game, 'known_folders', lambda **k: []), \
+                    mock.patch.object(steamplay, 'uninstall', lambda *a, **k: calls.append((a, k))):
+                # Upgrade pass (StopHelper): --remove without --uninstall -> must NOT run uninstall()
+                self.assertEqual(steamplay.main(kit, argv=['--remove']), 0)
+                self.assertEqual(calls, [])
+                # Real uninstall pass (UninstallHelper): --remove --uninstall --ui 2 -> MUST run uninstall()
+                self.assertEqual(steamplay.main(kit, argv=['--remove', '--uninstall', '--ui', '2']), 0)
+                self.assertEqual(len(calls), 1)
+                self.assertIsNone(calls[0][1]['tell'])
+
+
 if __name__ == '__main__':
     unittest.main()

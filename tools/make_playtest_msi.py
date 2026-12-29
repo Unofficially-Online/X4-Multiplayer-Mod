@@ -22,12 +22,14 @@ Two kinds of kit, two products (a newer installer replaces an older one of the s
   ready-made host sessions (make_release_kit.py --sessions, --prebuild-sessions: the manifest's files under sessions/)
   are installed; sessions the kit folder made or downloaded while playing are not. Start menu: "X4 Online" (the
   helper), "X4 Online (play)" (X4 in its multiplayer profile on the Multiplayer page: no restart to host or join) and
-  "X4 Online (second window)"; on the desktop "X4 Online" (as "(play)"). When an install with a window ends, a window
+  "X4 Online (second window)"; on the desktop "X4 Online" (as "(play)", in its own Permanent component so upgrades
+  update the shortcut in place and preserve Windows Explorer's icon position without recreating one the player deleted).
+  When an install with a window ends, a window
   of the launcher's own says the version (updated from which), where the X4 Online icon is, and offers "Start X4 Online
   now" (through Explorer and the installed shortcut "X4 Online (installed)", helper.pyw --installed; a silent install
   shows nothing, and nothing starts X4 by itself). An uninstall (not an upgrade) also takes out what
-  X4 Online put into Steam (its library entry, X4's launch options put back; Steam is closed and started again for it)
-  and the game views (helper.pyw --remove --uninstall). Start menu: "Remove X4 Online" and "X4 Online (repair Steam
+  X4 Online put into Steam (its library entry, X4's launch options put back; Steam is closed and started again for it),
+  the desktop shortcut, and the game views (helper.pyw --remove --uninstall). Start menu: "Remove X4 Online" and "X4 Online (repair Steam
   Play)" (helper.pyw --fix-steam). An upgrade first sets the kept host sessions of the installed release aside
   (KeepSessions: sessions\\host-* renamed host-*.kept, so that the old release's removal does not delete the ready-made
   ones it installed); the new helper takes back those of its own gate DLL (netkit.restore_kept_sessions) and removes
@@ -67,6 +69,16 @@ RUN_KEY = 'Software' + BS + 'Microsoft' + BS + 'Windows' + BS + 'CurrentVersion'
 KIT_VERSION_KEY = 'Software' + BS + 'X4 Online' + BS + 'Kits'
 # HKCU: one value per product (product.run_value -> INSTALLDIR), so upgrades and uninstalls remember custom drives
 INSTALL_DIR_KEY = 'Software' + BS + 'X4 Online' + BS + 'InstallDir'
+# HKCU: KeyPath marker for the Permanent release desktop shortcut component (cleaned on real uninstall by helper.pyw)
+DESKTOP_SHORTCUT_KEY = 'Software' + BS + 'X4 Online' + BS + 'DesktopShortcut'
+DESKTOP_SHORTCUT_COMPONENT = 'PlayOnlineDesktop'
+DESKTOP_SHORTCUT_COMPONENT_ID = '{A4C7E291-5B83-4D6E-9F12-7E3A8C5D4B20}'
+DESKTOP_SHORTCUT_KEY_ID = 'DesktopShortcutKey'
+DESKTOP_SHORTCUT_EXISTS = 'DESKTOP_SHORTCUT_EXISTS'
+DESKTOP_SHORTCUT_CONDITION = 'NOT OLDPRODUCTS OR ' + DESKTOP_SHORTCUT_EXISTS
+COMPONENT_REGISTRY_KEYPATH = 0x0004   # msidbComponentAttributesRegistryKeyPath
+COMPONENT_PERMANENT = 0x0010          # msidbComponentAttributesPermanent
+COMPONENT_64BIT = 0x0100              # msidbComponentAttributes64bit (matches msilib.Directory.start_component)
 NOT_INSTALLED = ('__pycache__', '.local')            # folders a PC makes while playing: caches, run folders
 NOT_INSTALLED_RELEASE = NOT_INSTALLED + ('sessions',)   # ... and a release kit's session cache
 MISSING_DIALOGS = ('ExitDialog',)   # omitted on purpose: ShowInstalled replaces a redundant MSI ExitDialog
@@ -263,27 +275,38 @@ ALREADY_INSTALLED_CONDITION = 'NOT Installed OR REMOVE OR REINSTALL OR UPGRADING
 RESTORE_INSTALLDIR_CONDITION = SAVED_INSTALLDIR + ' AND NOT INSTALLDIR'
 
 
-def add_kit_python_search(msilib, db, product, helper=True):
+def add_kit_python_search(msilib, db, product, helper=True, release_kit=False):
     """AppSearch (a standard action, 400: before CostInitialize and StopRunning):
     1. Reads SAVED_INSTALLDIR from HKCU INSTALL_DIR_KEY (RegLocator type 0: verifies the directory still exists on disk
        and appends a trailing separator, so an unplugged drive falls back cleanly to %LOCALAPPDATA%\\<name>).
     2. When helper is bundled, searches for python\\pythonw.exe inside SAVED_INSTALLDIR first (KITPYTHON_SAVED) and
-       falls back to %LOCALAPPDATA%\\<name>\\python\\pythonw.exe (KITPYTHON_DEFAULT, upgrades from v0.28.14 and older)."""
+       falls back to %LOCALAPPDATA%\\<name>\\python\\pythonw.exe (KITPYTHON_DEFAULT, upgrades from v0.28.14 and older).
+    3. For release kits, checks whether [DesktopFolder]<name>.lnk exists before RemoveExistingProducts runs
+       (DESKTOP_SHORTCUT_EXISTS) so upgrades update an existing desktop icon in place without recreating one the player
+       intentionally deleted."""
     msilib.add_data(db, 'RegLocator', [('SavedInstallDir', 1, INSTALL_DIR_KEY, product.run_value, 0)])
     msilib.add_data(db, 'AppSearch', [(SAVED_INSTALLDIR, 'SavedInstallDir')])
     if helper:
-        msilib.add_data(db, 'Signature', [
+        signatures = [
             ('KitPythonSaved', 'pythonw.exe', None, None, None, None, None, None, None),
             ('KitPythonDefault', 'pythonw.exe', None, None, None, None, None, None, None),
-        ])
-        msilib.add_data(db, 'DrLocator', [
+        ]
+        locators = [
             ('KitPythonSaved', 'SavedInstallDir', 'python', 0),
             ('KitPythonDefault', None, '[LocalAppDataFolder]' + product.name + BS + 'python', 0),
-        ])
-        msilib.add_data(db, 'AppSearch', [
+        ]
+        searches = [
             (KIT_PYTHON_SAVED, 'KitPythonSaved'),
             (KIT_PYTHON_DEFAULT, 'KitPythonDefault'),
-        ])
+        ]
+        if release_kit:
+            signatures.append(('DesktopShortcutFile', product.short_name + '.lnk|' + product.name + '.lnk',
+                               None, None, None, None, None, None, None))
+            locators.append(('DesktopShortcutFile', None, '[DesktopFolder]', 0))
+            searches.append((DESKTOP_SHORTCUT_EXISTS, 'DesktopShortcutFile'))
+        msilib.add_data(db, 'Signature', signatures)
+        msilib.add_data(db, 'DrLocator', locators)
+        msilib.add_data(db, 'AppSearch', searches)
 
 
 MSI_ERRORS = [
@@ -608,7 +631,7 @@ def add_helper_actions(msilib, db, product, run_helper, release_kit=False, file_
 
 def add_properties(msilib, db, product):
     secure_props = ';'.join(('OLDPRODUCTS', KIT_PYTHON, KIT_PYTHON_SAVED, KIT_PYTHON_DEFAULT,
-                             'INSTALLDIR', SAVED_INSTALLDIR))
+                             'INSTALLDIR', SAVED_INSTALLDIR, DESKTOP_SHORTCUT_EXISTS))
     msilib.add_data(db, 'Property', [
         ('UpgradeCode', product.upgrade_code), ('ALLUSERS', '2'), ('MSIINSTALLPERUSER', '1'),   # for this user, no elevation
         ('ARPNOMODIFY', '1'), ('ARPNOREPAIR', '1'), ('SecureCustomProperties', secure_props),
@@ -664,11 +687,28 @@ def add_shortcuts(msilib, db, kit, product, install, helper, run_helper, release
              '"[INSTALLDIR]helper.pyw"', 'Start the multiplayer helper (then press Play in Steam)', None, None, None, 1, 'INSTALLDIR')])
         if release_kit:   # X4 in its multiplayer profile on the Multiplayer page: host or join there without a restart
             play = '"[INSTALLDIR]helper.pyw" --play'
+            # Dedicated Permanent component with a stable ComponentId and HKCU Registry KeyPath so an upgrade's
+            # early RemoveExistingProducts (1510) leaves Desktop\X4 Online.lnk on disk and CreateShortcuts updates it
+            # in place (preserving Explorer's icon position and refreshing the target if INSTALLDIR changed).
+            # Conditioned on NOT OLDPRODUCTS OR DESKTOP_SHORTCUT_EXISTS so upgrades do not resurrect a shortcut the
+            # player intentionally deleted. Real non-upgrade uninstalls remove the shortcut via UninstallHelper
+            # (helper.pyw --remove --uninstall). Non-release PlayDesktop (no helper.pyw / no UninstallHelper) stays in
+            # install.component so standard MSI uninstall can still remove it without a script-host custom action.
+            desktop_attrs = COMPONENT_PERMANENT | COMPONENT_REGISTRY_KEYPATH | (COMPONENT_64BIT if msilib.AMD64 else 0)
+            msilib.add_data(db, 'Component', [
+                (DESKTOP_SHORTCUT_COMPONENT, DESKTOP_SHORTCUT_COMPONENT_ID, 'DesktopFolder',
+                 desktop_attrs, DESKTOP_SHORTCUT_CONDITION, DESKTOP_SHORTCUT_KEY_ID),
+            ])
+            msilib.add_data(db, 'FeatureComponents', [('Kit', DESKTOP_SHORTCUT_COMPONENT)])
+            msilib.add_data(db, 'Registry', [
+                (DESKTOP_SHORTCUT_KEY_ID, 1, DESKTOP_SHORTCUT_KEY, product.run_value, '[INSTALLDIR]',
+                 DESKTOP_SHORTCUT_COMPONENT),
+            ])
             msilib.add_data(db, 'Shortcut', [
                 ('PlayProfileMenu', 'ProgramMenuFolder', product.play_short_name + '|' + product.name + ' (play)',
                  install.component, pythonw, play, 'X4 in its multiplayer profile, on the Multiplayer page', None, None,
                  None, 1, 'INSTALLDIR'),
-                ('PlayOnlineDesktop', 'DesktopFolder', short, install.component, pythonw, play,
+                ('PlayOnlineDesktop', 'DesktopFolder', short, DESKTOP_SHORTCUT_COMPONENT, pythonw, play,
                  'X4 in its multiplayer profile, on the Multiplayer page', None, None, None, 1, 'INSTALLDIR'),
                 ('InstalledWindow', 'INSTALLDIR', 'X4INST|' + INSTALLED_WINDOW, install.component, pythonw,
                  INSTALLED_ARGUMENTS, 'The window that says X4 Online is installed, when the installer finishes',
@@ -742,7 +782,7 @@ def build(kit, out, name=None, version=None):
     run_helper = '"[INSTALLDIR]python' + BS + 'pythonw.exe" "[INSTALLDIR]helper.pyw"'
     add_sequences(msilib, sequence, db, helper, release_kit=release is not None)
     add_ui(msilib, text_tables, db)
-    add_kit_python_search(msilib, db, product, helper=helper)
+    add_kit_python_search(msilib, db, product, helper=helper, release_kit=release is not None)
     add_install_dir_actions(msilib, db, helper=helper)
     add_properties(msilib, db, product)
 
