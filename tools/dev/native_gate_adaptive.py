@@ -499,6 +499,8 @@ class AdaptiveBarrier(Barrier):
     # ---- wire -------------------------------------------------------------------------------------
     def active(self, tick=None):
         """Slots still in the session (for tick: those not dropped at or before it)."""
+        if not self.dropped:
+            return self.slots
         return tuple(s for s in self.slots if s not in self.dropped or (tick is not None and tick < self.dropped[s]))
 
     def permitted(self):
