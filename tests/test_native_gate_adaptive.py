@@ -1171,6 +1171,17 @@ class AdaptiveSimulationTests(unittest.TestCase):
         f = adaptive.AdaptiveBarrier(TOKEN, clients=2, kmax=8, tick_hz=30, slack=1, pilot_max=10, forward=True)
         self.assertEqual(f.plan_pilot(4, 215.0), 6)
 
+    def test_forwarded_counts_only_the_extra_copies_sent_to_a_lossy_peer(self):
+        b, _, now = measured_barrier(clients=3, rtt=.05, kmax=8, forward=True, hello=True)
+        for t in (1, 2):
+            b.receive(state(1, t, blob='0101', clients=3, epoch=1), address(1), now)
+        b.loss.on.add(3)
+        before = b.forwarded
+        copies = b.forward_older(1, 4)
+        self.assertEqual(copies, [(address(3), f'NGFWD|5|{TOKEN}|3|1|{t}|0101'.encode()) for t in (2, 1)])
+        self.assertEqual(b.forwarded - before, len(copies))
+        self.assertEqual(b.loss.packets, len(copies))
+
     def test_forwarding_takes_reports_past_the_permits_and_makes_no_changes(self):
         # A client that did not say NGFWDON before the plan keeps the session on round trips: no window, nothing forwarded.
         b, out, now = measured_barrier(rtt=.05, kmax=8, forward=True)
