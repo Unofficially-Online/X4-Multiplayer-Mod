@@ -734,7 +734,7 @@ class MdScriptTests(unittest.TestCase):
         self.assertEqual(sorted(defaults.MD_PATCHES), ['aiscripts/build.shiptrader.xml', 'aiscripts/interrupt.attacked.xml', 'aiscripts/interrupt.disengage.xml', 'aiscripts/lib.request.orders.xml', 'aiscripts/lib.respond.inspected.xml',
                                                        'aiscripts/lib.target.selection.xml', 'aiscripts/masstraffic.generic.xml',
                                                        'aiscripts/masstraffic.police.xml', 'aiscripts/masstraffic.watchdog.xml',
-                                                       'aiscripts/move.seekenemies.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.wait.xml', 'aiscripts/orders.base.xml',
+                                                       'aiscripts/move.seekenemies.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.build.equip.xml', 'aiscripts/order.fight.protect.ship.xml', 'aiscripts/order.wait.xml', 'aiscripts/orders.base.xml',
                                                        'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'extensions/ego_dlc_terran/md/story_hq_discovery.xml', 'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml',
                                                        'md/conversations.xml', 'md/cover.xml', 'md/encounters.xml', 'md/genericmissions.xml', 'md/guidance.xml',
                                                        'md/lib_generic.xml', 'md/notifications.xml', 'md/npc_instantiation.xml', 'md/npc_state_machines.xml', 'md/playerreputation.xml', 'md/rml_barterwares.xml', 'md/setup.xml', 'md/signal_leaks.xml', 'md/tutorial_global.xml', 'md/upkeep_management.xml',
@@ -810,9 +810,12 @@ class MdScriptTests(unittest.TestCase):
         # The fifth: one AI script, the wharf's refit start of a queued upgrade: the stock condition with one more way in
         # (a ship any player controls), nothing else.
         refit = ET.fromstring((DEV / defaults.MD_PATCHES['aiscripts/build.shiptrader.xml']).read_text(encoding='utf-8'))
-        # (The replaces after the first are the refit settlement of a company's build: test_native_gate_player_refit_settle.)
+        # (The replaces after the first are the refit settlement of a company's build: test_native_gate_player_refit_settle,
+        #  and the shipyard queue-protection rules for company ship orders: test_native_gate_player_shipyard_queue.)
         self.assertEqual([(e.tag, e.get('sel')) for e in refit][:1], [('replace', "//do_elseif[set_value/@name='$buildaborted']/@value")])
-        self.assertTrue(all("/do_if[set_value/@name='$buildprice']" in e.get('sel') for e in refit[1:] if e.tag == 'replace'))
+        self.assertTrue(all(("/do_if[set_value/@name='$buildprice']" in e.get('sel')
+                             or "/do_if[@value='$builds.count and this.object.freebuildprocessor']/" in e.get('sel'))
+                            for e in refit[1:] if e.tag == 'replace'))
         clause = ' or @player.entity.$X4LAN_Controlled.indexof.{$build.buildobject}'
         self.assertEqual(refit[0].text.count(clause), 1)
         self.assertIn('($build.buildobject.order.state == orderstate.started or $build.buildobject == player.controlled' + clause + ')', refit[0].text)
@@ -903,7 +906,7 @@ class MdScriptTests(unittest.TestCase):
                         'md/encounters.xml', 'md/lib_generic.xml', 'md/conversations.xml', 'md/rml_barterwares.xml',
                         'extensions/ego_dlc_mini_01/md/story_hyperion.xml', 'aiscripts/order.wait.xml', 'aiscripts/lib.request.orders.xml',
                         'md/upkeep_management.xml', 'aiscripts/lib.respond.inspected.xml', 'aiscripts/interrupt.attacked.xml',
-                        'aiscripts/orders.base.xml', 'aiscripts/move.undock.xml', 'md/npc_state_machines.xml',
+                        'aiscripts/orders.base.xml', 'aiscripts/move.undock.xml', 'aiscripts/order.build.equip.xml', 'md/npc_state_machines.xml',
                         'extensions/ego_dlc_terran/md/story_hq_discovery.xml',
                         'md/x4ep1_mentor_subscription.xml',
                         'extensions/ego_dlc_timelines/md/story_timelines_epilogue.xml') or name in COMBAT_AI_PATCHES:

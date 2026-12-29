@@ -41,4 +41,20 @@
    <set_value name="$pilottags" exact="[controlpost.aipilot.tag, tag.rookie]"/>
   </do_if>
  </add>
+ <!-- Queued ship builds of a player's own company (x4lan_player<k>) are protected as player 1's are (issue #61):
+      aiscripts/build.shiptrader.xml runs on the station outside any player scope, where faction.player is always
+      player 1. Without this, in own companies:
+        1. Waiting company builds missing wares do not set $haswaitingplayerbuild, so NPC orders drain the yard.
+        2. A dock-relation check removes a queued company ship build via <remove_build> (zero refund).
+        3. When player 1 has a waiting build, company builds are pushed into $blockedbuilds even when buildable.
+        4. Blocked company ship builds hit the NPC timeout (40 min military / 60 min civilian) and are cancelled
+           via <abort_build> (or loadout-reduced after 20 min); because Container::CancelBuildTask only refunds
+           when build_task->faction == g_PlayerFaction, an AI-script <abort_build> outside a player scope refunds
+           0 Cr.
+      Here all four queue checks treat x4lan_player1..16 the same as faction.player. Co-op and stock sessions (no
+      x4lan_player* builds) evaluate identically to the stock lines. -->
+ <replace sel="/aiscript/attention/actions/do_if[@value='$builds.count and this.object.freebuildprocessor']/do_for_each[@name='$build']/do_if[@value='$build.faction == faction.player']/@value">$build.faction == faction.player or @['x4lan_player1', 'x4lan_player2', 'x4lan_player3', 'x4lan_player4', 'x4lan_player5', 'x4lan_player6', 'x4lan_player7', 'x4lan_player8', 'x4lan_player9', 'x4lan_player10', 'x4lan_player11', 'x4lan_player12', 'x4lan_player13', 'x4lan_player14', 'x4lan_player15', 'x4lan_player16'].indexof.{@$build.faction.id}</replace>
+ <replace sel="/aiscript/attention/actions/do_if[@value='$builds.count and this.object.freebuildprocessor']/do_for_each[@name='$build']/do_if[@value='$build.isshipbuild and $build.faction != faction.player and not this.object.hasrelation.dock.{$build.faction}']/@value">$build.isshipbuild and $build.faction != faction.player and not @['x4lan_player1', 'x4lan_player2', 'x4lan_player3', 'x4lan_player4', 'x4lan_player5', 'x4lan_player6', 'x4lan_player7', 'x4lan_player8', 'x4lan_player9', 'x4lan_player10', 'x4lan_player11', 'x4lan_player12', 'x4lan_player13', 'x4lan_player14', 'x4lan_player15', 'x4lan_player16'].indexof.{@$build.faction.id} and not this.object.hasrelation.dock.{$build.faction}</replace>
+ <replace sel="/aiscript/attention/actions/do_if[@value='$builds.count and this.object.freebuildprocessor']/do_for_each[@name='$build']/do_else/do_if[@value='$haswaitingplayerbuild and $build.faction != faction.player']/@value">$haswaitingplayerbuild and $build.faction != faction.player and not @['x4lan_player1', 'x4lan_player2', 'x4lan_player3', 'x4lan_player4', 'x4lan_player5', 'x4lan_player6', 'x4lan_player7', 'x4lan_player8', 'x4lan_player9', 'x4lan_player10', 'x4lan_player11', 'x4lan_player12', 'x4lan_player13', 'x4lan_player14', 'x4lan_player15', 'x4lan_player16'].indexof.{@$build.faction.id}</replace>
+ <replace sel="/aiscript/attention/actions/do_if[@value='$builds.count and this.object.freebuildprocessor']/do_for_each[@name='$loopbuild']/do_if[@value='$blockedbuilds.indexof.{$loopbuild}']/do_if[@value='$loopbuild.isshipbuild and $loopbuild.faction != faction.player']/@value">$loopbuild.isshipbuild and $loopbuild.faction != faction.player and not @['x4lan_player1', 'x4lan_player2', 'x4lan_player3', 'x4lan_player4', 'x4lan_player5', 'x4lan_player6', 'x4lan_player7', 'x4lan_player8', 'x4lan_player9', 'x4lan_player10', 'x4lan_player11', 'x4lan_player12', 'x4lan_player13', 'x4lan_player14', 'x4lan_player15', 'x4lan_player16'].indexof.{@$loopbuild.faction.id}</replace>
 </diff>

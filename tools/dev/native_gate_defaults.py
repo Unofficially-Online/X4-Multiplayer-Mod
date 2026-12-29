@@ -147,6 +147,7 @@ MD_PATCHES = {'md/playerreputation.xml': 'native_gate_quiet_playerreputation.xml
               'md/guidance.xml': 'native_gate_player_guidance.xml',
               'md/conversations.xml': 'native_gate_player_askway.xml',
               'aiscripts/build.shiptrader.xml': 'native_gate_player_refit.xml',
+              'aiscripts/order.build.equip.xml': 'native_gate_player_equip_wait.xml',
               'aiscripts/order.fight.protect.ship.xml': 'native_gate_player_escort.xml',
               'aiscripts/move.seekenemies.xml': 'native_gate_player_seekenemies.xml',
               'aiscripts/lib.target.selection.xml': 'native_gate_player_targets.xml',

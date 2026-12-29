@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Own companies: a company ship waiting for a queued or in-progress upgrade/refit at a wharf, shipyard, or
+     equipment dock waits as player 1's ships do instead of timing out and cancelling its own paid build (issue #61).
+
+     aiscripts/order.build.equip.xml waits 10-12 min while a build is queued (5-7 min in progress) and then runs
+     <do_elseif value="$wait? and not this.isplayerowned"> to remove the queued build via <remove_build> (zero
+     refund) or abort it via <abort_build> (zero refund outside a player scope). In own companies a player 2..N's
+     ship belongs to x4lan_player<k>, where this.isplayerowned is false, so delayed upgrades/refits were silently
+     cancelled without refund. Here x4lan_player1..16 ships take the same no-timeout wait path as player 1's ships.
+     Our own clause only; X4's diff loading patches the stock script in memory, never on disk. -->
+<diff>
+ <replace sel="/aiscript/attention/actions/do_while[@value='$wait?']/do_if[@value='$wait?']/do_elseif[@value='$wait? and not this.isplayerowned']/@value">$wait? and not this.isplayerowned and not @['x4lan_player1', 'x4lan_player2', 'x4lan_player3', 'x4lan_player4', 'x4lan_player5', 'x4lan_player6', 'x4lan_player7', 'x4lan_player8', 'x4lan_player9', 'x4lan_player10', 'x4lan_player11', 'x4lan_player12', 'x4lan_player13', 'x4lan_player14', 'x4lan_player15', 'x4lan_player16'].indexof.{@this.ship.trueowner.id}</replace>
+</diff>
